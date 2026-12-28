@@ -12,14 +12,14 @@ export const BS_ERR_STATE = -7;
 
 export function errorMessage(code) {
   switch (code) {
-    case BS_ERR_FORMAT: return 'ファイルの形式が正しくありません。';
-    case BS_ERR_VERSION: return '未対応のバージョンです。';
-    case BS_ERR_CAPACITY: return '容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。';
-    case BS_ERR_RANGE: return '値またはインデックスが範囲外です。';
-    case BS_ERR_BUFFER_TOO_SMALL: return '出力バッファが不足しています。';
-    case BS_ERR_UNSUPPORTED: return '未対応の機能が含まれています。';
-    case BS_ERR_STATE: return '現在の状態では実行できません。';
-    default: return `不明なエラーが発生しました（コード ${code}）。`;
+    case BS_ERR_FORMAT: return 'Invalid file format.';
+    case BS_ERR_VERSION: return 'Unsupported version.';
+    case BS_ERR_CAPACITY: return 'Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).';
+    case BS_ERR_RANGE: return 'Value or index is out of range.';
+    case BS_ERR_BUFFER_TOO_SMALL: return 'Output buffer is too small.';
+    case BS_ERR_UNSUPPORTED: return 'Unsupported feature.';
+    case BS_ERR_STATE: return 'Cannot perform this action in the current state.';
+    default: return `Unknown error (code ${code}).`;
   }
 }
 
@@ -34,7 +34,7 @@ export class EngineError extends Error {
 export async function loadEngine(url = 'dist/bloodstone.wasm') {
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`WASM の読み込みに失敗しました（HTTP ${res.status}）。`);
+    throw new Error(`Failed to load WASM (HTTP ${res.status}).`);
   }
   const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
   return new Engine(instance);
@@ -52,7 +52,7 @@ export class Engine {
     }
     const abi = ex.bs_abi_version();
     if (abi !== 1) {
-      throw new Error(`未対応の ABI バージョンです（${abi}）。`);
+      throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
     this.frameMaxWords = ex.bs_frame_max_words();
@@ -84,7 +84,7 @@ export class Engine {
   _alloc(size, align) {
     const p = this.ex.blood_alloc(size, align);
     if (!p) {
-      throw new Error('WASM メモリの確保に失敗しました。');
+      throw new Error('Failed to allocate WASM memory.');
     }
     return p;
   }

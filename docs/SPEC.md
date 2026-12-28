@@ -246,8 +246,8 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 - コマンドライン引数、終了コード、オフスクリーン PNG の仕様は §15.4 と同じ。3 は OpenGL コンテキストまたはレンダラ初期化の失敗、4 はシェーダーの変換・コンパイル失敗。
 - シェーダーディレクトリの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/glsl` → カレントディレクトリの `shaders/glsl`。
-- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → OS ごとの候補（Linux: Noto Sans CJK、DejaVu Sans。Windows: Yu Gothic、Meiryo、MS Gothic、Arial。macOS: Hiragino Sans、Arial Unicode）。見つからない場合、HUD は無効になりウィンドウ付き起動は継続する（オフスクリーンは影響を受けない）。
-- macOS でのウィンドウ付き起動は「オフスクリーン専用」と表示して終了コード 3 で終わる。
+- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → OS ごとの候補（Linux: Noto Sans CJK、DejaVu Sans。Windows: Yu Gothic、Meiryo、MS Gothic、Arial。macOS: Hiragino Sans、Arial Unicode）。HUD の文言はすべて英語なので、ラテン文字の字形を持つ TTF / OTF であればよく、日本語フォントは必須ではない。見つからない場合、HUD は無効になりウィンドウ付き起動は継続する（オフスクリーンは影響を受けない）。
+- macOS でのウィンドウ付き起動は `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` と表示して終了コード 3 で終わる。
 
 ## 4. 共通コアの原則
 
@@ -982,7 +982,7 @@ output = color
 - メインパスのターゲットは RGBA8 テクスチャ + `GL_DEPTH_COMPONENT24` の FBO。オフスクリーンでは読み戻して上下を反転し、stb_image_write で PNG を書く。
 - 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列・マテリアルをユニフォームで渡す。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）。
 - 空、シャドウ、メイン、線分（選択 AABB）、トーンマップ、ディザは WebGL2 と同じ GLSL 式を使う。
-- HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。表示モードはポップアップの代わりに「ライティング」「アルベド」「法線」「シャドウ」を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
+- HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。表示モードはポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
 - 入力とフレームループは §15.2 と §15.3 と同じ。キーリピートは X11 では Xkb の detectable autorepeat、Win32 では `lParam` のビット 30 で判定し、Ctrl / Alt / Meta 付きのキーは無視する。swap interval は 1。
 - パリティの実測（`tests/fixtures/out/parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
 
@@ -1185,16 +1185,17 @@ output = color
 
 ### 14.1 画面構成
 
-- 上部バー（高さ 48px）: 左に「BLOODSTONE」のワードマークと状態表示、中央に再生制御、右に表示モード切替（4 ボタン）、エディタ切替、保存・読み込み・新規。
-- ショーケース表示: 上部バーはブランド、再生制御、表示モード、エディタ切替だけを残す。下部中央に操作ヒントを出す。
-- エディタ表示: 左パネル（幅 260px、シーン一覧）、中央 3D ビュー、右パネル（幅 320px、インスペクタ）。
-- 下部ステータスバー（高さ 24px）: FPS、p95（直近 300 フレームの 95 パーセンタイルフレーム時間、ms）、エンティティ数、ボディ数、サブステップ数、バックエンド名（WebGL2）、実行状態。FPS は直近 300 フレームの平均から求める。値は 200ms ごとに更新する。
-- 900px 未満では左右パネルをオーバーレイの引き出しにし、上部バーに「シーン」「インスペクタ」ボタンを追加する。360px 幅まで崩れないこと。520px 未満ではボタンをアイコンのみにし、`aria-label` と `title` で名前を示す。閉じた引き出しは画面外に置くが、横スクロールを発生させない。520px 未満ではステータスバーの p95、ボディ数、サブステップ数を隠し、FPS・エンティティ数・バックエンド名・実行状態を残す。
+- 画面に表示する文言（ボタン、ラベル、通知、エラー、`aria-label`、`title`）はすべて英語にする。HTML は `<html lang="en">` とし、日本語コードコメントと日本語向けドキュメントを除き、ユーザーに表示する文字列に日本語を含めない。
+- 上部バー（高さ 48px）: 左に「BLOODSTONE」のワードマークと状態表示、中央に再生制御、右に表示モード切替（4 ボタン: `Lighting` / `Albedo` / `Normal` / `Shadow`）、エディタ切替（`Editor`）、新規・読み込み・保存（`New` / `Load` / `Save`）。
+- ショーケース表示: 上部バーはブランド、再生制御、表示モード、エディタ切替だけを残す。下部中央に操作ヒント `Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode` を出す。
+- エディタ表示: 左パネル（幅 260px、見出し `Scene`、件数 `N items`）、中央 3D ビュー、右パネル（幅 320px、見出し `Inspector`）。
+- 下部ステータスバー（高さ 24px）: FPS、p95（直近 300 フレームの 95 パーセンタイルフレーム時間、ms、` · p95 <値> ms` 形式）、`Entities <N>`、`Bodies <N>`、`Substeps <N>`、バックエンド名（`WebGL2`）、実行状態（`Running` / `Paused`）。FPS は直近 300 フレームの平均から求める。値は 200ms ごとに更新する。
+- 900px 未満では左右パネルをオーバーレイの引き出しにし、上部バーに `Scene` / `Inspector` ボタン（`aria-label` は `Open scene list` / `Open inspector`、`title` は `Scene list` / `Inspector`）を追加する。360px 幅まで崩れないこと。520px 未満ではボタンをアイコンのみにし、`aria-label` と `title` で名前を示す。閉じた引き出しは画面外に置くが、横スクロールを発生させない。520px 未満ではステータスバーの p95、ボディ数、サブステップ数を隠し、FPS・エンティティ数・バックエンド名・実行状態を残す。
 
 ### 14.2 再生制御とショートカット
 
-- 再生・一時停止ボタン、ステップボタン、リセットボタン、自動周回トグルを置く。
-- 再生状態は文言（「実行中」「一時停止」）とアイコン（Pause、Play）の両方で示す。
+- 再生・一時停止ボタン、ステップボタン（`Step`）、リセットボタン（`Reset`）、自動周回トグル（`Auto-orbit`）を置く。
+- 再生状態は文言（`Running` / `Paused`）とアイコン（Pause、Play）の両方で示す。再生ボタンの `aria-label` は実行中 `Running (press to pause)`、一時停止中 `Paused (press to play)`、`title` は実行中 `Pause (Space)`、一時停止中 `Play (Space)` とする。
 - Space: 再生・一時停止。`.`: ステップ。R: リセット。A: 自動周回。1〜4: 表示モード。Esc: 選択解除。Delete または Backspace: 選択中のエンティティを削除（エディタのみ）。
 - 入力欄、テキストエリア、セレクト、カラー入力にフォーカスがあるときはショートカットを無効化する。
 - リセットは物理リセットのみを行い、カメラは動かさない。
@@ -1202,29 +1203,30 @@ output = color
 ### 14.3 シーン一覧
 
 - アクティブなエンティティをインデックス順に並べる。
-- 各行は表示切替ボタン（Eye / EyeOff）、名前、削除ボタン（Trash2）を持つ。選択行は左 2px のアクセント色の縁取りと背景色で示す。表示切替ボタンの `aria-pressed` とラベルは、インスペクタの「表示」チェックボックスと同じ状態を反映する。
+- 各行は表示切替ボタン（Eye / EyeOff、`aria-label` は `Hide <名前>` / `Show <名前>`、`title` は `Hide` / `Show`）、名前、削除ボタン（Trash2、`aria-label` は `Delete <名前>`、`title` は `Delete`）を持つ。選択行は左 2px のアクセント色の縁取りと背景色で示す。表示切替ボタンの `aria-pressed` とラベルは、インスペクタの `Visible` チェックボックスと同じ状態を反映する。
 - 行をクリックすると選択し、インスペクタを更新する。3D ビューのクリック選択も同じ状態を使う。
-- 「追加」メニュー: 球、直方体、平面、トーラス（`bs_scene_spawn_primitive`）。追加後はそのエンティティを選択する。
-- 「glTF 取り込み」ボタン: `.glb` を選び、`bs_gltf_import` を呼ぶ。成功後は一覧を再取得し、追加件数を通知する。
-- 削除は選択を解除し、一覧を再取得する。
+- `Add` メニュー（`title` は `Add primitive`）: `Sphere`、`Box`、`Plane`、`Torus`（`bs_scene_spawn_primitive`）。追加後はそのエンティティを選択し、`<名前> added.` を通知する。
+- `Import glTF` ボタン（`title` は `Import glTF (.glb)`）: `.glb` を選び、`bs_gltf_import` を呼ぶ。成功後は一覧を再取得し、`Added <N> entities from glTF.` を通知する。
+- 削除は選択を解除し、`Entity deleted.` を通知し、一覧を再取得する。
 - シーン一覧は下部にスクロールし、256 件でも高さを超えない。
+- 選択がないときは `No entities.` を表示する。
 
 ### 14.4 インスペクタ
 
 選択中エンティティについて次を編集できる。値の変更は毎フレームにまとめて ABI へ送る。
 
-- **名前**: テキスト入力。Enter またはフォーカスアウトで確定。空文字は不可。
-- **トランスフォーム**: 位置 XYZ（数値、単位 m、刻み 0.05）、回転 XYZ（度、刻み 1、範囲 -180〜180）、スケール XYZ（数値、刻み 0.05、最小 0.01）。度とクォータニオンの変換は UI 側で行う。
-- **表示**: 表示チェックボックス、影を落とすチェックボックス。
-- **レンダリング**: メッシュの種類を表示（読み取り専用）。マテリアル選択ドロップダウン。マテリアルの「複製」ボタン（`base` 名のコピーを作り、選択エンティティに割り当てる）、「書き出し」ボタン（`.bmat` をダウンロード）、「取り込み」ボタン（`.bmat` を読み込み、選択エンティティのマテリアルを差し替える）。
-- **マテリアル**: 種別ごとに次を表示する。
-  - 共通: ベースカラー（カラーピッカーと sRGB 16 進テキスト）、メタリック（0〜1）、ラフネス（0〜1）、放射カラー、放射強度（0〜16）。
-  - grid: セル寸法（0.1〜10）、線の強度（0〜4）、主線の強さ（0〜4）、フェード距離（1〜60）。
-  - plasma: 速度（0〜6）、空間スケール（0.1〜8）、リム指数（0.5〜6）、パルス深さ（0〜1）。
+- **Name**: テキスト入力。Enter またはフォーカスアウトで確定。空文字は不可（`Name cannot be empty.` を通知する）。
+- **Transform**: Position XYZ（数値、単位 m、刻み 0.05）、Rotation XYZ（度、刻み 1、範囲 -180〜180）、Scale XYZ（数値、刻み 0.05、最小 0.01）。度とクォータニオンの変換は UI 側で行う。
+- **Display**: `Visible` チェックボックス、`Cast shadow` チェックボックス。
+- **Rendering**: メッシュの種類 `Mesh type` を表示（読み取り専用、`Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`）。`Material` 選択ドロップダウン。マテリアルの `Duplicate` ボタン（`title` は `Duplicate and assign the material`、`base` 名のコピーを作り、選択エンティティに割り当てる）、`Export` ボタン（`title` は `Export the material as .bmat`、`.bmat` をダウンロード）、`Import` ボタン（`title` は `Import a material from .bmat`、`.bmat` を読み込み、選択エンティティのマテリアルを差し替える）。
+- **Material**: 種別ごとに見出し `Material (PBR)` / `Material (Grid)` / `Material (Plasma)` で次を表示する。
+  - 共通: `Base color`（カラーピッカーと sRGB 16 進テキスト）、`Metallic`（0〜1）、`Roughness`（0〜1）、`Emissive color`、`Emissive strength`（0〜16）。
+  - grid: `Cell size`（0.1〜10）、`Line strength`（0〜4）、`Major line strength`（0〜4）、`Fade distance`（1〜60）。
+  - plasma: `Speed`（0〜6）、`Spatial scale`（0.1〜8）、`Rim exponent`（0.5〜6）、`Pulse depth`（0〜1）。
   - マテリアルは複数エンティティで共有される。編集は参照する全エンティティに反映される。
-- **物理**: ボディがなければ「物理ボディを追加」ボタン。押すとメッシュから形状を決める（球プリミティブは球、平面は静的平面、それ以外は境界ボックスから直方体）。サイズは現在のスケールから計算し、球と直方体は動的ボディとして追加する。ボディがあれば種別（動的・静的・キネマティック。キネマティックは角速度編集可）、質量、反発係数、摩擦、線形減衰、角減衰、角速度を編集でき、「物理ボディを削除」ボタンを表示する。形状と半径・半長は表示のみ。物理プロパティの変更は、現在の姿勢を初期姿勢としてボディを作り直す（速度はリセットされる）。質量が 0 のボディを動的へ切り替えたときは、質量を 1 にしてから作り直す。
-- **シミュレーション**（選択なしでも表示）: 重力 Y（-30〜0）、反発スケール（0〜1.5）、タイムスケール（0〜2）、パルス有効チェックボックス。
-- **選択なし**: 「エンティティを選択してください」とシミュレーション設定を表示する。
+- **Physics**: ボディがなければ `This entity has no physics body.` と `Add physics body` ボタン（`title` は `Build a physics body from the mesh shape`）を表示する。メッシュ形状を判定できない場合は `Could not determine a body shape from this mesh.` を通知する。押すとメッシュから形状を決める（球プリミティブは球、平面は静的平面、それ以外は境界ボックスから直方体）。サイズは現在のスケールから計算し、球と直方体は動的ボディとして追加して `Physics body added.` を通知する。ボディがあれば `Type`（`Dynamic`・`Static`・`Kinematic`。キネマティックは角速度編集可）、`Mass`（kg、0.01〜1000）、`Restitution`（0〜1）、`Friction`（0〜2）、`Linear damping`（0〜10）、`Angular damping`（0〜10）、`Angular velocity`（rad/s）を編集でき、`Remove physics body` ボタン（`title` は `Remove the physics body`、通知は `Physics body removed.`）を表示する。`Shape` と半径・半長（` · radius <値> m` / ` · half extents <値> × <値> × <値> m`）は表示のみ。物理プロパティの変更は、現在の姿勢を初期姿勢としてボディを作り直す（速度はリセットされる）。質量が 0 のボディを動的へ切り替えたときは、質量を 1 にしてから作り直す。
+- **Simulation**（選択なしでも表示）: `Gravity Y`（m/s²、-30〜0）、`Restitution scale`（0〜1.5）、`Time scale`（0〜2）、`Enable pulse` チェックボックス。
+- **選択なし**: `Select an entity` と Simulation 設定を表示する。
 
 ### 14.5 マテリアルとファイル操作
 
@@ -1233,7 +1235,7 @@ output = color
 - 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュを再同期して一覧とインスペクタを更新する。
 - マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
 - ファイル読み込みは 4MiB を超えるファイル（`size > 4 * 1024 * 1024`）を UI 側で拒否する。4MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
-- すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に日本語で表示し、閉じるボタンを付ける。通知は `role="status"`、エラーは `role="alert"`。
+- すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタン（`aria-label` は `Close notification`、`title` は `Close`）を付ける。通知は `role="status"`、エラーは `role="alert"`。
 
 ### 14.6 3D ビュー操作
 
@@ -1247,23 +1249,23 @@ output = color
 ### 14.7 見た目とアクセシビリティ
 
 - 色トークン: 背景 `#0b0d11`、パネル `#12151c`、境界 `#262b36`、本文 `#e7e9ee`、補助 `#9aa3b2`、アクセント `#5cc8d8`、危険 `#ff6b6b`。
-- フォント: `system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`。数値は `ui-monospace, "SF Mono", monospace`。
+- フォント: `system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`（英語文言はラテン文字の字形で表示し、日本語フォントは必須ではない）。数値は `ui-monospace, "SF Mono", monospace`。
 - パネルは角丸 8px、1px の境界線、半透明にしない。絵文字とグラデーション装飾は使わない。
 - フォーカスは 2px の `#7ad7e6` のアウトラインと 2px のオフセットで示す。フォーカスリングを消さない。
 - アイコンボタンには `aria-label` と `title` を付ける。アイコンのみで状態を伝えない。
 - スライダーと数値入力には対応する `label` と単位を付ける。変更は `input` イベントで反映するが、数値の妥当性検査は `change` でも行う。
 - `prefers-reduced-motion: reduce` のとき、自動周回の初期値を 0 にし、UI の `transition` と `animation` を無効にする。3D の物理演算はユーザーが再生を押した場合のみ進む。
 - 色のコントラストは、補助テキスト `#9aa3b2` とパネル `#12151c` で 4.5:1 以上を確保する。アクセント色は境界線や選択表示に使い、本文には使わない。
-- スクリーンリーダー向けに、キャンバスに `aria-label="3D ビュー"`、状態バーに `aria-live="polite"` を付ける。
+- スクリーンリーダー向けに、キャンバスに `aria-label="3D view"`、状態バーに `aria-live="polite"` を付ける。
 
 ## 15. ネイティブビューア
 
 ### 15.1 ウィンドウと HUD
 
 - ウィンドウタイトルは `Bloodstone`、初期サイズ 1280×800、最小 640×400、リサイズ可能。
-- MTKView を全面に置き、その上に高さ 44px の HUD バーを重ねる。HUD は不透明な暗色（`#12151c`）で、左から「一時停止/再生」「ステップ」「リセット」「自動周回」ボタン、表示モードのポップアップ、右側に「選択: <名前>」、エンティティ数・ボディ数・サブステップ数、FPS と p95（95 パーセンタイルフレーム時間、ms）を表示する。
+- MTKView を全面に置き、その上に高さ 44px の HUD バーを重ねる。HUD は不透明な暗色（`#12151c`）で、左から `Pause` / `Play`（実行中は `Pause`、一時停止中は `Play`）、`Step`、`Reset`、`Auto-orbit` ボタン、表示モードのポップアップ（`Lighting` / `Albedo` / `Normal` / `Shadow`）、右側に `Selected: <名前>`（選択なしは `Selected: none`）、`Entities <N> · Bodies <N> · Substeps <N>`、FPS と p95（95 パーセンタイルフレーム時間、ms、`<FPS> fps · p95 <値> ms`）を表示する。HUD と CLI・エラー表示の文言は英語にする。
 - HUD は H キーで表示・非表示を切り替える。マウス操作は HUD の外でのみ 3D ビューへ渡す。
-- メニューはアプリ名と「終了」だけの最小構成。アプリケーションポリシーは Regular。
+- メニューはアプリ名と `Quit Bloodstone` だけの最小構成。アプリケーションポリシーは Regular。
 - ボタンの状態とショートカットは Web と同じ。選択は HUD に名前を出す。
 - ポータブル OpenGL ホストでは表示モードのポップアップの代わりに循環ボタンを使う（§11.10）。
 
@@ -1281,7 +1283,7 @@ output = color
 - `MTKView` の `preferredFramesPerSecond` をディスプレイの最大リフレッシュレート（`screen.maximumFramesPerSecond`、macOS 12 以降）に合わせる。
 - フレームパケットは `malloc` した 8416 語のバッファに `bs_build_frame(w, w, h, 1, out)` で書く。
 - 描画後に選択 AABB の線分を描く。AABB は `bs_entity_read` と `bs_mesh_info` から作る。
-- FPS は直近 300 フレームの平均、p95 は同じ 300 フレームの 95 パーセンタイルフレーム時間として、0.5 秒ごとに HUD へ出す（`"<FPS> fps ・ p95 <値> ms"`、フレームがまだないときは `-- fps`）。エンティティ数、ボディ数、サブステップ数も HUD に出す。
+- FPS は直近 300 フレームの平均、p95 は同じ 300 フレームの 95 パーセンタイルフレーム時間として、0.5 秒ごとに HUD へ出す（`"<FPS> fps · p95 <値> ms"`、区切りは U+00B7。フレームがまだないときは `-- fps`）。エンティティ数、ボディ数、サブステップ数も `Entities <N> · Bodies <N> · Substeps <N>` として HUD に出す。
 - 300 フレームを計測した時点で、`perf: frames=300 avg_ms=<値> p95_ms=<値> max_ms=<値> fps=<値> substeps=<値>` を標準出力へ 1 回書いてフラッシュする。
 
 ### 15.4 コマンドラインとオフスクリーン
@@ -1309,17 +1311,18 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 - 物理計算の結果が非有限になった場合、そのボディの速度を 0 にし、位置と姿勢を直前の有効値へ戻してスリープさせる。NaN を `World` に残さない。
 - フレーム生成時、`width` や `height` が 0 なら `BS_ERR_RANGE`。out が `bs_frame_max_words()` より短ければ `BS_ERR_BUFFER_TOO_SMALL`。
 - ホストは Blood 呼び出しのトラップを捕まえ、現在の操作を中止して通知を出す。状態が不明な場合は `bs_demo_build` または `bs_scene_load` で復帰する。
-- エラーコードから UI メッセージへの対応:
+- エラーコードから UI メッセージへの対応（Web の `errorMessage`、Metal と OpenGL の `bs_error_message` で同じ英語文言を使う）:
 
 | コード | UI メッセージ |
 | --- | --- |
-| `BS_ERR_FORMAT` | ファイルの形式が正しくありません。 |
-| `BS_ERR_VERSION` | 未対応のバージョンです。 |
-| `BS_ERR_CAPACITY` | 容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。 |
-| `BS_ERR_RANGE` | 値またはインデックスが範囲外です。 |
-| `BS_ERR_BUFFER_TOO_SMALL` | 出力バッファが不足しています。 |
-| `BS_ERR_UNSUPPORTED` | 未対応の機能が含まれています。 |
-| `BS_ERR_STATE` | 現在の状態では実行できません。 |
+| `BS_ERR_FORMAT` | `Invalid file format.` |
+| `BS_ERR_VERSION` | `Unsupported version.` |
+| `BS_ERR_CAPACITY` | `Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).` |
+| `BS_ERR_RANGE` | `Value or index is out of range.` |
+| `BS_ERR_BUFFER_TOO_SMALL` | `Output buffer is too small.` |
+| `BS_ERR_UNSUPPORTED` | `Unsupported feature.` |
+| `BS_ERR_STATE` | `Cannot perform this action in the current state.` |
+| その他 | `Unknown error (code <N>).`（コード不明時は `Unknown error.`） |
 
 ## 17. テストと検証
 
@@ -1419,8 +1422,8 @@ Linux（Ubuntu 24.04、clang 18、Mesa llvmpipe、Xvfb 1024×768）での実行�
 - オフスクリーン 4 表示モード 800×600 が成功、`image_check: ok`。
 - 引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7。
 - 決定性: 2 回の描画がバイト一致（486450 バイト）。
-- ウィンドウ付き起動: `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`。llvmpipe のソフトウェア描画の値であり、性能判定には使わない。
-- Xvfb 上のウィンドウを `import` で取得し、HUD の日本語表示（一時停止・ステップ・リセット・自動周回・ライティング、選択・統計・fps/p95）、キー `4` での表示モード切替、`h` での HUD 非表示、ボタンの一時停止（文言が「再生」に変わり、サブステップ数 0）、ホバー表示を確認した。
+- ウィンドウ付き起動: `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6`。llvmpipe のソフトウェア描画の値であり、性能判定には使わない。
+- Xvfb 上のウィンドウを `import` で取得し（`assets/screenshots/linux-opengl-hud.png`）、英語 HUD（ボタン `Pause`・`Step`・`Reset`・`Auto-orbit`・`Lighting`、`Selected: none`、`Entities 34 · Bodies 31 · Substeps 6`、`4 fps · p95 250.0 ms`）、キー `4` での表示モード切替（ラベル `Shadow`）、`h` での HUD 非表示、800×600 でのボタンクリックと 1024×768 での Space キーによる一時停止（ラベルが `Play` に変わり、サブステップ数 0）、押下時の表示を確認した。
 - 4 表示モードのうち lit・albedo・normal は WebGL2 / Metal と MAE 0.004/255 以下、p99 0。shadow は §11.10 のとおり。
 
 macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成功し、WebGL2 / Metal とのパリティは lit 0.001/255、albedo 0.001/255、normal 0.002/255（p99 0、差 > 24 は 0.00%）、shadow 1.014/255・p99 28・差 > 24 が 1.24%。Linux の Mesa との差は §11.10 のとおり 4 表示モードとも小さい。ウィンドウ付き起動は終了コード 3 とオフスクリーン専用の案内を返すことを確認した。

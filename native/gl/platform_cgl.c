@@ -63,7 +63,7 @@ int bsg_platform_has_window(void) {
 BsgWindow *bsg_window_create(int width, int height, const char *title, int visible, char *err, size_t err_cap) {
     if (visible) {
         snprintf(err, err_cap,
-                 "この macOS 版の OpenGL ホストはオフスクリーン専用です。ウィンドウ表示には Metal 版の bloodstone-view を使ってください");
+                 "The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.");
         return NULL;
     }
     const int attribs[] = {
@@ -76,21 +76,21 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     GLintC npix = 0;
     CGLError e = CGLChoosePixelFormat(attribs, &pix, &npix);
     if (e != 0 || !pix) {
-        snprintf(err, err_cap, "OpenGL 3.2 core のピクセルフォーマットを作成できませんでした（CGL エラー %d）", (int)e);
+        snprintf(err, err_cap, "Could not create the OpenGL 3.2 core pixel format (CGL error %d)", (int)e);
         return NULL;
     }
     CGLContextObj ctx = NULL;
     e = CGLCreateContext(pix, NULL, &ctx);
     CGLDestroyPixelFormat(pix);
     if (e != 0 || !ctx) {
-        snprintf(err, err_cap, "OpenGL コンテキストを作成できませんでした（CGL エラー %d）", (int)e);
+        snprintf(err, err_cap, "Could not create the OpenGL context (CGL error %d)", (int)e);
         return NULL;
     }
     CGLSetCurrentContext(ctx);
     BsgWindow *w = (BsgWindow *)calloc(1, sizeof(BsgWindow));
     if (!w) {
         CGLDestroyContext(ctx);
-        snprintf(err, err_cap, "ウィンドウ構造体を確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate the window structure");
         return NULL;
     }
     w->ctx = ctx;

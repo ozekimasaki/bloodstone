@@ -36,7 +36,7 @@ $OutExe = Join-Path $OutDir "bloodstone-gl.exe"
 if (-not $Compiler) {
     if (Get-Command clang-cl -ErrorAction SilentlyContinue) { $Compiler = "clang-cl" }
     elseif (Get-Command cl -ErrorAction SilentlyContinue) { $Compiler = "cl" }
-    else { throw "clang-cl または cl が見つかりません。Visual Studio Build Tools の開発者コマンドプロンプトから実行してください。" }
+    else { throw "clang-cl or cl not found. Run this from a Visual Studio Build Tools developer command prompt." }
 }
 
 Write-Host "== compile ($Compiler)"
@@ -51,4 +51,4 @@ $Dll = Join-Path $OutDir "bloodstone.dll"
 if (-not (Test-Path $Dll)) { throw "missing $Dll" }
 if (-not (Test-Path $OutExe)) { throw "missing $OutExe" }
 Write-Host "built $OutExe and $Dll"
-Write-Host "シェーダーは shaders\glsl から読み込みます（dist\bloodstone-gl.exe なら ..\shaders\glsl）。"
+Write-Host "Shaders are loaded from shaders\glsl (or ..\shaders\glsl for dist\bloodstone-gl.exe)."

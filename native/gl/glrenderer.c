@@ -146,7 +146,7 @@ static int bsg_find_shader_dir(char *out, size_t cap, char *err, size_t err_cap)
         }
     }
     snprintf(err, err_cap,
-             "シェーダーディレクトリが見つかりませんでした（BLOODSTONE_SHADERS または実行ファイルの ../shaders/glsl を確認してください）");
+             "Shader directory not found (check BLOODSTONE_SHADERS or ../shaders/glsl next to the executable)");
     return -1;
 }
 
@@ -205,7 +205,7 @@ static GLuint compile_shader(GLenum type, const char *src, const char *label, ch
     int adapted_ok = 0;
     char *adapted = adapt_shader(src, &adapted_ok);
     if (!adapted) {
-        snprintf(err, err_cap, "シェーダー %s の変換用メモリを確保できませんでした", label);
+        snprintf(err, err_cap, "Could not allocate memory to convert shader %s", label);
         return 0;
     }
     GLuint sh = glCreateShader(type);
@@ -224,7 +224,7 @@ static GLuint compile_shader(GLenum type, const char *src, const char *label, ch
             glGetShaderInfoLog(sh, log_len > 0 ? log_len : 1, &got, log);
             log[got > 0 ? got : 0] = 0;
         }
-        snprintf(err, err_cap, "シェーダー %s のコンパイルに失敗しました: %s", label, log ? log : "（ログなし）");
+        snprintf(err, err_cap, "Failed to compile shader %s: %s", label, log ? log : "(no log)");
         free(log);
         glDeleteShader(sh);
         return 0;
@@ -239,7 +239,7 @@ static GLuint link_program(const char *vs_src, const char *fs_src, const char *c
         return 0;
     }
     char vlabel[128];
-    snprintf(vlabel, sizeof(vlabel), "%s フラグメント", label);
+    snprintf(vlabel, sizeof(vlabel), "%s fragment", label);
     GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_src, vlabel, err, err_cap);
     if (!fs) {
         glDeleteShader(vs);
@@ -266,7 +266,7 @@ static GLuint link_program(const char *vs_src, const char *fs_src, const char *c
             glGetProgramInfoLog(prog, log_len > 0 ? log_len : 1, &got, log);
             log[got > 0 ? got : 0] = 0;
         }
-        snprintf(err, err_cap, "シェーダー %s のリンクに失敗しました: %s", label, log ? log : "（ログなし）");
+        snprintf(err, err_cap, "Failed to link shader %s: %s", label, log ? log : "(no log)");
         free(log);
         glDeleteProgram(prog);
         return 0;
@@ -284,12 +284,12 @@ static int load_program(const char *dir, const char *vs_file, const char *fs_fil
     size_t fs_len = 0;
     snprintf(path, sizeof(path), "%s/%s", dir, vs_file);
     if (bsg_read_file(path, &vs_buf, &vs_len) != 0) {
-        snprintf(err, err_cap, "シェーダー %s を読み込めませんでした: %s", vs_file, path);
+        snprintf(err, err_cap, "Could not read shader %s: %s", vs_file, path);
         return -1;
     }
     snprintf(path, sizeof(path), "%s/%s", dir, fs_file);
     if (bsg_read_file(path, &fs_buf, &fs_len) != 0) {
-        snprintf(err, err_cap, "シェーダー %s を読み込めませんでした: %s", fs_file, path);
+        snprintf(err, err_cap, "Could not read shader %s: %s", fs_file, path);
         free(vs_buf);
         return -1;
     }
@@ -311,14 +311,14 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     BsGlRenderer *r = (BsGlRenderer *)calloc(1, sizeof(BsGlRenderer));
     if (!r) {
         *err_code = BSG_ERR_GL;
-        snprintf(err, err_cap, "レンダラのメモリを確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate memory for the renderer");
         return -1;
     }
     r->vertex_stage = (uint8_t *)malloc((size_t)MAX_VERTICES * 32u);
     r->index_stage = (uint32_t *)malloc((size_t)MAX_INDICES * sizeof(uint32_t));
     if (!r->vertex_stage || !r->index_stage) {
         *err_code = BSG_ERR_GL;
-        snprintf(err, err_cap, "ステージングバッファを確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate the staging buffers");
         free(r->vertex_stage);
         free(r->index_stage);
         free(r);
@@ -335,10 +335,10 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     static const char *const attrib_shadow[1] = { "a_position" };
     static const char *const attrib_main[3] = { "a_position", "a_normal", "a_uv" };
     static const char *const attrib_line[1] = { "a_position" };
-    if (load_program(dir, SHADER_FILES[0], SHADER_FILES[1], NULL, 0, "空", &r->prog_sky, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[2], SHADER_FILES[3], attrib_shadow, 1, "シャドウ", &r->prog_shadow, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[4], SHADER_FILES[5], attrib_main, 3, "メイン", &r->prog_main, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[6], SHADER_FILES[7], attrib_line, 1, "線分", &r->prog_line, err, err_cap) != 0) {
+    if (load_program(dir, SHADER_FILES[0], SHADER_FILES[1], NULL, 0, "Sky", &r->prog_sky, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[2], SHADER_FILES[3], attrib_shadow, 1, "Shadow", &r->prog_shadow, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[4], SHADER_FILES[5], attrib_main, 3, "Main", &r->prog_main, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[6], SHADER_FILES[7], attrib_line, 1, "Lines", &r->prog_line, err, err_cap) != 0) {
         *err_code = BSG_ERR_SHADER;
         bsg_renderer_destroy(r);
         return -1;
@@ -416,7 +416,7 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         *err_code = BSG_ERR_GL;
-        snprintf(err, err_cap, "影のフレームバッファを作成できませんでした（0x%x）", (unsigned)status);
+        snprintf(err, err_cap, "Could not create the shadow framebuffer (0x%x)", (unsigned)status);
         bsg_renderer_destroy(r);
         return -1;
     }
@@ -495,7 +495,7 @@ int bsg_renderer_target_create(BsGlRenderer *r, int width, int height, char *err
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        snprintf(err, err_cap, "オフスクリーンのフレームバッファを作成できませんでした（0x%x）", (unsigned)status);
+        snprintf(err, err_cap, "Could not create the offscreen framebuffer (0x%x)", (unsigned)status);
         bsg_renderer_target_destroy(r);
         return -1;
     }

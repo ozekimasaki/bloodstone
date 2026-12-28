@@ -190,7 +190,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"Main"];
     NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"Bloodstone" action:nil keyEquivalent:@""];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Bloodstone"];
-    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"終了"
+    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Bloodstone"
                                                       action:@selector(terminate:)
                                                keyEquivalent:@"q"];
     [appMenu addItem:quitItem];
@@ -239,23 +239,23 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _mtkView.translatesAutoresizingMaskIntoConstraints = NO;
     [container addSubview:_mtkView];
 
-    _playButton = [self makeButton:@"一時停止" action:@selector(onPlay:)];
-    _stepButton = [self makeButton:@"ステップ" action:@selector(onStep:)];
-    _resetButton = [self makeButton:@"リセット" action:@selector(onReset:)];
-    _autoButton = [self makeButton:@"自動周回" action:@selector(onAuto:)];
+    _playButton = [self makeButton:@"Pause" action:@selector(onPlay:)];
+    _stepButton = [self makeButton:@"Step" action:@selector(onStep:)];
+    _resetButton = [self makeButton:@"Reset" action:@selector(onReset:)];
+    _autoButton = [self makeButton:@"Auto-orbit" action:@selector(onAuto:)];
     [_autoButton setButtonType:NSButtonTypePushOnPushOff];
 
     _viewPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _viewPopup.controlSize = NSControlSizeSmall;
     _viewPopup.font = [NSFont systemFontOfSize:12 weight:NSFontWeightRegular];
-    [_viewPopup addItemsWithTitles:@[ @"ライティング", @"アルベド", @"法線", @"シャドウ" ]];
+    [_viewPopup addItemsWithTitles:@[ @"Lighting", @"Albedo", @"Normal", @"Shadow" ]];
     _viewPopup.target = self;
     _viewPopup.action = @selector(onViewPopup:);
     _viewPopup.refusesFirstResponder = YES;
     _viewPopup.translatesAutoresizingMaskIntoConstraints = NO;
 
-    _selectionLabel = [self makeLabel:@"選択: なし" color:bs_color(0xe7e9ee)];
-    _statsLabel = [self makeLabel:@"エンティティ 0 ・ ボディ 0 ・ サブステップ 0" color:bs_color(0x9aa3b2)];
+    _selectionLabel = [self makeLabel:@"Selected: none" color:bs_color(0xe7e9ee)];
+    _statsLabel = [self makeLabel:@"Entities 0 · Bodies 0 · Substeps 0" color:bs_color(0x9aa3b2)];
     _fpsLabel = [self makeLabel:@"-- fps" color:bs_color(0x9aa3b2)];
     [_selectionLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -309,7 +309,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 
 - (void)updateSelectionLabel {
-    NSString *text = @"選択: なし";
+    NSString *text = @"Selected: none";
     if (_selection >= 0) {
         float e[40];
         if (bs_entity_read(_world, _selection, e, sizeof(e) / sizeof(e[0])) == 0 && e[0] > 0.5f) {
@@ -322,7 +322,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
                 name[len] = 0;
                 NSString *n = [NSString stringWithUTF8String:(const char *)name];
                 if (n) {
-                    text = [NSString stringWithFormat:@"選択: %@", n];
+                    text = [NSString stringWithFormat:@"Selected: %@", n];
                 }
             }
         }
@@ -335,7 +335,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     if (bs_world_state(_world, st, sizeof(st) / sizeof(st[0])) != 0) {
         return;
     }
-    _playButton.title = st[0] > 0.5f ? @"再生" : @"一時停止";
+    _playButton.title = st[0] > 0.5f ? @"Play" : @"Pause";
     _autoButton.state = st[10] > 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
     int view = (int)st[8];
     if (view < 0 || view > 3) {
@@ -344,11 +344,11 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     if (_viewPopup.indexOfSelectedItem != view) {
         [_viewPopup selectItemAtIndex:view];
     }
-    _statsLabel.stringValue = [NSString stringWithFormat:@"エンティティ %d ・ ボディ %d ・ サブステップ %d",
+    _statsLabel.stringValue = [NSString stringWithFormat:@"Entities %d · Bodies %d · Substeps %d",
                                                          (int)st[13], (int)st[15], _lastSubsteps];
     int fps = (int)lround(_fps);
     if (_fps > 0.0) {
-        _fpsLabel.stringValue = [NSString stringWithFormat:@"%d fps ・ p95 %.1f ms", fps, _fpsP95];
+        _fpsLabel.stringValue = [NSString stringWithFormat:@"%d fps · p95 %.1f ms", fps, _fpsP95];
     } else {
         _fpsLabel.stringValue = @"-- fps";
     }
@@ -547,7 +547,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     if (!ok) {
         if (!_renderErrorShown) {
             _renderErrorShown = YES;
-            fprintf(stderr, "描画エラー: %s\n", err.localizedDescription.UTF8String ?: "不明");
+            fprintf(stderr, "Render error: %s\n", err.localizedDescription.UTF8String ?: "unknown");
         }
         return;
     }

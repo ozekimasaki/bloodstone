@@ -114,7 +114,7 @@ static int map_keysym(KeySym ks) {
 BsgWindow *bsg_window_create(int width, int height, const char *title, int visible, char *err, size_t err_cap) {
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy) {
-        snprintf(err, err_cap, "X11 ディスプレイに接続できませんでした（DISPLAY を確認してください）");
+        snprintf(err, err_cap, "Could not connect to the X11 display (check DISPLAY)");
         return NULL;
     }
     int screen = DefaultScreen(dpy);
@@ -136,7 +136,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     int ncfg = 0;
     GLXFBConfigC *configs = glXChooseFBConfig(dpy, screen, fb_attribs, &ncfg);
     if (!configs || ncfg <= 0) {
-        snprintf(err, err_cap, "GLX の FBConfig が見つかりませんでした（OpenGL ドライバーを確認してください）");
+        snprintf(err, err_cap, "No GLX FBConfig found (check the OpenGL driver)");
         if (configs) {
             XFree(configs);
         }
@@ -152,7 +152,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
         memcpy(&create_attribs, &p, sizeof(p));
     }
     if (!create_attribs) {
-        snprintf(err, err_cap, "OpenGL 3.3 core コンテキストを作成できませんでした（GLX_ARB_create_context が必要です）");
+        snprintf(err, err_cap, "Could not create an OpenGL 3.3 core context (GLX_ARB_create_context is required)");
         XCloseDisplay(dpy);
         return NULL;
     }
@@ -165,13 +165,13 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     };
     GLXContextC ctx = create_attribs(dpy, cfg, NULL, True, ctx_attribs);
     if (!ctx) {
-        snprintf(err, err_cap, "OpenGL 3.3 core コンテキストを作成できませんでした（GLX エラー）");
+        snprintf(err, err_cap, "Could not create an OpenGL 3.3 core context (GLX error)");
         XCloseDisplay(dpy);
         return NULL;
     }
     XVisualInfo *vi = glXGetVisualFromFBConfig(dpy, cfg);
     if (!vi) {
-        snprintf(err, err_cap, "GLX のビジュアルを取得できませんでした");
+        snprintf(err, err_cap, "Could not get a GLX visual");
         glXDestroyContext(dpy, ctx);
         XCloseDisplay(dpy);
         return NULL;
@@ -188,7 +188,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     Window win = XCreateWindow(dpy, root, 0, 0, (unsigned)width, (unsigned)height, 0, vi->depth, InputOutput,
                                vi->visual, CWColormap | CWBorderPixel | CWBackPixel | CWEventMask, &swa);
     if (!win) {
-        snprintf(err, err_cap, "X11 ウィンドウを作成できませんでした");
+        snprintf(err, err_cap, "Could not create the X11 window");
         XFree(vi);
         XFreeColormap(dpy, cmap);
         glXDestroyContext(dpy, ctx);
@@ -199,7 +199,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
 
     GLXWindowC glxwin = glXCreateWindow(dpy, cfg, win, NULL);
     if (!glxwin) {
-        snprintf(err, err_cap, "GLX ウィンドウを作成できませんでした");
+        snprintf(err, err_cap, "Could not create the GLX window");
         XDestroyWindow(dpy, win);
         XFreeColormap(dpy, cmap);
         glXDestroyContext(dpy, ctx);
@@ -207,7 +207,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
         return NULL;
     }
     if (!glXMakeContextCurrent(dpy, glxwin, glxwin, ctx)) {
-        snprintf(err, err_cap, "OpenGL コンテキストを有効にできませんでした");
+        snprintf(err, err_cap, "Could not make the OpenGL context current");
         glXDestroyWindow(dpy, glxwin);
         glXDestroyContext(dpy, ctx);
         XDestroyWindow(dpy, win);
@@ -218,7 +218,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
 
     BsgWindow *w = (BsgWindow *)calloc(1, sizeof(BsgWindow));
     if (!w) {
-        snprintf(err, err_cap, "ウィンドウ構造体を確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate the window structure");
         glXDestroyWindow(dpy, glxwin);
         glXDestroyContext(dpy, ctx);
         XDestroyWindow(dpy, win);

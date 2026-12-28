@@ -74,30 +74,30 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             exit(0);
         } else if (strcmp(a, "--scene") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--scene に値がありません\n");
+                fprintf(stderr, "--scene requires a value\n");
                 return 2;
             }
             opt->scenePath = argv[++i];
         } else if (strcmp(a, "--gltf") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--gltf に値がありません\n");
+                fprintf(stderr, "--gltf requires a value\n");
                 return 2;
             }
             opt->gltfPath = argv[++i];
         } else if (strcmp(a, "--offscreen") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--offscreen に値がありません\n");
+                fprintf(stderr, "--offscreen requires a value\n");
                 return 2;
             }
             opt->offscreenPath = argv[++i];
         } else if (strcmp(a, "--width") == 0 || strcmp(a, "--height") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "%s に値がありません\n", a);
+                fprintf(stderr, "%s requires a value\n", a);
                 return 2;
             }
             long v = 0;
             if (!parse_int_arg(argv[++i], 1, 16384, &v)) {
-                fprintf(stderr, "%s の値が不正です\n", a);
+                fprintf(stderr, "%s has an invalid value\n", a);
                 return 2;
             }
             if (a[2] == 'w') {
@@ -107,19 +107,19 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             }
         } else if (strcmp(a, "--steps") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--steps に値がありません\n");
+                fprintf(stderr, "--steps requires a value\n");
                 return 2;
             }
             long v = 0;
             if (!parse_int_arg(argv[++i], 0, 1000000, &v)) {
-                fprintf(stderr, "--steps の値が不正です\n");
+                fprintf(stderr, "--steps has an invalid value\n");
                 return 2;
             }
             opt->steps = (int)v;
             opt->hasSteps = true;
         } else if (strcmp(a, "--view") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--view に値がありません\n");
+                fprintf(stderr, "--view requires a value\n");
                 return 2;
             }
             const char *v = argv[++i];
@@ -132,12 +132,12 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             } else if (strcmp(v, "shadow") == 0) {
                 opt->viewMode = 3;
             } else {
-                fprintf(stderr, "--view の値が不正です: %s\n", v);
+                fprintf(stderr, "--view has an invalid value: %s\n", v);
                 return 2;
             }
             opt->hasView = true;
         } else {
-            fprintf(stderr, "不明な引数です: %s\n", a);
+            fprintf(stderr, "Unknown argument: %s\n", a);
             print_usage(stderr);
             return 2;
         }
@@ -147,14 +147,14 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
 
 static const char *bs_error_message(int32_t code) {
     switch (code) {
-        case BS_ERR_FORMAT_C: return "ファイルの形式が正しくありません。";
-        case BS_ERR_VERSION_C: return "未対応のバージョンです。";
-        case BS_ERR_CAPACITY_C: return "容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。";
-        case BS_ERR_RANGE_C: return "値またはインデックスが範囲外です。";
-        case BS_ERR_BUFFER_TOO_SMALL_C: return "出力バッファが不足しています。";
-        case BS_ERR_UNSUPPORTED_C: return "未対応の機能が含まれています。";
-        case BS_ERR_STATE_C: return "現在の状態では実行できません。";
-        default: return "不明なエラーです。";
+        case BS_ERR_FORMAT_C: return "Invalid file format.";
+        case BS_ERR_VERSION_C: return "Unsupported version.";
+        case BS_ERR_CAPACITY_C: return "Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).";
+        case BS_ERR_RANGE_C: return "Value or index is out of range.";
+        case BS_ERR_BUFFER_TOO_SMALL_C: return "Output buffer is too small.";
+        case BS_ERR_UNSUPPORTED_C: return "Unsupported feature.";
+        case BS_ERR_STATE_C: return "Cannot perform this action in the current state.";
+        default: return "Unknown error.";
     }
 }
 
@@ -175,12 +175,12 @@ static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
         NSString *path = [NSString stringWithUTF8String:opt->scenePath];
         NSData *data = [NSData dataWithContentsOfFile:path];
         if (!data) {
-            fprintf(stderr, "シーンファイルを読み込めませんでした: %s\n", opt->scenePath);
+            fprintf(stderr, "Could not read scene file: %s\n", opt->scenePath);
             return 7;
         }
         int32_t rc = bs_scene_load(world, (const uint8_t *)data.bytes, data.length);
         if (rc < 0) {
-            fprintf(stderr, "シーンの読み込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->scenePath);
+            fprintf(stderr, "Failed to load scene (%s): %s\n", bs_error_message(rc), opt->scenePath);
             return 7;
         }
     } else if (opt->gltfPath) {
@@ -188,7 +188,7 @@ static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
     } else {
         int32_t rc = bs_demo_build(world);
         if (rc != 0) {
-            fprintf(stderr, "デモの構築に失敗しました: %s\n", bs_error_message(rc));
+            fprintf(stderr, "Failed to build the demo scene: %s\n", bs_error_message(rc));
             return 5;
         }
     }
@@ -196,12 +196,12 @@ static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
         NSString *path = [NSString stringWithUTF8String:opt->gltfPath];
         NSData *data = [NSData dataWithContentsOfFile:path];
         if (!data) {
-            fprintf(stderr, "glTF ファイルを読み込めませんでした: %s\n", opt->gltfPath);
+            fprintf(stderr, "Could not read glTF file: %s\n", opt->gltfPath);
             return 7;
         }
         int32_t rc = bs_gltf_import(world, (const uint8_t *)data.bytes, data.length);
         if (rc < 0) {
-            fprintf(stderr, "glTF の取り込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->gltfPath);
+            fprintf(stderr, "Failed to import glTF (%s): %s\n", bs_error_message(rc), opt->gltfPath);
             return 7;
         }
     }
@@ -209,7 +209,7 @@ static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
         for (int i = 0; i < opt->steps; i++) {
             int32_t rc = bs_physics_step_once(world);
             if (rc < 0) {
-                fprintf(stderr, "物理ステップに失敗しました: %s\n", bs_error_message(rc));
+                fprintf(stderr, "Physics step failed: %s\n", bs_error_message(rc));
                 return 5;
             }
         }
@@ -252,14 +252,14 @@ static int bs_run_offscreen(bloodstone_World *world, BSRenderer *renderer, const
     int height = opt->height > 0 ? opt->height : 600;
     float *frame = malloc((size_t)BS_FRAME_MAX_WORDS * sizeof(float));
     if (!frame) {
-        fprintf(stderr, "フレームバッファを確保できませんでした\n");
+        fprintf(stderr, "Could not allocate the frame buffer\n");
         return 6;
     }
     bs_set_viewport(world, (uint32_t)width, (uint32_t)height);
     bs_set_view_mode(world, (uint32_t)opt->viewMode);
     int32_t words = bs_build_frame(world, (uint32_t)width, (uint32_t)height, 1, frame, BS_FRAME_MAX_WORDS);
     if (words < 0) {
-        fprintf(stderr, "フレーム生成に失敗しました: %s\n", bs_error_message(words));
+        fprintf(stderr, "Frame build failed: %s\n", bs_error_message(words));
         free(frame);
         return 5;
     }
@@ -284,7 +284,7 @@ static int bs_run_offscreen(bloodstone_World *world, BSRenderer *renderer, const
     depthDesc.usage = MTLTextureUsageRenderTarget;
     id<MTLTexture> depthTexture = [device newTextureWithDescriptor:depthDesc];
     if (!colorTexture || !depthTexture) {
-        fprintf(stderr, "オフスクリーンのテクスチャを作成できませんでした\n");
+        fprintf(stderr, "Could not create offscreen textures\n");
         free(frame);
         return 3;
     }
@@ -306,15 +306,15 @@ static int bs_run_offscreen(bloodstone_World *world, BSRenderer *renderer, const
         ok = [renderer encodeScenePassForFrame:frame world:world passDescriptor:pass commandBuffer:cmd selection:-1 error:&err];
     }
     if (!ok) {
-        fprintf(stderr, "描画のエンコードに失敗しました: %s\n", err.localizedDescription.UTF8String ?: "不明");
+        fprintf(stderr, "Failed to encode the render pass: %s\n", err.localizedDescription.UTF8String ?: "unknown");
         free(frame);
         return 3;
     }
     [cmd commit];
     [cmd waitUntilCompleted];
     if (cmd.status != MTLCommandBufferStatusCompleted) {
-        fprintf(stderr, "Metal コマンドバッファが失敗しました: %s\n",
-                cmd.error.localizedDescription.UTF8String ?: "不明");
+        fprintf(stderr, "Metal command buffer failed: %s\n",
+                cmd.error.localizedDescription.UTF8String ?: "unknown");
         free(frame);
         return 3;
     }
@@ -337,7 +337,7 @@ static int bs_run_offscreen(bloodstone_World *world, BSRenderer *renderer, const
     free(pixels);
     free(frame);
     if (!wrote) {
-        fprintf(stderr, "PNG の書き出しに失敗しました: %s\n", opt->offscreenPath);
+        fprintf(stderr, "Failed to write PNG: %s\n", opt->offscreenPath);
         return 6;
     }
     return 0;
@@ -353,18 +353,18 @@ int main(int argc, char **argv) {
 
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         if (!device) {
-            fprintf(stderr, "Metal デバイスを初期化できませんでした\n");
+            fprintf(stderr, "Could not initialize the Metal device\n");
             return 3;
         }
 
         bloodstone_World *world = bs_world_create();
         if (!world) {
-            fprintf(stderr, "World を確保できませんでした\n");
+            fprintf(stderr, "Could not allocate the World\n");
             return 5;
         }
         int32_t rc = bs_world_init(world);
         if (rc != 0) {
-            fprintf(stderr, "World の初期化に失敗しました: %s\n", bs_error_message(rc));
+            fprintf(stderr, "World initialization failed: %s\n", bs_error_message(rc));
             return 5;
         }
         int setupCode = bs_setup_world(world, &opt);
@@ -379,7 +379,7 @@ int main(int argc, char **argv) {
                                                       sampleCount:1
                                                             error:&err];
             if (!renderer) {
-                fprintf(stderr, "%s\n", err.localizedDescription.UTF8String ?: "Metal の初期化に失敗しました");
+                fprintf(stderr, "%s\n", err.localizedDescription.UTF8String ?: "Metal initialization failed");
                 return err && err.code == BSRendererErrorShader ? 4 : 3;
             }
             return bs_run_offscreen(world, renderer, &opt);
@@ -392,7 +392,7 @@ int main(int argc, char **argv) {
                                                   sampleCount:samples
                                                         error:&err];
         if (!renderer) {
-            fprintf(stderr, "%s\n", err.localizedDescription.UTF8String ?: "Metal の初期化に失敗しました");
+            fprintf(stderr, "%s\n", err.localizedDescription.UTF8String ?: "Metal initialization failed");
             return err && err.code == BSRendererErrorShader ? 4 : 3;
         }
         if (opt.hasView) {

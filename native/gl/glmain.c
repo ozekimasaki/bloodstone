@@ -68,30 +68,30 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             exit(0);
         } else if (strcmp(a, "--scene") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--scene に値がありません\n");
+                fprintf(stderr, "--scene requires a value\n");
                 return 2;
             }
             opt->scenePath = argv[++i];
         } else if (strcmp(a, "--gltf") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--gltf に値がありません\n");
+                fprintf(stderr, "--gltf requires a value\n");
                 return 2;
             }
             opt->gltfPath = argv[++i];
         } else if (strcmp(a, "--offscreen") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--offscreen に値がありません\n");
+                fprintf(stderr, "--offscreen requires a value\n");
                 return 2;
             }
             opt->offscreenPath = argv[++i];
         } else if (strcmp(a, "--width") == 0 || strcmp(a, "--height") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "%s に値がありません\n", a);
+                fprintf(stderr, "%s requires a value\n", a);
                 return 2;
             }
             long v = 0;
             if (!parse_int_arg(argv[++i], 1, 16384, &v)) {
-                fprintf(stderr, "%s の値が不正です\n", a);
+                fprintf(stderr, "%s has an invalid value\n", a);
                 return 2;
             }
             if (a[2] == 'w') {
@@ -101,19 +101,19 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             }
         } else if (strcmp(a, "--steps") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--steps に値がありません\n");
+                fprintf(stderr, "--steps requires a value\n");
                 return 2;
             }
             long v = 0;
             if (!parse_int_arg(argv[++i], 0, 1000000, &v)) {
-                fprintf(stderr, "--steps の値が不正です\n");
+                fprintf(stderr, "--steps has an invalid value\n");
                 return 2;
             }
             opt->steps = (int)v;
             opt->hasSteps = 1;
         } else if (strcmp(a, "--view") == 0) {
             if (i + 1 >= argc) {
-                fprintf(stderr, "--view に値がありません\n");
+                fprintf(stderr, "--view requires a value\n");
                 return 2;
             }
             const char *v = argv[++i];
@@ -126,12 +126,12 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
             } else if (strcmp(v, "shadow") == 0) {
                 opt->viewMode = 3;
             } else {
-                fprintf(stderr, "--view の値が不正です: %s\n", v);
+                fprintf(stderr, "--view has an invalid value: %s\n", v);
                 return 2;
             }
             opt->hasView = 1;
         } else {
-            fprintf(stderr, "不明な引数です: %s\n", a);
+            fprintf(stderr, "Unknown argument: %s\n", a);
             print_usage(stderr);
             return 2;
         }
@@ -142,21 +142,21 @@ static int parse_args(int argc, char **argv, CLOptions *opt) {
 static const char *bs_error_message(int32_t code) {
     switch (code) {
         case BS_ERR_FORMAT_C:
-            return "ファイルの形式が正しくありません。";
+            return "Invalid file format.";
         case BS_ERR_VERSION_C:
-            return "未対応のバージョンです。";
+            return "Unsupported version.";
         case BS_ERR_CAPACITY_C:
-            return "容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。";
+            return "Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).";
         case BS_ERR_RANGE_C:
-            return "値またはインデックスが範囲外です。";
+            return "Value or index is out of range.";
         case BS_ERR_BUFFER_TOO_SMALL_C:
-            return "出力バッファが不足しています。";
+            return "Output buffer is too small.";
         case BS_ERR_UNSUPPORTED_C:
-            return "未対応の機能が含まれています。";
+            return "Unsupported feature.";
         case BS_ERR_STATE_C:
-            return "現在の状態では実行できません。";
+            return "Cannot perform this action in the current state.";
         default:
-            return "不明なエラーです。";
+            return "Unknown error.";
     }
 }
 
@@ -176,13 +176,13 @@ static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) 
         uint8_t *data = NULL;
         size_t len = 0;
         if (bsg_read_file(opt->scenePath, &data, &len) != 0) {
-            fprintf(stderr, "シーンファイルを読み込めませんでした: %s\n", opt->scenePath);
+            fprintf(stderr, "Could not read scene file: %s\n", opt->scenePath);
             return 7;
         }
         int32_t rc = bs_api.scene_load(world, data, len);
         free(data);
         if (rc < 0) {
-            fprintf(stderr, "シーンの読み込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->scenePath);
+            fprintf(stderr, "Failed to load scene (%s): %s\n", bs_error_message(rc), opt->scenePath);
             return 7;
         }
     } else if (opt->gltfPath) {
@@ -190,7 +190,7 @@ static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) 
     } else {
         int32_t rc = bs_api.demo_build(world);
         if (rc != 0) {
-            fprintf(stderr, "デモの構築に失敗しました: %s\n", bs_error_message(rc));
+            fprintf(stderr, "Failed to build the demo scene: %s\n", bs_error_message(rc));
             return 5;
         }
     }
@@ -198,13 +198,13 @@ static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) 
         uint8_t *data = NULL;
         size_t len = 0;
         if (bsg_read_file(opt->gltfPath, &data, &len) != 0) {
-            fprintf(stderr, "glTF ファイルを読み込めませんでした: %s\n", opt->gltfPath);
+            fprintf(stderr, "Could not read glTF file: %s\n", opt->gltfPath);
             return 7;
         }
         int32_t rc = bs_api.gltf_import(world, data, len);
         free(data);
         if (rc < 0) {
-            fprintf(stderr, "glTF の取り込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->gltfPath);
+            fprintf(stderr, "Failed to import glTF (%s): %s\n", bs_error_message(rc), opt->gltfPath);
             return 7;
         }
     }
@@ -212,7 +212,7 @@ static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) 
         for (int i = 0; i < opt->steps; i++) {
             int32_t rc = bs_api.physics_step_once(world);
             if (rc < 0) {
-                fprintf(stderr, "物理ステップに失敗しました: %s\n", bs_error_message(rc));
+                fprintf(stderr, "Physics step failed: %s\n", bs_error_message(rc));
                 return 5;
             }
         }
@@ -229,11 +229,11 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
 
     BsgWindow *win = bsg_window_create(width, height, "Bloodstone", 0, err, sizeof(err));
     if (!win) {
-        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL コンテキストを初期化できませんでした");
+        fprintf(stderr, "%s\n", err[0] ? err : "Could not initialize the OpenGL context");
         return BSG_ERR_GL;
     }
     if (bsgl_load(bsg_get_proc, missing, sizeof(missing)) != 0) {
-        fprintf(stderr, "OpenGL 関数を読み込めませんでした: %s\n", missing);
+        fprintf(stderr, "Could not load OpenGL functions: %s\n", missing);
         bsg_window_destroy(win);
         return BSG_ERR_GL;
     }
@@ -247,7 +247,7 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
                 p++;
             }
             if (major < 3) {
-                fprintf(stderr, "OpenGL 3.3 が必要です（この環境のバージョン: %s）\n", (const char *)ver);
+                fprintf(stderr, "OpenGL 3.3 is required (this environment reports: %s)\n", (const char *)ver);
                 bsg_window_destroy(win);
                 return BSG_ERR_GL;
             }
@@ -257,14 +257,14 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
     int err_code = BSG_ERR_GL;
     BsGlRenderer *renderer = NULL;
     if (bsg_renderer_create(&renderer, &err_code, err, sizeof(err)) != 0) {
-        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL レンダラの初期化に失敗しました");
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL renderer initialization failed");
         bsg_window_destroy(win);
         return err_code;
     }
 
     float *frame = (float *)malloc((size_t)BSG_FRAME_MAX_WORDS * sizeof(float));
     if (!frame) {
-        fprintf(stderr, "フレームバッファを確保できませんでした\n");
+        fprintf(stderr, "Could not allocate the frame buffer\n");
         bsg_renderer_destroy(renderer);
         bsg_window_destroy(win);
         return 6;
@@ -273,7 +273,7 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
     bs_api.set_view_mode(world, (uint32_t)opt->viewMode);
     int32_t words = bs_api.build_frame(world, (uint32_t)width, (uint32_t)height, 1, frame, BSG_FRAME_MAX_WORDS);
     if (words < 0) {
-        fprintf(stderr, "フレーム生成に失敗しました: %s\n", bs_error_message(words));
+        fprintf(stderr, "Frame build failed: %s\n", bs_error_message(words));
         free(frame);
         bsg_renderer_destroy(renderer);
         bsg_window_destroy(win);
@@ -283,14 +283,14 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
 
     err[0] = 0;
     if (bsg_renderer_target_create(renderer, width, height, err, sizeof(err)) != 0) {
-        fprintf(stderr, "%s\n", err[0] ? err : "オフスクリーンのテクスチャを作成できませんでした");
+        fprintf(stderr, "%s\n", err[0] ? err : "Could not create offscreen textures");
         free(frame);
         bsg_renderer_destroy(renderer);
         bsg_window_destroy(win);
         return BSG_ERR_GL;
     }
     if (bsg_renderer_render(renderer, world, frame, -1, width, height) != 0) {
-        fprintf(stderr, "描画に失敗しました\n");
+        fprintf(stderr, "Render failed\n");
         free(frame);
         bsg_renderer_destroy(renderer);
         bsg_window_destroy(win);
@@ -307,7 +307,7 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
         return 6;
     }
     if (bsg_renderer_target_read(renderer, width, height, pixels) != 0) {
-        fprintf(stderr, "描画結果を読み込めませんでした\n");
+        fprintf(stderr, "Could not read the rendered image\n");
         free(pixels);
         free(frame);
         bsg_renderer_destroy(renderer);
@@ -323,7 +323,7 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
     bsg_renderer_destroy(renderer);
     bsg_window_destroy(win);
     if (!wrote) {
-        fprintf(stderr, "PNG の書き出しに失敗しました: %s\n", opt->offscreenPath);
+        fprintf(stderr, "Failed to write PNG: %s\n", opt->offscreenPath);
         return 6;
     }
     return 0;
@@ -567,11 +567,11 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
 
     BsgWindow *win = bsg_window_create(start_width, start_height, "Bloodstone", 1, err, sizeof(err));
     if (!win) {
-        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL コンテキストを初期化できませんでした");
+        fprintf(stderr, "%s\n", err[0] ? err : "Could not initialize the OpenGL context");
         return BSG_ERR_GL;
     }
     if (bsgl_load(bsg_get_proc, missing, sizeof(missing)) != 0) {
-        fprintf(stderr, "OpenGL 関数を読み込めませんでした: %s\n", missing);
+        fprintf(stderr, "Could not load OpenGL functions: %s\n", missing);
         bsg_window_destroy(win);
         return BSG_ERR_GL;
     }
@@ -585,7 +585,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
                 p++;
             }
             if (major < 3) {
-                fprintf(stderr, "OpenGL 3.3 が必要です（この環境のバージョン: %s）\n", (const char *)ver);
+                fprintf(stderr, "OpenGL 3.3 is required (this environment reports: %s)\n", (const char *)ver);
                 bsg_window_destroy(win);
                 return BSG_ERR_GL;
             }
@@ -595,7 +595,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
     int err_code = BSG_ERR_GL;
     BsGlRenderer *renderer = NULL;
     if (bsg_renderer_create(&renderer, &err_code, err, sizeof(err)) != 0) {
-        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL レンダラの初期化に失敗しました");
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL renderer initialization failed");
         bsg_window_destroy(win);
         return err_code;
     }
@@ -606,7 +606,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
     BsGlHud *hud = NULL;
     err[0] = 0;
     if (bsg_hud_create(&hud, err, sizeof(err)) != 0) {
-        fprintf(stderr, "HUD を無効にします: %s\n", err[0] ? err : "初期化に失敗しました");
+        fprintf(stderr, "HUD disabled: %s\n", err[0] ? err : "initialization failed");
         hud = NULL;
     }
 
@@ -617,7 +617,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
     a.hud = hud;
     a.frame = (float *)malloc((size_t)BSG_FRAME_MAX_WORDS * sizeof(float));
     if (!a.frame) {
-        fprintf(stderr, "フレームバッファを確保できませんでした\n");
+        fprintf(stderr, "Could not allocate the frame buffer\n");
         bsg_hud_destroy(hud);
         bsg_renderer_destroy(renderer);
         bsg_window_destroy(win);
@@ -681,7 +681,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
         if (bsg_renderer_render(renderer, world, a.frame, a.selection, w, h) != 0) {
             if (!a.render_error_shown) {
                 a.render_error_shown = 1;
-                fprintf(stderr, "描画エラー: OpenGL の描画に失敗しました\n");
+                fprintf(stderr, "Render error: OpenGL draw failed\n");
             }
             continue;
         }
@@ -770,25 +770,25 @@ int main(int argc, char **argv) {
 
     char err[1024];
     if (bsg_platform_init(err, sizeof(err)) != 0) {
-        fprintf(stderr, "%s\n", err[0] ? err : "プラットフォームを初期化できませんでした");
+        fprintf(stderr, "%s\n", err[0] ? err : "Platform initialization failed");
         return BSG_ERR_GL;
     }
     err[0] = 0;
     if (bs_api_load(err, sizeof(err)) != 0) {
-        fprintf(stderr, "%s\n", err[0] ? err : "エンジン API を読み込めませんでした");
+        fprintf(stderr, "%s\n", err[0] ? err : "Could not load the engine API");
         bsg_platform_shutdown();
         return BSG_ERR_GL;
     }
 
     struct bloodstone_World *world = bs_world_create();
     if (!world) {
-        fprintf(stderr, "World を確保できませんでした\n");
+        fprintf(stderr, "Could not allocate the World\n");
         bsg_platform_shutdown();
         return 5;
     }
     int32_t rc = bs_api.world_init(world);
     if (rc != 0) {
-        fprintf(stderr, "World の初期化に失敗しました: %s\n", bs_error_message(rc));
+        fprintf(stderr, "World initialization failed: %s\n", bs_error_message(rc));
         bsg_aligned_free(world);
         bsg_platform_shutdown();
         return 5;

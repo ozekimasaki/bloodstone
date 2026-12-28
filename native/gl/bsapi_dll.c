@@ -46,7 +46,7 @@ int bs_api_load(char *err, size_t err_cap) {
     if (!bs_dll) {
         if (err && err_cap > 0) {
             snprintf(err, err_cap,
-                     "bloodstone.dll を読み込めませんでした（BLOODSTONE_DLL、実行ファイルと同じフォルダー、または PATH に置いてください）");
+                     "Could not load bloodstone.dll (place it in BLOODSTONE_DLL, the folder containing the EXE, or on PATH)");
         }
         return -1;
     }
@@ -54,7 +54,7 @@ int bs_api_load(char *err, size_t err_cap) {
     do {                                                                                        \
         if (!load_one(#name, &bs_api.field, sizeof(bs_api.field))) {                            \
             if (err && err_cap > 0) {                                                           \
-                snprintf(err, err_cap, "bloodstone.dll に %s がありません", #name);              \
+                snprintf(err, err_cap, "bloodstone.dll is missing %s", #name);              \
             }                                                                                   \
             return -1;                                                                          \
         }                                                                                       \

@@ -14,7 +14,7 @@
 
 ## スクリーンショット
 
-いずれもエンジンが実際に描画した画像で、モックアップは使っていない。テストスクリプトが `tests/fixtures/out/` に書き出したものから抜粋し、`assets/screenshots/` に置いている。
+いずれもエンジンが実際に描画した画像で、モックアップは使っていない。テストスクリプトが `tests/fixtures/out/` に書き出した画像と、Linux HUD の Xvfb ウィンドウ取得画像から抜粋し、`assets/screenshots/` に置いている。
 
 ![WebGL2 ショーケース](assets/screenshots/showcase-webgl2.png)
 
@@ -26,6 +26,10 @@
 | エディタ表示。シーン一覧、インスペクタ、マテリアル編集（WebGL2、1440×900） | macOS ネイティブビューア（Metal / AppKit、1280×832）。HUD に fps と p95 を表示 |
 | ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![4 表示モード](assets/screenshots/display-modes.png) |
 | Linux ネイティブ（X11/GLX + OpenGL 3.3、Mesa llvmpipe）のオフスクリーン描画（800×600） | 4 表示モード（左上から lit / albedo / normal / shadow）。Metal ネイティブのオフスクリーン描画 |
+
+![Linux ネイティブビューアの HUD](assets/screenshots/linux-opengl-hud.png)
+
+*Xvfb 上で起動した Linux ネイティブビューアのウィンドウと HUD（X11/GLX + OpenGL 3.3、Mesa llvmpipe、1024×768）。*
 
 ## 構成
 
@@ -55,7 +59,7 @@ dist/            ビルド生成物（.gitignore 対象）
 
 Linux / Windows のネイティブホストを使う場合:
 
-- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、日本語フォント（Noto Sans CJK など。HUD 表示に必要）
+- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、ラテン文字の字形を持つ TTF / OTF フォント（HUD 表示用。例: Noto Sans CJK、DejaVu Sans。日本語フォントは必須ではない）
 - Windows: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22、OpenGL 3.3 対応の GPU ドライバー。Windows 実機での動作は未検証。
 
 ## ビルド
@@ -137,12 +141,13 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 
 - コマンドラインは Metal 版と同じ: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
 - 終了コード: 0 成功、2 引数不正、3 OpenGL コンテキスト / レンダラ初期化失敗、4 シェーダー変換・コンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
-- Linux ではオフスクリーンも X11 ディスプレイが必要（DISPLAY が無い場合は `xvfb-run -a` を使う）。DISPLAY が無いと `X11 ディスプレイに接続できませんでした` で終了コード 3 になる。
-- macOS の `bloodstone-gl` はオフスクリーン専用。ウィンドウ付きで起動すると案内を表示して終了コード 3 で終わる。
+- Linux ではオフスクリーンも X11 ディスプレイが必要（DISPLAY が無い場合は `xvfb-run -a` を使う）。DISPLAY が無いと `Could not connect to the X11 display (check DISPLAY)` で終了コード 3 になる。
+- macOS の `bloodstone-gl` はオフスクリーン専用。ウィンドウ付きで起動すると `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` と表示して終了コード 3 で終わる。
 - シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/glsl` → カレントディレクトリの `shaders/glsl`
-- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → Linux は Noto Sans CJK、DejaVu Sans / Windows は Yu Gothic、Meiryo、MS Gothic、Arial / macOS は Hiragino Sans、Arial Unicode。見つからない場合は HUD を無効にして続行する。
+- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → Linux は Noto Sans CJK、DejaVu Sans / Windows は Yu Gothic、Meiryo、MS Gothic、Arial / macOS は Hiragino Sans、Arial Unicode。HUD の文言はすべて英語なので、ラテン文字の字形を持つ TTF / OTF であればよく、日本語フォントは必須ではない。見つからない場合は HUD を無効にして続行する。
 - Windows 版は `bloodstone.dll` を環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH の順に探す。
-- HUD の表示モードは Metal 版のポップアップの代わりに「ライティング」「アルベド」「法線」「シャドウ」を循環するボタン（クリックまたはキー 1〜4）。
+- HUD の表示モードは Metal 版のポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタン（クリックまたはキー 1〜4）。
+- Web とネイティブの UI 文言（HUD、ボタン、通知、エラーメッセージ、CLI メッセージ）はすべて英語。PRD / SPEC の文書とコードコメントは日本語のまま。
 
 ## 操作
 
@@ -168,7 +173,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 - タッチ: 1 本指ドラッグで周回、2 本指ピンチでズーム、2 本指ドラッグでパン。
 - 入力欄・選択リストにフォーカス中はショートカットを無効化する。
 - エディタ: シーン一覧（表示切替、選択、削除、追加（球 / 直方体 / 平面 / トーラス）、glTF 取り込み）、インスペクタ（名前、位置・回転・スケール、表示・影、マテリアル選択 / 複製 / 書き出し / 取り込み、マテリアルパラメータ、物理ボディの追加 / 削除 / 編集、重力・反発スケール・タイムスケール・パルス）、`.bscene` の保存 / 読み込み、新規シーン。
-- 読み込みファイルは 4MiB 超を拒否する。失敗は上部中央の通知領域（エラーは `role="alert"`）に日本語で表示する。
+- 読み込みファイルは 4MiB 超を拒否する。失敗は上部中央の通知領域（エラーは `role="alert"`）に英語で表示する。
 - 900px 未満では左右パネルが引き出しになり、520px 未満ではボタンをアイコンのみにする。360px 幅まで横スクロールを出さない。
 - `prefers-reduced-motion: reduce` では自動周回の初期値を 0 にし、UI の遷移を無効化する。物理は再生を押すまで進まない。
 
@@ -193,7 +198,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 | 7. Node ABI テスト | 11 件成功 |
 | 8. パリティ（WebGL2 vs Metal） | 4 表示モードとも MAE 0.000/255、p99 0/255、差 24/255 超 0.00% |
 | 9. ブラウザ E2E | 27 件成功、0 件失敗（コンソールエラー 0） |
-| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600（RGBA、アルファ 255、非単色）、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致（444146 バイト）、ウィンドウ付き起動が成功。再実行時にディスプレイを起こして `perf:` 行（平均 8.33 ms、p95 9.18 ms、120.0 fps）を確認 |
+| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600（RGBA、アルファ 255、非単色）、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致（444146 バイト）、ウィンドウ付き起動が成功し `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2` を確認（この実行時はディスプレイ 60Hz。120Hz 実行時は平均 8.33 ms、p95 9.18 ms、120.0 fps） |
 
 個別に実行する場合:
 
@@ -218,11 +223,11 @@ Linux では `xvfb-run -a ./tools/verify-gl.sh`、macOS では `./tools/verify-g
 | | オフスクリーン 4 表示モード 800×600 | lit / albedo / normal / shadow とも成功、`image_check: ok`（RGBA、アルファ 255、非単色） |
 | | 引数不正 5 ケース / 読み込み失敗 4 ケース | 終了コード 2 / 7 |
 | | 決定性 | 2 回の描画がバイト一致（486450 バイト） |
-| | ウィンドウ付き起動（X11） | 300 フレームの計測行 `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`（llvmpipe のソフトウェア描画のため性能値ではない） |
-| | HUD と入力 | Xvfb 上のウィンドウを取得し、日本語 HUD（ボタン 5 つ、右側に選択・統計・fps/p95）、キー `4` での表示モード切替、`h` での HUD 非表示、一時停止ボタンのクリック（「再生」に変化、サブステップ 0）、ホバー表示を確認 |
+| | ウィンドウ付き起動（X11） | 300 フレームの計測行 `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6`（llvmpipe のソフトウェア描画のため性能値ではない） |
+| | HUD と入力 | Xvfb 上のウィンドウを取得し（`assets/screenshots/linux-opengl-hud.png`）、英語 HUD（ボタン 5 つ `Pause` `Step` `Reset` `Auto-orbit` `Lighting`、`Selected: none`、`Entities 34 · Bodies 31 · Substeps 6`、`4 fps · p95 250.0 ms`）、キー `4` での表示モード切替（ラベル `Shadow`）、`h` での HUD 非表示、800×600 でのボタンクリックと 1024×768 での Space キーによる一時停止（ラベルが `Play` に変化、サブステップ 0）、押下時の表示を確認 |
 | macOS 27.2（Apple GL、CGL） | オフスクリーン | 4 表示モード成功、`image_check: ok`、決定性 2 回ともバイト一致（487036 バイト）、終了コード 2 / 7 |
 | | ウィンドウ付き起動 | オフスクリーン専用の案内を表示して終了コード 3 |
-| Windows | クロスコンパイル | zig cc（x86_64-windows-gnu）で全ソースがビルドでき、EXE のリンクまで確認（323072 バイト）。実機での実行は未検証 |
+| Windows | クロスコンパイル | zig cc（x86_64-windows-gnu）で全ソースがビルドでき、EXE のリンクまで確認（321536 バイト）。実機での実行は未検証 |
 
 パリティ（`parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
 
@@ -241,13 +246,13 @@ shadow の差は OpenGL ホスト（Apple GL と Mesa の両方）で同じ値�
 
 - Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`perf-web-1440.png`、`perf-web-375.png`
 - Web のマテリアル編集前後: `e2e-07-mat-before.png`、`e2e-07-mat-after.png`
-- ネイティブ: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（起動直後、選択なし）、`native-window-selection.png`（クリック選択）、`native-window-p95.png`（HUD の fps と p95）
+- ネイティブ: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（起動直後、選択なし）、`native-window-p95.png`（HUD の fps と p95）
 - パリティ: `parity_web_*.png` と `parity_native_*.png`
 
 ### ネイティブの対話操作の確認
 
-2026-12-25（画面ロックなし）に、ウィンドウ表示でマウスクリックによる選択（`native-window-selection.png`、HUD に「選択: Plasma Orb」）、ドラッグでの周回、ホイールズームを確認した。
-2026-12-28（画面ロック中）に、computer use でキーボード操作（Space で一時停止 / 再生、`1`〜`3` で表示モード、`a` で自動周回、`h` で HUD 表示切替）と HUD の `120 fps ・ p95 9.2 ms` 表示を再確認した。画面ロック中はマウスクリックが届かないため、マウス操作の再確認はロック解除後に `./dist/bloodstone-view` を起動して行う。
+2026-12-28 に英語 HUD の Metal ビューアウィンドウを起動し、ボタン `Pause` `Step` `Reset` `Auto-orbit`、表示モードのポップアップ `Lighting`、`Selected: none`、`Entities 34 · Bodies 31 · Substeps 2`、`60 fps · p95 17.5 ms`（`native-window-p95.png`、ディスプレイ 60Hz）を確認した。キー `a` で自動周回の切り替えも確認した。
+2026-12-25（UI がまだ日本語だった時点）に、ウィンドウでのマウスクリック選択（選択 AABB と HUD の選択名）、ドラッグでの周回、ホイールズームを確認している。選択処理はそれ以降変更しておらず、Web E2E のクリック選択テストでも検証している。画面ロック中は OS がマウスクリックをウィンドウへ届けない。
 
 ## パフォーマンス計測
 
@@ -283,7 +288,7 @@ shadow の差は OpenGL ホスト（Apple GL と Mesa の両方）で同じ値�
 | 対話起動（computer use から起動） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
 | `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
 
-HUD の表示は `120 fps ・ p95 9.2 ms`（`native-window-p95.png`）。
+HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日のディスプレイ 60Hz 環境での起動では `60 fps · p95 17.5 ms` だった（`native-window-p95.png`）。
 
 ディスプレイがスリープしていると MTKView の表示リンクが止まり、フレームも `perf:` 行も出ない。`tools/verify-native.sh` は計測の間だけ `caffeinate` でディスプレイを起こし、`perf:` 行を拾って表示する。
 

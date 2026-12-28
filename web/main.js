@@ -55,8 +55,8 @@ function notify(message, kind = 'status', timeoutMs = 4000) {
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'notification-close';
-  close.setAttribute('aria-label', '通知を閉じる');
-  close.title = '閉じる';
+  close.setAttribute('aria-label', 'Close notification');
+  close.title = 'Close';
   close.innerHTML = icon('x', 14);
   close.addEventListener('click', () => el.remove());
   el.append(msg, close);
@@ -75,7 +75,7 @@ async function bootPlain() {
   const steps = clampIntParam(params.get('steps'), 0, 0, 100000);
   const viewName = params.get('view') || 'lit';
   if (!Object.prototype.hasOwnProperty.call(VIEW_IDS, viewName)) {
-    throw new Error(`未対応の表示モードです（${viewName}）。`);
+    throw new Error(`Unsupported display mode (${viewName}).`);
   }
   const view = VIEW_IDS[viewName];
   const sceneUrl = params.get('scene');
@@ -89,7 +89,7 @@ async function bootPlain() {
   const engine = await loadEngine(wasmUrl());
   if (sceneUrl) {
     const res = await fetch(sceneUrl);
-    if (!res.ok) throw new Error(`シーンの読み込みに失敗しました（HTTP ${res.status}）。`);
+    if (!res.ok) throw new Error(`Failed to load scene (HTTP ${res.status}).`);
     const rc = engine.sceneLoad(new Uint8Array(await res.arrayBuffer()));
     if (rc < 0) throw new EngineError(rc);
   } else if (!gltfUrl) {
@@ -98,7 +98,7 @@ async function bootPlain() {
   }
   if (gltfUrl) {
     const res = await fetch(gltfUrl);
-    if (!res.ok) throw new Error(`glTF の読み込みに失敗しました（HTTP ${res.status}）。`);
+    if (!res.ok) throw new Error(`Failed to load glTF (HTTP ${res.status}).`);
     const rc = engine.gltfImport(new Uint8Array(await res.arrayBuffer()));
     if (rc < 0) throw new EngineError(rc);
   }
@@ -133,7 +133,7 @@ async function importMaterials(engine) {
     const data = await res.json();
     names = Array.isArray(data.materials) ? data.materials : [];
   } catch (err) {
-    notify(`マテリアルの一覧を読み込めませんでした（${errorMessage(err)}）。`, 'error');
+    notify(`Could not load the material list (${errorMessage(err)}).`, 'error');
     return { total: 0, failed: 1 };
   }
   let failed = 0;
@@ -146,7 +146,7 @@ async function importMaterials(engine) {
       if (rc < 0) throw new EngineError(rc);
     } catch (err) {
       failed += 1;
-      notify(`マテリアル「${name}」を読み込めませんでした（${errorMessage(err)}）`, 'error');
+      notify(`Could not load material "${name}" (${errorMessage(err)})`, 'error');
     }
   }
   return { total: names.length, failed };
@@ -180,11 +180,11 @@ async function bootInteractive() {
   stepBtn.innerHTML = icon('step-forward');
   resetBtn.innerHTML = icon('rotate-ccw');
   autoBtn.innerHTML = icon('orbit');
-  drawerSceneBtn.innerHTML = `${icon('panel-left')}<span class="drawer-label">シーン</span>`;
-  drawerInspectorBtn.innerHTML = `${icon('panel-right')}<span class="drawer-label">インスペクタ</span>`;
-  $('btn-new').innerHTML = `${icon('file-plus')}<span>新規</span>`;
-  $('btn-load').innerHTML = `${icon('upload')}<span>読み込み</span>`;
-  $('btn-save').innerHTML = `${icon('save')}<span>保存</span>`;
+  drawerSceneBtn.innerHTML = `${icon('panel-left')}<span class="drawer-label">Scene</span>`;
+  drawerInspectorBtn.innerHTML = `${icon('panel-right')}<span class="drawer-label">Inspector</span>`;
+  $('btn-new').innerHTML = `${icon('file-plus')}<span>New</span>`;
+  $('btn-load').innerHTML = `${icon('upload')}<span>Load</span>`;
+  $('btn-save').innerHTML = `${icon('save')}<span>Save</span>`;
 
   const engine = await loadEngine(wasmUrl());
   const rcDemo = engine.demoBuild();
@@ -234,9 +234,9 @@ async function bootInteractive() {
     if (paused !== uiPaused) {
       uiPaused = paused;
       playIcon.innerHTML = icon(paused ? 'play' : 'pause');
-      playLabel.textContent = paused ? '一時停止' : '実行中';
-      playBtn.setAttribute('aria-label', paused ? '一時停止（押して再生）' : '実行中（押して一時停止）');
-      playBtn.title = paused ? '再生 (Space)' : '一時停止 (Space)';
+      playLabel.textContent = paused ? 'Paused' : 'Running';
+      playBtn.setAttribute('aria-label', paused ? 'Paused (press to play)' : 'Running (press to pause)');
+      playBtn.title = paused ? 'Play (Space)' : 'Pause (Space)';
     }
     if (auto !== uiAuto) {
       uiAuto = auto;
@@ -252,11 +252,11 @@ async function bootInteractive() {
 
   function updateStatusBar(substeps, st) {
     setStat(statEls.fps, 'fps', `${bs.stats.fps} fps`);
-    setStat(statEls.p95, 'p95', bs.stats.frames > 0 ? ` ・ p95 ${bs.stats.frameMsP95} ms` : '');
-    setStat(statEls.entities, 'entities', `エンティティ ${st[13] | 0}`);
-    setStat(statEls.bodies, 'bodies', `ボディ ${st[15] | 0}`);
-    setStat(statEls.substeps, 'substeps', `サブステップ ${substeps}`);
-    setStat(statEls.run, 'run', (st[0] | 0) !== 0 ? '一時停止' : '実行中');
+    setStat(statEls.p95, 'p95', bs.stats.frames > 0 ? ` · p95 ${bs.stats.frameMsP95} ms` : '');
+    setStat(statEls.entities, 'entities', `Entities ${st[13] | 0}`);
+    setStat(statEls.bodies, 'bodies', `Bodies ${st[15] | 0}`);
+    setStat(statEls.substeps, 'substeps', `Substeps ${substeps}`);
+    setStat(statEls.run, 'run', (st[0] | 0) !== 0 ? 'Paused' : 'Running');
   }
 
   // ---- 操作 ----
@@ -359,7 +359,7 @@ async function bootInteractive() {
       } catch (err) {
         console.error(err);
         setBodyMode('showcase');
-        notify(`エディタを読み込めませんでした（${errorMessage(err)}）`, 'error');
+        notify(`Could not load the editor (${errorMessage(err)}).`, 'error');
         return false;
       } finally {
         editorLoading = null;
@@ -597,7 +597,7 @@ async function bootInteractive() {
     e.preventDefault();
     contextLost = true;
     stopLoop();
-    notify('WebGL コンテキストが失われました。復元を待っています。', 'error');
+    notify('WebGL context lost. Waiting for it to be restored.', 'error');
   });
 
   canvas.addEventListener('webglcontextrestored', async () => {
@@ -606,10 +606,10 @@ async function bootInteractive() {
       contextLost = false;
       lastFrameTime = 0;
       startLoop();
-      notify('WebGL コンテキストを復元しました。');
+      notify('WebGL context restored.');
     } catch (err) {
       console.error(err);
-      notify(`WebGL コンテキストの復元に失敗しました（${errorMessage(err)}）`, 'error');
+      notify(`Failed to restore the WebGL context (${errorMessage(err)}).`, 'error');
     }
   });
 

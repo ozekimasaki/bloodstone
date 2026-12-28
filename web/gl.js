@@ -116,7 +116,7 @@ async function fetchShaderSources() {
     SHADER_FILES.map(async (file) => {
       const res = await fetch(new URL(file, base));
       if (!res.ok) {
-        throw new Error(`シェーダー ${file} の読み込みに失敗しました（HTTP ${res.status}）。`);
+        throw new Error(`Failed to load shader ${file} (HTTP ${res.status}).`);
       }
       return [file, await res.text()];
     }),
@@ -129,16 +129,16 @@ function compileShader(gl, type, source, label) {
   gl.shaderSource(shader, '#version 300 es\n' + source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader) || '（ログなし）';
+    const log = gl.getShaderInfoLog(shader) || '(no log)';
     gl.deleteShader(shader);
-    throw new Error(`シェーダー ${label} のコンパイルに失敗しました: ${log}`);
+    throw new Error(`Failed to compile shader ${label}: ${log}`);
   }
   return shader;
 }
 
 function linkProgram(gl, vertSource, fragSource, attribs, label) {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSource, `${label} 頂点`);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSource, `${label} フラグメント`);
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSource, `${label} vertex`);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSource, `${label} fragment`);
   const program = gl.createProgram();
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
@@ -149,9 +149,9 @@ function linkProgram(gl, vertSource, fragSource, attribs, label) {
   gl.deleteShader(vs);
   gl.deleteShader(fs);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program) || '（ログなし）';
+    const log = gl.getProgramInfoLog(program) || '(no log)';
     gl.deleteProgram(program);
-    throw new Error(`シェーダー ${label} のリンクに失敗しました: ${log}`);
+    throw new Error(`Failed to link shader ${label}: ${log}`);
   }
   return program;
 }
@@ -191,7 +191,7 @@ export class Renderer {
       powerPreference: 'high-performance',
     });
     if (!this.gl) {
-      throw new Error('WebGL2 を初期化できませんでした。ブラウザが WebGL2 に対応しているか確認してください。');
+      throw new Error('Could not initialize WebGL2. Check that your browser supports WebGL2.');
     }
     this._createResources();
   }
@@ -199,10 +199,10 @@ export class Renderer {
   _createResources() {
     const gl = this.gl;
     const s = this.sources;
-    this.progSky = linkProgram(gl, s['fullscreen.vert.glsl'], s['sky.frag.glsl'], [], '空');
-    this.progShadow = linkProgram(gl, s['shadow.vert.glsl'], s['shadow.frag.glsl'], [[0, 'a_position']], 'シャドウ');
-    this.progMain = linkProgram(gl, s['main.vert.glsl'], s['main.frag.glsl'], [[0, 'a_position'], [1, 'a_normal'], [2, 'a_uv']], 'メイン');
-    this.progLine = linkProgram(gl, s['line.vert.glsl'], s['line.frag.glsl'], [[0, 'a_position']], '線分');
+    this.progSky = linkProgram(gl, s['fullscreen.vert.glsl'], s['sky.frag.glsl'], [], 'Sky');
+    this.progShadow = linkProgram(gl, s['shadow.vert.glsl'], s['shadow.frag.glsl'], [[0, 'a_position']], 'Shadow');
+    this.progMain = linkProgram(gl, s['main.vert.glsl'], s['main.frag.glsl'], [[0, 'a_position'], [1, 'a_normal'], [2, 'a_uv']], 'Main');
+    this.progLine = linkProgram(gl, s['line.vert.glsl'], s['line.frag.glsl'], [[0, 'a_position']], 'Lines');
     this.uShadow = collectUniforms(gl, this.progShadow);
     this.uMain = collectUniforms(gl, this.progMain);
     this.uLine = collectUniforms(gl, this.progLine);
@@ -234,7 +234,7 @@ export class Renderer {
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new Error(`影のフレームバッファを作成できませんでした（0x${status.toString(16)}）。`);
+      throw new Error(`Could not create the shadow framebuffer (0x${status.toString(16)}).`);
     }
 
     this.meshes = [];

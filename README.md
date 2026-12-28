@@ -14,7 +14,7 @@ It includes rigid-body physics, PBR-style shaders, shadows, scene save/load, glT
 
 ## Screenshots
 
-Every image below was rendered by the engine itself; none are mockups. They are excerpts from the images written to `tests/fixtures/out/` by the test scripts and copied to `assets/screenshots/`.
+Every image below was rendered by the engine itself; none are mockups. They are excerpts from the images written to `tests/fixtures/out/` by the test scripts, plus the Xvfb window capture of the Linux HUD, copied to `assets/screenshots/`.
 
 ![WebGL2 showcase](assets/screenshots/showcase-webgl2.png)
 
@@ -26,6 +26,10 @@ Every image below was rendered by the engine itself; none are mockups. They are 
 | Editor view: scene list, inspector, material editing (WebGL2, 1440×900) | macOS native viewer (Metal / AppKit, 1280×832) with fps and p95 in the HUD |
 | ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![Four display modes](assets/screenshots/display-modes.png) |
 | Linux native (X11/GLX + OpenGL 3.3, Mesa llvmpipe) offscreen render (800×600) | Four display modes (lit / albedo / normal / shadow, from top-left), offscreen renders from the Metal native viewer |
+
+![Linux native viewer window HUD](assets/screenshots/linux-opengl-hud.png)
+
+*Linux native viewer window launched under Xvfb with the HUD (X11/GLX + OpenGL 3.3, Mesa llvmpipe, 1024×768).*
 
 ## Layout
 
@@ -55,7 +59,7 @@ dist/            Build outputs (gitignored)
 
 For the Linux / Windows native host:
 
-- Linux: clang 16 or later (verified with clang 18 on Ubuntu 24.04), `libx11-dev`, `libgl-dev`, an X11 display (headless verification uses Xvfb with Mesa llvmpipe), Blood 0.0.22, `python3-pil` (for verification), a Japanese font such as Noto Sans CJK (needed for HUD text)
+- Linux: clang 16 or later (verified with clang 18 on Ubuntu 24.04), `libx11-dev`, `libgl-dev`, an X11 display (headless verification uses Xvfb with Mesa llvmpipe), Blood 0.0.22, `python3-pil` (for verification), a TTF/OTF font with Latin glyphs for the HUD text (for example Noto Sans CJK or DejaVu Sans; a Japanese font is not required)
 - Windows: Visual Studio Build Tools (`cl` or `clang-cl`), Blood 0.0.22, an OpenGL 3.3 GPU driver. Not verified on real Windows hardware.
 
 ## Building
@@ -137,12 +141,13 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 
 - Same command line as the Metal viewer: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
 - Exit codes: 0 success, 2 invalid arguments, 3 OpenGL context / renderer initialization failed, 4 shader conversion or compilation failed, 5 Blood error, 6 image write failed, 7 scene / glTF load failed
-- On Linux even offscreen rendering needs an X11 display (use `xvfb-run -a` when DISPLAY is unset). Without DISPLAY it exits with code 3 and prints `X11 ディスプレイに接続できませんでした` ("Could not connect to the X11 display").
-- On macOS `bloodstone-gl` is offscreen-only; launching it windowed prints a notice and exits with code 3.
+- On Linux even offscreen rendering needs an X11 display (use `xvfb-run -a` when DISPLAY is unset). Without DISPLAY it exits with code 3 and prints `Could not connect to the X11 display (check DISPLAY)`.
+- On macOS `bloodstone-gl` is offscreen-only; launching it windowed prints `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` and exits with code 3.
 - Shader search order: environment variable `BLOODSTONE_SHADERS` → `<executable dir>/../shaders/glsl` → `shaders/glsl` in the current directory
-- Font search order: environment variable `BLOODSTONE_FONT` → Linux: Noto Sans CJK, DejaVu Sans / Windows: Yu Gothic, Meiryo, MS Gothic, Arial / macOS: Hiragino Sans, Arial Unicode. If none is found, the HUD is disabled and the program continues.
+- Font search order: environment variable `BLOODSTONE_FONT` → Linux: Noto Sans CJK, DejaVu Sans / Windows: Yu Gothic, Meiryo, MS Gothic, Arial / macOS: Hiragino Sans, Arial Unicode. All HUD text is English, so any TTF/OTF with Latin glyphs works and a Japanese font is not required. If none is found, the HUD is disabled and the program continues.
 - The Windows build searches for `bloodstone.dll` in `BLOODSTONE_DLL`, the EXE folder, then PATH.
-- Instead of the Metal viewer's popup, the HUD cycles display modes with a button (click, or keys 1–4): 「ライティング」「アルベド」「法線」「シャドウ」 (Lighting / Albedo / Normal / Shadow).
+- Instead of the Metal viewer's popup, the HUD cycles display modes with a button (click, or keys 1–4): `Lighting`, `Albedo`, `Normal`, `Shadow`.
+- All UI text (web and native HUD, buttons, notifications, error messages and CLI messages) is English. PRD/SPEC documents and code comments remain Japanese.
 
 ## Controls
 
@@ -168,7 +173,7 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 - Touch: one-finger drag orbits, two-finger pinch zooms, two-finger drag pans.
 - Shortcuts are disabled while an input field or select list has focus.
 - Editor: scene list (visibility, selection, delete, add sphere / box / plane / torus, glTF import), inspector (name, position / rotation / scale, visibility and shadow casting, material select / duplicate / export / import, material parameters, physics body add / remove / edit, gravity, restitution scale, time scale, pulse), `.bscene` save / load, new scene.
-- Files larger than 4 MiB are rejected on load. Failures appear in the top-center notification area (`role="alert"` for errors) in Japanese.
+- Files larger than 4 MiB are rejected on load. Failures appear in the top-center notification area (`role="alert"` for errors) in English.
 - Below 900px the side panels become drawers; below 520px buttons show icons only. No horizontal scroll down to 360px wide.
 - Under `prefers-reduced-motion: reduce`, auto-orbit starts at 0 and UI transitions are disabled. Physics does not advance until you press play.
 
@@ -193,7 +198,7 @@ Results from the 2026-12-28 run (all 10 steps passed, exit code 0):
 | 7. Node ABI tests | 11 passed |
 | 8. Parity (WebGL2 vs Metal) | all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
 | 9. Browser E2E | 27 passed, 0 failed (0 console errors) |
-| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded. A re-run with the display awake produced the `perf:` line (avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
+| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded and printed `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2` (display at 60 Hz in this run; a 120 Hz run produced avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
 
 Running checks individually:
 
@@ -218,11 +223,11 @@ On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl
 | | Offscreen 4 display modes at 800×600 | lit / albedo / normal / shadow all succeeded, `image_check: ok` (RGBA, alpha 255, non-uniform) |
 | | 5 invalid-argument / 4 load-failure cases | exit codes 2 / 7 |
 | | Determinism | two renders byte-identical (486450 bytes) |
-| | Windowed launch (X11) | 300-frame metrics line `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6` (software rasterization on llvmpipe, so not a performance figure) |
-| | HUD and input | Captured the Xvfb window and confirmed the Japanese HUD (5 buttons; selection, stats, fps/p95 on the right), display-mode switching with key `4`, hiding the HUD with `h`, pausing via button click (label changes to 「再生」, substeps 0), and hover styling |
+| | Windowed launch (X11) | 300-frame metrics line `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6` (software rasterization on llvmpipe, so not a performance figure) |
+| | HUD and input | Captured the Xvfb window (`assets/screenshots/linux-opengl-hud.png`): the English HUD (5 buttons `Pause`, `Step`, `Reset`, `Auto-orbit`, `Lighting`; `Selected: none`, `Entities 34 · Bodies 31 · Substeps 6`, `4 fps · p95 250.0 ms`), display-mode switching with key `4` (label `Shadow`), hiding the HUD with `h`, pausing via button click at 800×600 and with Space at 1024×768 (label changes to `Play`, substeps 0), and pressed-state styling |
 | macOS 27.2 (Apple GL, CGL) | Offscreen | 4 display modes succeeded, `image_check: ok`, two renders byte-identical (487036 bytes), exit codes 2 / 7 |
 | | Windowed launch | Prints the offscreen-only notice and exits with code 3 |
-| Windows | Cross-compile | All sources build with zig cc (x86_64-windows-gnu) and the EXE links (323072 bytes). Not run on real Windows hardware. |
+| Windows | Cross-compile | All sources build with zig cc (x86_64-windows-gnu) and the EXE links (321536 bytes). Not run on real Windows hardware. |
 
 Parity (`parity.bscene`, 800×600, compared against WebGL2 / Metal renders):
 
@@ -241,13 +246,13 @@ Written to `tests/fixtures/out/` (gitignored).
 
 - Web: `e2e-01-showcase.png`, `e2e-05-editor.png`, `e2e-13-375-inspector.png`, `e2e-13-800-scene.png`, `perf-web-1440.png`, `perf-web-375.png`
 - Web material before / after: `e2e-07-mat-before.png`, `e2e-07-mat-after.png`
-- Native: `native-lit.png`, `native-albedo.png`, `native-normal.png`, `native-shadow.png`, `native-window-initial.png` (just after launch, no selection), `native-window-selection.png` (click selection), `native-window-p95.png` (HUD fps and p95)
+- Native: `native-lit.png`, `native-albedo.png`, `native-normal.png`, `native-shadow.png`, `native-window-initial.png` (just after launch, no selection), `native-window-p95.png` (HUD fps and p95)
 - Parity: `parity_web_*.png` and `parity_native_*.png`
 
 ### Native interactive checks
 
-On 2026-12-25 (screen unlocked) we confirmed click selection in the window (`native-window-selection.png`, HUD shows 「選択: Plasma Orb」), drag orbiting, and wheel zoom with the mouse.
-On 2026-12-28 (screen locked) we re-confirmed keyboard controls (Space pause / play, `1`–`3` display modes, `a` auto-orbit, `h` HUD toggle) and the HUD readout `120 fps ・ p95 9.2 ms` via computer use. Mouse clicks do not reach the window while the screen is locked, so re-check mouse interaction after unlocking by launching `./dist/bloodstone-view`.
+On 2026-12-28 we launched the Metal viewer window with the English HUD: buttons `Pause`, `Step`, `Reset`, `Auto-orbit`, the `Lighting` display-mode popup, `Selected: none`, `Entities 34 · Bodies 31 · Substeps 2`, and `60 fps · p95 17.5 ms` (`native-window-p95.png`, display at 60 Hz), and toggled auto-orbit with the `a` key.
+Earlier on 2026-12-25, when the UI was still in Japanese, click selection in the window (selection AABB and HUD selection name), drag orbiting, and wheel zoom were confirmed with the mouse; the selection path is unchanged since then and is covered by the Web E2E click-selection check. When the screen is locked the OS does not deliver mouse clicks to the window.
 
 ## Performance
 
@@ -283,7 +288,7 @@ Window 1280×800 (Retina drawable 2560×1600), 120Hz, showcase. The `perf:` line
 | Interactive launch (started via computer use) | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
 | `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
 
-The HUD reads `120 fps ・ p95 9.2 ms` (`native-window-p95.png`).
+The HUD reads `120 fps · p95 9.2 ms` on a 120 Hz display; on a later launch with the display at 60 Hz it read `60 fps · p95 17.5 ms` (`native-window-p95.png`).
 
 If the display is asleep, MTKView's display link stops and neither frames nor the `perf:` line appear. `tools/verify-native.sh` wakes the display with `caffeinate` only during measurement, catches the `perf:` line, and prints it.
 

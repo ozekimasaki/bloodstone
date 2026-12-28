@@ -299,7 +299,7 @@ static GLuint compile_hud_shader(GLenum type, const char *src, char *err, size_t
     if (!ok) {
         GLchar log[512];
         glGetShaderInfoLog(sh, (GLsizei)sizeof(log), NULL, log);
-        snprintf(err, err_cap, "HUD シェーダーのコンパイルに失敗しました: %s", log);
+        snprintf(err, err_cap, "Failed to compile the HUD shader: %s", log);
         glDeleteShader(sh);
         return 0;
     }
@@ -331,7 +331,7 @@ static const char *hud_fs = "#version 330 core\n"
 int bsg_hud_create(BsGlHud **out, char *err, size_t err_cap) {
     BsGlHud *h = (BsGlHud *)calloc(1, sizeof(BsGlHud));
     if (!h) {
-        snprintf(err, err_cap, "HUD のメモリを確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate memory for the HUD");
         return -1;
     }
     const char *cands[16];
@@ -360,7 +360,7 @@ int bsg_hud_create(BsGlHud **out, char *err, size_t err_cap) {
     if (h->font_count == 0) {
         free(h);
         snprintf(err, err_cap,
-                 "HUD 用のフォントが見つかりませんでした（BLOODSTONE_FONT で TTF/TTC を指定できます）");
+                 "No font found for the HUD (set BLOODSTONE_FONT to a TTF/TTC file)");
         return -1;
     }
     h->ascent = h->fonts[0].ascent;
@@ -372,7 +372,7 @@ int bsg_hud_create(BsGlHud **out, char *err, size_t err_cap) {
         free(h->zero);
         free(h->verts);
         free(h);
-        snprintf(err, err_cap, "HUD のメモリを確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate memory for the HUD");
         return -1;
     }
 
@@ -405,7 +405,7 @@ int bsg_hud_create(BsGlHud **out, char *err, size_t err_cap) {
     if (!ok) {
         GLchar log[512];
         glGetProgramInfoLog(h->prog, (GLsizei)sizeof(log), NULL, log);
-        snprintf(err, err_cap, "HUD シェーダーのリンクに失敗しました: %s", log);
+        snprintf(err, err_cap, "Failed to link the HUD shader: %s", log);
         glDeleteProgram(h->prog);
         free(h->zero);
         free(h->verts);
@@ -486,13 +486,13 @@ int bsg_hud_button_at(const BsGlHud *h, int x, int y) {
 static const char *view_label(int mode) {
     switch (mode) {
         case 1:
-            return "アルベド";
+            return "Albedo";
         case 2:
-            return "法線";
+            return "Normal";
         case 3:
-            return "シャドウ";
+            return "Shadow";
         default:
-            return "ライティング";
+            return "Lighting";
     }
 }
 
@@ -548,7 +548,7 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
     hex_rgb(0xd9f3fa, col_auto_text);
 
     const char *labels[BSG_HUD_BTN_COUNT] = {
-        st->paused ? "再生" : "一時停止", "ステップ", "リセット", "自動周回", view_label(st->view_mode),
+        st->paused ? "Play" : "Pause", "Step", "Reset", "Auto-orbit", view_label(st->view_mode),
     };
 
     int x = PAD_X;
@@ -586,16 +586,16 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
 
     char sel[160];
     if (st->selection[0]) {
-        snprintf(sel, sizeof(sel), "選択: %s", st->selection);
+        snprintf(sel, sizeof(sel), "Selected: %s", st->selection);
     } else {
-        snprintf(sel, sizeof(sel), "選択: なし");
+        snprintf(sel, sizeof(sel), "Selected: none");
     }
     char stats[160];
-    snprintf(stats, sizeof(stats), "エンティティ %d ・ ボディ %d ・ サブステップ %d", st->entities, st->bodies,
+    snprintf(stats, sizeof(stats), "Entities %d · Bodies %d · Substeps %d", st->entities, st->bodies,
              st->substeps);
     char fpsbuf[160];
     if (st->has_fps) {
-        snprintf(fpsbuf, sizeof(fpsbuf), "%d fps ・ p95 %.1f ms", (int)lround(st->fps), st->p95_ms);
+        snprintf(fpsbuf, sizeof(fpsbuf), "%d fps · p95 %.1f ms", (int)lround(st->fps), st->p95_ms);
     } else {
         snprintf(fpsbuf, sizeof(fpsbuf), "-- fps");
     }

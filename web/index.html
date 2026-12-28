@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,53 +13,53 @@
         <span class="wordmark">BLOODSTONE</span>
         <span id="brand-status" class="brand-status" hidden></span>
       </div>
-      <div class="play-controls" role="group" aria-label="再生制御">
-        <button id="btn-play" type="button" class="btn btn-primary" title="再生・一時停止 (Space)">
+      <div class="play-controls" role="group" aria-label="Playback controls">
+        <button id="btn-play" type="button" class="btn btn-primary" title="Play / Pause (Space)">
           <span class="btn-icon" id="play-icon"></span>
-          <span id="play-label">実行中</span>
+          <span id="play-label">Running</span>
         </button>
-        <button id="btn-step" type="button" class="btn icon-btn" aria-label="ステップ" title="ステップ (.)"></button>
-        <button id="btn-reset" type="button" class="btn icon-btn" aria-label="リセット" title="リセット (R)"></button>
-        <button id="btn-auto" type="button" class="btn icon-btn toggle-btn" aria-label="自動周回" title="自動周回 (A)" aria-pressed="true"></button>
+        <button id="btn-step" type="button" class="btn icon-btn" aria-label="Step" title="Step (.)"></button>
+        <button id="btn-reset" type="button" class="btn icon-btn" aria-label="Reset" title="Reset (R)"></button>
+        <button id="btn-auto" type="button" class="btn icon-btn toggle-btn" aria-label="Auto-orbit" title="Auto-orbit (A)" aria-pressed="true"></button>
       </div>
       <div class="topbar-right">
-        <div class="view-modes" role="group" aria-label="表示モード">
-          <button type="button" class="btn view-btn" data-view="0" aria-pressed="true" title="ライティング (1)">ライティング</button>
-          <button type="button" class="btn view-btn" data-view="1" aria-pressed="false" title="アルベド (2)">アルベド</button>
-          <button type="button" class="btn view-btn" data-view="2" aria-pressed="false" title="法線 (3)">法線</button>
-          <button type="button" class="btn view-btn" data-view="3" aria-pressed="false" title="シャドウ (4)">シャドウ</button>
+        <div class="view-modes" role="group" aria-label="Display mode">
+          <button type="button" class="btn view-btn" data-view="0" aria-pressed="true" title="Lighting (1)">Lighting</button>
+          <button type="button" class="btn view-btn" data-view="1" aria-pressed="false" title="Albedo (2)">Albedo</button>
+          <button type="button" class="btn view-btn" data-view="2" aria-pressed="false" title="Normal (3)">Normal</button>
+          <button type="button" class="btn view-btn" data-view="3" aria-pressed="false" title="Shadow (4)">Shadow</button>
         </div>
-        <button id="btn-drawer-scene" type="button" class="btn icon-btn drawer-btn" aria-label="シーン一覧を開く" title="シーン一覧" aria-controls="panel-scene" aria-expanded="false"></button>
-        <button id="btn-drawer-inspector" type="button" class="btn icon-btn drawer-btn" aria-label="インスペクタを開く" title="インスペクタ" aria-controls="panel-inspector" aria-expanded="false"></button>
-        <button id="btn-editor" type="button" class="btn" aria-pressed="false" title="エディタ切替">エディタ</button>
-        <div class="file-actions" role="group" aria-label="ファイル操作">
-          <button id="btn-new" type="button" class="btn" title="新しいシーン">新規</button>
-          <button id="btn-load" type="button" class="btn" title="シーンを読み込む">読み込み</button>
-          <button id="btn-save" type="button" class="btn" title="シーンを保存">保存</button>
+        <button id="btn-drawer-scene" type="button" class="btn icon-btn drawer-btn" aria-label="Open scene list" title="Scene list" aria-controls="panel-scene" aria-expanded="false"></button>
+        <button id="btn-drawer-inspector" type="button" class="btn icon-btn drawer-btn" aria-label="Open inspector" title="Inspector" aria-controls="panel-inspector" aria-expanded="false"></button>
+        <button id="btn-editor" type="button" class="btn" aria-pressed="false" title="Toggle editor">Editor</button>
+        <div class="file-actions" role="group" aria-label="File actions">
+          <button id="btn-new" type="button" class="btn" title="New scene">New</button>
+          <button id="btn-load" type="button" class="btn" title="Load scene">Load</button>
+          <button id="btn-save" type="button" class="btn" title="Save scene">Save</button>
         </div>
       </div>
     </header>
 
     <div id="main">
-      <aside id="panel-scene" class="panel panel-left" aria-label="シーン一覧">
+      <aside id="panel-scene" class="panel panel-left" aria-label="Scene list">
         <div class="panel-head">
-          <h2>シーン</h2>
+          <h2>Scene</h2>
           <span id="scene-count" class="panel-count"></span>
         </div>
         <div id="scene-panel-body" class="panel-body"></div>
       </aside>
 
       <div id="view-wrap">
-        <canvas id="view" aria-label="3D ビュー"></canvas>
+        <canvas id="view" aria-label="3D view"></canvas>
         <div id="hint" class="hint">
-          左ドラッグ: 回転 ・ 右ドラッグ / Shift + ドラッグ: 移動 ・ ホイール: 拡大縮小 ・ Space: 再生 / 一時停止 ・ 1–4: 表示モード
+          Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode
         </div>
         <div id="notifications" class="notifications"></div>
       </div>
 
-      <aside id="panel-inspector" class="panel panel-right" aria-label="インスペクタ">
+      <aside id="panel-inspector" class="panel panel-right" aria-label="Inspector">
         <div class="panel-head">
-          <h2>インスペクタ</h2>
+          <h2>Inspector</h2>
         </div>
         <div id="inspector-panel-body" class="panel-body"></div>
       </aside>
@@ -67,9 +67,9 @@
 
     <footer id="statusbar" aria-live="polite">
       <span class="stat" id="stat-fps"><span id="stat-fps-main">-- fps</span><span class="stat-p95" id="stat-p95"></span></span>
-      <span class="stat" id="stat-entities">エンティティ --</span>
-      <span class="stat" id="stat-bodies">ボディ --</span>
-      <span class="stat" id="stat-substeps">サブステップ --</span>
+      <span class="stat" id="stat-entities">Entities --</span>
+      <span class="stat" id="stat-bodies">Bodies --</span>
+      <span class="stat" id="stat-substeps">Substeps --</span>
       <span class="stat" id="stat-backend">WebGL2</span>
       <span class="stat" id="stat-run">--</span>
     </footer>

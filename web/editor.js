@@ -11,12 +11,12 @@ import { EngineError, errorMessage } from './wasm.js';
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const PRIMITIVES = [
-  { kind: 2, id: 'btn-add-sphere', label: '球' },
-  { kind: 1, id: 'btn-add-box', label: '直方体' },
-  { kind: 0, id: 'btn-add-plane', label: '平面' },
-  { kind: 3, id: 'btn-add-torus', label: 'トーラス' },
+  { kind: 2, id: 'btn-add-sphere', label: 'Sphere' },
+  { kind: 1, id: 'btn-add-box', label: 'Box' },
+  { kind: 0, id: 'btn-add-plane', label: 'Plane' },
+  { kind: 3, id: 'btn-add-torus', label: 'Torus' },
 ];
-const MATERIAL_KIND_LABELS = ['PBR', 'グリッド', 'プラズマ'];
+const MATERIAL_KIND_LABELS = ['PBR', 'Grid', 'Plasma'];
 
 function fmt(v, digits = 4) {
   const n = Number(v);
@@ -172,7 +172,7 @@ export function initEditor(app) {
       input.remove();
       if (!file) return;
       if (file.size > MAX_FILE_BYTES) {
-        app.notify('ファイルが大きすぎます（4 MiB を超えています）。', 'error');
+        app.notify('File is too large (exceeds 4 MiB).', 'error');
         return;
       }
       try {
@@ -223,7 +223,7 @@ export function initEditor(app) {
       max: opts.max,
       step: opts.step,
       value: fmt(opts.value),
-      'aria-label': `${opts.label}（スライダー）`,
+      'aria-label': `${opts.label} (slider)`,
       disabled: opts.disabled || null,
     });
     function clamp(v) {
@@ -274,7 +274,7 @@ export function initEditor(app) {
         id: `${opts.id}-${axis}`,
         step: opts.step,
         value: fmt(opts.values[i]),
-        'aria-label': `${opts.label} ${axis.toUpperCase()}${opts.unit ? `（${opts.unit}）` : ''}`,
+        'aria-label': `${opts.label} ${axis.toUpperCase()}${opts.unit ? ` (${opts.unit})` : ''}`,
         disabled: opts.disabled || null,
       });
       if (opts.min !== undefined) input.min = String(opts.min);
@@ -338,7 +338,7 @@ export function initEditor(app) {
       type: 'color',
       id: opts.id,
       value: hexOf(),
-      'aria-label': `${opts.label}（カラーピッカー）`,
+      'aria-label': `${opts.label} (color picker)`,
     });
     const text = elem('input', {
       type: 'text',
@@ -347,7 +347,7 @@ export function initEditor(app) {
       maxlength: '7',
       spellcheck: 'false',
       autocomplete: 'off',
-      'aria-label': `${opts.label}（16 進カラー）`,
+      'aria-label': `${opts.label} (hex color)`,
     });
     text.value = hexOf();
     picker.addEventListener('input', () => {
@@ -423,8 +423,8 @@ export function initEditor(app) {
     if (btn && (btn.getAttribute('aria-pressed') === 'true') !== visible) {
       const label = typeof name === 'string' && name !== '' ? name : `Entity ${index + 1}`;
       btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
-      btn.setAttribute('aria-label', visible ? `${label} を非表示にする` : `${label} を表示する`);
-      btn.title = visible ? '非表示にする' : '表示する';
+      btn.setAttribute('aria-label', visible ? `Hide ${label}` : `Show ${label}`);
+      btn.title = visible ? 'Hide' : 'Show';
       btn.innerHTML = icon(visible ? 'eye' : 'eye-off', 14);
     }
     if (index === selection) {
@@ -460,7 +460,7 @@ export function initEditor(app) {
       const idx = check(engine.sceneSpawnPrimitive(kind, defaultMat >= 0 ? defaultMat : 0));
       buildSceneList();
       app.setSelection(idx, 'add');
-      app.notify(`${PRIMITIVES.find((p) => p.kind === kind).label}を追加しました。`);
+      app.notify(`${PRIMITIVES.find((p) => p.kind === kind).label} added.`);
     });
   }
 
@@ -472,17 +472,17 @@ export function initEditor(app) {
       } else {
         buildSceneList();
       }
-      app.notify('エンティティを削除しました。');
+      app.notify('Entity deleted.');
     });
   }
 
   function buildSceneList() {
     if (!sceneBody) return;
     const items = listEntities();
-    if (sceneCount) sceneCount.textContent = `${items.length} 件`;
+    if (sceneCount) sceneCount.textContent = `${items.length} items`;
     closeAddMenu();
 
-    const addMenu = elem('div', { id: 'add-menu', class: 'add-menu-list', role: 'menu', 'aria-label': '追加', hidden: true });
+    const addMenu = elem('div', { id: 'add-menu', class: 'add-menu-list', role: 'menu', 'aria-label': 'Add', hidden: true });
     for (const p of PRIMITIVES) {
       const item = elem('button', { type: 'button', id: p.id, class: 'menu-item', role: 'menuitem', 'data-kind': String(p.kind) }, p.label);
       item.addEventListener('click', () => {
@@ -499,10 +499,10 @@ export function initEditor(app) {
         class: 'btn btn-small',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
-        title: 'プリミティブを追加',
+        title: 'Add primitive',
       },
     );
-    addBtn.append(iconSpan('plus', 14), elem('span', {}, '追加'), iconSpan('chevron-down', 14));
+    addBtn.append(iconSpan('plus', 14), elem('span', {}, 'Add'), iconSpan('chevron-down', 14));
     addBtn.addEventListener('click', () => {
       if (addMenuOpen) closeAddMenu();
       else openAddMenu();
@@ -519,22 +519,22 @@ export function initEditor(app) {
 
     const gltfBtn = button({
       id: 'btn-gltf',
-      label: 'glTF 取り込み',
+      label: 'Import glTF',
       icon: 'upload',
-      title: 'glTF（.glb）を取り込む',
+      title: 'Import glTF (.glb)',
       onClick: () => {
         closeAddMenu();
         pickFile('.glb', (bytes) => {
           const added = engine.gltfImport(bytes);
           if (added < 0) throw new EngineError(added);
           buildSceneList();
-          app.notify(`glTF から ${added} 件のエンティティを追加しました。`);
+          app.notify(`Added ${added} entities from glTF.`);
         });
       },
     });
 
     const toolbar = elem('div', { class: 'panel-toolbar' }, addWrap, gltfBtn);
-    const list = elem('div', { class: 'entity-list', role: 'list', 'aria-label': 'エンティティ' });
+    const list = elem('div', { class: 'entity-list', role: 'list', 'aria-label': 'Entities' });
     for (const it of items) {
       const e = engine.entityRead(it.index);
       const visible = e ? e[3] !== 0 : true;
@@ -543,9 +543,9 @@ export function initEditor(app) {
       const visBtn = elem('button', {
         type: 'button',
         class: 'row-btn',
-        'aria-label': visible ? `${it.name} を非表示にする` : `${it.name} を表示する`,
+        'aria-label': visible ? `Hide ${it.name}` : `Show ${it.name}`,
         'aria-pressed': visible ? 'true' : 'false',
-        title: visible ? '非表示にする' : '表示する',
+        title: visible ? 'Hide' : 'Show',
       });
       visBtn.innerHTML = icon(visible ? 'eye' : 'eye-off', 14);
       visBtn.addEventListener('click', (ev) => {
@@ -573,8 +573,8 @@ export function initEditor(app) {
       const delBtn = elem('button', {
         type: 'button',
         class: 'row-btn row-btn-danger',
-        'aria-label': `${it.name} を削除`,
-        title: '削除',
+        'aria-label': `Delete ${it.name}`,
+        title: 'Delete',
       });
       delBtn.innerHTML = icon('trash-2', 14);
       delBtn.addEventListener('click', (ev) => {
@@ -591,7 +591,7 @@ export function initEditor(app) {
       list.append(row);
     }
     if (items.length === 0) {
-      list.append(elem('p', { class: 'insp-empty' }, 'エンティティがありません。'));
+      list.append(elem('p', { class: 'insp-empty' }, 'No entities.'));
     }
     sceneBody.replaceChildren(toolbar, list);
   }
@@ -622,17 +622,17 @@ export function initEditor(app) {
     return elem(
       'section',
       { class: 'insp-section' },
-      elem('h3', { class: 'insp-title' }, 'トランスフォーム'),
+      elem('h3', { class: 'insp-title' }, 'Transform'),
       vec3Field({
-        id: 'insp-pos', label: '位置', unit: 'm', step: 0.05, values: trs.pos,
+        id: 'insp-pos', label: 'Position', unit: 'm', step: 0.05, values: trs.pos,
         onInput: (i, v) => { trs.pos[i] = v; push(); },
       }),
       vec3Field({
-        id: 'insp-rot', label: '回転', unit: '度（-180〜180）', step: 1, min: -180, max: 180, values: trs.euler,
+        id: 'insp-rot', label: 'Rotation', unit: 'deg (-180 to 180)', step: 1, min: -180, max: 180, values: trs.euler,
         onInput: (i, v) => { trs.euler[i] = v; push(); },
       }),
       vec3Field({
-        id: 'insp-scale', label: 'スケール', unit: '倍（0.01 以上）', step: 0.05, min: 0.01, values: trs.scale,
+        id: 'insp-scale', label: 'Scale', unit: 'x (0.01 or more)', step: 0.05, min: 0.01, values: trs.scale,
         onInput: (i, v) => { trs.scale[i] = v; push(); },
       }),
     );
@@ -653,7 +653,7 @@ export function initEditor(app) {
     const matIdx = e[2] | 0;
     const info = engine.meshInfo(meshIdx);
     const kind = meshKindFromInfo(info);
-    const meshText = kind ? meshDisplayName(kind) : `その他（${info ? info.vertexCount : 0} 頂点）`;
+    const meshText = kind ? meshDisplayName(kind) : `Other (${info ? info.vertexCount : 0} vertices)`;
 
     const select = elem('select', { id: 'insp-material', class: 'input' });
     for (const m of materialNames()) {
@@ -670,9 +670,9 @@ export function initEditor(app) {
 
     const dupBtn = button({
       id: 'btn-mat-dup',
-      label: '複製',
+      label: 'Duplicate',
       icon: 'copy',
-      title: 'マテリアルを複製して割り当てる',
+      title: 'Duplicate and assign the material',
       onClick: () => {
         const mat = engine.entityRead(sel);
         if (!mat || mat[0] !== 1) return;
@@ -685,30 +685,30 @@ export function initEditor(app) {
         const idx = check(engine.materialAdd(spec, newName));
         check(engine.entitySetMaterial(sel, idx));
         buildInspector();
-        app.notify(`マテリアル「${newName}」を作成しました。`);
+        app.notify(`Created material "${newName}".`);
       },
     });
     const exportBtn = button({
       id: 'btn-mat-export',
-      label: '書き出し',
+      label: 'Export',
       icon: 'download',
-      title: 'マテリアルを .bmat で書き出す',
+      title: 'Export the material as .bmat',
       onClick: () => {
         const mat = engine.entityRead(sel);
         if (!mat || mat[0] !== 1) return;
         const idx = mat[2] | 0;
         const bytes = engine.materialExport(idx);
-        if (!bytes) throw new Error('マテリアルの書き出しに失敗しました。');
+        if (!bytes) throw new Error('Failed to export the material.');
         const name = engine.materialName(idx) || `material-${idx}`;
         downloadBytes(`${safeFilename(name)}.bmat`, bytes, 'application/json');
-        app.notify(`マテリアル「${name}」を書き出しました。`);
+        app.notify(`Exported material "${name}".`);
       },
     });
     const importBtn = button({
       id: 'btn-mat-import',
-      label: '取り込み',
+      label: 'Import',
       icon: 'upload',
-      title: 'マテリアルを .bmat から取り込む',
+      title: 'Import a material from .bmat',
       onClick: () => {
         pickFile('.bmat', (bytes) => {
           const idx = engine.materialImport(bytes);
@@ -716,7 +716,7 @@ export function initEditor(app) {
           check(engine.entitySetMaterial(sel, idx));
           buildInspector();
           const name = engine.materialName(idx) || '';
-          app.notify(`マテリアル「${name}」を取り込みました。`);
+          app.notify(`Imported material "${name}".`);
         });
       },
     });
@@ -724,9 +724,9 @@ export function initEditor(app) {
     return elem(
       'section',
       { class: 'insp-section' },
-      elem('h3', { class: 'insp-title' }, 'レンダリング'),
-      elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'メッシュの種類')), elem('div', { class: 'readonly-value' }, meshText)),
-      elem('div', { class: 'field' }, elem('label', { for: 'insp-material', class: 'field-label' }, 'マテリアル'), select),
+      elem('h3', { class: 'insp-title' }, 'Rendering'),
+      elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'Mesh type')), elem('div', { class: 'readonly-value' }, meshText)),
+      elem('div', { class: 'field' }, elem('label', { for: 'insp-material', class: 'field-label' }, 'Material'), select),
       elem('div', { class: 'btn-row' }, dupBtn, exportBtn, importBtn),
     );
   }
@@ -735,7 +735,7 @@ export function initEditor(app) {
     const matIdx = e[2] | 0;
     const spec = engine.materialRead(matIdx);
     if (!spec) {
-      return elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, 'マテリアル'), elem('p', { class: 'insp-note' }, 'マテリアルを読み込めませんでした。'));
+      return elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, 'Material'), elem('p', { class: 'insp-note' }, 'Could not load material.'));
     }
     const draft = Float32Array.from(spec);
     const kind = draft[0] | 0;
@@ -748,7 +748,7 @@ export function initEditor(app) {
     const baseRgb = [draft[1], draft[2], draft[3]];
     const baseColor = colorField({
       id: 'insp-base-color',
-      label: 'ベースカラー',
+      label: 'Base color',
       rgb: baseRgb,
       onRgb: () => {
         draft[1] = baseRgb[0];
@@ -760,7 +760,7 @@ export function initEditor(app) {
     const emissiveRgb = [draft[7], draft[8], draft[9]];
     const emissiveColor = colorField({
       id: 'insp-emissive',
-      label: '放射カラー',
+      label: 'Emissive color',
       rgb: emissiveRgb,
       onRgb: () => {
         draft[7] = emissiveRgb[0];
@@ -771,57 +771,57 @@ export function initEditor(app) {
     });
 
     const children = [
-      elem('h3', { class: 'insp-title' }, `マテリアル（${MATERIAL_KIND_LABELS[kind] || 'PBR'}）`),
+      elem('h3', { class: 'insp-title' }, `Material (${MATERIAL_KIND_LABELS[kind] || 'PBR'})`),
       baseColor,
       sliderField({
-        id: 'insp-metallic', label: 'メタリック', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[5],
+        id: 'insp-metallic', label: 'Metallic', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[5],
         onInput: (v) => { draft[5] = v; push(); },
       }),
       sliderField({
-        id: 'insp-roughness', label: 'ラフネス', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[6],
+        id: 'insp-roughness', label: 'Roughness', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[6],
         onInput: (v) => { draft[6] = v; push(); },
       }),
       emissiveColor,
       sliderField({
-        id: 'insp-emissive-strength', label: '放射強度', unit: '0〜16', min: 0, max: 16, step: 0.1, value: draft[10],
+        id: 'insp-emissive-strength', label: 'Emissive strength', unit: '0–16', min: 0, max: 16, step: 0.1, value: draft[10],
         onInput: (v) => { draft[10] = v; push(); },
       }),
     ];
     if (kind === 1) {
       children.push(
         sliderField({
-          id: 'insp-grid-cell', label: 'セル寸法', unit: '0.1〜10', min: 0.1, max: 10, step: 0.05, value: draft[11],
+          id: 'insp-grid-cell', label: 'Cell size', unit: '0.1–10', min: 0.1, max: 10, step: 0.05, value: draft[11],
           onInput: (v) => { draft[11] = v; push(); },
         }),
         sliderField({
-          id: 'insp-grid-line', label: '線の強度', unit: '0〜4', min: 0, max: 4, step: 0.05, value: draft[12],
+          id: 'insp-grid-line', label: 'Line strength', unit: '0–4', min: 0, max: 4, step: 0.05, value: draft[12],
           onInput: (v) => { draft[12] = v; push(); },
         }),
         sliderField({
-          id: 'insp-grid-major', label: '主線の強さ', unit: '0〜4', min: 0, max: 4, step: 0.05, value: draft[13],
+          id: 'insp-grid-major', label: 'Major line strength', unit: '0–4', min: 0, max: 4, step: 0.05, value: draft[13],
           onInput: (v) => { draft[13] = v; push(); },
         }),
         sliderField({
-          id: 'insp-grid-fade', label: 'フェード距離', unit: '1〜60', min: 1, max: 60, step: 0.5, value: draft[14],
+          id: 'insp-grid-fade', label: 'Fade distance', unit: '1–60', min: 1, max: 60, step: 0.5, value: draft[14],
           onInput: (v) => { draft[14] = v; push(); },
         }),
       );
     } else if (kind === 2) {
       children.push(
         sliderField({
-          id: 'insp-plasma-speed', label: '速度', unit: '0〜6', min: 0, max: 6, step: 0.05, value: draft[11],
+          id: 'insp-plasma-speed', label: 'Speed', unit: '0–6', min: 0, max: 6, step: 0.05, value: draft[11],
           onInput: (v) => { draft[11] = v; push(); },
         }),
         sliderField({
-          id: 'insp-plasma-scale', label: '空間スケール', unit: '0.1〜8', min: 0.1, max: 8, step: 0.05, value: draft[12],
+          id: 'insp-plasma-scale', label: 'Spatial scale', unit: '0.1–8', min: 0.1, max: 8, step: 0.05, value: draft[12],
           onInput: (v) => { draft[12] = v; push(); },
         }),
         sliderField({
-          id: 'insp-plasma-rim', label: 'リム指数', unit: '0.5〜6', min: 0.5, max: 6, step: 0.05, value: draft[13],
+          id: 'insp-plasma-rim', label: 'Rim exponent', unit: '0.5–6', min: 0.5, max: 6, step: 0.05, value: draft[13],
           onInput: (v) => { draft[13] = v; push(); },
         }),
         sliderField({
-          id: 'insp-plasma-pulse', label: 'パルス深さ', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[14],
+          id: 'insp-plasma-pulse', label: 'Pulse depth', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[14],
           onInput: (v) => { draft[14] = v; push(); },
         }),
       );
@@ -850,25 +850,25 @@ export function initEditor(app) {
   }
 
   function buildPhysicsSection(sel, e) {
-    const sec = elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, '物理'));
+    const sec = elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, 'Physics'));
     if (e[5] < 0.5) {
-      sec.append(elem('p', { class: 'insp-note' }, 'このエンティティには物理ボディがありません。'));
+      sec.append(elem('p', { class: 'insp-note' }, 'This entity has no physics body.'));
       sec.append(button({
         id: 'btn-body-add',
-        label: '物理ボディを追加',
+        label: 'Add physics body',
         icon: 'plus',
-        title: 'メッシュの形から物理ボディを作る',
+        title: 'Build a physics body from the mesh shape',
         onClick: () => {
           const fresh = engine.entityRead(sel);
           if (!fresh || fresh[0] !== 1) return;
           const spec = bodySpecForEntity(fresh);
           if (!spec) {
-            app.notify('このメッシュからはボディ形状を決められませんでした。', 'error');
+            app.notify('Could not determine a body shape from this mesh.', 'error');
             return;
           }
           check(engine.entitySetBody(sel, spec));
           buildInspector();
-          app.notify('物理ボディを追加しました。');
+          app.notify('Physics body added.');
         },
       }));
       return sec;
@@ -913,49 +913,49 @@ export function initEditor(app) {
         buildInspector();
       });
     });
-    sec.append(elem('div', { class: 'field' }, elem('label', { for: 'insp-body-kind', class: 'field-label' }, '種別'), kindSel));
+    sec.append(elem('div', { class: 'field' }, elem('label', { for: 'insp-body-kind', class: 'field-label' }, 'Type'), kindSel));
 
     if (draft.kind === 1) {
       sec.append(sliderField({
-        id: 'insp-mass', label: '質量', unit: 'kg（0.01〜1000）', min: 0.01, max: 1000, step: 0.1, value: draft.mass,
+        id: 'insp-mass', label: 'Mass', unit: 'kg (0.01–1000)', min: 0.01, max: 1000, step: 0.1, value: draft.mass,
         onInput: (v) => { draft.mass = v; pushBody(); },
       }));
     }
     sec.append(sliderField({
-      id: 'insp-restitution', label: '反発係数', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft.restitution,
+      id: 'insp-restitution', label: 'Restitution', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft.restitution,
       onInput: (v) => { draft.restitution = v; pushBody(); },
     }));
     sec.append(sliderField({
-      id: 'insp-friction', label: '摩擦', unit: '0〜2', min: 0, max: 2, step: 0.01, value: draft.friction,
+      id: 'insp-friction', label: 'Friction', unit: '0–2', min: 0, max: 2, step: 0.01, value: draft.friction,
       onInput: (v) => { draft.friction = v; pushBody(); },
     }));
     sec.append(sliderField({
-      id: 'insp-lin-damp', label: '線形減衰', unit: '0〜10', min: 0, max: 10, step: 0.01, value: draft.linDamp,
+      id: 'insp-lin-damp', label: 'Linear damping', unit: '0–10', min: 0, max: 10, step: 0.01, value: draft.linDamp,
       onInput: (v) => { draft.linDamp = v; pushBody(); },
     }));
     sec.append(sliderField({
-      id: 'insp-ang-damp', label: '角減衰', unit: '0〜10', min: 0, max: 10, step: 0.01, value: draft.angDamp,
+      id: 'insp-ang-damp', label: 'Angular damping', unit: '0–10', min: 0, max: 10, step: 0.01, value: draft.angDamp,
       onInput: (v) => { draft.angDamp = v; pushBody(); },
     }));
     sec.append(vec3Field({
-      id: 'insp-omega', label: '角速度', unit: 'rad/s', step: 0.05, values: draft.omega, disabled: draft.kind === 0,
+      id: 'insp-omega', label: 'Angular velocity', unit: 'rad/s', step: 0.05, values: draft.omega, disabled: draft.kind === 0,
       onInput: (i, v) => { draft.omega[i] = v; pushBody(); },
     }));
 
     let shapeText = BODY_SHAPE_LABELS[shape] || String(shape);
-    if (shape === 0) shapeText += `・半径 ${fmt(e[18], 3)} m`;
-    else if (shape === 1) shapeText += `・半長 ${fmt(e[19], 3)} × ${fmt(e[20], 3)} × ${fmt(e[21], 3)} m`;
-    sec.append(elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, '形状')), elem('div', { class: 'readonly-value' }, shapeText)));
+    if (shape === 0) shapeText += ` · radius ${fmt(e[18], 3)} m`;
+    else if (shape === 1) shapeText += ` · half extents ${fmt(e[19], 3)} × ${fmt(e[20], 3)} × ${fmt(e[21], 3)} m`;
+    sec.append(elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'Shape')), elem('div', { class: 'readonly-value' }, shapeText)));
     sec.append(button({
       id: 'btn-body-remove',
-      label: '物理ボディを削除',
+      label: 'Remove physics body',
       icon: 'trash-2',
       danger: true,
-      title: '物理ボディを削除する',
+      title: 'Remove the physics body',
       onClick: () => {
         check(engine.entityClearBody(sel));
         buildInspector();
-        app.notify('物理ボディを削除しました。');
+        app.notify('Physics body removed.');
       },
     }));
     return sec;
@@ -966,21 +966,21 @@ export function initEditor(app) {
     return elem(
       'section',
       { class: 'insp-section' },
-      elem('h3', { class: 'insp-title' }, 'シミュレーション'),
+      elem('h3', { class: 'insp-title' }, 'Simulation'),
       sliderField({
-        id: 'insp-gravity-y', label: '重力 Y', unit: 'm/s²（-30〜0）', min: -30, max: 0, step: 0.1, value: st[4],
+        id: 'insp-gravity-y', label: 'Gravity Y', unit: 'm/s² (-30 to 0)', min: -30, max: 0, step: 0.1, value: st[4],
         onInput: (v) => schedule('sim:gravity', () => check(engine.setGravity(0, v, 0))),
       }),
       sliderField({
-        id: 'insp-restitution-scale', label: '反発スケール', unit: '0〜1.5', min: 0, max: 1.5, step: 0.01, value: st[2],
+        id: 'insp-restitution-scale', label: 'Restitution scale', unit: '0–1.5', min: 0, max: 1.5, step: 0.01, value: st[2],
         onInput: (v) => schedule('sim:restitution', () => check(engine.setRestitutionScale(v))),
       }),
       sliderField({
-        id: 'insp-time-scale', label: 'タイムスケール', unit: '0〜2', min: 0, max: 2, step: 0.01, value: st[1],
+        id: 'insp-time-scale', label: 'Time scale', unit: '0–2', min: 0, max: 2, step: 0.01, value: st[1],
         onInput: (v) => schedule('sim:timescale', () => check(engine.setTimeScale(v))),
       }),
       checkField({
-        id: 'insp-pulse', label: 'パルス有効', checked: st[7] !== 0,
+        id: 'insp-pulse', label: 'Enable pulse', checked: st[7] !== 0,
         onChange: (v) => schedule('sim:pulse', () => check(engine.setPulse(v))),
       }),
     );
@@ -1012,7 +1012,7 @@ export function initEditor(app) {
           if (nameInput.value === cur) return;
           if (nameInput.value.trim() === '') {
             nameInput.value = typeof cur === 'string' ? cur : '';
-            app.notify('名前は空にできません。', 'error');
+            app.notify('Name cannot be empty.', 'error');
             return;
           }
           const rc = engine.entitySetName(selection, nameInput.value);
@@ -1031,14 +1031,14 @@ export function initEditor(app) {
         });
         nameInput.addEventListener('change', commitName);
         inspectorBody.append(
-          elem('section', { class: 'insp-section' }, elem('div', { class: 'field' }, elem('label', { for: 'insp-name', class: 'field-label' }, '名前'), nameInput)),
+          elem('section', { class: 'insp-section' }, elem('div', { class: 'field' }, elem('label', { for: 'insp-name', class: 'field-label' }, 'Name'), nameInput)),
           buildTransformSection(selection, e),
           elem(
             'section',
             { class: 'insp-section' },
-            elem('h3', { class: 'insp-title' }, '表示'),
+            elem('h3', { class: 'insp-title' }, 'Display'),
             checkField({
-              id: 'insp-visible', label: '表示', checked: e[3] !== 0,
+              id: 'insp-visible', label: 'Visible', checked: e[3] !== 0,
               onChange: (v) => schedule(`flags:${selection}`, () => {
                 const cur = engine.entityRead(selection);
                 if (!cur || cur[0] !== 1) return;
@@ -1047,7 +1047,7 @@ export function initEditor(app) {
               }),
             }),
             checkField({
-              id: 'insp-shadow', label: '影を落とす', checked: e[4] !== 0,
+              id: 'insp-shadow', label: 'Cast shadow', checked: e[4] !== 0,
               onChange: (v) => schedule(`flags:${selection}`, () => {
                 const cur = engine.entityRead(selection);
                 if (!cur || cur[0] !== 1) return;
@@ -1061,10 +1061,10 @@ export function initEditor(app) {
           buildPhysicsSection(selection, e),
         );
       } else {
-        inspectorBody.append(elem('p', { class: 'insp-empty' }, 'エンティティを選択してください'));
+        inspectorBody.append(elem('p', { class: 'insp-empty' }, 'Select an entity'));
       }
     } else {
-      inspectorBody.append(elem('p', { class: 'insp-empty' }, 'エンティティを選択してください'));
+      inspectorBody.append(elem('p', { class: 'insp-empty' }, 'Select an entity'));
     }
     inspectorBody.append(buildSimulationSection());
     inspectorBody.scrollTop = scrollTop;
@@ -1154,7 +1154,7 @@ export function initEditor(app) {
         app.setSelection(-1, 'new');
         buildSceneList();
         buildInspector();
-        app.notify('新しいシーンを作成しました。');
+        app.notify('Created a new scene.');
       }));
     }
     if (loadBtn) {
@@ -1166,7 +1166,7 @@ export function initEditor(app) {
           app.setSelection(-1, 'load');
           buildSceneList();
           buildInspector();
-          app.notify(`シーンを読み込みました（${count} 件）。`);
+          app.notify(`Loaded scene (${count} items).`);
         });
       });
     }
@@ -1175,7 +1175,7 @@ export function initEditor(app) {
         flushNow();
         const bytes = engine.sceneSave();
         downloadBytes('scene.bscene', bytes, 'application/json');
-        app.notify('シーンを保存しました（scene.bscene）。');
+        app.notify('Saved scene (scene.bscene).');
       }));
     }
   }

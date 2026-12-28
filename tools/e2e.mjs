@@ -219,7 +219,7 @@ let ui = await page.evaluate(() => ({
   label: document.getElementById("play-label").textContent,
   statePaused: window.__bloodstone.state.paused,
 }));
-check("4a. 一時停止で状態と文言が変わる", s.st[0] === 1 && ui.run === "一時停止" && ui.label === "一時停止" && ui.statePaused === true, { st0: s.st[0], ui });
+check("4a. 一時停止で状態と文言が変わる", s.st[0] === 1 && ui.run === "Paused" && ui.label === "Paused" && ui.statePaused === true, { st0: s.st[0], ui });
 
 const t0 = s.st[6];
 await page.click("#btn-step");
@@ -319,7 +319,7 @@ const deleted = await page.evaluate(() => ({
 }));
 check(
   "6. 球を追加して削除すると選択が解除される",
-  added.sel === 34 && added.name === "Entity 35" && deleted.rows === 34 && deleted.sel === -1 && deleted.empty === "エンティティを選択してください",
+  added.sel === 34 && added.name === "Entity 35" && deleted.rows === 34 && deleted.sel === -1 && deleted.empty === "Select an entity",
   { added, deleted },
 );
 
@@ -494,7 +494,7 @@ const g10 = await page.evaluate(() => ({
   notes: Array.from(document.querySelectorAll(".notification-msg")).map((n) => n.textContent),
 }));
 await page.screenshot({ path: `${OUT}/e2e-10-gltf.png` });
-check("10. glTF 取り込みでエンティティが 4 件増える", g10.rows === 38 && g10.notes.some((t) => t.includes("4 件")), g10);
+check("10. glTF 取り込みでエンティティが 4 件増える", g10.rows === 38 && g10.notes.some((t) => t.includes("4 entities")), g10);
 await clearNotes();
 
 // ---- 11. 入力欄フォーカス中のショートカット無効化 ----
@@ -676,7 +676,7 @@ const base800 = await drawerCase(800, 700, "800");
 const base375 = await drawerCase(375, 700, "375");
 check(
   "13e. 幅 800 ではラベル、375 ではアイコンのみ表示",
-  base800.btnText === "シーン" && base800.labelDisplay !== "none" && base375.btnText === "" && base375.labelDisplay === "none",
+  base800.btnText === "Scene" && base800.labelDisplay !== "none" && base375.btnText === "" && base375.labelDisplay === "none",
   { base800, base375 },
 );
 
@@ -770,7 +770,7 @@ await page.click(".notification-close");
 const closedN = await page.evaluate(() => document.querySelectorAll(".notification").length);
 check(
   "16a. 不正な .bmat は alert 通知になり、状態は変わらず、閉じるボタンで消える",
-  n1.length === 1 && n1[0].role === "alert" && n1[0].msg === "ファイルの形式が正しくありません。" && closedN === 0,
+  n1.length === 1 && n1[0].role === "alert" && n1[0].msg === "Invalid file format." && closedN === 0,
   { n1, closedN },
 );
 
@@ -791,10 +791,10 @@ await page.waitForFunction(() => document.querySelectorAll(".notification").leng
 const n4 = await notes();
 const after16 = await snap16();
 check(
-  "16b. 不正な glb / bscene と 4MiB 超ファイルを日本語エラーで拒否",
-  n2[0] && n2[0].role === "alert" && n2[0].msg === "ファイルの形式が正しくありません。" &&
-    n3[0] && n3[0].role === "alert" && n3[0].msg === "ファイルの形式が正しくありません。" &&
-    n4[0] && n4[0].role === "alert" && n4[0].msg === "ファイルが大きすぎます（4 MiB を超えています）。" &&
+  "16b. 不正な glb / bscene と 4MiB 超ファイルをエラーで拒否",
+  n2[0] && n2[0].role === "alert" && n2[0].msg === "Invalid file format." &&
+    n3[0] && n3[0].role === "alert" && n3[0].msg === "Invalid file format." &&
+    n4[0] && n4[0].role === "alert" && n4[0].msg === "File is too large (exceeds 4 MiB)." &&
     JSON.stringify(after16) === JSON.stringify(before16),
   { n2, n3, n4, before16, after16 },
 );
@@ -812,7 +812,7 @@ const n5 = await notes();
 const afterImport = await snap16();
 check(
   "16c. 新しい名前の .bmat を取り込むとマテリアルが増えて選択エンティティに適用される",
-  n5[0] && n5[0].role === "status" && n5[0].msg === "マテリアル「crimson」を取り込みました。" &&
+  n5[0] && n5[0].role === "status" && n5[0].msg === 'Imported material "crimson".' &&
     afterImport.matOpts === before16.matOpts + 1 &&
     afterImport.selMat === "crimson" &&
     afterImport.rows === before16.rows,

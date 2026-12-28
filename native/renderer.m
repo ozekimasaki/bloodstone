@@ -52,7 +52,7 @@ static NSString *bs_load_shader_source(NSError **error) {
     }
     if (error) {
         *error = bs_error(BSRendererErrorShader,
-                          [NSString stringWithFormat:@"シェーダーファイルを読み込めませんでした: %@",
+                          [NSString stringWithFormat:@"Could not read shader file: %@",
                                                      candidates.lastObject ?: @"shaders/msl/shaders.metal"]);
     }
     return nil;
@@ -108,8 +108,8 @@ static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
     if (!d.vertexFunction || (fragmentName && !d.fragmentFunction)) {
         if (error) {
             *error = bs_error(BSRendererErrorShader,
-                              [NSString stringWithFormat:@"シェーダー関数 %@ / %@ が見つかりません。",
-                                                         vertexName, fragmentName ?: @"(なし)"]);
+                              [NSString stringWithFormat:@"Shader function %@ / %@ not found.",
+                                                         vertexName, fragmentName ?: @"(none)"]);
         }
         return nil;
     }
@@ -123,8 +123,8 @@ static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
     id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:d error:&pipelineError];
     if (!state && error) {
         *error = bs_error(BSRendererErrorShader,
-                          [NSString stringWithFormat:@"パイプライン %@ の作成に失敗しました: %@",
-                                                     vertexName, pipelineError.localizedDescription ?: @"不明"]);
+                          [NSString stringWithFormat:@"Failed to create pipeline %@: %@",
+                                                     vertexName, pipelineError.localizedDescription ?: @"unknown"]);
     }
     return state;
 }
@@ -225,7 +225,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _commandQueue = [device newCommandQueue];
     if (!_commandQueue) {
         if (outError) {
-            *outError = bs_error(BSRendererErrorMetal, @"Metal コマンドキューを作成できませんでした。");
+            *outError = bs_error(BSRendererErrorMetal, @"Could not create the Metal command queue.");
         }
         return nil;
     }
@@ -233,7 +233,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _indexStage = malloc((size_t)BS_MAX_INDICES * sizeof(uint32_t));
     if (!_vertexStage || !_indexStage) {
         if (outError) {
-            *outError = bs_error(BSRendererErrorMetal, @"ステージングバッファを確保できませんでした。");
+            *outError = bs_error(BSRendererErrorMetal, @"Could not allocate the staging buffers.");
         }
         return nil;
     }
@@ -247,8 +247,8 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (!_library) {
         if (outError) {
             *outError = bs_error(BSRendererErrorShader,
-                                 [NSString stringWithFormat:@"シェーダーのコンパイルに失敗しました:\n%@",
-                                                            compileError.localizedDescription ?: @"不明なエラー"]);
+                                 [NSString stringWithFormat:@"Shader compilation failed:\n%@",
+                                                            compileError.localizedDescription ?: @"unknown error"]);
         }
         return nil;
     }
@@ -283,7 +283,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _depthLine = bs_depth_state(device, MTLCompareFunctionLessEqual, NO);
     if (!_depthSky || !_depthShadow || !_depthMain || !_depthLine) {
         if (outError) {
-            *outError = bs_error(BSRendererErrorMetal, @"深度ステンシル状態を作成できませんでした。");
+            *outError = bs_error(BSRendererErrorMetal, @"Could not create the depth/stencil state.");
         }
         return nil;
     }
@@ -298,7 +298,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _shadowTexture = [device newTextureWithDescriptor:shadowDesc];
     if (!_shadowTexture) {
         if (outError) {
-            *outError = bs_error(BSRendererErrorMetal, @"シャドウテクスチャを作成できませんでした。");
+            *outError = bs_error(BSRendererErrorMetal, @"Could not create the shadow texture.");
         }
         return nil;
     }
@@ -385,7 +385,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
         if (error) {
-            *error = bs_error(BSRendererErrorMetal, @"シャドウパスのエンコーダを作成できませんでした。");
+            *error = bs_error(BSRendererErrorMetal, @"Could not create the shadow pass encoder.");
         }
         return NO;
     }
@@ -497,7 +497,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
         if (error) {
-            *error = bs_error(BSRendererErrorMetal, @"メインパスのエンコーダを作成できませんでした。");
+            *error = bs_error(BSRendererErrorMetal, @"Could not create the main pass encoder.");
         }
         return NO;
     }

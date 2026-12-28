@@ -14,7 +14,7 @@
 
 ## 截图
 
-以下图片全部由引擎实际渲染，并非效果图。它们是从测试脚本输出到 `tests/fixtures/out/` 的图片中挑选并复制到 `assets/screenshots/` 的。
+以下图片全部由引擎实际渲染，并非效果图。它们是从测试脚本输出到 `tests/fixtures/out/` 的图片以及 Linux HUD 的 Xvfb 窗口抓图中挑选并复制到 `assets/screenshots/` 的。
 
 ![WebGL2 展示场景](assets/screenshots/showcase-webgl2.png)
 
@@ -26,6 +26,10 @@
 | 编辑器界面：场景列表、属性检查器、材质编辑（WebGL2，1440×900） | macOS 原生查看器（Metal / AppKit，1280×832），HUD 显示 fps 与 p95 |
 | ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![4 种显示模式](assets/screenshots/display-modes.png) |
 | Linux 原生（X11/GLX + OpenGL 3.3，Mesa llvmpipe）离屏渲染（800×600） | 4 种显示模式（从左上起依次为 lit / albedo / normal / shadow），Metal 原生查看器的离屏渲染 |
+
+![Linux 原生查看器 HUD](assets/screenshots/linux-opengl-hud.png)
+
+*在 Xvfb 下启动的 Linux 原生查看器窗口与 HUD（X11/GLX + OpenGL 3.3，Mesa llvmpipe，1024×768）。*
 
 ## 目录结构
 
@@ -55,7 +59,7 @@ dist/            构建产物（已加入 .gitignore）
 
 使用 Linux / Windows 原生宿主时：
 
-- Linux: clang 16 及以上（已在 Ubuntu 24.04 的 clang 18 上验证）、`libx11-dev`、`libgl-dev`、X11 显示环境（无头验证使用 Xvfb 与 Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（验证时）、日文字体（如 Noto Sans CJK，HUD 显示需要）
+- Linux: clang 16 及以上（已在 Ubuntu 24.04 的 clang 18 上验证）、`libx11-dev`、`libgl-dev`、X11 显示环境（无头验证使用 Xvfb 与 Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（验证时）、含拉丁字形的 TTF/OTF 字体（用于 HUD 显示，例如 Noto Sans CJK、DejaVu Sans；不要求日文字体）
 - Windows: Visual Studio Build Tools（`cl` 或 `clang-cl`）、Blood 0.0.22、支持 OpenGL 3.3 的 GPU 驱动。尚未在 Windows 实机上验证。
 
 ## 构建
@@ -137,12 +141,13 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 
 - 命令行与 Metal 版相同: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
 - 退出码: 0 成功、2 参数错误、3 OpenGL 上下文 / 渲染器初始化失败、4 着色器转换或编译失败、5 Blood 错误、6 图像写入失败、7 场景 / glTF 读取失败
-- 在 Linux 上，即使是离屏渲染也需要 X11 显示环境（没有 DISPLAY 时使用 `xvfb-run -a`）。没有 DISPLAY 时会输出 `X11 ディスプレイに接続できませんでした`（无法连接到 X11 显示环境）并以退出码 3 结束。
-- macOS 的 `bloodstone-gl` 仅支持离屏。带窗口启动时会显示提示并以退出码 3 结束。
+- 在 Linux 上，即使是离屏渲染也需要 X11 显示环境（没有 DISPLAY 时使用 `xvfb-run -a`）。没有 DISPLAY 时会输出 `Could not connect to the X11 display (check DISPLAY)` 并以退出码 3 结束。
+- macOS 的 `bloodstone-gl` 仅支持离屏。带窗口启动时会输出 `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` 并以退出码 3 结束。
 - 着色器查找顺序: 环境变量 `BLOODSTONE_SHADERS` → 可执行文件旁的 `../shaders/glsl` → 当前目录的 `shaders/glsl`
-- 字体查找顺序: 环境变量 `BLOODSTONE_FONT` → Linux 为 Noto Sans CJK、DejaVu Sans / Windows 为 Yu Gothic、Meiryo、MS Gothic、Arial / macOS 为 Hiragino Sans、Arial Unicode。找不到时禁用 HUD 并继续运行。
+- 字体查找顺序: 环境变量 `BLOODSTONE_FONT` → Linux 为 Noto Sans CJK、DejaVu Sans / Windows 为 Yu Gothic、Meiryo、MS Gothic、Arial / macOS 为 Hiragino Sans、Arial Unicode。HUD 文字全部为英文，因此任何含拉丁字形的 TTF/OTF 均可使用，不要求日文字体。找不到时禁用 HUD 并继续运行。
 - Windows 版按环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH 的顺序查找 `bloodstone.dll`。
-- HUD 的显示模式不使用 Metal 版的弹出菜单，而是用循环按钮（点击或按键 1〜4）在「ライティング」「アルベド」「法線」「シャドウ」（光照 / 反照率 / 法线 / 阴影）之间切换。
+- HUD 的显示模式不使用 Metal 版的弹出菜单，而是用循环按钮（点击或按键 1〜4）在 `Lighting` `Albedo` `Normal` `Shadow` 之间切换。
+- Web 与原生 UI 的文字（HUD、按钮、通知、错误消息、CLI 消息）全部为英文。PRD / SPEC 文档与代码注释仍为日文。
 
 ## 操作
 
@@ -168,7 +173,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 - 触摸：单指拖动环绕，双指捏合缩放，双指拖动平移。
 - 输入框或选择列表获得焦点时禁用快捷键。
 - 编辑器：场景列表（显示切换、选择、删除、添加（球 / 长方体 / 平面 / 圆环）、glTF 导入）、属性检查器（名称、位置 / 旋转 / 缩放、显示与投射阴影、材质选择 / 复制 / 导出 / 导入、材质参数、物理刚体添加 / 删除 / 编辑、重力 / 反弹系数 / 时间缩放 / 脉冲）、`.bscene` 保存 / 读取、新建场景。
-- 加载时拒绝超过 4 MiB 的文件。失败信息以日文显示在顶部中央的通知区域（错误使用 `role="alert"`）。
+- 加载时拒绝超过 4 MiB 的文件。失败信息以英文显示在顶部中央的通知区域（错误使用 `role="alert"`）。
 - 宽度小于 900px 时左右面板变为抽屉，小于 520px 时按钮只显示图标。最窄到 360px 宽度都不会出现横向滚动条。
 - 在 `prefers-reduced-motion: reduce` 下，自动环绕初始值为 0，UI 过渡动画被禁用。按下播放之前物理不会推进。
 
@@ -193,7 +198,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 | 7. Node ABI 测试 | 11 项通过 |
 | 8. 一致性（WebGL2 vs Metal） | 4 种显示模式均为 MAE 0.000/255、p99 0/255、差值超过 24/255 的像素 0.00% |
 | 9. 浏览器 E2E | 27 项通过，0 项失败（控制台错误 0） |
-| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功。重新运行并唤醒显示器后，确认到 `perf:` 行（平均 8.33 ms、p95 9.18 ms、120.0 fps） |
+| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功并输出 `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2`（本次运行显示器为 60Hz；120Hz 运行时为平均 8.33 ms、p95 9.18 ms、120.0 fps） |
 
 单独执行时：
 
@@ -218,11 +223,11 @@ node tests/perf.mjs                   # 性能测试（ego-browser、11 项判�
 | | 离屏 4 种显示模式 800×600 | lit / albedo / normal / shadow 均成功，`image_check: ok`（RGBA、alpha 255、非单色） |
 | | 非法参数 5 例 / 加载失败 4 例 | 退出码 2 / 7 |
 | | 确定性 | 两次渲染字节一致（486450 字节） |
-| | 带窗口启动（X11） | 300 帧的计量行 `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`（llvmpipe 软件渲染，不能作为性能数值） |
-| | HUD 与输入 | 抓取 Xvfb 上的窗口，确认了日文 HUD（5 个按钮，右侧为选择、统计、fps/p95）、按键 `4` 切换显示模式、按键 `h` 隐藏 HUD、点击暂停按钮（文字变为「再生」，子步数 0）以及鼠标悬停效果 |
+| | 带窗口启动（X11） | 300 帧的计量行 `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6`（llvmpipe 软件渲染，不能作为性能数值） |
+| | HUD 与输入 | 抓取 Xvfb 上的窗口（`assets/screenshots/linux-opengl-hud.png`），确认了英文 HUD（5 个按钮 `Pause`、`Step`、`Reset`、`Auto-orbit`、`Lighting`，`Selected: none`，`Entities 34 · Bodies 31 · Substeps 6`，`4 fps · p95 250.0 ms`）、按键 `4` 切换显示模式（标签 `Shadow`）、按键 `h` 隐藏 HUD、在 800×600 下点击按钮与在 1024×768 下按 Space 暂停（标签变为 `Play`，子步数 0）以及按下时的按钮样式 |
 | macOS 27.2（Apple GL、CGL） | 离屏 | 4 种显示模式成功、`image_check: ok`、两次渲染字节一致（487036 字节）、退出码 2 / 7 |
 | | 带窗口启动 | 显示仅支持离屏的提示并以退出码 3 结束 |
-| Windows | 交叉编译 | 用 zig cc（x86_64-windows-gnu）可编译全部源码，并已确认 EXE 链接（323072 字节）。尚未在实机运行验证 |
+| Windows | 交叉编译 | 用 zig cc（x86_64-windows-gnu）可编译全部源码，并已确认 EXE 链接（321536 字节）。尚未在实机运行验证 |
 
 一致性（`parity.bscene`、800×600，与 WebGL2 / Metal 图像比较）：
 
@@ -241,13 +246,13 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 
 - Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`perf-web-1440.png`、`perf-web-375.png`
 - Web 材质编辑前后: `e2e-07-mat-before.png`、`e2e-07-mat-after.png`
-- 原生: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（启动后、未选择）、`native-window-selection.png`（单击选择）、`native-window-p95.png`（HUD 的 fps 与 p95）
+- 原生: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（启动后、未选择）、`native-window-p95.png`（HUD 的 fps 与 p95）
 - 一致性: `parity_web_*.png` 与 `parity_native_*.png`
 
 ### 原生交互操作确认
 
-2026-12-25（屏幕未锁定）在窗口模式下通过鼠标单击确认了选择（`native-window-selection.png`，HUD 显示「選択: Plasma Orb」）、拖动环绕和滚轮缩放。
-2026-12-28（屏幕锁定中）通过 computer use 再次确认了键盘操作（Space 暂停 / 播放、`1`〜`3` 切换显示模式、`a` 自动环绕、`h` 切换 HUD）以及 HUD 的 `120 fps ・ p95 9.2 ms` 显示。屏幕锁定时鼠标点击无法到达窗口，因此解除锁定后请启动 `./dist/bloodstone-view` 重新确认鼠标操作。
+2026-12-28 启动了英文 HUD 的 Metal 查看器窗口，确认了按钮 `Pause`、`Step`、`Reset`、`Auto-orbit`，显示模式弹出菜单 `Lighting`，`Selected: none`，`Entities 34 · Bodies 31 · Substeps 2`，`60 fps · p95 17.5 ms`（`native-window-p95.png`，显示器 60Hz），以及按键 `a` 切换自动环绕。
+2026-12-25（当时 UI 仍为日文）在窗口模式下通过鼠标单击确认了选择（选择 AABB 与 HUD 选择名称）、拖动环绕和滚轮缩放。选择逻辑此后未改动，并由 Web E2E 的单击选择测试覆盖。屏幕锁定时操作系统不会将鼠标单击传递到窗口。
 
 ## 性能测试
 
@@ -283,7 +288,7 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 | 交互启动（通过 computer use 启动） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
 | `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
 
-HUD 显示为 `120 fps ・ p95 9.2 ms`（`native-window-p95.png`）。
+HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示器环境下显示 `60 fps · p95 17.5 ms`（`native-window-p95.png`）。
 
 显示器休眠时 MTKView 的 display link 会停止，既不产生帧也不输出 `perf:` 行。`tools/verify-native.sh` 仅在测试期间用 `caffeinate` 唤醒显示器，读取并显示 `perf:` 行。
 

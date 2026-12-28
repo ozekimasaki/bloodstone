@@ -330,7 +330,7 @@ static void *get_wgl_proc(const char *name) {
 BsgWindow *bsg_window_create(int width, int height, const char *title, int visible, char *err, size_t err_cap) {
     HINSTANCE inst = GetModuleHandleA(NULL);
     if (register_class(inst) != 0) {
-        snprintf(err, err_cap, "ウィンドウクラスを登録できませんでした");
+        snprintf(err, err_cap, "Could not register the window class");
         return NULL;
     }
 
@@ -339,7 +339,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     HWND dummy = CreateWindowExA(0, "BsgWindowClass", "bsg-dummy", WS_OVERLAPPEDWINDOW, 0, 0, 32, 32, NULL, NULL,
                                  inst, NULL);
     if (!dummy) {
-        snprintf(err, err_cap, "ダミーウィンドウを作成できませんでした");
+        snprintf(err, err_cap, "Could not create the dummy window");
         return NULL;
     }
     HDC dummy_dc = GetDC(dummy);
@@ -354,14 +354,14 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     pfd.iLayerType = PFD_MAIN_PLANE;
     int dummy_pf = ChoosePixelFormat(dummy_dc, &pfd);
     if (dummy_pf == 0 || !SetPixelFormat(dummy_dc, dummy_pf, &pfd)) {
-        snprintf(err, err_cap, "ピクセルフォーマットを設定できませんでした（OpenGL ドライバーが必要です）");
+        snprintf(err, err_cap, "Could not set the pixel format (an OpenGL driver is required)");
         ReleaseDC(dummy, dummy_dc);
         DestroyWindow(dummy);
         return NULL;
     }
     HGLRC dummy_ctx = wglCreateContext(dummy_dc);
     if (!dummy_ctx || !wglMakeCurrent(dummy_dc, dummy_ctx)) {
-        snprintf(err, err_cap, "OpenGL コンテキストを作成できませんでした（OpenGL ドライバーが必要です）");
+        snprintf(err, err_cap, "Could not create the OpenGL context (an OpenGL driver is required)");
         if (dummy_ctx) {
             wglDeleteContext(dummy_ctx);
         }
@@ -377,7 +377,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
         wglDeleteContext(dummy_ctx);
         ReleaseDC(dummy, dummy_dc);
         DestroyWindow(dummy);
-        snprintf(err, err_cap, "ウィンドウ構造体を確保できませんでした");
+        snprintf(err, err_cap, "Could not allocate the window structure");
         return NULL;
     }
 
@@ -390,7 +390,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     HWND hwnd = CreateWindowExA(0, "BsgWindowClass", title ? title : "Bloodstone", style, CW_USEDEFAULT, CW_USEDEFAULT,
                                 rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, inst, w);
     if (!hwnd) {
-        snprintf(err, err_cap, "ウィンドウを作成できませんでした");
+        snprintf(err, err_cap, "Could not create the window");
         wglMakeCurrent(NULL, NULL);
         wglDeleteContext(dummy_ctx);
         ReleaseDC(dummy, dummy_dc);
@@ -401,7 +401,7 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     HDC hdc = GetDC(hwnd);
     int pf = ChoosePixelFormat(hdc, &pfd);
     if (pf == 0 || !SetPixelFormat(hdc, pf, &pfd)) {
-        snprintf(err, err_cap, "ピクセルフォーマットを設定できませんでした");
+        snprintf(err, err_cap, "Could not set the pixel format");
         ReleaseDC(hwnd, hdc);
         DestroyWindow(hwnd);
         wglMakeCurrent(NULL, NULL);
@@ -428,14 +428,14 @@ BsgWindow *bsg_window_create(int width, int height, const char *title, int visib
     DestroyWindow(dummy);
     if (!ctx) {
         snprintf(err, err_cap,
-                 "OpenGL 3.3 core コンテキストを作成できませんでした（GPU ドライバーが OpenGL 3.3 に対応している必要があります）");
+                 "Could not create an OpenGL 3.3 core context (the GPU driver must support OpenGL 3.3)");
         ReleaseDC(hwnd, hdc);
         DestroyWindow(hwnd);
         free(w);
         return NULL;
     }
     if (!wglMakeCurrent(hdc, ctx)) {
-        snprintf(err, err_cap, "OpenGL コンテキストを有効にできませんでした");
+        snprintf(err, err_cap, "Could not make the OpenGL context current");
         wglDeleteContext(ctx);
         ReleaseDC(hwnd, hdc);
         DestroyWindow(hwnd);

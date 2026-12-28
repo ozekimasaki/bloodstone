@@ -3,16 +3,16 @@ export const KIND_GRID = 1;
 export const KIND_PLASMA = 2;
 
 export const KIND_NAMES = ['pbr', 'grid', 'plasma'];
-export const KIND_LABELS = ['PBR', 'グリッド', 'プラズマ'];
+export const KIND_LABELS = ['PBR', 'Grid', 'Plasma'];
 
-export const BODY_KIND_LABELS = ['静的', '動的', 'キネマティック'];
-export const BODY_SHAPE_LABELS = ['球', '直方体', '平面'];
+export const BODY_KIND_LABELS = ['Static', 'Dynamic', 'Kinematic'];
+export const BODY_SHAPE_LABELS = ['Sphere', 'Box', 'Plane'];
 
 const MESH_LABELS = {
-  plane: '平面',
-  box: '直方体',
-  sphere: '球',
-  torus: 'トーラス',
+  plane: 'Plane',
+  box: 'Box',
+  sphere: 'Sphere',
+  torus: 'Torus',
 };
 
 export function meshDisplayName(name) {
