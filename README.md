@@ -1,24 +1,26 @@
 # Bloodstone
 
-[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal の 2 つのバックエンド。
+[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux・Windows OpenGL 3.3 の 3 つのバックエンド。
 物理演算、PBR 風シェーダー、影、シーン保存、glTF 取り込み、エディタ UI、ネイティブビューアを含む。
 
 - コア（ECS・物理・メッシュ・マテリアル・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、65 個の `bs_*` C ABI で公開する。
 - 動的確保を行わない固定容量（エンティティ 256、物理ボディ 128）。`engine/` に `Vec<`、`HashMap`、`unsafe` は使わない。
 - WebGL2 と Metal は同じフレームパケットを描画し、4 表示モードで画素単位の一致（MAE 0.000/255）を確認している。
+- Linux（X11/GLX）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux はビルドと動作を検証済み、Windows はソースとビルドスクリプトのみで実行は未検証。
 
 ## 構成
 
 ```
 engine/          Blood の共通コア（world, ecs, physics, mesh, material, light, camera, scene, gltf, json, frame, showcase, strings, api, テスト）
-shaders/glsl/    WebGL2 用 GLSL（メイン、影、空、線分、フルスクリーン）
+shaders/glsl/    WebGL2 / OpenGL 3.3 用 GLSL（メイン、影、空、線分、フルスクリーン）
 shaders/msl/     Metal 用 MSL（1 ファイルに全パス）
 web/             WebGL2 ホスト（wasm ラッパ、GL レンダラ、ショーケース / エディタ UI、アイコン、CSS）
 native/          Objective-C の Metal ビューア（AppKit、HUD、オフスクリーン CLI）
+native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Win32/WGL、CGL、HUD、オフスクリーン CLI）
 materials/       .bmat マテリアル定義 13 種と index.json
 assets/          sample.glb（取り込み検証用）
 tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
-tools/           build.sh、verify.sh、verify-native.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
+tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
 docs/            PRD.md（要件と受け入れ条件）、SPEC.md（仕様）
 dist/            ビルド生成物（.gitignore 対象）
 ```
@@ -32,6 +34,11 @@ dist/            ビルド生成物（.gitignore 対象）
 - Python 3 と Pillow（`tests/parity.py`、`tests/image_check.py`）
 - ego-browser（ブラウザ E2E と性能計測）
 
+Linux / Windows のネイティブホストを使う場合:
+
+- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、日本語フォント（Noto Sans CJK など。HUD 表示に必要）
+- Windows: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22、OpenGL 3.3 対応の GPU ドライバー。Windows 実機での動作は未検証。
+
 ## ビルド
 
 リポジトリ直下で実行する。
@@ -44,6 +51,29 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 `tools/build.sh` は `blood build` で wasm（cdylib）と staticlib + ヘッダを出力する。
 `native/build.sh` は `tools/build.sh` を呼んだ後、`clang -fobjc-arc` でネイティブビューアをリンクする。
+
+### ポータブル OpenGL 3.3 ホスト（Linux / macOS）
+
+```
+./native/gl/build.sh          # dist/bloodstone-gl
+```
+
+- `dist/libbloodstone.a` と `dist/bloodstone.h` が無ければ先に `blood build` で staticlib を生成する。済んでいれば C ソースのコンパイルとリンクだけを行う。
+- 別の場所の Blood を使う場合は `BLOOD=/path/to/blood ./native/gl/build.sh`。C コンパイラは `CC` で変更できる。
+- Linux のリンクは `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 では `sudo apt install clang libx11-dev libgl-dev`。
+- macOS では CGL のオフスクリーン専用としてビルドする（ウィンドウ表示は Metal 版 `dist/bloodstone-view`）。
+
+### Windows（Win32/WGL）
+
+Visual Studio Build Tools（`cl` または `clang-cl`）の開発者コマンドプロンプトで実行する。
+
+```
+powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
+```
+
+- `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` で DLL を作り、`native\gl\*.c`（`platform_win32.c` と `bsapi_dll.c` を含む）を `opengl32.lib user32.lib gdi32.lib` でリンクして `dist\bloodstone-gl.exe` を作る。
+- EXE は実行時に `bloodstone.dll` を `LoadLibraryA` で読み込む。探索順は環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH。
+- Windows 実機では未検証（ソースとビルドスクリプトのみ提供）。
 
 ## 起動方法
 
@@ -76,6 +106,24 @@ node tools/serve.mjs --port 4173
 - シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/msl/shaders.metal` → カレントディレクトリの `shaders/msl/shaders.metal`
 - 終了コード: 0 成功、2 引数不正、3 Metal 初期化失敗、4 シェーダーコンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
 - オフスクリーン PNG は既定 800×600、RGBA8、アルファ 255、sRGB
+
+### ネイティブ（Linux / Windows、OpenGL 3.3）
+
+```
+./dist/bloodstone-gl
+./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
+xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
+```
+
+- コマンドラインは Metal 版と同じ: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 終了コード: 0 成功、2 引数不正、3 OpenGL コンテキスト / レンダラ初期化失敗、4 シェーダー変換・コンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
+- Linux ではオフスクリーンも X11 ディスプレイが必要（DISPLAY が無い場合は `xvfb-run -a` を使う）。DISPLAY が無いと `X11 ディスプレイに接続できませんでした` で終了コード 3 になる。
+- macOS の `bloodstone-gl` はオフスクリーン専用。ウィンドウ付きで起動すると案内を表示して終了コード 3 で終わる。
+- シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/glsl` → カレントディレクトリの `shaders/glsl`
+- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → Linux は Noto Sans CJK、DejaVu Sans / Windows は Yu Gothic、Meiryo、MS Gothic、Arial / macOS は Hiragino Sans、Arial Unicode。見つからない場合は HUD を無効にして続行する。
+- Windows 版は `bloodstone.dll` を環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH の順に探す。
+- HUD の表示モードは Metal 版のポップアップの代わりに「ライティング」「アルベド」「法線」「シャドウ」を循環するボタン（クリックまたはキー 1〜4）。
 
 ## 操作
 
@@ -138,7 +186,35 @@ python3 tests/parity.py               # WebGL2 と Metal の画素比較
 node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
 ./tools/verify-native.sh              # ネイティブ検証
 node tests/perf.mjs                   # 性能計測（ego-browser、11 項目の判定）
+./tools/verify-gl.sh                  # ポータブル OpenGL ホスト検証（Linux は xvfb-run -a 経由、macOS はオフスクリーンのみ）
 ```
+
+### ポータブル OpenGL ホスト（`./tools/verify-gl.sh`）
+
+Linux では `xvfb-run -a ./tools/verify-gl.sh`、macOS では `./tools/verify-gl.sh` を実行する（macOS はオフスクリーン部分のみ）。2026-12-28 の実行結果:
+
+| 環境 | 項目 | 結果 |
+| --- | --- | --- |
+| Ubuntu 24.04（x86_64、clang 18、Mesa llvmpipe、Xvfb 1024×768、colima コンテナ） | ビルド | `blood build ... --emit staticlib` と `native/gl/build.sh` が成功（`dist/libbloodstone.a`、`dist/bloodstone-gl`） |
+| | オフスクリーン 4 表示モード 800×600 | lit / albedo / normal / shadow とも成功、`image_check: ok`（RGBA、アルファ 255、非単色） |
+| | 引数不正 5 ケース / 読み込み失敗 4 ケース | 終了コード 2 / 7 |
+| | 決定性 | 2 回の描画がバイト一致（486450 バイト） |
+| | ウィンドウ付き起動（X11） | 300 フレームの計測行 `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`（llvmpipe のソフトウェア描画のため性能値ではない） |
+| | HUD と入力 | Xvfb 上のウィンドウを取得し、日本語 HUD（ボタン 5 つ、右側に選択・統計・fps/p95）、キー `4` での表示モード切替、`h` での HUD 非表示、一時停止ボタンのクリック（「再生」に変化、サブステップ 0）、ホバー表示を確認 |
+| macOS 27.2（Apple GL、CGL） | オフスクリーン | 4 表示モード成功、`image_check: ok`、決定性 2 回ともバイト一致（487036 バイト）、終了コード 2 / 7 |
+| | ウィンドウ付き起動 | オフスクリーン専用の案内を表示して終了コード 3 |
+| Windows | クロスコンパイル | zig cc（x86_64-windows-gnu）で全ソースがビルドでき、EXE のリンクまで確認（323072 バイト）。実機での実行は未検証 |
+
+パリティ（`parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
+
+| 表示モード | Linux Mesa GL の MAE / p99 / 差 > 24 | macOS Apple GL の MAE / p99 / 差 > 24 | 判定 |
+| --- | --- | --- | --- |
+| lit | 0.004 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
+| albedo | 0.001 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
+| normal | 0.004 / 0 / 0.00% | 0.002 / 0 / 0.00% | 一致 |
+| shadow | 1.015 / 28 / 1.24% | 1.014 / 28 / 1.24% | 影の境界に幅 1 テクセルの差。差画素 1% 未満の閾値のみ超過 |
+
+shadow の差は OpenGL ホスト（Apple GL と Mesa の両方）で同じ値になり、OpenGL ホスト同士はほぼ一致する（差は lit 1174 画素・albedo 8 画素・normal 591 画素・shadow 23 画素、MAE 0.002〜0.004/255）。WebGL2 と同じ `glPolygonOffset(1.5, 2.0)` を維持している。詳細は SPEC 11.10。
 
 ### 目視確認用のスクリーンショット
 

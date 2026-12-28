@@ -23,7 +23,7 @@ if (typeof globalThis.createTaskSpace !== "function") {
 
   let server = null;
   if (!(await alive())) {
-    const log = fs.openSync("/tmp/bloodstone-serve-e2e.log", "w");
+    const log = fs.openSync(`${(await import("node:os")).tmpdir()}/bloodstone-serve-e2e.log`, "w");
     server = spawn(process.execPath, [path.join(root, "tools/serve.mjs"), "--port", String(port), "--quiet"], {
       cwd: root,
       stdio: ["ignore", log, log],
@@ -370,6 +370,21 @@ await page.waitForSelector("#add-menu:not([hidden])");
 await page.click("#btn-add-sphere");
 await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 35, undefined, { timeout: 3000 });
 await page.waitForSelector("#btn-body-add");
+await page.waitForSelector("#insp-pos-y");
+await page.focus("#insp-pos-y");
+await page.fill("#insp-pos-y", "3");
+await page.press("#insp-pos-y", "Tab");
+await page
+  .waitForFunction(
+    () => {
+      const eng = window.__bloodstone.engine;
+      const e = eng.entityRead(window.__bloodstone.state.selected);
+      return e && Math.abs(e[9] - 3) < 0.001;
+    },
+    undefined,
+    { timeout: 3000 },
+  )
+  .catch(() => {});
 const pre8 = await page.evaluate(() => {
   const eng = window.__bloodstone.engine;
   const i = window.__bloodstone.state.selected;

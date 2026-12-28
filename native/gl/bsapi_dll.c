@@ -1,0 +1,92 @@
+#include "bsapi.h"
+
+#ifdef _WIN32
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+BsApi bs_api;
+static HMODULE bs_dll = NULL;
+
+static int load_one(const char *name, void *out, size_t out_size) {
+    FARPROC p = GetProcAddress(bs_dll, name);
+    if (!p || out_size != sizeof(p)) {
+        return 0;
+    }
+    memcpy(out, &p, sizeof(p));
+    return 1;
+}
+
+int bs_api_load(char *err, size_t err_cap) {
+    char exe[1024];
+    char exe_dll[1200];
+    const char *env = getenv("BLOODSTONE_DLL");
+    bs_dll = NULL;
+    if (env && env[0]) {
+        bs_dll = LoadLibraryA(env);
+    }
+    if (!bs_dll) {
+        DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof(exe));
+        if (n > 0 && n < (DWORD)sizeof(exe)) {
+            int i = (int)n - 1;
+            while (i >= 0 && exe[i] != '\\' && exe[i] != '/') {
+                i--;
+            }
+            exe[i + 1] = 0;
+            if (snprintf(exe_dll, sizeof(exe_dll), "%sbloodstone.dll", exe) < (int)sizeof(exe_dll)) {
+                bs_dll = LoadLibraryA(exe_dll);
+            }
+        }
+    }
+    if (!bs_dll) {
+        bs_dll = LoadLibraryA("bloodstone.dll");
+    }
+    if (!bs_dll) {
+        if (err && err_cap > 0) {
+            snprintf(err, err_cap,
+                     "bloodstone.dll を読み込めませんでした（BLOODSTONE_DLL、実行ファイルと同じフォルダー、または PATH に置いてください）");
+        }
+        return -1;
+    }
+#define BSG_DLL_LOAD(field, name)                                                               \
+    do {                                                                                        \
+        if (!load_one(#name, &bs_api.field, sizeof(bs_api.field))) {                            \
+            if (err && err_cap > 0) {                                                           \
+                snprintf(err, err_cap, "bloodstone.dll に %s がありません", #name);              \
+            }                                                                                   \
+            return -1;                                                                          \
+        }                                                                                       \
+    } while (0);
+    BSG_DLL_LOAD(world_size, bs_world_size);
+    BSG_DLL_LOAD(world_init, bs_world_init);
+    BSG_DLL_LOAD(world_state, bs_world_state);
+    BSG_DLL_LOAD(scene_load, bs_scene_load);
+    BSG_DLL_LOAD(gltf_import, bs_gltf_import);
+    BSG_DLL_LOAD(demo_build, bs_demo_build);
+    BSG_DLL_LOAD(physics_step_once, bs_physics_step_once);
+    BSG_DLL_LOAD(physics_step, bs_physics_step);
+    BSG_DLL_LOAD(physics_reset, bs_physics_reset);
+    BSG_DLL_LOAD(set_viewport, bs_set_viewport);
+    BSG_DLL_LOAD(set_view_mode, bs_set_view_mode);
+    BSG_DLL_LOAD(set_paused, bs_set_paused);
+    BSG_DLL_LOAD(build_frame, bs_build_frame);
+    BSG_DLL_LOAD(camera_tick, bs_camera_tick);
+    BSG_DLL_LOAD(camera_orbit, bs_camera_orbit);
+    BSG_DLL_LOAD(camera_pan, bs_camera_pan);
+    BSG_DLL_LOAD(camera_zoom, bs_camera_zoom);
+    BSG_DLL_LOAD(camera_set_auto, bs_camera_set_auto);
+    BSG_DLL_LOAD(pick, bs_pick);
+    BSG_DLL_LOAD(entity_read, bs_entity_read);
+    BSG_DLL_LOAD(entity_name, bs_entity_name);
+    BSG_DLL_LOAD(entity_count, bs_entity_count);
+    BSG_DLL_LOAD(scene_revision, bs_scene_revision);
+    BSG_DLL_LOAD(mesh_count, bs_mesh_count);
+    BSG_DLL_LOAD(mesh_info, bs_mesh_info);
+    BSG_DLL_LOAD(mesh_read, bs_mesh_read);
+#undef BSG_DLL_LOAD
+    return 0;
+}
+
+#endif

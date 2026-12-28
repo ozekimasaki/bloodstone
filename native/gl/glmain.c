@@ -1,0 +1,812 @@
+#include "bsapi.h"
+#include "bsg_frame.h"
+#include "glfuncs.h"
+#include "glhud.h"
+#include "glplatform.h"
+#include "glrenderer.h"
+
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "vendor/stb_image_write.h"
+
+enum {
+    BS_ERR_FORMAT_C = -1,
+    BS_ERR_VERSION_C = -2,
+    BS_ERR_CAPACITY_C = -3,
+    BS_ERR_RANGE_C = -4,
+    BS_ERR_BUFFER_TOO_SMALL_C = -5,
+    BS_ERR_UNSUPPORTED_C = -6,
+    BS_ERR_STATE_C = -7,
+};
+
+typedef struct {
+    const char *scenePath;
+    const char *gltfPath;
+    const char *offscreenPath;
+    int width;
+    int height;
+    int steps;
+    int hasSteps;
+    int viewMode;
+    int hasView;
+} CLOptions;
+
+static void print_usage(FILE *out) {
+    fprintf(out,
+            "usage: bloodstone-gl [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>]\n"
+            "                      [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]\n");
+}
+
+static int parse_int_arg(const char *text, long minValue, long maxValue, long *out) {
+    if (!text || text[0] == '\0') {
+        return 0;
+    }
+    errno = 0;
+    char *end = NULL;
+    long v = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0') {
+        return 0;
+    }
+    if (v < minValue || v > maxValue) {
+        return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+static int parse_args(int argc, char **argv, CLOptions *opt) {
+    memset(opt, 0, sizeof(*opt));
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
+            print_usage(stdout);
+            exit(0);
+        } else if (strcmp(a, "--scene") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--scene に値がありません\n");
+                return 2;
+            }
+            opt->scenePath = argv[++i];
+        } else if (strcmp(a, "--gltf") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--gltf に値がありません\n");
+                return 2;
+            }
+            opt->gltfPath = argv[++i];
+        } else if (strcmp(a, "--offscreen") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--offscreen に値がありません\n");
+                return 2;
+            }
+            opt->offscreenPath = argv[++i];
+        } else if (strcmp(a, "--width") == 0 || strcmp(a, "--height") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "%s に値がありません\n", a);
+                return 2;
+            }
+            long v = 0;
+            if (!parse_int_arg(argv[++i], 1, 16384, &v)) {
+                fprintf(stderr, "%s の値が不正です\n", a);
+                return 2;
+            }
+            if (a[2] == 'w') {
+                opt->width = (int)v;
+            } else {
+                opt->height = (int)v;
+            }
+        } else if (strcmp(a, "--steps") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--steps に値がありません\n");
+                return 2;
+            }
+            long v = 0;
+            if (!parse_int_arg(argv[++i], 0, 1000000, &v)) {
+                fprintf(stderr, "--steps の値が不正です\n");
+                return 2;
+            }
+            opt->steps = (int)v;
+            opt->hasSteps = 1;
+        } else if (strcmp(a, "--view") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--view に値がありません\n");
+                return 2;
+            }
+            const char *v = argv[++i];
+            if (strcmp(v, "lit") == 0) {
+                opt->viewMode = 0;
+            } else if (strcmp(v, "albedo") == 0) {
+                opt->viewMode = 1;
+            } else if (strcmp(v, "normal") == 0) {
+                opt->viewMode = 2;
+            } else if (strcmp(v, "shadow") == 0) {
+                opt->viewMode = 3;
+            } else {
+                fprintf(stderr, "--view の値が不正です: %s\n", v);
+                return 2;
+            }
+            opt->hasView = 1;
+        } else {
+            fprintf(stderr, "不明な引数です: %s\n", a);
+            print_usage(stderr);
+            return 2;
+        }
+    }
+    return 0;
+}
+
+static const char *bs_error_message(int32_t code) {
+    switch (code) {
+        case BS_ERR_FORMAT_C:
+            return "ファイルの形式が正しくありません。";
+        case BS_ERR_VERSION_C:
+            return "未対応のバージョンです。";
+        case BS_ERR_CAPACITY_C:
+            return "容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。";
+        case BS_ERR_RANGE_C:
+            return "値またはインデックスが範囲外です。";
+        case BS_ERR_BUFFER_TOO_SMALL_C:
+            return "出力バッファが不足しています。";
+        case BS_ERR_UNSUPPORTED_C:
+            return "未対応の機能が含まれています。";
+        case BS_ERR_STATE_C:
+            return "現在の状態では実行できません。";
+        default:
+            return "不明なエラーです。";
+    }
+}
+
+static struct bloodstone_World *bs_world_create(void) {
+    size_t size = bs_api.world_size();
+    size_t aligned = (size + 15u) & ~(size_t)15u;
+    void *mem = bsg_aligned_alloc(aligned, 16);
+    if (!mem) {
+        return NULL;
+    }
+    memset(mem, 0, aligned);
+    return (struct bloodstone_World *)mem;
+}
+
+static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) {
+    if (opt->scenePath) {
+        uint8_t *data = NULL;
+        size_t len = 0;
+        if (bsg_read_file(opt->scenePath, &data, &len) != 0) {
+            fprintf(stderr, "シーンファイルを読み込めませんでした: %s\n", opt->scenePath);
+            return 7;
+        }
+        int32_t rc = bs_api.scene_load(world, data, len);
+        free(data);
+        if (rc < 0) {
+            fprintf(stderr, "シーンの読み込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->scenePath);
+            return 7;
+        }
+    } else if (opt->gltfPath) {
+        // glTF のみの指定では空のシーンへ取り込む
+    } else {
+        int32_t rc = bs_api.demo_build(world);
+        if (rc != 0) {
+            fprintf(stderr, "デモの構築に失敗しました: %s\n", bs_error_message(rc));
+            return 5;
+        }
+    }
+    if (opt->gltfPath) {
+        uint8_t *data = NULL;
+        size_t len = 0;
+        if (bsg_read_file(opt->gltfPath, &data, &len) != 0) {
+            fprintf(stderr, "glTF ファイルを読み込めませんでした: %s\n", opt->gltfPath);
+            return 7;
+        }
+        int32_t rc = bs_api.gltf_import(world, data, len);
+        free(data);
+        if (rc < 0) {
+            fprintf(stderr, "glTF の取り込みに失敗しました（%s）: %s\n", bs_error_message(rc), opt->gltfPath);
+            return 7;
+        }
+    }
+    if (opt->hasSteps && opt->steps > 0) {
+        for (int i = 0; i < opt->steps; i++) {
+            int32_t rc = bs_api.physics_step_once(world);
+            if (rc < 0) {
+                fprintf(stderr, "物理ステップに失敗しました: %s\n", bs_error_message(rc));
+                return 5;
+            }
+        }
+    }
+    return 0;
+}
+
+static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
+    int width = opt->width > 0 ? opt->width : 800;
+    int height = opt->height > 0 ? opt->height : 600;
+    char err[1024];
+    char missing[128];
+    err[0] = 0;
+
+    BsgWindow *win = bsg_window_create(width, height, "Bloodstone", 0, err, sizeof(err));
+    if (!win) {
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL コンテキストを初期化できませんでした");
+        return BSG_ERR_GL;
+    }
+    if (bsgl_load(bsg_get_proc, missing, sizeof(missing)) != 0) {
+        fprintf(stderr, "OpenGL 関数を読み込めませんでした: %s\n", missing);
+        bsg_window_destroy(win);
+        return BSG_ERR_GL;
+    }
+    {
+        const GLubyte *ver = glGetString(GL_VERSION);
+        if (ver) {
+            int major = 0;
+            const char *p = (const char *)ver;
+            while (*p >= '0' && *p <= '9') {
+                major = major * 10 + (*p - '0');
+                p++;
+            }
+            if (major < 3) {
+                fprintf(stderr, "OpenGL 3.3 が必要です（この環境のバージョン: %s）\n", (const char *)ver);
+                bsg_window_destroy(win);
+                return BSG_ERR_GL;
+            }
+        }
+    }
+
+    int err_code = BSG_ERR_GL;
+    BsGlRenderer *renderer = NULL;
+    if (bsg_renderer_create(&renderer, &err_code, err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL レンダラの初期化に失敗しました");
+        bsg_window_destroy(win);
+        return err_code;
+    }
+
+    float *frame = (float *)malloc((size_t)BSG_FRAME_MAX_WORDS * sizeof(float));
+    if (!frame) {
+        fprintf(stderr, "フレームバッファを確保できませんでした\n");
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return 6;
+    }
+    bs_api.set_viewport(world, (uint32_t)width, (uint32_t)height);
+    bs_api.set_view_mode(world, (uint32_t)opt->viewMode);
+    int32_t words = bs_api.build_frame(world, (uint32_t)width, (uint32_t)height, 1, frame, BSG_FRAME_MAX_WORDS);
+    if (words < 0) {
+        fprintf(stderr, "フレーム生成に失敗しました: %s\n", bs_error_message(words));
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return 5;
+    }
+    bsg_renderer_sync_meshes(renderer, world);
+
+    err[0] = 0;
+    if (bsg_renderer_target_create(renderer, width, height, err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "オフスクリーンのテクスチャを作成できませんでした");
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return BSG_ERR_GL;
+    }
+    if (bsg_renderer_render(renderer, world, frame, -1, width, height) != 0) {
+        fprintf(stderr, "描画に失敗しました\n");
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return BSG_ERR_GL;
+    }
+
+    size_t rowBytes = (size_t)width * 4u;
+    size_t byteCount = rowBytes * (size_t)height;
+    uint8_t *pixels = (uint8_t *)malloc(byteCount);
+    if (!pixels) {
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return 6;
+    }
+    if (bsg_renderer_target_read(renderer, width, height, pixels) != 0) {
+        fprintf(stderr, "描画結果を読み込めませんでした\n");
+        free(pixels);
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return BSG_ERR_GL;
+    }
+    for (size_t i = 3; i < byteCount; i += 4) {
+        pixels[i] = 255;
+    }
+    int wrote = stbi_write_png(opt->offscreenPath, width, height, 4, pixels, (int)rowBytes);
+    free(pixels);
+    free(frame);
+    bsg_renderer_destroy(renderer);
+    bsg_window_destroy(win);
+    if (!wrote) {
+        fprintf(stderr, "PNG の書き出しに失敗しました: %s\n", opt->offscreenPath);
+        return 6;
+    }
+    return 0;
+}
+
+typedef struct {
+    struct bloodstone_World *world;
+    BsGlRenderer *renderer;
+    BsGlHud *hud;
+    float *frame;
+    int width;
+    int height;
+    int selection;
+    int pointer_hold;
+    int drag_mode;
+    int drag_button;
+    double last_x;
+    double last_y;
+    double drag_dist;
+    int press_btn;
+    int hud_hover_down;
+    int hud_visible;
+    int mouse_x;
+    int mouse_y;
+    int last_substeps;
+    int render_error_shown;
+} AppState;
+
+static void app_toggle_play(AppState *a) {
+    float st[40];
+    if (bs_api.world_state(a->world, st, 40) != 0) {
+        return;
+    }
+    bs_api.set_paused(a->world, st[0] > 0.5f ? 0u : 1u);
+}
+
+static void app_step_once(AppState *a) {
+    bs_api.physics_step_once(a->world);
+}
+
+static void app_reset_physics(AppState *a) {
+    bs_api.physics_reset(a->world);
+}
+
+static void app_toggle_auto(AppState *a) {
+    float st[40];
+    if (bs_api.world_state(a->world, st, 40) != 0) {
+        return;
+    }
+    bs_api.camera_set_auto(a->world, st[10] > 0.5f ? 0u : 1u);
+}
+
+static void app_set_view(AppState *a, int mode) {
+    if (mode < 0 || mode > 3) {
+        return;
+    }
+    bs_api.set_view_mode(a->world, (uint32_t)mode);
+}
+
+static void app_cycle_view(AppState *a) {
+    float st[40];
+    if (bs_api.world_state(a->world, st, 40) != 0) {
+        return;
+    }
+    int view = (int)st[8];
+    if (view < 0 || view > 3) {
+        view = 0;
+    }
+    bs_api.set_view_mode(a->world, (uint32_t)((view + 1) % 4));
+}
+
+static void app_button(AppState *a, int btn) {
+    switch (btn) {
+        case BSG_HUD_BTN_PLAY:
+            app_toggle_play(a);
+            break;
+        case BSG_HUD_BTN_STEP:
+            app_step_once(a);
+            break;
+        case BSG_HUD_BTN_RESET:
+            app_reset_physics(a);
+            break;
+        case BSG_HUD_BTN_AUTO:
+            app_toggle_auto(a);
+            break;
+        case BSG_HUD_BTN_VIEW:
+            app_cycle_view(a);
+            break;
+        default:
+            break;
+    }
+}
+
+static void app_handle_event(AppState *a, const BsgEvent *ev) {
+    switch (ev->type) {
+        case BSG_EV_KEY: {
+            switch (ev->key) {
+                case BSG_KEY_SPACE:
+                    if (!ev->repeat) {
+                        app_toggle_play(a);
+                    }
+                    break;
+                case BSG_KEY_ESCAPE:
+                    a->selection = -1;
+                    break;
+                case BSG_KEY_DOT:
+                    app_step_once(a);
+                    break;
+                case BSG_KEY_R:
+                    app_reset_physics(a);
+                    break;
+                case BSG_KEY_A:
+                    app_toggle_auto(a);
+                    break;
+                case BSG_KEY_H:
+                    a->hud_visible = !a->hud_visible;
+                    break;
+                case BSG_KEY_1:
+                case BSG_KEY_2:
+                case BSG_KEY_3:
+                case BSG_KEY_4:
+                    app_set_view(a, ev->key - BSG_KEY_1);
+                    break;
+                default:
+                    break;
+            }
+            break;
+        }
+        case BSG_EV_MOUSE_DOWN: {
+            a->mouse_x = (int)ev->x;
+            a->mouse_y = (int)ev->y;
+            if (a->hud_visible && a->hud && ev->y < 44.0) {
+                int btn = ev->button == 0 ? bsg_hud_button_at(a->hud, (int)ev->x, (int)ev->y) : -1;
+                if (btn >= 0) {
+                    a->press_btn = btn;
+                    a->hud_hover_down = 1;
+                }
+                break;
+            }
+            a->drag_mode = (ev->button == 1 || ev->shift) ? 2 : 1;
+            a->drag_button = ev->button;
+            a->last_x = ev->x;
+            a->last_y = ev->y;
+            a->drag_dist = 0.0;
+            a->pointer_hold = 1;
+            break;
+        }
+        case BSG_EV_MOUSE_UP: {
+            a->mouse_x = (int)ev->x;
+            a->mouse_y = (int)ev->y;
+            if (a->press_btn >= 0) {
+                int btn = a->press_btn;
+                a->press_btn = -1;
+                a->hud_hover_down = 0;
+                if (ev->button == 0 && a->hud && bsg_hud_button_at(a->hud, (int)ev->x, (int)ev->y) == btn) {
+                    app_button(a, btn);
+                }
+                break;
+            }
+            if (a->drag_mode != 0 && ev->button == a->drag_button) {
+                if (a->drag_mode == 1 && a->drag_dist < 4.0) {
+                    int w = a->width;
+                    int h = a->height;
+                    if (w > 0 && h > 0) {
+                        float ndcX = (float)(ev->x / (double)w) * 2.0f - 1.0f;
+                        float ndcY = 1.0f - (float)(ev->y / (double)h) * 2.0f;
+                        int32_t hit = bs_api.pick(a->world, ndcX, ndcY);
+                        a->selection = hit >= 0 ? (int)hit : -1;
+                    }
+                }
+                a->drag_mode = 0;
+                a->pointer_hold = 0;
+            }
+            break;
+        }
+        case BSG_EV_MOUSE_MOVE: {
+            a->mouse_x = (int)ev->x;
+            a->mouse_y = (int)ev->y;
+            if (a->drag_mode != 0) {
+                double dx = ev->x - a->last_x;
+                double dy = ev->y - a->last_y;
+                a->drag_dist += hypot(dx, dy);
+                a->last_x = ev->x;
+                a->last_y = ev->y;
+                if (a->drag_mode == 1) {
+                    bs_api.camera_orbit(a->world, (float)dx, (float)dy);
+                } else {
+                    bs_api.camera_pan(a->world, (float)dx, (float)dy);
+                }
+            }
+            break;
+        }
+        case BSG_EV_WHEEL: {
+            a->mouse_x = (int)ev->x;
+            a->mouse_y = (int)ev->y;
+            if (a->hud_visible && a->hud && ev->y < 44.0) {
+                break;
+            }
+            bs_api.camera_zoom(a->world, (float)(-ev->dy * 100.0));
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+static void frame_stats(const double *samples, int n, double *out_avg, double *out_p95, double *out_max) {
+    double sorted[300];
+    double sum = 0.0;
+    for (int i = 0; i < n; i++) {
+        sorted[i] = samples[i];
+        sum += samples[i];
+    }
+    for (int i = 1; i < n; i++) {
+        double v = sorted[i];
+        int j = i - 1;
+        while (j >= 0 && sorted[j] > v) {
+            sorted[j + 1] = sorted[j];
+            j--;
+        }
+        sorted[j + 1] = v;
+    }
+    int idx = (int)ceil(0.95 * (double)n) - 1;
+    if (idx < 0) {
+        idx = 0;
+    }
+    if (idx > n - 1) {
+        idx = n - 1;
+    }
+    *out_avg = n > 0 ? sum / (double)n : 0.0;
+    *out_p95 = n > 0 ? sorted[idx] : 0.0;
+    *out_max = n > 0 ? sorted[n - 1] : 0.0;
+}
+
+static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
+    int start_width = opt->width > 0 ? opt->width : 1280;
+    int start_height = opt->height > 0 ? opt->height : 800;
+    char err[1024];
+    char missing[128];
+    err[0] = 0;
+
+    BsgWindow *win = bsg_window_create(start_width, start_height, "Bloodstone", 1, err, sizeof(err));
+    if (!win) {
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL コンテキストを初期化できませんでした");
+        return BSG_ERR_GL;
+    }
+    if (bsgl_load(bsg_get_proc, missing, sizeof(missing)) != 0) {
+        fprintf(stderr, "OpenGL 関数を読み込めませんでした: %s\n", missing);
+        bsg_window_destroy(win);
+        return BSG_ERR_GL;
+    }
+    {
+        const GLubyte *ver = glGetString(GL_VERSION);
+        if (ver) {
+            int major = 0;
+            const char *p = (const char *)ver;
+            while (*p >= '0' && *p <= '9') {
+                major = major * 10 + (*p - '0');
+                p++;
+            }
+            if (major < 3) {
+                fprintf(stderr, "OpenGL 3.3 が必要です（この環境のバージョン: %s）\n", (const char *)ver);
+                bsg_window_destroy(win);
+                return BSG_ERR_GL;
+            }
+        }
+    }
+
+    int err_code = BSG_ERR_GL;
+    BsGlRenderer *renderer = NULL;
+    if (bsg_renderer_create(&renderer, &err_code, err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "OpenGL レンダラの初期化に失敗しました");
+        bsg_window_destroy(win);
+        return err_code;
+    }
+    if (opt->hasView) {
+        bs_api.set_view_mode(world, (uint32_t)opt->viewMode);
+    }
+
+    BsGlHud *hud = NULL;
+    err[0] = 0;
+    if (bsg_hud_create(&hud, err, sizeof(err)) != 0) {
+        fprintf(stderr, "HUD を無効にします: %s\n", err[0] ? err : "初期化に失敗しました");
+        hud = NULL;
+    }
+
+    AppState a;
+    memset(&a, 0, sizeof(a));
+    a.world = world;
+    a.renderer = renderer;
+    a.hud = hud;
+    a.frame = (float *)malloc((size_t)BSG_FRAME_MAX_WORDS * sizeof(float));
+    if (!a.frame) {
+        fprintf(stderr, "フレームバッファを確保できませんでした\n");
+        bsg_hud_destroy(hud);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return 6;
+    }
+    a.selection = -1;
+    a.hud_visible = 1;
+    a.width = start_width;
+    a.height = start_height;
+
+    double last_frame = 0.0;
+    double hud_update = 0.0;
+    double frame_times[300];
+    int frame_time_count = 0;
+    int frame_time_pos = 0;
+    int perf_logged = 0;
+    double fps = 0.0;
+    double fps_p95 = 0.0;
+
+    while (!bsg_window_should_close(win)) {
+        BsgEvent ev;
+        while (bsg_window_poll(win, &ev)) {
+            app_handle_event(&a, &ev);
+        }
+        if (bsg_window_should_close(win)) {
+            break;
+        }
+
+        double now = bsg_time_seconds();
+        double raw = last_frame > 0.0 ? now - last_frame : 0.0;
+        if (raw < 0.0) {
+            raw = 0.0;
+        }
+        if (raw > 0.25) {
+            raw = 0.25;
+        }
+        last_frame = now;
+        float dt = (float)(raw > 0.05 ? 0.05 : raw);
+
+        bs_api.camera_tick(world, dt, a.pointer_hold ? 1u : 0u);
+        int32_t substeps = bs_api.physics_step(world, dt);
+        if (substeps >= 0) {
+            a.last_substeps = (int)substeps;
+        }
+
+        int w = bsg_window_width(win);
+        int h = bsg_window_height(win);
+        a.width = w;
+        a.height = h;
+        if (w <= 0 || h <= 0) {
+            bsg_sleep_ms(1);
+            continue;
+        }
+        bs_api.set_viewport(world, (uint32_t)w, (uint32_t)h);
+        int32_t words = bs_api.build_frame(world, (uint32_t)w, (uint32_t)h, 1, a.frame, BSG_FRAME_MAX_WORDS);
+        if (words < 0) {
+            bsg_sleep_ms(1);
+            continue;
+        }
+        bsg_renderer_sync_meshes(renderer, world);
+        if (bsg_renderer_render(renderer, world, a.frame, a.selection, w, h) != 0) {
+            if (!a.render_error_shown) {
+                a.render_error_shown = 1;
+                fprintf(stderr, "描画エラー: OpenGL の描画に失敗しました\n");
+            }
+            continue;
+        }
+
+        if (hud) {
+            BsHudState hs;
+            memset(&hs, 0, sizeof(hs));
+            float st[40];
+            if (bs_api.world_state(world, st, 40) == 0) {
+                hs.paused = st[0] > 0.5f;
+                int view = (int)st[8];
+                if (view < 0 || view > 3) {
+                    view = 0;
+                }
+                hs.view_mode = view;
+                hs.auto_orbit = st[10] > 0.5f;
+                hs.entities = (int)st[13];
+                hs.bodies = (int)st[15];
+            }
+            hs.substeps = a.last_substeps;
+            if (a.selection >= 0) {
+                float e[40];
+                if (bs_api.entity_read(world, a.selection, e, 40) == 0 && e[0] > 0.5f) {
+                    uint8_t name[64];
+                    int32_t len = bs_api.entity_name(world, a.selection, name, sizeof(name) - 1);
+                    if (len >= 0) {
+                        if (len > (int32_t)(sizeof(name) - 1)) {
+                            len = (int32_t)(sizeof(name) - 1);
+                        }
+                        name[len] = 0;
+                        snprintf(hs.selection, sizeof(hs.selection), "%s", (const char *)name);
+                    }
+                }
+            }
+            hs.has_fps = fps > 0.0;
+            hs.fps = fps;
+            hs.p95_ms = fps_p95;
+            hs.pointer_x = a.mouse_x;
+            hs.pointer_y = a.mouse_y;
+            hs.pointer_down = a.hud_hover_down;
+            hs.visible = a.hud_visible;
+            bsg_hud_draw(hud, w, h, &hs);
+        }
+        bsg_window_swap(win);
+
+        if (raw > 0.0) {
+            frame_times[frame_time_pos] = raw * 1000.0;
+            frame_time_pos = (frame_time_pos + 1) % 300;
+            if (frame_time_count < 300) {
+                frame_time_count++;
+            }
+        }
+        if (hud_update == 0.0) {
+            hud_update = now;
+        }
+        if (now - hud_update >= 0.5) {
+            double avg_ms = 0.0;
+            double p95_ms = 0.0;
+            double max_ms = 0.0;
+            frame_stats(frame_times, frame_time_count, &avg_ms, &p95_ms, &max_ms);
+            fps = avg_ms > 0.0 ? 1000.0 / avg_ms : 0.0;
+            fps_p95 = p95_ms;
+            hud_update = now;
+            if (frame_time_count >= 300 && !perf_logged) {
+                perf_logged = 1;
+                printf("perf: frames=300 avg_ms=%.2f p95_ms=%.2f max_ms=%.2f fps=%.1f substeps=%d\n", avg_ms, p95_ms,
+                       max_ms, fps, a.last_substeps);
+                fflush(stdout);
+            }
+        }
+    }
+
+    free(a.frame);
+    bsg_hud_destroy(hud);
+    bsg_renderer_destroy(renderer);
+    bsg_window_destroy(win);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    CLOptions opt;
+    int parseCode = parse_args(argc, argv, &opt);
+    if (parseCode != 0) {
+        return parseCode;
+    }
+
+    char err[1024];
+    if (bsg_platform_init(err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "プラットフォームを初期化できませんでした");
+        return BSG_ERR_GL;
+    }
+    err[0] = 0;
+    if (bs_api_load(err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err[0] ? err : "エンジン API を読み込めませんでした");
+        bsg_platform_shutdown();
+        return BSG_ERR_GL;
+    }
+
+    struct bloodstone_World *world = bs_world_create();
+    if (!world) {
+        fprintf(stderr, "World を確保できませんでした\n");
+        bsg_platform_shutdown();
+        return 5;
+    }
+    int32_t rc = bs_api.world_init(world);
+    if (rc != 0) {
+        fprintf(stderr, "World の初期化に失敗しました: %s\n", bs_error_message(rc));
+        bsg_aligned_free(world);
+        bsg_platform_shutdown();
+        return 5;
+    }
+    int setupCode = bs_setup_world(world, &opt);
+    if (setupCode != 0) {
+        bsg_aligned_free(world);
+        bsg_platform_shutdown();
+        return setupCode;
+    }
+
+    int code;
+    if (opt.offscreenPath) {
+        code = run_offscreen(world, &opt);
+    } else {
+        code = run_windowed(world, &opt);
+    }
+    bsg_aligned_free(world);
+    bsg_platform_shutdown();
+    return code;
+}

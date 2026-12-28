@@ -24,7 +24,7 @@ if (typeof globalThis.createTaskSpace !== "function") {
 
   let server = null;
   if (!(await alive())) {
-    const log = fs.openSync("/tmp/bloodstone-serve-perf.log", "w");
+    const log = fs.openSync(`${(await import("node:os")).tmpdir()}/bloodstone-serve-perf.log`, "w");
     server = spawn(process.execPath, [path.join(root, "tools/serve.mjs"), "--port", String(port), "--quiet"], {
       cwd: root,
       stdio: ["ignore", log, log],

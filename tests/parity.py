@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -234,7 +235,7 @@ def main():
     port = pick_port()
     server_proc = None
     if not server_alive(port):
-        log = open("/tmp/bloodstone-serve-parity.log", "w")
+        log = open(os.path.join(tempfile.gettempdir(), "bloodstone-serve-parity.log"), "w")
         server_proc = subprocess.Popen(
             ["node", "tools/serve.mjs", "--port", str(port), "--quiet"],
             cwd=str(ROOT), stdout=log, stderr=log,

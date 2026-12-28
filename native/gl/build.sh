@@ -1,0 +1,47 @@
+#!/bin/sh
+# ポータブル OpenGL 3.3 ホストをビルドする。
+# Linux: X11/GLX（ウィンドウ + オフスクリーン）、macOS: CGL（オフスクリーンのみ。Metal 版とのパリティ確認用）。
+set -eu
+cd "$(dirname "$0")/../.."
+
+ROOT=$(pwd)
+CC=${CC:-clang}
+BLOOD=${BLOOD:-"$HOME/.blood/bin/blood"}
+if [ ! -x "$BLOOD" ] && command -v blood >/dev/null 2>&1; then
+    BLOOD=blood
+fi
+
+mkdir -p dist
+if [ ! -s dist/libbloodstone.a ] || [ ! -s dist/bloodstone.h ]; then
+    "$BLOOD" build bloodstone --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+fi
+
+OBJDIR=dist/globj
+mkdir -p "$OBJDIR"
+CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -I native/gl -I dist"
+
+SRC="native/gl/glfuncs.c native/gl/glio.c native/gl/glrenderer.c native/gl/glhud.c native/gl/glmain.c native/gl/bsapi_static.c"
+case "$(uname -s)" in
+    Linux)
+        SRC="$SRC native/gl/platform_x11.c"
+        LIBS="-lGL -lX11 -lm -ldl"
+        ;;
+    Darwin)
+        SRC="$SRC native/gl/platform_cgl.c"
+        LIBS="-framework OpenGL"
+        ;;
+    *)
+        echo "build.sh: 未対応の OS です: $(uname -s)" >&2
+        exit 1
+        ;;
+esac
+
+OBJS=""
+for f in $SRC; do
+    o="$OBJDIR/$(basename "$f" .c).o"
+    $CC $CFLAGS -c "$f" -o "$o"
+    OBJS="$OBJS $o"
+done
+# shellcheck disable=SC2086
+$CC $OBJS dist/libbloodstone.a $LIBS -o dist/bloodstone-gl
+echo "built dist/bloodstone-gl"
