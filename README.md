@@ -10,6 +10,21 @@
 - WebGL2 と Metal は同じフレームパケットを描画し、4 表示モードで画素単位の一致（MAE 0.000/255）を確認している。
 - Linux（X11/GLX）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux はビルドと動作を検証済み、Windows はソースとビルドスクリプトのみで実行は未検証。
 
+## スクリーンショット
+
+いずれもエンジンが実際に描画した画像で、モックアップは使っていない。テストスクリプトが `tests/fixtures/out/` に書き出したものから抜粋し、`assets/screenshots/` に置いている。
+
+![WebGL2 ショーケース](assets/screenshots/showcase-webgl2.png)
+
+*WebGL2 ショーケース（1440×900）。物理演算、PBR 風マテリアル、影、グリッド、HUD。*
+
+|  |  |
+| --- | --- |
+| ![エディタ（WebGL2）](assets/screenshots/editor-webgl2.png) | ![macOS ネイティブビューア（Metal）](assets/screenshots/native-macos-metal.png) |
+| エディタ表示。シーン一覧、インスペクタ、マテリアル編集（WebGL2、1440×900） | macOS ネイティブビューア（Metal / AppKit、1280×832）。HUD に fps と p95 を表示 |
+| ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![4 表示モード](assets/screenshots/display-modes.png) |
+| Linux ネイティブ（X11/GLX + OpenGL 3.3、Mesa llvmpipe）のオフスクリーン描画（800×600） | 4 表示モード（左上から lit / albedo / normal / shadow）。Metal ネイティブのオフスクリーン描画 |
+
 ## 構成
 
 ```
@@ -20,7 +35,7 @@ web/             WebGL2 ホスト（wasm ラッパ、GL レンダラ、ショー
 native/          Objective-C の Metal ビューア（AppKit、HUD、オフスクリーン CLI）
 native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Win32/WGL、CGL、HUD、オフスクリーン CLI）
 materials/       .bmat マテリアル定義 13 種と index.json
-assets/          sample.glb（取り込み検証用）、brand/（ロゴ: bloodstone-banner.svg / .png、bloodstone-mark.svg / .png）
+assets/          sample.glb（取り込み検証用）、brand/（ロゴ）、screenshots/（README 掲載用の実描画画像）
 tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
 tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
 docs/            PRD.md（要件と受け入れ条件）、SPEC.md（仕様）

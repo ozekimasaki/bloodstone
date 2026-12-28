@@ -106,7 +106,9 @@
 │   ├── index.json
 │   └── *.bmat               ショーケース用マテリアル
 ├── assets/
-│   └── sample.glb           検証用 GLB（生成スクリプトで再生成可能）
+│   ├── sample.glb           検証用 GLB（生成スクリプトで再生成可能）
+│   ├── brand/               ロゴ（bloodstone-banner.svg / .png、bloodstone-mark.svg / .png）
+│   └── screenshots/         README 掲載用の実描画画像（テスト出力からの抜粋）
 ├── tools/
 │   ├── build.sh             wasm と staticlib のビルド
 │   ├── serve.mjs            静的 HTTP サーバー
