@@ -41,7 +41,7 @@ web/             WebGL2 ホスト（wasm ラッパ、GL レンダラ、ショー
 native/          Objective-C の Metal ビューア（AppKit、HUD、オフスクリーン CLI）
 native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Win32/WGL、CGL、HUD、オフスクリーン CLI）
 materials/       .bmat マテリアル定義 13 種と index.json
-assets/          sample.glb（取り込み検証用）、brand/（ロゴ）、screenshots/（README 掲載用の実描画画像）
+assets/          sample.glb（取り込み検証用）、brand/（ロゴ、バナー、ソーシャルプレビュー）、screenshots/（README 掲載用の実描画画像）
 tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
 tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
 docs/            PRD.md（要件と受け入れ条件）、SPEC.md（仕様）

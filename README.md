@@ -41,7 +41,7 @@ web/             WebGL2 host (wasm wrapper, GL renderer, showcase / editor UI, i
 native/          Objective-C Metal viewer (AppKit, HUD, offscreen CLI)
 native/gl/       Portable OpenGL 3.3 host (C, X11/GLX, Win32/WGL, CGL, HUD, offscreen CLI)
 materials/       13 .bmat material definitions and index.json
-assets/          sample.glb (import test), brand/ (logos), screenshots/ (real renders used in the README)
+assets/          sample.glb (import test), brand/ (logos, banner, social preview), screenshots/ (real renders used in the README)
 tests/           Blood unit tests, Node ABI tests, parity, image checks, performance tests, fixtures
 tools/           build.sh, verify.sh, verify-native.sh, verify-gl.sh, e2e.mjs, serve.mjs, make_sample_glb.mjs
 docs/            PRD.md (requirements and acceptance criteria), SPEC.md (specification)

@@ -41,7 +41,7 @@ web/             WebGL2 宿主（wasm 封装、GL 渲染器、展示场景 / 编
 native/          Objective-C 的 Metal 查看器（AppKit、HUD、离屏 CLI）
 native/gl/       便携式 OpenGL 3.3 宿主（C、X11/GLX、Win32/WGL、CGL、HUD、离屏 CLI）
 materials/       13 种 .bmat 材质定义与 index.json
-assets/          sample.glb（导入验证用）、brand/（Logo）、screenshots/（README 使用的实际渲染图片）
+assets/          sample.glb（导入验证用）、brand/（Logo、横幅、社交预览图）、screenshots/（README 使用的实际渲染图片）
 tests/           Blood 单元测试、Node ABI 测试、一致性、图像检查、性能测试、fixtures
 tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
 docs/            PRD.md（需求与验收条件）、SPEC.md（规范）
