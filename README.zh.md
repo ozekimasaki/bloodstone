@@ -1,0 +1,313 @@
+# Bloodstone
+
+[English](README.md) | [日本語](README.ja.md) | **中文**
+
+![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
+
+使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux 和 Windows 的 OpenGL 3.3。
+支持物理演算、PBR 风格着色器、阴影、场景保存与读取、glTF 导入、编辑器 UI 和原生查看器。
+
+- 核心（ECS、物理、网格、材质、场景、glTF、帧生成）实现为一个 Blood 模块，通过 65 个 `bs_*` C ABI 函数对外提供。
+- 固定容量，不做动态分配（256 个实体、128 个物理刚体）。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
+- WebGL2 与 Metal 渲染相同的帧数据包，在 4 种显示模式下逐像素一致（MAE 0.000/255）。
+- 为 Linux（X11/GLX）和 Windows（Win32/WGL）提供了仅依赖操作系统标准窗口功能的 OpenGL 3.3 原生宿主（`native/gl/`），使用相同的帧数据包、HUD 和 CLI。Linux 已完成构建和运行验证；Windows 仅提供源码和构建脚本，尚未在实机上运行验证。
+
+## 截图
+
+以下图片全部由引擎实际渲染，并非效果图。它们是从测试脚本输出到 `tests/fixtures/out/` 的图片中挑选并复制到 `assets/screenshots/` 的。
+
+![WebGL2 展示场景](assets/screenshots/showcase-webgl2.png)
+
+*WebGL2 展示场景（1440×900）：物理演算、PBR 风格材质、阴影、网格、HUD。*
+
+|  |  |
+| --- | --- |
+| ![编辑器（WebGL2）](assets/screenshots/editor-webgl2.png) | ![macOS 原生查看器（Metal）](assets/screenshots/native-macos-metal.png) |
+| 编辑器界面：场景列表、属性检查器、材质编辑（WebGL2，1440×900） | macOS 原生查看器（Metal / AppKit，1280×832），HUD 显示 fps 与 p95 |
+| ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![4 种显示模式](assets/screenshots/display-modes.png) |
+| Linux 原生（X11/GLX + OpenGL 3.3，Mesa llvmpipe）离屏渲染（800×600） | 4 种显示模式（从左上起依次为 lit / albedo / normal / shadow），Metal 原生查看器的离屏渲染 |
+
+## 目录结构
+
+```
+engine/          Blood 共享核心（world, ecs, physics, mesh, material, light, camera, scene, gltf, json, frame, showcase, strings, api, tests）
+shaders/glsl/    WebGL2 / OpenGL 3.3 用 GLSL（主通道、阴影、天空、线段、全屏）
+shaders/msl/     Metal 用 MSL（所有通道在一个文件中）
+web/             WebGL2 宿主（wasm 封装、GL 渲染器、展示场景 / 编辑器 UI、图标、CSS）
+native/          Objective-C 的 Metal 查看器（AppKit、HUD、离屏 CLI）
+native/gl/       便携式 OpenGL 3.3 宿主（C、X11/GLX、Win32/WGL、CGL、HUD、离屏 CLI）
+materials/       13 种 .bmat 材质定义与 index.json
+assets/          sample.glb（导入验证用）、brand/（Logo）、screenshots/（README 使用的实际渲染图片）
+tests/           Blood 单元测试、Node ABI 测试、一致性、图像检查、性能测试、fixtures
+tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
+docs/            PRD.md（需求与验收条件）、SPEC.md（规范）
+dist/            构建产物（已加入 .gitignore）
+```
+
+## 环境要求
+
+- 在 macOS 27.2（Apple M5、arm64）上验证
+- Blood 0.0.22（`~/.blood/bin`）
+- Xcode Command Line Tools（clang 21、Metal / AppKit 框架）
+- Node.js 26.13
+- Python 3 与 Pillow（`tests/parity.py`、`tests/image_check.py`）
+- ego-browser（浏览器 E2E 与性能测试）
+
+使用 Linux / Windows 原生宿主时：
+
+- Linux: clang 16 及以上（已在 Ubuntu 24.04 的 clang 18 上验证）、`libx11-dev`、`libgl-dev`、X11 显示环境（无头验证使用 Xvfb 与 Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（验证时）、日文字体（如 Noto Sans CJK，HUD 显示需要）
+- Windows: Visual Studio Build Tools（`cl` 或 `clang-cl`）、Blood 0.0.22、支持 OpenGL 3.3 的 GPU 驱动。尚未在 Windows 实机上验证。
+
+## 构建
+
+在仓库根目录执行。
+
+```
+export PATH="$HOME/.blood/bin:$PATH"
+./tools/build.sh      # dist/bloodstone.wasm, dist/libbloodstone.a, dist/bloodstone.h
+./native/build.sh     # 上述内容加上 dist/bloodstone-view
+```
+
+`tools/build.sh` 通过 `blood build` 输出 wasm（cdylib）、静态库与头文件。
+`native/build.sh` 先调用 `tools/build.sh`，再用 `clang -fobjc-arc` 链接原生查看器。
+
+### 便携式 OpenGL 3.3 宿主（Linux / macOS）
+
+```
+./native/gl/build.sh          # dist/bloodstone-gl
+```
+
+- 如果没有 `dist/libbloodstone.a` 和 `dist/bloodstone.h`，先用 `blood build` 生成静态库。已有的话只编译和链接 C 源码。
+- 使用其他位置的 Blood 时执行 `BLOOD=/path/to/blood ./native/gl/build.sh`。C 编译器可通过 `CC` 修改。
+- Linux 链接使用 `-lGL -lX11 -lm -ldl`。在 Ubuntu 24.04 上安装 `sudo apt install clang libx11-dev libgl-dev`。
+- 在 macOS 上只构建 CGL 离屏版本（窗口显示请使用 Metal 版 `dist/bloodstone-view`）。
+
+### Windows（Win32/WGL）
+
+在 Visual Studio Build Tools（`cl` 或 `clang-cl`）的开发人员命令提示符中执行。
+
+```
+powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
+```
+
+- 用 `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` 生成 DLL，再把 `native\gl\*.c`（含 `platform_win32.c` 与 `bsapi_dll.c`）与 `opengl32.lib user32.lib gdi32.lib` 链接，生成 `dist\bloodstone-gl.exe`。
+- EXE 运行时通过 `LoadLibraryA` 加载 `bloodstone.dll`。查找顺序为环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH。
+- 尚未在 Windows 实机上验证（仅提供源码和构建脚本）。
+
+## 运行方法
+
+### Web
+
+```
+node tools/serve.mjs --port 4173
+```
+
+打开 `http://localhost:4173/`（302 重定向到 `/web/`）。`file://` 下 wasm 和 fetch 无法工作，请务必通过服务器访问。
+
+| URL | 内容 |
+| --- | --- |
+| `/web/` 或 `?mode=showcase` | 展示场景：顶部栏、播放控制、显示模式、操作提示、切换到编辑器。 |
+| `?mode=editor` | 编辑器：场景列表、属性检查器、添加 / 删除、文件导入导出。 |
+| `?mode=plain&w=800&h=600&steps=180&view=lit` | 验证用纯渲染模式，无 UI。`scene=<URL>` 指定 `.bscene`，`gltf=<URL>` 指定 `.glb`。通过 `__bloodstoneReady` / `__bloodstoneError` 通知完成。 |
+
+普通模式下 `window.__bloodstone` 公开 `{ stats, state }`。
+
+### 原生（macOS Metal）
+
+```
+./dist/bloodstone-view
+./dist/bloodstone-view --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-view --offscreen out.png --scene scene.bscene
+./dist/bloodstone-view --offscreen out.png --gltf assets/sample.glb
+```
+
+- 命令行: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 着色器查找顺序: 环境变量 `BLOODSTONE_SHADERS` → 可执行文件旁的 `../shaders/msl/shaders.metal` → 当前目录的 `shaders/msl/shaders.metal`
+- 退出码: 0 成功、2 参数错误、3 Metal 初始化失败、4 着色器编译失败、5 Blood 错误、6 图像写入失败、7 场景 / glTF 读取失败
+- 离屏 PNG 默认为 800×600、RGBA8、alpha 255、sRGB
+
+### 原生（Linux / Windows、OpenGL 3.3）
+
+```
+./dist/bloodstone-gl
+./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
+xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
+```
+
+- 命令行与 Metal 版相同: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 退出码: 0 成功、2 参数错误、3 OpenGL 上下文 / 渲染器初始化失败、4 着色器转换或编译失败、5 Blood 错误、6 图像写入失败、7 场景 / glTF 读取失败
+- 在 Linux 上，即使是离屏渲染也需要 X11 显示环境（没有 DISPLAY 时使用 `xvfb-run -a`）。没有 DISPLAY 时会输出 `X11 ディスプレイに接続できませんでした`（无法连接到 X11 显示环境）并以退出码 3 结束。
+- macOS 的 `bloodstone-gl` 仅支持离屏。带窗口启动时会显示提示并以退出码 3 结束。
+- 着色器查找顺序: 环境变量 `BLOODSTONE_SHADERS` → 可执行文件旁的 `../shaders/glsl` → 当前目录的 `shaders/glsl`
+- 字体查找顺序: 环境变量 `BLOODSTONE_FONT` → Linux 为 Noto Sans CJK、DejaVu Sans / Windows 为 Yu Gothic、Meiryo、MS Gothic、Arial / macOS 为 Hiragino Sans、Arial Unicode。找不到时禁用 HUD 并继续运行。
+- Windows 版按环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH 的顺序查找 `bloodstone.dll`。
+- HUD 的显示模式不使用 Metal 版的弹出菜单，而是用循环按钮（点击或按键 1〜4）在「ライティング」「アルベド」「法線」「シャドウ」（光照 / 反照率 / 法线 / 阴影）之间切换。
+
+## 操作
+
+### 通用（Web 与原生）
+
+| 操作 | 行为 |
+| --- | --- |
+| 左键拖动 | 环绕相机 |
+| 右键拖动 / Shift + 左键拖动 | 平移相机 |
+| 滚轮 / 滚动 | 缩放相机 |
+| 单击（移动距离小于 4px） | 选中点击的实体 |
+| Space | 播放 / 暂停 |
+| `.` | 前进一帧（单步） |
+| R | 重置物理（相机位置不变） |
+| A | 切换自动环绕 |
+| 1〜4 | 显示模式（光照 / 反照率 / 法线 / 阴影） |
+| Esc | 取消选择 |
+| Delete / Backspace | 删除选中的实体（仅编辑器） |
+| H | 切换 HUD 显示（仅原生） |
+
+### Web 特有
+
+- 触摸：单指拖动环绕，双指捏合缩放，双指拖动平移。
+- 输入框或选择列表获得焦点时禁用快捷键。
+- 编辑器：场景列表（显示切换、选择、删除、添加（球 / 长方体 / 平面 / 圆环）、glTF 导入）、属性检查器（名称、位置 / 旋转 / 缩放、显示与投射阴影、材质选择 / 复制 / 导出 / 导入、材质参数、物理刚体添加 / 删除 / 编辑、重力 / 反弹系数 / 时间缩放 / 脉冲）、`.bscene` 保存 / 读取、新建场景。
+- 加载时拒绝超过 4 MiB 的文件。失败信息以日文显示在顶部中央的通知区域（错误使用 `role="alert"`）。
+- 宽度小于 900px 时左右面板变为抽屉，小于 520px 时按钮只显示图标。最窄到 360px 宽度都不会出现横向滚动条。
+- 在 `prefers-reduced-motion: reduce` 下，自动环绕初始值为 0，UI 过渡动画被禁用。按下播放之前物理不会推进。
+
+## 验证
+
+### 一次运行全部检查
+
+```
+./tools/verify.sh
+```
+
+2026-12-28 的执行结果（全部 10 项成功，退出码 0）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 1. Blood 版本 | 0.0.22 |
+| 2. 构建 | wasm、静态库、原生均成功 |
+| 3. 静态检查 | `engine/` 中没有 `Vec<`、`HashMap`、`unsafe` |
+| 4. `blood check` | ok |
+| 5. `blood lint` | 0 条 |
+| 6. `blood test` | 31 项全部通过（无缓存执行报告 `executed=31 passed=31 failed=0`） |
+| 7. Node ABI 测试 | 11 项通过 |
+| 8. 一致性（WebGL2 vs Metal） | 4 种显示模式均为 MAE 0.000/255、p99 0/255、差值超过 24/255 的像素 0.00% |
+| 9. 浏览器 E2E | 27 项通过，0 项失败（控制台错误 0） |
+| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功。重新运行并唤醒显示器后，确认到 `perf:` 行（平均 8.33 ms、p95 9.18 ms、120.0 fps） |
+
+单独执行时：
+
+```
+export PATH="$HOME/.blood/bin:$PATH"
+BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 31 个 Blood 单元测试
+node --test tests/abi.test.mjs        # Node ABI 测试
+python3 tests/parity.py               # WebGL2 与 Metal 的像素比较
+node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
+./tools/verify-native.sh              # 原生验证
+node tests/perf.mjs                   # 性能测试（ego-browser、11 项判定）
+./tools/verify-gl.sh                  # 便携式 OpenGL 宿主验证（Linux 通过 xvfb-run -a，macOS 仅离屏）
+```
+
+### 便携式 OpenGL 宿主（`./tools/verify-gl.sh`）
+
+在 Linux 上执行 `xvfb-run -a ./tools/verify-gl.sh`，在 macOS 上执行 `./tools/verify-gl.sh`（仅离屏部分）。2026-12-28 的执行结果：
+
+| 环境 | 项目 | 结果 |
+| --- | --- | --- |
+| Ubuntu 24.04（x86_64、clang 18、Mesa llvmpipe、Xvfb 1024×768、colima 容器） | 构建 | `blood build ... --emit staticlib` 与 `native/gl/build.sh` 成功（`dist/libbloodstone.a`、`dist/bloodstone-gl`） |
+| | 离屏 4 种显示模式 800×600 | lit / albedo / normal / shadow 均成功，`image_check: ok`（RGBA、alpha 255、非单色） |
+| | 非法参数 5 例 / 加载失败 4 例 | 退出码 2 / 7 |
+| | 确定性 | 两次渲染字节一致（486450 字节） |
+| | 带窗口启动（X11） | 300 帧的计量行 `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`（llvmpipe 软件渲染，不能作为性能数值） |
+| | HUD 与输入 | 抓取 Xvfb 上的窗口，确认了日文 HUD（5 个按钮，右侧为选择、统计、fps/p95）、按键 `4` 切换显示模式、按键 `h` 隐藏 HUD、点击暂停按钮（文字变为「再生」，子步数 0）以及鼠标悬停效果 |
+| macOS 27.2（Apple GL、CGL） | 离屏 | 4 种显示模式成功、`image_check: ok`、两次渲染字节一致（487036 字节）、退出码 2 / 7 |
+| | 带窗口启动 | 显示仅支持离屏的提示并以退出码 3 结束 |
+| Windows | 交叉编译 | 用 zig cc（x86_64-windows-gnu）可编译全部源码，并已确认 EXE 链接（323072 字节）。尚未在实机运行验证 |
+
+一致性（`parity.bscene`、800×600，与 WebGL2 / Metal 图像比较）：
+
+| 显示模式 | Linux Mesa GL 的 MAE / p99 / 差值 > 24 | macOS Apple GL 的 MAE / p99 / 差值 > 24 | 判定 |
+| --- | --- | --- | --- |
+| lit | 0.004 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
+| albedo | 0.001 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
+| normal | 0.004 / 0 / 0.00% | 0.002 / 0 / 0.00% | 一致 |
+| shadow | 1.015 / 28 / 1.24% | 1.014 / 28 / 1.24% | 阴影边界处宽 1 个 texel 的差异。仅超过差值大于 24 的像素占比（<1%）这一项阈值 |
+
+shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，OpenGL 宿主之间也基本一致（差异为 lit 1174 像素、albedo 8 像素、normal 591 像素、shadow 23 像素，MAE 0.002〜0.004/255）。OpenGL 宿主保持了与 WebGL2 相同的 `glPolygonOffset(1.5, 2.0)`。详见 SPEC 11.10。
+
+### 目视确认用截图
+
+输出到 `tests/fixtures/out/`（不纳入 git）。
+
+- Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`perf-web-1440.png`、`perf-web-375.png`
+- Web 材质编辑前后: `e2e-07-mat-before.png`、`e2e-07-mat-after.png`
+- 原生: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（启动后、未选择）、`native-window-selection.png`（单击选择）、`native-window-p95.png`（HUD 的 fps 与 p95）
+- 一致性: `parity_web_*.png` 与 `parity_native_*.png`
+
+### 原生交互操作确认
+
+2026-12-25（屏幕未锁定）在窗口模式下通过鼠标单击确认了选择（`native-window-selection.png`，HUD 显示「選択: Plasma Orb」）、拖动环绕和滚轮缩放。
+2026-12-28（屏幕锁定中）通过 computer use 再次确认了键盘操作（Space 暂停 / 播放、`1`〜`3` 切换显示模式、`a` 自动环绕、`h` 切换 HUD）以及 HUD 的 `120 fps ・ p95 9.2 ms` 显示。屏幕锁定时鼠标点击无法到达窗口，因此解除锁定后请启动 `./dist/bloodstone-view` 重新确认鼠标操作。
+
+## 性能测试
+
+测试环境：Apple M5、macOS 27.2.1、内置显示器 3024×1964 Retina（最高 120Hz）、Node.js 26.13、ego-browser 内置 Chromium、Blood 0.0.22。
+
+### Web（`node tests/perf.mjs`）
+
+交互运行展示场景（`?mode=showcase`、34 个实体、31 个刚体、开启自动环绕），取 300 帧之后最近 300 帧的数值。
+
+| 条件 | 分辨率 | 平均 fps | 平均帧时间 | p95 | 画布 |
+| --- | --- | --- | --- | --- | --- |
+| 1440×900 DPR 1 | 1440×900 | 120 | 8.33 ms | 10.0 ms | 1440×828 |
+| 1440×900 DPR 2（参考） | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
+
+显示模式为光照，普通帧（dt = 1/60 秒）的子步数为 2。
+
+128 个刚体（1 个静态平面 + 127 个动态球）的物理步进。每个条件 300 次，测试前重置。
+
+| 条件 | 子步数 | 平均 | p95 | 最大 |
+| --- | --- | --- | --- | --- |
+| `physicsStepOnce()` | 1 | 0.113 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(1/60)` | 2 | 0.112 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)`（钳制上限） | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
+
+帧生成 + 网格同步（128 个实体、1440×900、300 次）：平均 0.005 ms、p95 0 ms、最大 0.2 ms。p95 为 0 ms 是因为 `performance.now()` 的分辨率限制。
+
+### Metal（原生查看器）
+
+窗口 1280×800（Retina 可绘制区域 2560×1600）、120Hz、展示场景。达到 300 帧时向标准输出打印 `perf:` 行。
+
+| 运行 | 平均帧时间 | p95 | 最大 | 平均 fps | 子步数 |
+| --- | --- | --- | --- | --- | --- |
+| 交互启动（通过 computer use 启动） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
+| `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
+
+HUD 显示为 `120 fps ・ p95 9.2 ms`（`native-window-p95.png`）。
+
+显示器休眠时 MTKView 的 display link 会停止，既不产生帧也不输出 `perf:` 行。`tools/verify-native.sh` 仅在测试期间用 `caffeinate` 唤醒显示器，读取并显示 `perf:` 行。
+
+### 与目标对比
+
+| 目标 | 实测 | 判定 |
+| --- | --- | --- |
+| Web 平均 60fps 以上 | 120 fps（DPR 1 / DPR 2 均如此） | 达成 |
+| 95 百分位 16.7ms 以下 | Web 10.0 ms、Metal 9.29 ms | 达成 |
+| 128 个刚体、最多 6 个子步时每帧低于 1ms | 平均 0.215 ms、p95 0.4 ms | 达成 |
+| 帧生成与网格同步低于 0.5ms | 平均 0.005 ms | 达成 |
+
+## 已知限制
+
+- 容量固定（256 个实体、128 个刚体）。超出即报错。
+- 不处理纹理图片、蒙皮和动画。UV 用于网格和程序化等离子的生成。
+- 阴影仅支持 1 盏方向光。
+- 编辑器通过数值输入编辑变换，没有 3D 操纵器。旋转仅支持 XYZ 欧拉角。
+- 没有实体的父子层级。glTF 的层级在导入时展平为世界变换。
+- 物理为单线程，采用全对遍历。
+- 浏览器 E2E 与性能测试需要 ego-browser。
+- 原生窗口验证需要显示器处于唤醒状态。屏幕锁定时操作系统不会传递鼠标输入，因此此时的交互确认仅限于键盘和 HUD。
+
+## 文档
+
+- [docs/PRD.md](docs/PRD.md) — 需求、非功能需求、成功指标与验收条件（日文）
+- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、渲染、着色器、资源格式、UI、验证、性能测试的规范（日文）

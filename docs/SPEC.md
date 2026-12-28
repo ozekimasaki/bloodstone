@@ -40,7 +40,9 @@
 .
 ├── workspace.blood          ワークスペース定義（members: ["engine"]）
 ├── package.lock             依存ロック（math v0.0.22）
-├── README.md
+├── README.md               英語（メイン）
+├── README.ja.md            日本語
+├── README.zh.md            中国語（簡体字）
 ├── docs/
 │   ├── PRD.md
 │   └── SPEC.md

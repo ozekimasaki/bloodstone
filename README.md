@@ -1,98 +1,100 @@
 # Bloodstone
 
-![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
+**English** | [日本語](README.ja.md) | [中文](README.zh.md)
 
-[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux・Windows OpenGL 3.3 の 3 つのバックエンド。
-物理演算、PBR 風シェーダー、影、シーン保存、glTF 取り込み、エディタ UI、ネイティブビューアを含む。
+![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
-- コア（ECS・物理・メッシュ・マテリアル・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、65 個の `bs_*` C ABI で公開する。
-- 動的確保を行わない固定容量（エンティティ 256、物理ボディ 128）。`engine/` に `Vec<`、`HashMap`、`unsafe` は使わない。
-- WebGL2 と Metal は同じフレームパケットを描画し、4 表示モードで画素単位の一致（MAE 0.000/255）を確認している。
-- Linux（X11/GLX）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux はビルドと動作を検証済み、Windows はソースとビルドスクリプトのみで実行は未検証。
+A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
+It includes rigid-body physics, PBR-style shaders, shadows, scene save/load, glTF import, an editor UI, and native viewers.
 
-## スクリーンショット
+- The core (ECS, physics, meshes, materials, scenes, glTF, frame generation) is a single Blood module exposed through 65 `bs_*` C ABI functions.
+- Fixed capacity with no dynamic allocation (256 entities, 128 physics bodies). `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
+- WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255).
+- A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux has been built and verified; Windows ships source and build scripts only and has not been run.
 
-いずれもエンジンが実際に描画した画像で、モックアップは使っていない。テストスクリプトが `tests/fixtures/out/` に書き出したものから抜粋し、`assets/screenshots/` に置いている。
+## Screenshots
 
-![WebGL2 ショーケース](assets/screenshots/showcase-webgl2.png)
+Every image below was rendered by the engine itself; none are mockups. They are excerpts from the images written to `tests/fixtures/out/` by the test scripts and copied to `assets/screenshots/`.
 
-*WebGL2 ショーケース（1440×900）。物理演算、PBR 風マテリアル、影、グリッド、HUD。*
+![WebGL2 showcase](assets/screenshots/showcase-webgl2.png)
+
+*WebGL2 showcase (1440×900): physics, PBR-style materials, shadows, grid, and HUD.*
 
 |  |  |
 | --- | --- |
-| ![エディタ（WebGL2）](assets/screenshots/editor-webgl2.png) | ![macOS ネイティブビューア（Metal）](assets/screenshots/native-macos-metal.png) |
-| エディタ表示。シーン一覧、インスペクタ、マテリアル編集（WebGL2、1440×900） | macOS ネイティブビューア（Metal / AppKit、1280×832）。HUD に fps と p95 を表示 |
-| ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![4 表示モード](assets/screenshots/display-modes.png) |
-| Linux ネイティブ（X11/GLX + OpenGL 3.3、Mesa llvmpipe）のオフスクリーン描画（800×600） | 4 表示モード（左上から lit / albedo / normal / shadow）。Metal ネイティブのオフスクリーン描画 |
+| ![Editor (WebGL2)](assets/screenshots/editor-webgl2.png) | ![macOS native viewer (Metal)](assets/screenshots/native-macos-metal.png) |
+| Editor view: scene list, inspector, material editing (WebGL2, 1440×900) | macOS native viewer (Metal / AppKit, 1280×832) with fps and p95 in the HUD |
+| ![Linux OpenGL 3.3](assets/screenshots/linux-opengl.png) | ![Four display modes](assets/screenshots/display-modes.png) |
+| Linux native (X11/GLX + OpenGL 3.3, Mesa llvmpipe) offscreen render (800×600) | Four display modes (lit / albedo / normal / shadow, from top-left), offscreen renders from the Metal native viewer |
 
-## 構成
+## Layout
 
 ```
-engine/          Blood の共通コア（world, ecs, physics, mesh, material, light, camera, scene, gltf, json, frame, showcase, strings, api, テスト）
-shaders/glsl/    WebGL2 / OpenGL 3.3 用 GLSL（メイン、影、空、線分、フルスクリーン）
-shaders/msl/     Metal 用 MSL（1 ファイルに全パス）
-web/             WebGL2 ホスト（wasm ラッパ、GL レンダラ、ショーケース / エディタ UI、アイコン、CSS）
-native/          Objective-C の Metal ビューア（AppKit、HUD、オフスクリーン CLI）
-native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Win32/WGL、CGL、HUD、オフスクリーン CLI）
-materials/       .bmat マテリアル定義 13 種と index.json
-assets/          sample.glb（取り込み検証用）、brand/（ロゴ）、screenshots/（README 掲載用の実描画画像）
-tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
-tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
-docs/            PRD.md（要件と受け入れ条件）、SPEC.md（仕様）
-dist/            ビルド生成物（.gitignore 対象）
+engine/          Shared Blood core (world, ecs, physics, mesh, material, light, camera, scene, gltf, json, frame, showcase, strings, api, tests)
+shaders/glsl/    GLSL for WebGL2 / OpenGL 3.3 (main, shadow, sky, lines, fullscreen)
+shaders/msl/     MSL for Metal (all passes in one file)
+web/             WebGL2 host (wasm wrapper, GL renderer, showcase / editor UI, icons, CSS)
+native/          Objective-C Metal viewer (AppKit, HUD, offscreen CLI)
+native/gl/       Portable OpenGL 3.3 host (C, X11/GLX, Win32/WGL, CGL, HUD, offscreen CLI)
+materials/       13 .bmat material definitions and index.json
+assets/          sample.glb (import test), brand/ (logos), screenshots/ (real renders used in the README)
+tests/           Blood unit tests, Node ABI tests, parity, image checks, performance tests, fixtures
+tools/           build.sh, verify.sh, verify-native.sh, verify-gl.sh, e2e.mjs, serve.mjs, make_sample_glb.mjs
+docs/            PRD.md (requirements and acceptance criteria), SPEC.md (specification)
+dist/            Build outputs (gitignored)
 ```
 
-## 必要環境
+## Requirements
 
-- macOS 27.2（Apple M5、arm64）で検証
-- Blood 0.0.22（`~/.blood/bin`）
-- Xcode Command Line Tools（clang 21、Metal / AppKit フレームワーク）
+- Verified on macOS 27.2 (Apple M5, arm64)
+- Blood 0.0.22 (`~/.blood/bin`)
+- Xcode Command Line Tools (clang 21, Metal / AppKit frameworks)
 - Node.js 26.13
-- Python 3 と Pillow（`tests/parity.py`、`tests/image_check.py`）
-- ego-browser（ブラウザ E2E と性能計測）
+- Python 3 and Pillow (`tests/parity.py`, `tests/image_check.py`)
+- ego-browser (browser E2E and performance tests)
 
-Linux / Windows のネイティブホストを使う場合:
+For the Linux / Windows native host:
 
-- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、日本語フォント（Noto Sans CJK など。HUD 表示に必要）
-- Windows: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22、OpenGL 3.3 対応の GPU ドライバー。Windows 実機での動作は未検証。
+- Linux: clang 16 or later (verified with clang 18 on Ubuntu 24.04), `libx11-dev`, `libgl-dev`, an X11 display (headless verification uses Xvfb with Mesa llvmpipe), Blood 0.0.22, `python3-pil` (for verification), a Japanese font such as Noto Sans CJK (needed for HUD text)
+- Windows: Visual Studio Build Tools (`cl` or `clang-cl`), Blood 0.0.22, an OpenGL 3.3 GPU driver. Not verified on real Windows hardware.
 
-## ビルド
+## Building
 
-リポジトリ直下で実行する。
+Run from the repository root.
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 ./tools/build.sh      # dist/bloodstone.wasm, dist/libbloodstone.a, dist/bloodstone.h
-./native/build.sh     # 上記に加えて dist/bloodstone-view
+./native/build.sh     # the above plus dist/bloodstone-view
 ```
 
-`tools/build.sh` は `blood build` で wasm（cdylib）と staticlib + ヘッダを出力する。
-`native/build.sh` は `tools/build.sh` を呼んだ後、`clang -fobjc-arc` でネイティブビューアをリンクする。
+`tools/build.sh` runs `blood build` to emit the wasm (cdylib), the static library, and the header.
+`native/build.sh` calls `tools/build.sh` and then links the native viewer with `clang -fobjc-arc`.
 
-### ポータブル OpenGL 3.3 ホスト（Linux / macOS）
+### Portable OpenGL 3.3 host (Linux / macOS)
 
 ```
 ./native/gl/build.sh          # dist/bloodstone-gl
 ```
 
-- `dist/libbloodstone.a` と `dist/bloodstone.h` が無ければ先に `blood build` で staticlib を生成する。済んでいれば C ソースのコンパイルとリンクだけを行う。
-- 別の場所の Blood を使う場合は `BLOOD=/path/to/blood ./native/gl/build.sh`。C コンパイラは `CC` で変更できる。
-- Linux のリンクは `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 では `sudo apt install clang libx11-dev libgl-dev`。
-- macOS では CGL のオフスクリーン専用としてビルドする（ウィンドウ表示は Metal 版 `dist/bloodstone-view`）。
+- If `dist/libbloodstone.a` and `dist/bloodstone.h` are missing, build the static library with `blood build` first. Otherwise the script only compiles and links the C sources.
+- To use Blood from another location, run `BLOOD=/path/to/blood ./native/gl/build.sh`. Override the C compiler with `CC`.
+- On Linux the link uses `-lGL -lX11 -lm -ldl`. On Ubuntu 24.04 install `sudo apt install clang libx11-dev libgl-dev`.
+- On macOS the binary is built as CGL offscreen-only (use the Metal viewer `dist/bloodstone-view` for a window).
 
-### Windows（Win32/WGL）
+### Windows (Win32/WGL)
 
-Visual Studio Build Tools（`cl` または `clang-cl`）の開発者コマンドプロンプトで実行する。
+Run in a Visual Studio Build Tools (`cl` or `clang-cl`) developer command prompt.
 
 ```
 powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 ```
 
-- `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` で DLL を作り、`native\gl\*.c`（`platform_win32.c` と `bsapi_dll.c` を含む）を `opengl32.lib user32.lib gdi32.lib` でリンクして `dist\bloodstone-gl.exe` を作る。
-- EXE は実行時に `bloodstone.dll` を `LoadLibraryA` で読み込む。探索順は環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH。
-- Windows 実機では未検証（ソースとビルドスクリプトのみ提供）。
+- Creates the DLL with `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll`, then links `native\gl\*.c` (including `platform_win32.c` and `bsapi_dll.c`) against `opengl32.lib user32.lib gdi32.lib` to produce `dist\bloodstone-gl.exe`.
+- At runtime the EXE loads `bloodstone.dll` with `LoadLibraryA`. Search order: the `BLOODSTONE_DLL` environment variable, the folder containing the EXE, then PATH.
+- Not verified on real Windows hardware (source and build script only).
 
-## 起動方法
+## Running
 
 ### Web
 
@@ -100,17 +102,17 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 node tools/serve.mjs --port 4173
 ```
 
-`http://localhost:4173/` を開く（`/web/` へ 302 転送）。`file://` では wasm と fetch が動かないため、必ずサーバー経由で開く。
+Open `http://localhost:4173/` (302 redirect to `/web/`). `file://` does not work because wasm and fetch fail there, so always go through the server.
 
-| URL | 内容 |
+| URL | Contents |
 | --- | --- |
-| `/web/` または `?mode=showcase` | ショーケース。上部バー、再生制御、表示モード、操作ヒント、エディタへの切替。 |
-| `?mode=editor` | エディタ。シーン一覧、インスペクタ、追加・削除、ファイル入出力。 |
-| `?mode=plain&w=800&h=600&steps=180&view=lit` | 検証用の描画専用モード。UI なし。`scene=<URL>` で `.bscene`、`gltf=<URL>` で `.glb` を指定できる。`__bloodstoneReady` / `__bloodstoneError` で完了を通知する。 |
+| `/web/` or `?mode=showcase` | Showcase: top bar, playback controls, display modes, control hints, switch to editor. |
+| `?mode=editor` | Editor: scene list, inspector, add / delete, file import / export. |
+| `?mode=plain&w=800&h=600&steps=180&view=lit` | Render-only mode for verification, no UI. `scene=<URL>` loads a `.bscene`; `gltf=<URL>` loads a `.glb`. Signals completion via `__bloodstoneReady` / `__bloodstoneError`. |
 
-通常モードでは `window.__bloodstone` に `{ stats, state }` を公開する。
+In normal mode, `window.__bloodstone` exposes `{ stats, state }`.
 
-### ネイティブ
+### Native (macOS Metal)
 
 ```
 ./dist/bloodstone-view
@@ -119,193 +121,193 @@ node tools/serve.mjs --port 4173
 ./dist/bloodstone-view --offscreen out.png --gltf assets/sample.glb
 ```
 
-- コマンドライン: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
-- シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/msl/shaders.metal` → カレントディレクトリの `shaders/msl/shaders.metal`
-- 終了コード: 0 成功、2 引数不正、3 Metal 初期化失敗、4 シェーダーコンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
-- オフスクリーン PNG は既定 800×600、RGBA8、アルファ 255、sRGB
+- Command line: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- Shader search order: environment variable `BLOODSTONE_SHADERS` → `<executable dir>/../shaders/msl/shaders.metal` → `shaders/msl/shaders.metal` in the current directory
+- Exit codes: 0 success, 2 invalid arguments, 3 Metal initialization failed, 4 shader compilation failed, 5 Blood error, 6 image write failed, 7 scene / glTF load failed
+- Offscreen PNGs are 800×600 by default, RGBA8, alpha 255, sRGB
 
-### ネイティブ（Linux / Windows、OpenGL 3.3）
+### Native (Linux / Windows, OpenGL 3.3)
 
 ```
 ./dist/bloodstone-gl
 ./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
 ./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
-xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
+xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 ```
 
-- コマンドラインは Metal 版と同じ: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
-- 終了コード: 0 成功、2 引数不正、3 OpenGL コンテキスト / レンダラ初期化失敗、4 シェーダー変換・コンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
-- Linux ではオフスクリーンも X11 ディスプレイが必要（DISPLAY が無い場合は `xvfb-run -a` を使う）。DISPLAY が無いと `X11 ディスプレイに接続できませんでした` で終了コード 3 になる。
-- macOS の `bloodstone-gl` はオフスクリーン専用。ウィンドウ付きで起動すると案内を表示して終了コード 3 で終わる。
-- シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/glsl` → カレントディレクトリの `shaders/glsl`
-- フォントの探索順: 環境変数 `BLOODSTONE_FONT` → Linux は Noto Sans CJK、DejaVu Sans / Windows は Yu Gothic、Meiryo、MS Gothic、Arial / macOS は Hiragino Sans、Arial Unicode。見つからない場合は HUD を無効にして続行する。
-- Windows 版は `bloodstone.dll` を環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH の順に探す。
-- HUD の表示モードは Metal 版のポップアップの代わりに「ライティング」「アルベド」「法線」「シャドウ」を循環するボタン（クリックまたはキー 1〜4）。
+- Same command line as the Metal viewer: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- Exit codes: 0 success, 2 invalid arguments, 3 OpenGL context / renderer initialization failed, 4 shader conversion or compilation failed, 5 Blood error, 6 image write failed, 7 scene / glTF load failed
+- On Linux even offscreen rendering needs an X11 display (use `xvfb-run -a` when DISPLAY is unset). Without DISPLAY it exits with code 3 and prints `X11 ディスプレイに接続できませんでした` ("Could not connect to the X11 display").
+- On macOS `bloodstone-gl` is offscreen-only; launching it windowed prints a notice and exits with code 3.
+- Shader search order: environment variable `BLOODSTONE_SHADERS` → `<executable dir>/../shaders/glsl` → `shaders/glsl` in the current directory
+- Font search order: environment variable `BLOODSTONE_FONT` → Linux: Noto Sans CJK, DejaVu Sans / Windows: Yu Gothic, Meiryo, MS Gothic, Arial / macOS: Hiragino Sans, Arial Unicode. If none is found, the HUD is disabled and the program continues.
+- The Windows build searches for `bloodstone.dll` in `BLOODSTONE_DLL`, the EXE folder, then PATH.
+- Instead of the Metal viewer's popup, the HUD cycles display modes with a button (click, or keys 1–4): 「ライティング」「アルベド」「法線」「シャドウ」 (Lighting / Albedo / Normal / Shadow).
 
-## 操作
+## Controls
 
-### 共通（Web とネイティブ）
+### Shared (Web and native)
 
-| 操作 | 動作 |
+| Input | Action |
 | --- | --- |
-| 左ドラッグ | カメラ周回 |
-| 右ドラッグ / Shift + 左ドラッグ | カメラパン |
-| ホイール / スクロール | カメラズーム |
-| クリック（移動 4px 未満） | クリックしたエンティティを選択 |
-| Space | 再生 / 一時停止 |
-| `.` | 1 ステップ進める |
-| R | 物理をリセット（カメラは動かさない） |
-| A | 自動周回の切り替え |
-| 1〜4 | 表示モード（ライティング / アルベド / 法線 / シャドウ） |
-| Esc | 選択解除 |
-| Delete / Backspace | 選択中のエンティティを削除（エディタのみ） |
-| H | HUD の表示切り替え（ネイティブのみ） |
+| Left drag | Orbit camera |
+| Right drag / Shift + left drag | Pan camera |
+| Wheel / scroll | Zoom camera |
+| Click (movement under 4px) | Select the clicked entity |
+| Space | Play / pause |
+| `.` | Advance one step |
+| R | Reset physics (camera stays put) |
+| A | Toggle auto-orbit |
+| 1–4 | Display mode (Lighting / Albedo / Normal / Shadow) |
+| Esc | Clear selection |
+| Delete / Backspace | Delete the selected entity (editor only) |
+| H | Toggle the HUD (native only) |
 
-### Web 固有
+### Web-specific
 
-- タッチ: 1 本指ドラッグで周回、2 本指ピンチでズーム、2 本指ドラッグでパン。
-- 入力欄・選択リストにフォーカス中はショートカットを無効化する。
-- エディタ: シーン一覧（表示切替、選択、削除、追加（球 / 直方体 / 平面 / トーラス）、glTF 取り込み）、インスペクタ（名前、位置・回転・スケール、表示・影、マテリアル選択 / 複製 / 書き出し / 取り込み、マテリアルパラメータ、物理ボディの追加 / 削除 / 編集、重力・反発スケール・タイムスケール・パルス）、`.bscene` の保存 / 読み込み、新規シーン。
-- 読み込みファイルは 4MiB 超を拒否する。失敗は上部中央の通知領域（エラーは `role="alert"`）に日本語で表示する。
-- 900px 未満では左右パネルが引き出しになり、520px 未満ではボタンをアイコンのみにする。360px 幅まで横スクロールを出さない。
-- `prefers-reduced-motion: reduce` では自動周回の初期値を 0 にし、UI の遷移を無効化する。物理は再生を押すまで進まない。
+- Touch: one-finger drag orbits, two-finger pinch zooms, two-finger drag pans.
+- Shortcuts are disabled while an input field or select list has focus.
+- Editor: scene list (visibility, selection, delete, add sphere / box / plane / torus, glTF import), inspector (name, position / rotation / scale, visibility and shadow casting, material select / duplicate / export / import, material parameters, physics body add / remove / edit, gravity, restitution scale, time scale, pulse), `.bscene` save / load, new scene.
+- Files larger than 4 MiB are rejected on load. Failures appear in the top-center notification area (`role="alert"` for errors) in Japanese.
+- Below 900px the side panels become drawers; below 520px buttons show icons only. No horizontal scroll down to 360px wide.
+- Under `prefers-reduced-motion: reduce`, auto-orbit starts at 0 and UI transitions are disabled. Physics does not advance until you press play.
 
-## 検証
+## Verification
 
-### 一括実行
+### Full run
 
 ```
 ./tools/verify.sh
 ```
 
-2026-12-28 の実行結果（全 10 項目が成功、終了コード 0）:
+Results from the 2026-12-28 run (all 10 steps passed, exit code 0):
 
-| 項目 | 結果 |
+| Step | Result |
 | --- | --- |
-| 1. Blood バージョン | 0.0.22 |
-| 2. ビルド | wasm・staticlib・ネイティブとも成功 |
-| 3. 静的検査 | `engine/` に `Vec<`、`HashMap`、`unsafe` なし |
+| 1. Blood version | 0.0.22 |
+| 2. Build | wasm, static library, and native all succeeded |
+| 3. Static checks | no `Vec<`, `HashMap`, or `unsafe` in `engine/` |
 | 4. `blood check` | ok |
-| 5. `blood lint` | 0 件 |
-| 6. `blood test` | 31 件すべて成功（キャッシュなしの実行で `executed=31 passed=31 failed=0`） |
-| 7. Node ABI テスト | 11 件成功 |
-| 8. パリティ（WebGL2 vs Metal） | 4 表示モードとも MAE 0.000/255、p99 0/255、差 24/255 超 0.00% |
-| 9. ブラウザ E2E | 27 件成功、0 件失敗（コンソールエラー 0） |
-| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600（RGBA、アルファ 255、非単色）、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致（444146 バイト）、ウィンドウ付き起動が成功。再実行時にディスプレイを起こして `perf:` 行（平均 8.33 ms、p95 9.18 ms、120.0 fps）を確認 |
+| 5. `blood lint` | 0 findings |
+| 6. `blood test` | all 31 passed (uncached run reported `executed=31 passed=31 failed=0`) |
+| 7. Node ABI tests | 11 passed |
+| 8. Parity (WebGL2 vs Metal) | all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
+| 9. Browser E2E | 27 passed, 0 failed (0 console errors) |
+| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded. A re-run with the display awake produced the `perf:` line (avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
 
-個別に実行する場合:
+Running checks individually:
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テスト 31 件を実際に実行
-node --test tests/abi.test.mjs        # Node ABI テスト
-python3 tests/parity.py               # WebGL2 と Metal の画素比較
-node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
-./tools/verify-native.sh              # ネイティブ検証
-node tests/perf.mjs                   # 性能計測（ego-browser、11 項目の判定）
-./tools/verify-gl.sh                  # ポータブル OpenGL ホスト検証（Linux は xvfb-run -a 経由、macOS はオフスクリーンのみ）
+BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 31 Blood unit tests
+node --test tests/abi.test.mjs        # Node ABI tests
+python3 tests/parity.py               # pixel comparison between WebGL2 and Metal
+node tools/e2e.mjs                    # browser E2E (ego-browser)
+./tools/verify-native.sh              # native verification
+node tests/perf.mjs                   # performance tests (ego-browser, 11 criteria)
+./tools/verify-gl.sh                  # portable OpenGL host verification (Linux via xvfb-run -a, macOS offscreen only)
 ```
 
-### ポータブル OpenGL ホスト（`./tools/verify-gl.sh`）
+### Portable OpenGL host (`./tools/verify-gl.sh`)
 
-Linux では `xvfb-run -a ./tools/verify-gl.sh`、macOS では `./tools/verify-gl.sh` を実行する（macOS はオフスクリーン部分のみ）。2026-12-28 の実行結果:
+On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl.sh` (offscreen part only). Results from the 2026-12-28 runs:
 
-| 環境 | 項目 | 結果 |
+| Environment | Item | Result |
 | --- | --- | --- |
-| Ubuntu 24.04（x86_64、clang 18、Mesa llvmpipe、Xvfb 1024×768、colima コンテナ） | ビルド | `blood build ... --emit staticlib` と `native/gl/build.sh` が成功（`dist/libbloodstone.a`、`dist/bloodstone-gl`） |
-| | オフスクリーン 4 表示モード 800×600 | lit / albedo / normal / shadow とも成功、`image_check: ok`（RGBA、アルファ 255、非単色） |
-| | 引数不正 5 ケース / 読み込み失敗 4 ケース | 終了コード 2 / 7 |
-| | 決定性 | 2 回の描画がバイト一致（486450 バイト） |
-| | ウィンドウ付き起動（X11） | 300 フレームの計測行 `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6`（llvmpipe のソフトウェア描画のため性能値ではない） |
-| | HUD と入力 | Xvfb 上のウィンドウを取得し、日本語 HUD（ボタン 5 つ、右側に選択・統計・fps/p95）、キー `4` での表示モード切替、`h` での HUD 非表示、一時停止ボタンのクリック（「再生」に変化、サブステップ 0）、ホバー表示を確認 |
-| macOS 27.2（Apple GL、CGL） | オフスクリーン | 4 表示モード成功、`image_check: ok`、決定性 2 回ともバイト一致（487036 バイト）、終了コード 2 / 7 |
-| | ウィンドウ付き起動 | オフスクリーン専用の案内を表示して終了コード 3 |
-| Windows | クロスコンパイル | zig cc（x86_64-windows-gnu）で全ソースがビルドでき、EXE のリンクまで確認（323072 バイト）。実機での実行は未検証 |
+| Ubuntu 24.04 (x86_64, clang 18, Mesa llvmpipe, Xvfb 1024×768, colima container) | Build | `blood build ... --emit staticlib` and `native/gl/build.sh` succeeded (`dist/libbloodstone.a`, `dist/bloodstone-gl`) |
+| | Offscreen 4 display modes at 800×600 | lit / albedo / normal / shadow all succeeded, `image_check: ok` (RGBA, alpha 255, non-uniform) |
+| | 5 invalid-argument / 4 load-failure cases | exit codes 2 / 7 |
+| | Determinism | two renders byte-identical (486450 bytes) |
+| | Windowed launch (X11) | 300-frame metrics line `perf: frames=300 avg_ms=248.40 p95_ms=250.00 max_ms=250.00 fps=4.0 substeps=6` (software rasterization on llvmpipe, so not a performance figure) |
+| | HUD and input | Captured the Xvfb window and confirmed the Japanese HUD (5 buttons; selection, stats, fps/p95 on the right), display-mode switching with key `4`, hiding the HUD with `h`, pausing via button click (label changes to 「再生」, substeps 0), and hover styling |
+| macOS 27.2 (Apple GL, CGL) | Offscreen | 4 display modes succeeded, `image_check: ok`, two renders byte-identical (487036 bytes), exit codes 2 / 7 |
+| | Windowed launch | Prints the offscreen-only notice and exits with code 3 |
+| Windows | Cross-compile | All sources build with zig cc (x86_64-windows-gnu) and the EXE links (323072 bytes). Not run on real Windows hardware. |
 
-パリティ（`parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
+Parity (`parity.bscene`, 800×600, compared against WebGL2 / Metal renders):
 
-| 表示モード | Linux Mesa GL の MAE / p99 / 差 > 24 | macOS Apple GL の MAE / p99 / 差 > 24 | 判定 |
+| Display mode | Linux Mesa GL MAE / p99 / diff > 24 | macOS Apple GL MAE / p99 / diff > 24 | Verdict |
 | --- | --- | --- | --- |
-| lit | 0.004 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
-| albedo | 0.001 / 0 / 0.00% | 0.001 / 0 / 0.00% | 一致 |
-| normal | 0.004 / 0 / 0.00% | 0.002 / 0 / 0.00% | 一致 |
-| shadow | 1.015 / 28 / 1.24% | 1.014 / 28 / 1.24% | 影の境界に幅 1 テクセルの差。差画素 1% 未満の閾値のみ超過 |
+| lit | 0.004 / 0 / 0.00% | 0.001 / 0 / 0.00% | Match |
+| albedo | 0.001 / 0 / 0.00% | 0.001 / 0 / 0.00% | Match |
+| normal | 0.004 / 0 / 0.00% | 0.002 / 0 / 0.00% | Match |
+| shadow | 1.015 / 28 / 1.24% | 1.014 / 28 / 1.24% | 1-texel-wide difference along shadow boundaries; exceeds only the large-difference-pixel (<1%) criterion |
 
-shadow の差は OpenGL ホスト（Apple GL と Mesa の両方）で同じ値になり、OpenGL ホスト同士はほぼ一致する（差は lit 1174 画素・albedo 8 画素・normal 591 画素・shadow 23 画素、MAE 0.002〜0.004/255）。WebGL2 と同じ `glPolygonOffset(1.5, 2.0)` を維持している。詳細は SPEC 11.10。
+The shadow difference is identical on both OpenGL hosts (Apple GL and Mesa), and the OpenGL hosts agree closely with each other (lit 1174 pixels, albedo 8, normal 591, shadow 23; MAE 0.002–0.004/255). The OpenGL hosts keep the same `glPolygonOffset(1.5, 2.0)` as WebGL2. See SPEC 11.10 for details.
 
-### 目視確認用のスクリーンショット
+### Screenshots for visual review
 
-`tests/fixtures/out/` に出力される（git 管理外）。
+Written to `tests/fixtures/out/` (gitignored).
 
-- Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`perf-web-1440.png`、`perf-web-375.png`
-- Web のマテリアル編集前後: `e2e-07-mat-before.png`、`e2e-07-mat-after.png`
-- ネイティブ: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（起動直後、選択なし）、`native-window-selection.png`（クリック選択）、`native-window-p95.png`（HUD の fps と p95）
-- パリティ: `parity_web_*.png` と `parity_native_*.png`
+- Web: `e2e-01-showcase.png`, `e2e-05-editor.png`, `e2e-13-375-inspector.png`, `e2e-13-800-scene.png`, `perf-web-1440.png`, `perf-web-375.png`
+- Web material before / after: `e2e-07-mat-before.png`, `e2e-07-mat-after.png`
+- Native: `native-lit.png`, `native-albedo.png`, `native-normal.png`, `native-shadow.png`, `native-window-initial.png` (just after launch, no selection), `native-window-selection.png` (click selection), `native-window-p95.png` (HUD fps and p95)
+- Parity: `parity_web_*.png` and `parity_native_*.png`
 
-### ネイティブの対話操作の確認
+### Native interactive checks
 
-2026-12-25（画面ロックなし）に、ウィンドウ表示でマウスクリックによる選択（`native-window-selection.png`、HUD に「選択: Plasma Orb」）、ドラッグでの周回、ホイールズームを確認した。
-2026-12-28（画面ロック中）に、computer use でキーボード操作（Space で一時停止 / 再生、`1`〜`3` で表示モード、`a` で自動周回、`h` で HUD 表示切替）と HUD の `120 fps ・ p95 9.2 ms` 表示を再確認した。画面ロック中はマウスクリックが届かないため、マウス操作の再確認はロック解除後に `./dist/bloodstone-view` を起動して行う。
+On 2026-12-25 (screen unlocked) we confirmed click selection in the window (`native-window-selection.png`, HUD shows 「選択: Plasma Orb」), drag orbiting, and wheel zoom with the mouse.
+On 2026-12-28 (screen locked) we re-confirmed keyboard controls (Space pause / play, `1`–`3` display modes, `a` auto-orbit, `h` HUD toggle) and the HUD readout `120 fps ・ p95 9.2 ms` via computer use. Mouse clicks do not reach the window while the screen is locked, so re-check mouse interaction after unlocking by launching `./dist/bloodstone-view`.
 
-## パフォーマンス計測
+## Performance
 
-計測環境: Apple M5、macOS 27.2.1、内蔵ディスプレイ 3024×1964 Retina（最大 120Hz）、Node.js 26.13、ego-browser 内蔵 Chromium、Blood 0.0.22。
+Measurement environment: Apple M5, macOS 27.2.1, built-in 3024×1964 Retina display (up to 120Hz), Node.js 26.13, ego-browser's bundled Chromium, Blood 0.0.22.
 
-### Web（`node tests/perf.mjs`）
+### Web (`node tests/perf.mjs`)
 
-ショーケース（`?mode=showcase`、エンティティ 34、ボディ 31、自動周回あり）を対話実行し、300 フレーム経過後の直近 300 フレームの値。
+The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit enabled) runs interactively; values cover the most recent 300 frames after 300 frames have elapsed.
 
-| 条件 | 解像度 | 平均 fps | 平均フレーム時間 | p95 | キャンバス |
+| Condition | Resolution | Avg fps | Avg frame time | p95 | Canvas |
 | --- | --- | --- | --- | --- | --- |
 | 1440×900 DPR 1 | 1440×900 | 120 | 8.33 ms | 10.0 ms | 1440×828 |
-| 1440×900 DPR 2（参考） | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
+| 1440×900 DPR 2 (reference) | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
 
-表示モードはライティング、通常フレーム（dt = 1/60 秒）のサブステップ数は 2。
+Display mode is Lighting; normal frames (dt = 1/60 s) use 2 substeps.
 
-128 ボディ（静的平面 1 + 動的球 127）の物理ステップ。各条件 300 回、計測前にリセット。
+Physics step with 128 bodies (1 static plane + 127 dynamic spheres), 300 runs per condition, reset before each measurement.
 
-| 条件 | サブステップ | 平均 | p95 | 最大 |
+| Condition | Substeps | Avg | p95 | Max |
 | --- | --- | --- | --- | --- |
 | `physicsStepOnce()` | 1 | 0.113 ms | 0.2 ms | 0.3 ms |
 | `physicsStep(1/60)` | 2 | 0.112 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)`（クランプ上限） | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
+| `physicsStep(0.05)` (clamp limit) | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
 
-フレーム生成 + メッシュ同期（128 エンティティ、1440×900、300 回）: 平均 0.005 ms、p95 0 ms、最大 0.2 ms。p95 が 0 ms なのは `performance.now()` の分解能による。
+Frame generation + mesh sync (128 entities, 1440×900, 300 runs): avg 0.005 ms, p95 0 ms, max 0.2 ms. The 0 ms p95 comes from the resolution of `performance.now()`.
 
-### Metal（ネイティブビューア）
+### Metal (native viewer)
 
-ウィンドウ表示 1280×800（Retina のドローアブル 2560×1600）、120Hz、ショーケース。300 フレーム到達時に標準出力へ出す `perf:` 行。
+Window 1280×800 (Retina drawable 2560×1600), 120Hz, showcase. The `perf:` line printed to stdout when 300 frames are reached.
 
-| 実行 | 平均フレーム時間 | p95 | 最大 | 平均 fps | サブステップ |
+| Run | Avg frame time | p95 | Max | Avg fps | Substeps |
 | --- | --- | --- | --- | --- | --- |
-| 対話起動（computer use から起動） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
+| Interactive launch (started via computer use) | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
 | `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
 
-HUD の表示は `120 fps ・ p95 9.2 ms`（`native-window-p95.png`）。
+The HUD reads `120 fps ・ p95 9.2 ms` (`native-window-p95.png`).
 
-ディスプレイがスリープしていると MTKView の表示リンクが止まり、フレームも `perf:` 行も出ない。`tools/verify-native.sh` は計測の間だけ `caffeinate` でディスプレイを起こし、`perf:` 行を拾って表示する。
+If the display is asleep, MTKView's display link stops and neither frames nor the `perf:` line appear. `tools/verify-native.sh` wakes the display with `caffeinate` only during measurement, catches the `perf:` line, and prints it.
 
-### 目標との比較
+### Against targets
 
-| 目標 | 実測 | 判定 |
+| Target | Measured | Verdict |
 | --- | --- | --- |
-| Web 平均 60fps 以上 | 120 fps（DPR 1 / DPR 2 とも） | 達成 |
-| 95 パーセンタイル 16.7ms 以下 | Web 10.0 ms、Metal 9.29 ms | 達成 |
-| 128 ボディ・最大 6 サブステップで 1 フレーム 1ms 未満 | 平均 0.215 ms、p95 0.4 ms | 達成 |
-| フレーム生成とメッシュ同期 0.5ms 未満 | 平均 0.005 ms | 達成 |
+| Web average 60fps or more | 120 fps (both DPR 1 and DPR 2) | Met |
+| 95th percentile 16.7ms or less | Web 10.0 ms, Metal 9.29 ms | Met |
+| Under 1 ms per frame for 128 bodies at up to 6 substeps | avg 0.215 ms, p95 0.4 ms | Met |
+| Frame generation and mesh sync under 0.5 ms | avg 0.005 ms | Met |
 
-## 既知の制約
+## Known limitations
 
-- 容量は固定（エンティティ 256、ボディ 128）。超過はエラーになる。
-- テクスチャ画像、スキニング、アニメーションは扱わない。UV はグリッドとプラズマの手続き生成に使う。
-- 影は指向性ライト 1 灯のみ。
-- エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。回転は XYZ オイラー角のみ。
-- エンティティの親子階層は持たない。glTF の階層はワールド変換へ展開して取り込む。
-- 物理は単一スレッドで、全ペア走査を行う。
-- ブラウザ E2E と性能計測には ego-browser が必要。
-- ネイティブのウィンドウ検証はディスプレイが起きている必要がある。画面ロック中のマウス操作は OS が届けないため、その場合の対話確認はキーボードと HUD に限られる。
+- Fixed capacity (256 entities, 128 bodies). Exceeding it is an error.
+- No texture images, skinning, or animation. UVs are used for the grid and procedural plasma.
+- Shadows come from a single directional light only.
+- The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.
+- No entity parent-child hierarchy. glTF hierarchies are flattened into world transforms on import.
+- Physics is single-threaded and checks all pairs.
+- Browser E2E and performance tests require ego-browser.
+- Native window verification requires the display to be awake. While the screen is locked the OS does not deliver mouse input, so interactive checks in that state are limited to keyboard and HUD.
 
-## ドキュメント
+## Documentation
 
-- [docs/PRD.md](docs/PRD.md) — 要件、非機能要件、成功指標と受け入れ条件
-- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、レンダリング、シェーダー、アセット形式、UI、検証、性能計測の仕様
+- [docs/PRD.md](docs/PRD.md) — requirements, non-functional requirements, success metrics, and acceptance criteria (Japanese)
+- [docs/SPEC.md](docs/SPEC.md) — ABI, physics, rendering, shaders, asset formats, UI, verification, and performance specification (Japanese)
