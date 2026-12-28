@@ -1,0 +1,196 @@
+namespace bloodstone
+
+/// ライト spec（16 語）を検証して正規化する。
+pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
+    if spec.len() < 16u64 || out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    for i in 0..10u64 {
+        if std.f32.is_nan(spec[i]) { return BS_ERR_RANGE }
+    }
+    let kind_f = spec[0]
+    if kind_f != 0.0 && kind_f != 1.0 { return BS_ERR_RANGE }
+    let kind = kind_f.to_i32()
+    let mut_v = math.Vec3.new(0.0, 1.0, 0.0)
+    let mut_range: f32 = 0.0
+    let mut_shadow: f32 = 0.0
+    if kind == 0 {
+        let mut_d = math.Vec3.new(clampf(spec[1], -1000.0, 1000.0), clampf(spec[2], -1000.0, 1000.0), clampf(spec[3], -1000.0, 1000.0))
+        let len = mut_d.length()
+        if len > 1.0e-8 {
+            mut_v = mut_d.scale(1.0 / len)
+        }
+        if spec[9] != 0.0 { mut_shadow = 1.0 }
+    } else {
+        mut_v = math.Vec3.new(clampf(spec[1], -1000.0, 1000.0), clampf(spec[2], -1000.0, 1000.0), clampf(spec[3], -1000.0, 1000.0))
+        if !(spec[8] > 0.0) { return BS_ERR_RANGE }
+        mut_range = clampf(spec[8], 0.001, 1000.0)
+    }
+    out[0] = kind.to_f32()
+    out[1] = mut_v.x
+    out[2] = mut_v.y
+    out[3] = mut_v.z
+    out[4] = clampf(spec[4], 0.0, 64.0)
+    out[5] = clampf(spec[5], 0.0, 64.0)
+    out[6] = clampf(spec[6], 0.0, 64.0)
+    out[7] = clampf(spec[7], 0.0, 1000.0)
+    out[8] = mut_range
+    out[9] = mut_shadow
+    out[10] = 0.0
+    out[11] = 0.0
+    out[12] = 0.0
+    out[13] = 0.0
+    out[14] = 0.0
+    out[15] = 0.0
+    BS_OK
+}
+
+priv fn light_counts(w: World, skip: i32, mut out: [u32]) {
+    let mut_dir: u32 = 0
+    let mut_pt: u32 = 0
+    for i in 0..w.light_count.to_u64() {
+        if w.light_active[i] == 0 { continue }
+        if skip >= 0 && i == skip.to_u32().to_u64() { continue }
+        if w.light_kind[i] == 0u8 {
+            mut_dir += 1
+        } else {
+            mut_pt += 1
+        }
+    }
+    out[0] = mut_dir
+    out[1] = mut_pt
+}
+
+pub fn World.light_add(mut w: World, spec: [f32]) -> i32 {
+    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let prc = light_prepare(spec, mut tmp)
+    if prc != BS_OK { return prc }
+    let kind = tmp[0].to_i32()
+    let mut_cnt: [u32; 2] = [0, 0]
+    light_counts(w, -1, mut mut_cnt)
+    if kind == 0 && mut_cnt[0] >= 1u32 { return BS_ERR_CAPACITY }
+    if kind == 1 && mut_cnt[1] >= 8u32 { return BS_ERR_CAPACITY }
+    let mut_slot: i64 = -1
+    for i in 0..w.light_count.to_u64() {
+        if w.light_active[i] == 0 && mut_slot < 0 { mut_slot = i.to_i64() }
+    }
+    if mut_slot < 0 {
+        if w.light_count.to_u64() >= MAX_LIGHTS { return BS_ERR_CAPACITY }
+        mut_slot = w.light_count.to_i64()
+        w.light_count += 1
+    }
+    let s = mut_slot.to_u64()
+    w.light_active[s] = 1
+    w.light_kind[s] = kind.to_u8()
+    w.light_vec[s] = math.Vec3.new(tmp[1], tmp[2], tmp[3])
+    w.light_color[s] = math.Vec3.new(tmp[4], tmp[5], tmp[6])
+    w.light_intensity[s] = tmp[7]
+    w.light_range[s] = tmp[8]
+    w.light_shadow[s] = 0
+    if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    mut_slot.to_i32()
+}
+
+pub fn World.light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.light_active[s] == 0 { return BS_ERR_STATE }
+    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let prc = light_prepare(spec, mut tmp)
+    if prc != BS_OK { return prc }
+    let kind = tmp[0].to_i32()
+    let mut_cnt: [u32; 2] = [0, 0]
+    light_counts(w, idx, mut mut_cnt)
+    if kind == 0 && mut_cnt[0] >= 1u32 { return BS_ERR_CAPACITY }
+    if kind == 1 && mut_cnt[1] >= 8u32 { return BS_ERR_CAPACITY }
+    w.light_kind[s] = kind.to_u8()
+    w.light_vec[s] = math.Vec3.new(tmp[1], tmp[2], tmp[3])
+    w.light_color[s] = math.Vec3.new(tmp[4], tmp[5], tmp[6])
+    w.light_intensity[s] = tmp[7]
+    w.light_range[s] = tmp[8]
+    w.light_shadow[s] = 0
+    if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    if w.pulse_light == idx && kind != 1 {
+        w.pulse_light = -1
+        w.pulse_enabled = 0
+    }
+    BS_OK
+}
+
+pub fn World.light_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.light_active[s] == 0 { return BS_ERR_STATE }
+    let v = w.light_vec[s]
+    let c = w.light_color[s]
+    out[0] = w.light_kind[s].to_f32()
+    out[1] = v.x
+    out[2] = v.y
+    out[3] = v.z
+    out[4] = c.x
+    out[5] = c.y
+    out[6] = c.z
+    out[7] = w.light_intensity[s]
+    out[8] = w.light_range[s]
+    out[9] = w.light_shadow[s].to_f32()
+    for i in 10..16u64 { out[i] = 0.0 }
+    BS_OK
+}
+
+pub fn World.light_remove(mut w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.light_active[s] == 0 { return BS_ERR_STATE }
+    w.light_active[s] = 0
+    w.light_kind[s] = 0
+    w.light_shadow[s] = 0
+    w.light_intensity[s] = 0.0
+    if w.pulse_light == idx {
+        w.pulse_light = -1
+        w.pulse_enabled = 0
+    }
+    BS_OK
+}
+
+/// アクティブなライトだけをライト番号順の配列へ書き出す（シーン保存用）。
+/// 書いた件数を返す。
+pub fn World.light_compact(w: World, mut idx_out: [i32], mut spec_out: [f32]) -> u64 {
+    let mut_n = 0u64
+    for i in 0..w.light_count.to_u64() {
+        if w.light_active[i] == 0 { continue }
+        idx_out[mut_n] = i.to_i32()
+        let base = mut_n * 16u64
+        let v = w.light_vec[i]
+        let c = w.light_color[i]
+        spec_out[base] = w.light_kind[i].to_f32()
+        spec_out[base + 1] = v.x
+        spec_out[base + 2] = v.y
+        spec_out[base + 3] = v.z
+        spec_out[base + 4] = c.x
+        spec_out[base + 5] = c.y
+        spec_out[base + 6] = c.z
+        spec_out[base + 7] = w.light_intensity[i]
+        spec_out[base + 8] = w.light_range[i]
+        spec_out[base + 9] = w.light_shadow[i].to_f32()
+        for k in 10..16u64 { spec_out[base + k] = 0.0 }
+        mut_n += 1
+    }
+    mut_n
+}
+
+pub fn World.light_clear_all(mut w: World) {
+    for i in 0..MAX_LIGHTS {
+        w.light_active[i] = 0
+        w.light_kind[i] = 0
+        w.light_vec[i] = math.Vec3.ZERO
+        w.light_color[i] = math.Vec3.ZERO
+        w.light_intensity[i] = 0.0
+        w.light_range[i] = 0.0
+        w.light_shadow[i] = 0
+    }
+    w.light_count = 0
+    w.pulse_light = -1
+    w.pulse_enabled = 0
+    w.pulse_base = 0.0
+    w.pulse_depth = 0.0
+    w.pulse_speed = 0.0
+}

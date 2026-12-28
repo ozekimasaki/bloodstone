@@ -1,0 +1,345 @@
+// パフォーマンス計測（SPEC 17.6 / 18）。`node tests/perf.mjs` で実行する。
+// 対話実行の WebGL2 ビューアで 300 フレームの平均・95 パーセンタイルを読み、
+// 128 ボディの物理ステップとフレーム生成コストをページ内で計測する。
+
+const fs = await import("node:fs");
+
+if (typeof globalThis.createTaskSpace !== "function") {
+  const path = await import("node:path");
+  const { spawnSync, spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const port = Number(process.env.BLOODSTONE_PORT || 4173);
+  const health = `http://localhost:${port}/web/index.html`;
+
+  async function alive() {
+    try {
+      const res = await fetch(health);
+      return res.status === 200;
+    } catch {
+      return false;
+    }
+  }
+
+  let server = null;
+  if (!(await alive())) {
+    const log = fs.openSync("/tmp/bloodstone-serve-perf.log", "w");
+    server = spawn(process.execPath, [path.join(root, "tools/serve.mjs"), "--port", String(port), "--quiet"], {
+      cwd: root,
+      stdio: ["ignore", log, log],
+    });
+    for (let i = 0; i < 100 && !(await alive()); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!(await alive())) {
+      server.kill();
+      console.error("perf: ローカルサーバーを起動できませんでした。");
+      process.exit(1);
+    }
+  }
+
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const prelude = `const E2E_ROOT = ${JSON.stringify(root)};\nconst E2E_PORT = ${port};\n`;
+  const res = spawnSync("ego-browser", ["nodejs"], {
+    input: prelude + source,
+    stdio: ["pipe", "inherit", "inherit"],
+    cwd: root,
+    timeout: 300000,
+  });
+  let status = res.status ?? 1;
+  if (res.error) {
+    console.error("perf: ego-browser の実行に失敗しました:", res.error.message);
+    status = 1;
+  }
+  if (server) server.kill();
+  if (status === 0) {
+    const finish = [
+      'const NAME = "bloodstone perf";',
+      "const entry = (await listTaskSpaces()).find((s) => s.name === NAME);",
+      "if (entry) { const task = await useTaskSpace(NAME); await task.finish({ keep: [] }); }",
+      'console.log("perf space finished");',
+    ].join("\n");
+    spawnSync("ego-browser", ["nodejs"], {
+      input: finish,
+      stdio: ["pipe", "inherit", "inherit"],
+      cwd: root,
+      timeout: 60000,
+    });
+  }
+  process.exit(status);
+}
+
+// ---- ここから ego-browser 内 ----
+
+const ROOT = E2E_ROOT;
+const PORT = E2E_PORT;
+const BASE = `http://localhost:${PORT}`;
+const OUT = `${ROOT}/tests/fixtures/out`;
+fs.mkdirSync(OUT, { recursive: true });
+
+let failed = 0;
+let passed = 0;
+function check(name, ok, detail) {
+  if (ok) {
+    passed += 1;
+    console.log(`ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail !== undefined ? ` ${JSON.stringify(detail)}` : ""}`);
+  }
+}
+
+const NAME = "bloodstone perf";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+let task;
+if (!entry) task = await createTaskSpace(NAME);
+else if (entry.ownership === "user") task = await claimTaskSpace(NAME);
+else if (entry.ownership === "agentDelegatedToUser") task = await takeOverTaskSpace(NAME);
+else {
+  try {
+    task = await useTaskSpace(NAME);
+  } catch {
+    task = await claimTaskSpace(NAME);
+  }
+}
+let page;
+try {
+  page = task.page("p1");
+} catch {
+  const tabs = await task.tabs();
+  page = task.page(tabs[0].label);
+}
+
+await page.cdp("Page.addScriptToEvaluateOnNewDocument", {
+  source: [
+    "window.__perfErrors = [];",
+    "const __pe = console.error;",
+    "console.error = function (...a) { window.__perfErrors.push('console: ' + a.map(String).join(' ')); __pe.apply(console, a); };",
+    "window.addEventListener('error', (e) => window.__perfErrors.push('error: ' + e.message));",
+    "window.addEventListener('unhandledrejection', (e) => window.__perfErrors.push('rejection: ' + ((e.reason && e.reason.message) || e.reason)));",
+  ].join("\n"),
+});
+
+const metrics = (w, h, dsf) =>
+  page.cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dsf, mobile: false });
+const waitReady = () =>
+  page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
+const waitTime = (ms) => page.waitForTimeout(ms);
+const waitFrames = (n) =>
+  page.waitForFunction(
+    (want) => {
+      const s = window.__bloodstone && window.__bloodstone.stats;
+      return !!s && s.frames >= want;
+    },
+    n,
+    { timeout: 30000 },
+  );
+const pngSize = (p) => {
+  const b = fs.readFileSync(p);
+  return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), bytes: b.length };
+};
+
+const readShowcase = () =>
+  page.evaluate(() => {
+    const bs = window.__bloodstone;
+    const canvas = document.getElementById("view");
+    return {
+      stats: { ...bs.stats },
+      state: { paused: bs.state.paused, auto: bs.state.cameraAuto },
+      fpsText: document.getElementById("stat-fps").textContent,
+      fpsMain: document.getElementById("stat-fps-main").textContent,
+      p95Text: document.getElementById("stat-p95").textContent,
+      p95Display: getComputedStyle(document.getElementById("stat-p95")).display,
+      fpsMainDisplay: getComputedStyle(document.getElementById("stat-fps-main")).display,
+      statusOverflow: (() => {
+        const sb = document.getElementById("statusbar");
+        return sb.scrollWidth - sb.clientWidth;
+      })(),
+      canvas: { w: canvas.width, h: canvas.height },
+      errors: window.__perfErrors || [],
+    };
+  });
+
+const summary = {};
+
+// ---- 1. Web 対話実行 1440×900 DPR 1 ----
+
+await metrics(1440, 900, 1);
+await page.cdp("Emulation.setEmulatedMedia", { features: [] });
+await page.goto(`${BASE}/web/?mode=showcase`);
+await waitReady();
+await waitTime(300);
+await waitFrames(300);
+const w1 = await readShowcase();
+summary.web1440 = w1.stats;
+console.log(
+  `web 1440x900 DPR1: fps=${w1.stats.fps} avg=${w1.stats.frameMsAvg}ms p95=${w1.stats.frameMsP95}ms frames=${w1.stats.frames} entities=${w1.stats.entities} bodies=${w1.stats.bodies} substeps=${w1.stats.substeps} canvas=${w1.canvas.w}x${w1.canvas.h}`,
+);
+check(
+  "1a. Web 1440×900 DPR 1: 平均 60fps 以上",
+  w1.stats.fps >= 60 && w1.stats.frameMsAvg <= 16.7,
+  w1.stats,
+);
+check("1b. Web 1440×900 DPR 1: p95 16.7ms 以下", w1.stats.frameMsP95 > 0 && w1.stats.frameMsP95 <= 16.7, {
+  p95: w1.stats.frameMsP95,
+});
+check(
+  "1c. HUD に fps と p95 が表示される",
+  /^\d+ fps$/.test(w1.fpsMain) && /p95 [\d.]+ ms$/.test(w1.p95Text) && w1.p95Display !== "none",
+  { fpsMain: w1.fpsMain, p95Text: w1.p95Text, disp: w1.p95Display },
+);
+check(
+  "1d. 300 フレーム計測・再生中・自動周回・エラー 0",
+  w1.stats.frames === 300 && w1.stats.backend === "WebGL2" && w1.state.paused === false && w1.state.auto === true && w1.errors.length === 0,
+  { frames: w1.stats.frames, state: w1.state, errors: w1.errors },
+);
+const shot1440 = `${OUT}/perf-web-1440.png`;
+await page.screenshot({ path: shot1440 });
+console.log(`shot ${shot1440} ${JSON.stringify(pngSize(shot1440))}`);
+
+// ---- 1.5. 狭い幅でのステータスバー ----
+
+await metrics(375, 667, 1);
+await waitTime(300);
+const w375 = await readShowcase();
+check(
+  "1e. 375px では p95 を隠し fps を残し、ステータスバーがはみ出さない",
+  w375.p95Display === "none" && w375.fpsMainDisplay !== "none" && /^\d+ fps$/.test(w375.fpsMain) && w375.statusOverflow <= 1,
+  { p95Display: w375.p95Display, fpsMainDisplay: w375.fpsMainDisplay, fpsMain: w375.fpsMain, overflow: w375.statusOverflow },
+);
+const shot375 = `${OUT}/perf-web-375.png`;
+await page.screenshot({ path: shot375 });
+
+// ---- 2. Web 1440×900 DPR 2（参考値） ----
+
+await metrics(1440, 900, 2);
+await page.goto(`${BASE}/web/?mode=showcase`);
+await waitReady();
+await waitTime(300);
+await waitFrames(300);
+const w2 = await readShowcase();
+summary.web1440Dpr2 = w2.stats;
+console.log(
+  `web 1440x900 DPR2 (参考): fps=${w2.stats.fps} avg=${w2.stats.frameMsAvg}ms p95=${w2.stats.frameMsP95}ms frames=${w2.stats.frames} canvas=${w2.canvas.w}x${w2.canvas.h}`,
+);
+check(
+  "2a. Web 1440×900 DPR 2: 300 フレーム計測・canvas 2880px 幅・エラー 0",
+  w2.stats.frames === 300 && w2.canvas.w === 2880 && w2.errors.length === 0,
+  { frames: w2.stats.frames, canvas: w2.canvas, errors: w2.errors },
+);
+const shotDpr2 = `${OUT}/perf-web-1440-dpr2.png`;
+await page.screenshot({ path: shotDpr2 });
+console.log(`shot ${shotDpr2} ${JSON.stringify(pngSize(shotDpr2))}`);
+
+// ---- 3. 128 ボディの物理ステップとフレーム生成 ----
+
+await metrics(1440, 900, 1);
+await page.goto(`${BASE}/web/?mode=plain&w=1440&h=900`);
+await waitReady();
+await waitTime(200);
+const phys = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    let max = 0;
+    for (let i = 0; i < times.length; i++) {
+      sum += times[i];
+      if (times[i] > max) max = times[i];
+    }
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]), max: round3(max) };
+  }
+  eng.sceneClear();
+  const rcDefault = eng.sceneDefault();
+  const mesh = eng.meshAddPrimitive(2, 0, 0, "perf-sphere");
+  let addErrors = 0;
+  for (let i = 0; i < 127; i++) {
+    const gx = (i % 10) - 4.5;
+    const gz = Math.floor(i / 10) - 6;
+    const y = 1.0 + (i % 6) * 0.45;
+    const e = eng.entityAdd(mesh, 0);
+    if (e < 0) addErrors += 1;
+    if (eng.entitySetTransform(e, new Float32Array([gx * 1.3, y, gz * 1.3, 0, 0, 0, 1, 1, 1, 1])) !== 0) addErrors += 1;
+    if (eng.entitySetBody(e, new Float32Array([1, 0, 0.5, 0, 0, 0, 1.0, 0.3, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0])) !== 0) addErrors += 1;
+  }
+  const st = eng.worldState();
+  eng.setPaused(false);
+  const N = 300;
+
+  const once = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const t = performance.now();
+    eng.physicsStepOnce();
+    once[i] = performance.now() - t;
+  }
+
+  eng.physicsReset();
+  const dt60 = new Float64Array(N);
+  let sub60 = 0;
+  for (let i = 0; i < N; i++) {
+    const t = performance.now();
+    sub60 += eng.physicsStep(1 / 60);
+    dt60[i] = performance.now() - t;
+  }
+
+  eng.physicsReset();
+  const dt50 = new Float64Array(N);
+  let sub50 = 0;
+  for (let i = 0; i < N; i++) {
+    const t = performance.now();
+    sub50 += eng.physicsStep(0.05);
+    dt50[i] = performance.now() - t;
+  }
+
+  const frameGen = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const t = performance.now();
+    eng.buildFrame(1440, 900, false);
+    renderer.syncMeshes();
+    frameGen[i] = performance.now() - t;
+  }
+
+  return {
+    rcDefault,
+    mesh,
+    addErrors,
+    entities: st[13] | 0,
+    bodies: st[15] | 0,
+    pausedBefore: st[0],
+    once: summarize(once),
+    dt60: { ...summarize(dt60), substepsAvg: round3(sub60 / N) },
+    dt50: { ...summarize(dt50), substepsAvg: round3(sub50 / N) },
+    frameGen: summarize(frameGen),
+  };
+});
+summary.physics = phys;
+console.log(
+  `physics 128 bodies: once(1 substep) avg=${phys.once.avg}ms p95=${phys.once.p95}ms max=${phys.once.max}ms`,
+);
+console.log(
+  `physics 128 bodies: dt=1/60 avg=${phys.dt60.avg}ms p95=${phys.dt60.p95}ms max=${phys.dt60.max}ms substeps=${phys.dt60.substepsAvg}`,
+);
+console.log(
+  `physics 128 bodies: dt=0.05 (6 substeps) avg=${phys.dt50.avg}ms p95=${phys.dt50.p95}ms max=${phys.dt50.max}ms substeps=${phys.dt50.substepsAvg}`,
+);
+console.log(
+  `frame gen + mesh sync (128 entities, 1440x900): avg=${phys.frameGen.avg}ms p95=${phys.frameGen.p95}ms max=${phys.frameGen.max}ms`,
+);
+check(
+  "3a. 128 ボディ（平面 1 + 球 127）が構築できた",
+  phys.rcDefault === 0 && phys.addErrors === 0 && phys.entities === 128 && phys.bodies === 128 && phys.pausedBefore === 1,
+  phys,
+);
+check("3b. 128 ボディ・最大 6 サブステップで 1 フレーム 1ms 未満（平均）", phys.dt50.avg < 1.0 && phys.dt50.substepsAvg >= 5.5, phys.dt50);
+check("3c. 128 ボディ・最大 6 サブステップで p95 も 1ms 未満", phys.dt50.p95 < 1.0, phys.dt50);
+check("3d. 通常フレーム（dt=1/60）は 2 サブステップ", phys.dt60.substepsAvg >= 1.8 && phys.dt60.substepsAvg <= 2.05, phys.dt60);
+check("3e. フレーム生成とメッシュ同期が 0.5ms 未満（平均）", phys.frameGen.avg < 0.5, phys.frameGen);
+
+console.log(`summary ${JSON.stringify(summary)}`);
+console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
+process.exit(failed === 0 ? 0 : 1);

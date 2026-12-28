@@ -1,0 +1,420 @@
+namespace bloodstone
+
+pub const PI_F32: f32 = 3.141592653589793
+pub const TWO_PI_F32: f32 = 6.283185307179586
+
+pub const PRIM_PLANE: u32 = 0
+pub const PRIM_BOX: u32 = 1
+pub const PRIM_SPHERE: u32 = 2
+pub const PRIM_TORUS: u32 = 3
+
+pub fn f32_to_le_bytes(v: f32, mut out: [u8], at: u64) {
+    let b = std.f32.to_bits(v)
+    out[at] = (b & 255u32).to_u8()
+    out[at + 1] = ((b >> 8) & 255u32).to_u8()
+    out[at + 2] = ((b >> 16) & 255u32).to_u8()
+    out[at + 3] = ((b >> 24) & 255u32).to_u8()
+}
+
+pub fn mesh_default_name(kind: u32) -> [u8] {
+    if kind == 0u32 { return "plane" }
+    if kind == 1u32 { return "box" }
+    if kind == 2u32 { return "sphere" }
+    "torus"
+}
+
+pub fn mesh_vert_counts(kind: u32, mut out: [u32]) -> i32 {
+    if kind == 0u32 { out[0] = 4; out[1] = 6; return BS_OK }
+    if kind == 1u32 { out[0] = 24; out[1] = 36; return BS_OK }
+    if kind == 2u32 { out[0] = 693; out[1] = 3840; return BS_OK }
+    if kind == 3u32 { out[0] = 1029; out[1] = 5760; return BS_OK }
+    BS_ERR_RANGE
+}
+
+priv fn gen_plane(mut w: World, vo: u64, io: u64) {
+    let ny = 1.0
+    let z = 0.0
+    w.verts[vo] = Vtx { px: -0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 0.0 }
+    w.verts[vo + 1] = Vtx { px: 0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 0.0 }
+    w.verts[vo + 2] = Vtx { px: -0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 1.0 }
+    w.verts[vo + 3] = Vtx { px: 0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 1.0 }
+    w.indices[io] = 0
+    w.indices[io + 1] = 2
+    w.indices[io + 2] = 1
+    w.indices[io + 3] = 1
+    w.indices[io + 4] = 2
+    w.indices[io + 5] = 3
+}
+
+priv fn gen_box(mut w: World, vo: u64, io: u64) {
+    // 面ごとに (法線 n, u, v)。u × v = -n とし、頂点は (-u,-v),(+u,-v),(-u,+v),(+u,+v)。
+    let mut_f: u64 = 0
+    while mut_f < 6 {
+        let mut_nx: f32 = 0.0
+        let mut_ny: f32 = 0.0
+        let mut_nz: f32 = 0.0
+        let mut_ux: f32 = 0.0
+        let mut_uy: f32 = 0.0
+        let mut_uz: f32 = 0.0
+        let mut_vx: f32 = 0.0
+        let mut_vy: f32 = 0.0
+        let mut_vz: f32 = 0.0
+        if mut_f == 0 {
+            mut_nx = 1.0
+            mut_uz = 1.0
+            mut_vy = 1.0
+        } else if mut_f == 1 {
+            mut_nx = -1.0
+            mut_uy = 1.0
+            mut_vz = 1.0
+        } else if mut_f == 2 {
+            mut_ny = 1.0
+            mut_ux = 1.0
+            mut_vz = 1.0
+        } else if mut_f == 3 {
+            mut_ny = -1.0
+            mut_uz = 1.0
+            mut_vx = 1.0
+        } else if mut_f == 4 {
+            mut_nz = 1.0
+            mut_uy = 1.0
+            mut_vx = 1.0
+        } else {
+            mut_nz = -1.0
+            mut_ux = 1.0
+            mut_vy = 1.0
+        }
+        let cx = mut_nx * 0.5
+        let cy = mut_ny * 0.5
+        let cz = mut_nz * 0.5
+        let base = vo + mut_f * 4
+        let mut_c: u64 = 0
+        while mut_c < 4 {
+            let mut_su: f32 = -0.5
+            let mut_sv: f32 = -0.5
+            if mut_c == 1 || mut_c == 3 { mut_su = 0.5 }
+            if mut_c == 2 || mut_c == 3 { mut_sv = 0.5 }
+            let mut_u: f32 = 0.0
+            let mut_v: f32 = 0.0
+            if mut_c == 1 || mut_c == 3 { mut_u = 1.0 }
+            if mut_c == 2 || mut_c == 3 { mut_v = 1.0 }
+            w.verts[base + mut_c] = Vtx {
+                px: cx + mut_ux * mut_su + mut_vx * mut_sv,
+                py: cy + mut_uy * mut_su + mut_vy * mut_sv,
+                pz: cz + mut_uz * mut_su + mut_vz * mut_sv,
+                nx: mut_nx,
+                ny: mut_ny,
+                nz: mut_nz,
+                u: mut_u,
+                v: mut_v,
+            }
+            mut_c += 1
+        }
+        let ib = io + mut_f * 6
+        let b = mut_f * 4
+        w.indices[ib] = b.to_u32()
+        w.indices[ib + 1] = (b + 2).to_u32()
+        w.indices[ib + 2] = (b + 1).to_u32()
+        w.indices[ib + 3] = (b + 1).to_u32()
+        w.indices[ib + 4] = (b + 2).to_u32()
+        w.indices[ib + 5] = (b + 3).to_u32()
+        mut_f += 1
+    }
+}
+
+priv fn gen_sphere(mut w: World, vo: u64, io: u64) {
+    let mut_i: u64 = 0
+    while mut_i <= 20 {
+        let theta = PI_F32 * mut_i.to_f32() / 20.0
+        let st = std.f32.sin(theta)
+        let ct = std.f32.cos(theta)
+        let mut_j: u64 = 0
+        while mut_j <= 32 {
+            let phi = TWO_PI_F32 * mut_j.to_f32() / 32.0
+            let sp = std.f32.sin(phi)
+            let cp = std.f32.cos(phi)
+            let nx = st * cp
+            let ny = ct
+            let nz = st * sp
+            w.verts[vo + mut_i * 33 + mut_j] = Vtx {
+                px: 0.5 * nx,
+                py: 0.5 * ny,
+                pz: 0.5 * nz,
+                nx: nx,
+                ny: ny,
+                nz: nz,
+                u: mut_j.to_f32() / 32.0,
+                v: mut_i.to_f32() / 20.0,
+            }
+            mut_j += 1
+        }
+        mut_i += 1
+    }
+    let mut_io = io
+    let mut_r: u64 = 0
+    while mut_r < 20 {
+        let mut_c: u64 = 0
+        while mut_c < 32 {
+            let a = mut_r * 33 + mut_c
+            let b = (mut_r + 1) * 33 + mut_c
+            let c = mut_r * 33 + mut_c + 1
+            let d = (mut_r + 1) * 33 + mut_c + 1
+            w.indices[mut_io] = a.to_u32()
+            w.indices[mut_io + 1] = c.to_u32()
+            w.indices[mut_io + 2] = b.to_u32()
+            w.indices[mut_io + 3] = b.to_u32()
+            w.indices[mut_io + 4] = c.to_u32()
+            w.indices[mut_io + 5] = d.to_u32()
+            mut_io += 6
+            mut_c += 1
+        }
+        mut_r += 1
+    }
+}
+
+priv fn gen_torus(mut w: World, vo: u64, io: u64, r0: f32, r1: f32) {
+    let mut_i: u64 = 0
+    while mut_i <= 48 {
+        let theta = TWO_PI_F32 * mut_i.to_f32() / 48.0
+        let st = std.f32.sin(theta)
+        let ct = std.f32.cos(theta)
+        let mut_j: u64 = 0
+        while mut_j <= 20 {
+            let phi = TWO_PI_F32 * mut_j.to_f32() / 20.0
+            let sp = std.f32.sin(phi)
+            let cp = std.f32.cos(phi)
+            let rr = r0 + r1 * cp
+            w.verts[vo + mut_i * 21 + mut_j] = Vtx {
+                px: rr * ct,
+                py: r1 * sp,
+                pz: rr * st,
+                nx: cp * ct,
+                ny: sp,
+                nz: cp * st,
+                u: mut_i.to_f32() / 48.0,
+                v: mut_j.to_f32() / 20.0,
+            }
+            mut_j += 1
+        }
+        mut_i += 1
+    }
+    let mut_io = io
+    let mut_r: u64 = 0
+    while mut_r < 48 {
+        let mut_c: u64 = 0
+        while mut_c < 20 {
+            let a = mut_r * 21 + mut_c
+            let b = (mut_r + 1) * 21 + mut_c
+            let c = mut_r * 21 + mut_c + 1
+            let d = (mut_r + 1) * 21 + mut_c + 1
+            w.indices[mut_io] = a.to_u32()
+            w.indices[mut_io + 1] = c.to_u32()
+            w.indices[mut_io + 2] = b.to_u32()
+            w.indices[mut_io + 3] = b.to_u32()
+            w.indices[mut_io + 4] = c.to_u32()
+            w.indices[mut_io + 5] = d.to_u32()
+            mut_io += 6
+            mut_c += 1
+        }
+        mut_r += 1
+    }
+}
+
+/// プリミティブを生成して追加し、メッシュ番号を返す。
+pub fn World.mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name: [u8]) -> i32 {
+    if kind > 3u32 { return BS_ERR_RANGE }
+    if std.f32.is_nan(p0) || std.f32.is_nan(p1) { return BS_ERR_RANGE }
+    if name.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
+    if w.mesh_count.to_u64() >= MAX_MESHES { return BS_ERR_CAPACITY }
+    let mut_counts: [u32; 2] = [0, 0]
+    let _rc = mesh_vert_counts(kind, mut mut_counts)
+    let nv = mut_counts[0].to_u64()
+    let ni = mut_counts[1].to_u64()
+    if w.vert_total.to_u64() + nv > MAX_VERTICES { return BS_ERR_CAPACITY }
+    if w.index_total.to_u64() + ni > MAX_INDICES { return BS_ERR_CAPACITY }
+    let mut_r0 = p0
+    let mut_r1 = p1
+    if kind == 3u32 {
+        if !(mut_r0 > 0.0) { mut_r0 = 0.5 }
+        if !(mut_r1 > 0.0) { mut_r1 = 0.15 }
+        mut_r0 = clampf(mut_r0, 0.01, 100.0)
+        mut_r1 = clampf(mut_r1, 0.001, 100.0)
+        if mut_r1 >= mut_r0 * 0.9 { return BS_ERR_RANGE }
+    }
+    let slot = w.mesh_count.to_u64()
+    let vo = w.vert_total.to_u64()
+    let io = w.index_total.to_u64()
+    if kind == 0u32 {
+        gen_plane(mut w, vo, io)
+    } else if kind == 1u32 {
+        gen_box(mut w, vo, io)
+    } else if kind == 2u32 {
+        gen_sphere(mut w, vo, io)
+    } else {
+        gen_torus(mut w, vo, io, mut_r0, mut_r1)
+    }
+    let mut_min = math.Vec3.new(w.verts[vo].px, w.verts[vo].py, w.verts[vo].pz)
+    let mut_max = math.Vec3.new(w.verts[vo].px, w.verts[vo].py, w.verts[vo].pz)
+    let mut_k: u64 = 1
+    while mut_k < nv {
+        let vt = w.verts[vo + mut_k]
+        let px = vt.px
+        let py = vt.py
+        let pz = vt.pz
+        if px < mut_min.x { mut_min.x = px }
+        if py < mut_min.y { mut_min.y = py }
+        if pz < mut_min.z { mut_min.z = pz }
+        if px > mut_max.x { mut_max.x = px }
+        if py > mut_max.y { mut_max.y = py }
+        if pz > mut_max.z { mut_max.z = pz }
+        mut_k += 1
+    }
+    w.mesh_v_off[slot] = w.vert_total
+    w.mesh_i_off[slot] = w.index_total
+    w.mesh_v_count[slot] = nv.to_u32()
+    w.mesh_i_count[slot] = ni.to_u32()
+    w.mesh_min[slot] = mut_min
+    w.mesh_max[slot] = mut_max
+    if name.len() == 0 {
+        let rc = name_slot_set(mut w.mesh_names, slot, mut w.mesh_name_len, mesh_default_name(kind))
+        let _ = rc
+    } else {
+        let rc = name_slot_set(mut w.mesh_names, slot, mut w.mesh_name_len, name)
+        if rc != BS_OK { return rc }
+    }
+    w.vert_total += nv.to_u32()
+    w.index_total += ni.to_u32()
+    w.mesh_count += 1
+    bump_revision(mut w)
+    slot.to_i32()
+}
+
+/// メッシュ表と頂点・インデックスを空にする。
+pub fn World.mesh_clear_all(mut w: World) {
+    for i in 0..32 {
+        w.mesh_v_off[i] = 0
+        w.mesh_i_off[i] = 0
+        w.mesh_v_count[i] = 0
+        w.mesh_i_count[i] = 0
+        w.mesh_min[i] = math.Vec3.ZERO
+        w.mesh_max[i] = math.Vec3.ZERO
+        w.mesh_name_len[i] = 0
+        for j in 0..48 { w.mesh_names[i * 48 + j] = 0 }
+    }
+    w.mesh_count = 0
+    w.vert_total = 0
+    w.index_total = 0
+}
+
+pub fn World.mesh_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx < 0 || idx.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.mesh_v_count[s].to_f32()
+    out[1] = w.mesh_i_count[s].to_f32()
+    out[2] = w.mesh_min[s].x
+    out[3] = w.mesh_min[s].y
+    out[4] = w.mesh_min[s].z
+    out[5] = w.mesh_max[s].x
+    out[6] = w.mesh_max[s].y
+    out[7] = w.mesh_max[s].z
+    BS_OK
+}
+
+pub fn World.mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i32 {
+    if idx < 0 || idx.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    let nv = w.mesh_v_count[s].to_u64()
+    let ni = w.mesh_i_count[s].to_u64()
+    if vout.len() < nv * 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if iout.len() < ni { return BS_ERR_BUFFER_TOO_SMALL }
+    let vo = w.mesh_v_off[s].to_u64()
+    let io = w.mesh_i_off[s].to_u64()
+    for k in 0..nv {
+        let vt = w.verts[vo + k]
+        let at = k * 32u64
+        f32_to_le_bytes(vt.px, mut vout, at)
+        f32_to_le_bytes(vt.py, mut vout, at + 4)
+        f32_to_le_bytes(vt.pz, mut vout, at + 8)
+        f32_to_le_bytes(vt.nx, mut vout, at + 12)
+        f32_to_le_bytes(vt.ny, mut vout, at + 16)
+        f32_to_le_bytes(vt.nz, mut vout, at + 20)
+        f32_to_le_bytes(vt.u, mut vout, at + 24)
+        f32_to_le_bytes(vt.v, mut vout, at + 28)
+    }
+    for k in 0..ni {
+        iout[k] = w.indices[io + k]
+    }
+    BS_OK
+}
+
+/// 名前でメッシュを探す。なければ -1。
+pub fn World.mesh_find(mut w: World, name: [u8]) -> i32 {
+    for i in 0..w.mesh_count.to_u64() {
+        if name_slot_eq(w.mesh_names, i, w.mesh_name_len, name) {
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+/// メッシュ追加の空きを検査し、slot / 頂点オフセット / インデックスオフセットを返す。
+pub fn World.mesh_reserve(w: World, nv: u64, ni: u64, mut out: [u32]) -> i32 {
+    if out.len() < 3u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if w.mesh_count.to_u64() >= MAX_MESHES { return BS_ERR_CAPACITY }
+    if w.vert_total.to_u64() + nv > MAX_VERTICES { return BS_ERR_CAPACITY }
+    if w.index_total.to_u64() + ni > MAX_INDICES { return BS_ERR_CAPACITY }
+    out[0] = w.mesh_count
+    out[1] = w.vert_total
+    out[2] = w.index_total
+    BS_OK
+}
+
+/// 予約済み領域へ書き込まれたメッシュを確定する。名前は切り詰める。
+pub fn World.mesh_commit(mut w: World, slot: u64, vo: u64, io: u64, nv: u64, ni: u64, name: [u8]) -> i32 {
+    if slot != w.mesh_count.to_u64() { return BS_ERR_STATE }
+    if vo != w.vert_total.to_u64() || io != w.index_total.to_u64() { return BS_ERR_STATE }
+    let mut_min = math.Vec3.ZERO
+    let mut_max = math.Vec3.ZERO
+    if nv > 0u64 {
+        let v0 = w.verts[vo]
+        mut_min = math.Vec3.new(v0.px, v0.py, v0.pz)
+        mut_max = math.Vec3.new(v0.px, v0.py, v0.pz)
+        for k in 1..nv {
+            let vt = w.verts[vo + k]
+            let px = vt.px
+            let py = vt.py
+            let pz = vt.pz
+            if px < mut_min.x { mut_min.x = px }
+            if py < mut_min.y { mut_min.y = py }
+            if pz < mut_min.z { mut_min.z = pz }
+            if px > mut_max.x { mut_max.x = px }
+            if py > mut_max.y { mut_max.y = py }
+            if pz > mut_max.z { mut_max.z = pz }
+        }
+    }
+    w.mesh_v_off[slot] = vo.to_u32()
+    w.mesh_i_off[slot] = io.to_u32()
+    w.mesh_v_count[slot] = nv.to_u32()
+    w.mesh_i_count[slot] = ni.to_u32()
+    w.mesh_min[slot] = mut_min
+    w.mesh_max[slot] = mut_max
+    let rc = name_slot_set_trunc(mut w.mesh_names, slot, mut w.mesh_name_len, name)
+    let _ = rc
+    w.vert_total += nv.to_u32()
+    w.index_total += ni.to_u32()
+    w.mesh_count += 1
+    slot.to_i32()
+}
+
+/// メッシュを追加する（テスト・小さなメッシュ用）。名前は切り詰める。
+pub fn World.mesh_add_raw(mut w: World, mut vbuf: [Vtx], mut ibuf: [u32], nv: u64, ni: u64, name: [u8]) -> i32 {
+    let mut_r: [u32; 3] = [0, 0, 0]
+    let rc = w.mesh_reserve(nv, ni, mut mut_r)
+    if rc != BS_OK { return rc }
+    let vo = mut_r[1].to_u64()
+    let io = mut_r[2].to_u64()
+    for k in 0..nv { w.verts[vo + k] = vbuf[k] }
+    for k in 0..ni { w.indices[io + k] = ibuf[k] }
+    w.mesh_commit(mut_r[0].to_u64(), vo, io, nv, ni, name)
+}

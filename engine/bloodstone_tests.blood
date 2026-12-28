@@ -1,0 +1,1088 @@
+namespace bloodstone
+
+priv fn near(a: f32, b: f32, eps: f32) -> bool {
+    std.f32.abs(a - b) <= eps
+}
+
+priv fn lit_eq(buf: [u8], n: u64, lit: [u8]) -> bool {
+    if n != lit.len() { return false }
+    for i in 0..n {
+        if buf[i] != lit[i] { return false }
+    }
+    true
+}
+
+priv fn slot_eq(buf: [u8], base: u64, n: u64, lit: [u8]) -> bool {
+    if n != lit.len() { return false }
+    for i in 0..n {
+        if buf[base + i] != lit[i] { return false }
+    }
+    true
+}
+
+priv fn bspec(kind: f32, shape: f32, radius: f32, hx: f32, hy: f32, hz: f32, mass: f32, rest: f32, fric: f32) -> [f32; 16] {
+    [kind, shape, radius, hx, hy, hz, mass, rest, fric, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+priv fn add_ent(mut w: World, mesh: i32, mat: i32, x: f32, y: f32, z: f32, s: f32) -> i32 {
+    let e = w.entity_add(mesh, mat)
+    let trs: [f32; 10] = [x, y, z, 0.0, 0.0, 0.0, 1.0, s, s, s]
+    let _ = w.entity_set_transform(e, trs)
+    e
+}
+
+priv fn room_world(mut w: World) {
+    w.zero_and_default()
+    let ms: [f32; 16] = [0.0, 0.8, 0.8, 0.8, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let _ = w.material_add(ms, "m")
+}
+
+priv fn all_finite(w: World) -> bool {
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        let p = w.body_pos[b]
+        let r = w.body_rot[b]
+        let v = w.body_vel[b]
+        let o = w.body_omega[b]
+        if !std.f32.is_finite(p.x) || !std.f32.is_finite(p.y) || !std.f32.is_finite(p.z) { return false }
+        if !std.f32.is_finite(r.x) || !std.f32.is_finite(r.y) || !std.f32.is_finite(r.z) || !std.f32.is_finite(r.w) { return false }
+        if !std.f32.is_finite(v.x) || !std.f32.is_finite(v.y) || !std.f32.is_finite(v.z) { return false }
+        if !std.f32.is_finite(o.x) || !std.f32.is_finite(o.y) || !std.f32.is_finite(o.z) { return false }
+    }
+    true
+}
+
+// ---- JSON ----
+
+test "json numbers" {
+    let v: [f32; 1] = [0.0]
+    assert json_read_number("3.5", 0, mut v) == 3u64
+    assert near(v[0], 3.5, 1e-6)
+    assert json_read_number("-2", 0, mut v) == 2u64
+    assert near(v[0], -2.0, 1e-6)
+    assert json_read_number("1e-2", 0, mut v) == 4u64
+    assert near(v[0], 0.01, 1e-7)
+    assert json_read_number("0.25x", 0, mut v) == 4u64
+    assert near(v[0], 0.25, 1e-6)
+    assert json_read_number("0", 0, mut v) == 1u64
+    assert v[0] == 0.0
+    assert json_read_number("-0.5", 0, mut v) == 4u64
+    assert near(v[0], -0.5, 1e-6)
+    assert json_read_number("1e", 0, mut v) == JSON_ERR
+    assert json_read_number("--1", 0, mut v) == JSON_ERR
+    assert json_read_number("1.", 0, mut v) == JSON_ERR
+    assert json_read_number("01", 0, mut v) == JSON_ERR
+    assert json_read_number("abc", 0, mut v) == JSON_ERR
+    assert json_read_number("1e999", 0, mut v) == JSON_ERR
+}
+
+test "json strings" {
+    let out: [u8; 64] = [0u8; 64]
+    let r = json_read_string(r#""hello""#, 0, mut out)
+    assert r.pos != JSON_ERR && r.val == 5
+    assert lit_eq(out, 5, "hello")
+
+    let r2 = json_read_string(r#""a\"b\\c\/d\b\f\n\r\te""#, 0, mut out)
+    assert r2.pos != JSON_ERR && r2.val == 13
+    assert out[0] == 97u8 && out[1] == 34u8 && out[2] == 98u8 && out[3] == 92u8 && out[4] == 99u8 && out[5] == 47u8 && out[6] == 100u8
+    assert out[7] == 8u8 && out[8] == 12u8 && out[9] == 10u8 && out[10] == 13u8 && out[11] == 9u8 && out[12] == 101u8
+
+    // \u00e9 -> C3 A9
+    let r3 = json_read_string(r#""\u00e9""#, 0, mut out)
+    assert r3.pos != JSON_ERR && r3.val == 2
+    assert out[0] == 0xC3u8 && out[1] == 0xA9u8
+    // surrogate pair U+1F600 -> F0 9F 98 80
+    let r4 = json_read_string(r#""\uD83D\uDE00""#, 0, mut out)
+    assert r4.pos != JSON_ERR && r4.val == 4
+    assert out[0] == 0xF0u8 && out[1] == 0x9Fu8 && out[2] == 0x98u8 && out[3] == 0x80u8
+    // lone surrogate / bad escape / raw control / unterminated
+    assert json_read_string(r#""\uD83D""#, 0, mut out).pos == JSON_ERR
+    assert json_read_string(r#""\uDE00""#, 0, mut out).pos == JSON_ERR
+    assert json_read_string(r#""\q""#, 0, mut out).pos == JSON_ERR
+    assert json_read_string("\"a\nb\"", 0, mut out).pos == JSON_ERR
+    assert json_read_string(r#""abc"#, 0, mut out).pos == JSON_ERR
+    assert json_read_string("x", 0, mut out).pos == JSON_ERR
+    // small buffer
+    let tiny: [u8; 2] = [0u8; 2]
+    let rs = json_read_string(r#""hello""#, 0, mut tiny)
+    assert rs.pos == JSON_ERR && rs.val == BS_ERR_BUFFER_TOO_SMALL.to_i64()
+}
+
+test "json skip value nesting and depth" {
+    assert json_skip_value(r#"{"a":[1,2,{"b":true},null]}"#, 0, 0, 32) == 27u64
+    assert json_skip_value(r#"[[[[1]]]]"#, 0, 0, 32) == 9u64
+    assert json_skip_value(r#"[[[[1]]]]"#, 0, 0, 3) == JSON_ERR
+    assert json_skip_value(r#"{"a":1,}"#, 0, 0, 32) == JSON_ERR
+    assert json_skip_value(r#"tru"#, 0, 0, 32) == JSON_ERR
+    let out: [u8; 16] = [0u8; 16]
+    let r = json_read_key(r#""key" : 5"#, 0, mut out)
+    assert r.pos == 7u64 && key_is(out, r.val, "key")
+    let b: [u8; 1] = [0u8; 1]
+    assert json_read_bool("true", 0, mut b) == 4u64 && b[0] == 1u8
+    assert json_read_bool("false", 0, mut b) == 5u64 && b[0] == 0u8
+    assert json_read_bool("nope", 0, mut b) == JSON_ERR
+}
+
+// ---- 文字列・数値 ----
+
+test "utf8 truncate and names" {
+    let jp: [u8; 6] = [0xE3u8, 0x81u8, 0x82u8, 0xE3u8, 0x81u8, 0x84u8]
+    assert utf8_truncate_len(jp, 48) == 6u64
+    assert utf8_truncate_len(jp, 5) == 3u64
+    assert utf8_truncate_len(jp, 3) == 3u64
+    assert utf8_truncate_len(jp, 4) == 3u64
+    assert utf8_truncate_len(jp, 0) == 0u64
+
+    let buf: [u8; 144] = [0u8; 144]
+    let lens: [u8; 3] = [0u8; 3]
+    assert name_slot_set(mut buf, 0u64, mut lens, "abc") == BS_OK
+    assert name_slot_eq(buf, 0u64, lens, "abc")
+    assert !name_slot_eq(buf, 0u64, lens, "abd")
+    let long48: [u8; 48] = [65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8]
+    let long49: [u8; 49] = [65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8, 65u8]
+    assert name_slot_set(mut buf, 1u64, mut lens, long48) == BS_OK
+    assert name_slot_set(mut buf, 1u64, mut lens, long49) == BS_ERR_RANGE
+    assert name_slot_set_trunc(mut buf, 2u64, mut lens, long49) == BS_OK && lens[2].to_u64() == 48u64
+    let out: [u8; 48] = [0u8; 48]
+    assert name_slot_get(buf, 0u64, lens, mut out) == 3
+    assert lit_eq(out, 3, "abc")
+    let out2: [u8; 2] = [0u8; 2]
+    assert name_slot_get(buf, 0u64, lens, mut out2) == BS_ERR_BUFFER_TOO_SMALL
+}
+
+test "f32 decimal round trip" {
+    let vals: [f32; 10] = [0.0, 1.0, -1.5, 0.1, 3.1415927, 123456.78, 1e-6, 1.0 / 3.0, -12345.678, 0.00012345679]
+    let buf: [u8; 64] = [0u8; 64]
+    let v: [f32; 1] = [0.0]
+    for i in 0..10u64 {
+        let end = fmt_f32(mut buf, 0, vals[i])
+        assert end > 0u64 && end < 64u64
+        let np = json_read_number(buf[0..end], 0, mut v)
+        assert np == end
+        assert std.f32.to_bits(v[0]) == std.f32.to_bits(vals[i])
+    }
+    // non-finite -> 0.0
+    let end2 = fmt_f32(mut buf, 0, 0.0 / 0.0)
+    assert end2 == 3u64 && buf[0] == 48u8
+}
+
+test "base64 round trip and invalid input" {
+    let enc: [u8; 32] = [0u8; 32]
+    let dec: [u8; 32] = [0u8; 32]
+    let n1 = b64_encode("Man", mut enc)
+    assert n1 == 4 && lit_eq(enc, 4, "TWFu")
+    let n2 = b64_encode("Ma", mut enc)
+    assert n2 == 4 && lit_eq(enc, 4, "TWE=")
+    let n3 = b64_encode("M", mut enc)
+    assert n3 == 4 && lit_eq(enc, 4, "TQ==")
+    let n0 = b64_encode("", mut enc)
+    assert n0 == 0
+    let d1 = b64_decode("TWFu", mut dec)
+    assert d1 == 3 && lit_eq(dec, 3, "Man")
+    let d2 = b64_decode("TWE=", mut dec)
+    assert d2 == 2 && lit_eq(dec, 2, "Ma")
+    let d3 = b64_decode("TQ==", mut dec)
+    assert d3 == 1 && lit_eq(dec, 1, "M")
+    let d4 = b64_decode("TW Fu\n", mut dec)
+    assert d4 == 3
+    assert b64_decode("!!!!", mut dec) == BS_ERR_FORMAT.to_i64()
+    assert b64_decode("TQ=", mut dec) == BS_ERR_FORMAT.to_i64()
+    assert b64_decode("TQ==A", mut dec) == BS_ERR_FORMAT.to_i64()
+    assert b64_decode("T", mut dec) == BS_ERR_FORMAT.to_i64()
+    let small: [u8; 1] = [0u8; 1]
+    assert b64_decode("TWFu", mut small) == BS_ERR_BUFFER_TOO_SMALL.to_i64()
+    assert b64_encode("Man", mut small) == BS_ERR_BUFFER_TOO_SMALL.to_i64()
+}
+
+// ---- プリミティブ ----
+
+priv fn check_normals_uv(w: World, mesh: u64) -> bool {
+    let nv = w.mesh_v_count[mesh].to_u64()
+    let vo = w.mesh_v_off[mesh].to_u64()
+    for k in 0..nv {
+        let vt = w.verts[vo + k]
+        let nl = std.f32.sqrt(vt.nx * vt.nx + vt.ny * vt.ny + vt.nz * vt.nz)
+        if !near(nl, 1.0, 1e-4) { return false }
+        if vt.u < 0.0 || vt.u > 1.0 || vt.v < 0.0 || vt.v > 1.0 { return false }
+    }
+    let ni = w.mesh_i_count[mesh].to_u64()
+    let io = w.mesh_i_off[mesh].to_u64()
+    for k in 0..ni {
+        if w.indices[io + k].to_u64() >= nv { return false }
+    }
+    true
+}
+
+test "primitives geometry" {
+    let w = World {}
+    room_world(mut w)
+    let m_plane = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "")
+    let m_box = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "")
+    let m_sph = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "")
+    let m_tor = w.mesh_add_primitive(PRIM_TORUS, 1.35, 0.045, "")
+    assert m_plane == 0 && m_box == 1 && m_sph == 2 && m_tor == 3
+    assert w.mesh_count == 4u32
+
+    let info: [f32; 8] = [0.0; 8]
+    assert w.mesh_info(m_plane, mut info) == BS_OK
+    assert info[0] == 4.0 && info[1] == 6.0
+    assert near(info[2], -0.5, 1e-5) && near(info[3], 0.0, 1e-5) && near(info[4], -0.5, 1e-5)
+    assert near(info[5], 0.5, 1e-5) && near(info[6], 0.0, 1e-5) && near(info[7], 0.5, 1e-5)
+    assert w.mesh_info(m_box, mut info) == BS_OK
+    assert info[0] == 24.0 && info[1] == 36.0
+    assert near(info[2], -0.5, 1e-5) && near(info[6], 0.5, 1e-5)
+    assert w.mesh_info(m_sph, mut info) == BS_OK
+    assert info[0] == 693.0 && info[1] == 3840.0
+    assert near(info[2], -0.5, 1e-5) && near(info[7], 0.5, 1e-5)
+    assert w.mesh_info(m_tor, mut info) == BS_OK
+    assert info[0] == 1029.0 && info[1] == 5760.0
+    assert near(info[2], -1.395, 1e-4) && near(info[7], 1.395, 1e-4)
+
+    assert check_normals_uv(w, 0u64)
+    assert check_normals_uv(w, 1u64)
+    assert check_normals_uv(w, 2u64)
+    assert check_normals_uv(w, 3u64)
+
+    // default names
+    assert slot_eq(w.mesh_names, 0u64, w.mesh_name_len[0].to_u64(), "plane")
+    assert slot_eq(w.mesh_names, 48u64, w.mesh_name_len[1].to_u64(), "box")
+    assert slot_eq(w.mesh_names, 96u64, w.mesh_name_len[2].to_u64(), "sphere")
+    assert slot_eq(w.mesh_names, 144u64, w.mesh_name_len[3].to_u64(), "torus")
+
+    // mesh_read API
+    let vbytes: [u8; 128] = [0u8; 128]
+    let ibuf: [u32; 6] = [0u32; 6]
+    assert w.mesh_read(m_plane, mut vbytes, mut ibuf) == BS_OK
+    assert ibuf[0] == 0u32 && ibuf[1] == 2u32 && ibuf[2] == 1u32 && ibuf[3] == 1u32 && ibuf[4] == 2u32 && ibuf[5] == 3u32
+    let small: [u8; 32] = [0u8; 32]
+    assert w.mesh_read(m_sph, mut small, mut ibuf) == BS_ERR_BUFFER_TOO_SMALL
+    assert w.mesh_info(9, mut info) == BS_ERR_RANGE
+    assert w.mesh_read(-1, mut vbytes, mut ibuf) == BS_ERR_RANGE
+
+    // rejection
+    assert w.mesh_add_primitive(4u32, 0.0, 0.0, "") == BS_ERR_RANGE
+    assert w.mesh_add_primitive(PRIM_TORUS, 1.0, 0.95, "") == BS_ERR_RANGE
+    assert w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == BS_ERR_RANGE
+    assert w.mesh_count == 4u32
+}
+
+test "primitive capacity" {
+    // インデックス上限: トーラス 22 個まで (23 個目は頂点は収まるがインデックスが超える)
+    let w = World {}
+    room_world(mut w)
+    for i in 0..22u64 {
+        assert w.mesh_add_primitive(PRIM_TORUS, 1.0, 0.1, "") == i.to_i32()
+    }
+    assert w.vert_total == 22u32 * 1029u32 && w.index_total == 22u32 * 5760u32
+    assert w.mesh_add_primitive(PRIM_TORUS, 1.0, 0.1, "") == BS_ERR_CAPACITY
+    assert w.mesh_count == 22u32 && w.vert_total == 22u32 * 1029u32 && w.index_total == 22u32 * 5760u32
+
+    // メッシュ数上限 32
+    let w2 = World {}
+    room_world(mut w2)
+    for i in 0..32u64 {
+        assert w2.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "") == i.to_i32()
+    }
+    assert w2.mesh_count == 32u32 && w2.vert_total == 128u32 && w2.index_total == 192u32
+    assert w2.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "") == BS_ERR_CAPACITY
+    assert w2.mesh_count == 32u32
+}
+
+// ---- ECS ----
+
+test "ecs lifecycle" {
+    let w = World {}
+    room_world(mut w)
+    let m = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    assert w.entity_count == 0u32
+    let e0 = w.entity_add(m, 0)
+    let e1 = w.entity_add(m, 0)
+    assert e0 == 0 && e1 == 1 && w.entity_count == 2u32
+
+    let out: [f32; 40] = [0.0; 40]
+    assert w.entity_read(e0, mut out) == BS_OK
+    assert out[0] == 1.0 && out[1] == 0.0 && out[2] == 0.0 && out[3] == 1.0 && out[4] == 1.0 && out[5] == 0.0
+    assert near(out[8], 0.0, 1e-6) && near(out[15], 1.0, 1e-6)
+
+    let nb: [u8; 48] = [0u8; 48]
+    let ln0 = w.entity_name(e0, mut nb)
+    assert ln0 == 8 && lit_eq(nb, 8, "Entity 1")
+    let ln1 = w.entity_name(e1, mut nb)
+    assert ln1 == 8 && lit_eq(nb, 8, "Entity 2")
+    assert w.entity_set_name(e1, "Cube A") == BS_OK
+    let ln2 = w.entity_name(e1, mut nb)
+    assert ln2 == 6 && lit_eq(nb, 6, "Cube A")
+    assert w.entity_set_name(e1, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == BS_ERR_RANGE
+
+    assert w.entity_remove(e0) == BS_OK
+    assert w.entity_read(e0, mut out) == BS_OK && out[0] == 0.0
+    assert w.entity_name(e0, mut nb) == BS_ERR_STATE
+    assert w.entity_remove(e0) == BS_ERR_STATE
+    let e2 = w.entity_add(m, 0)
+    assert e2 == 0 && w.entity_count == 2u32
+
+    assert w.entity_add(9, 0) == BS_ERR_RANGE
+    assert w.entity_add(0, 9) == BS_ERR_RANGE
+    assert w.entity_read(7, mut out) == BS_ERR_RANGE
+    assert w.entity_read(-1, mut out) == BS_ERR_RANGE
+
+    let trs: [f32; 10] = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 2.0, 2.0, 3.0, 4.0]
+    assert w.entity_set_transform(e2, trs) == BS_OK
+    assert w.entity_read(e2, mut out) == BS_OK
+    assert near(out[8], 1.0, 1e-6) && near(out[9], 2.0, 1e-6) && near(out[10], 3.0, 1e-6)
+    assert near(out[14], 1.0, 1e-6)
+    assert near(out[15], 2.0, 1e-6) && near(out[16], 3.0, 1e-6) && near(out[17], 4.0, 1e-6)
+    let n32 = std.f32.from_bits(0x7FC00000u32)
+    let bad: [f32; 10] = [n32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    assert w.entity_set_transform(e2, bad) == BS_ERR_RANGE
+    let short: [f32; 4] = [0.0; 4]
+    assert w.entity_set_transform(e2, short) == BS_ERR_BUFFER_TOO_SMALL
+    assert w.entity_set_flags(e2, 0, 1) == BS_OK
+    assert w.entity_read(e2, mut out) == BS_OK && out[3] == 0.0 && out[4] == 1.0
+    assert w.entity_set_mesh(e2, m) == BS_OK
+    assert w.entity_set_material(e2, 0) == BS_OK
+    assert w.entity_set_mesh(e2, 5) == BS_ERR_RANGE
+    assert w.entity_set_material(e2, 5) == BS_ERR_RANGE
+
+    for i in 0..254u64 {
+        let _ = w.entity_add(m, 0)
+    }
+    assert w.entity_count == 256u32
+    assert w.entity_add(m, 0) == BS_ERR_CAPACITY
+}
+
+test "ecs body sync" {
+    let w = World {}
+    room_world(mut w)
+    let m = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "sphere")
+    let e = w.entity_add(m, 0)
+    let sp: [f32; 16] = bspec(1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 2.0, 0.4, 0.3)
+    assert w.entity_set_body(e, sp) == BS_OK
+    assert w.body_count == 1u32 && w.body_active[0] == 1u8
+    let out: [f32; 40] = [0.0; 40]
+    assert w.entity_read(e, mut out) == BS_OK
+    assert out[5] == 1.0 && out[6] == 1.0 && out[7] == 0.0
+    assert near(out[18], 0.5, 1e-6) && near(out[22], 2.0, 1e-6) && near(out[23], 0.4, 1e-6) && near(out[24], 0.3, 1e-6)
+
+    let trs: [f32; 10] = [3.0, 4.0, 5.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    assert w.entity_set_transform(e, trs) == BS_OK
+    assert near(w.body_pos[0].x, 3.0, 1e-6) && near(w.body_pos[0].y, 4.0, 1e-6) && near(w.body_init_pos[0].z, 5.0, 1e-6)
+
+    assert w.entity_set_body(e, bspec(3.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)) == BS_ERR_RANGE
+    assert w.entity_set_body(e, bspec(1.0, 2.5, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)) == BS_ERR_RANGE
+    assert w.entity_set_body(e, bspec(1.0, 2.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)) == BS_ERR_RANGE
+    assert w.entity_set_body(e, bspec(1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)) == BS_ERR_RANGE
+    assert w.entity_set_body(e, bspec(1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)) == BS_ERR_RANGE
+    let n32 = std.f32.from_bits(0x7FC00000u32)
+    assert w.entity_set_body(e, bspec(1.0, 0.0, n32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)) == BS_ERR_RANGE
+    let shortb: [f32; 8] = [0.0; 8]
+    assert w.entity_set_body(e, shortb) == BS_ERR_BUFFER_TOO_SMALL
+
+    assert w.entity_remove(e) == BS_OK
+    assert w.body_active[0] == 0u8
+    assert w.entity_read(e, mut out) == BS_OK && out[5] == 0.0
+
+    let e2 = w.entity_add(m, 0)
+    assert w.entity_set_body(e2, sp) == BS_OK
+    assert w.body_active[0] == 1u8
+    assert w.entity_clear_body(e2) == BS_OK
+    assert w.body_active[0] == 0u8
+    assert w.entity_clear_body(e2) == BS_OK
+}
+
+// ---- カメラ ----
+
+test "camera orbit zoom pan clamp" {
+    let w = World {}
+    room_world(mut w)
+    let c: [f32; 12] = [0.0; 12]
+    assert w.camera_read(mut c) == BS_OK
+    assert near(c[4], 0.42, 1e-6) && near(c[5], 13.5, 1e-6) && near(c[6], 0.785398, 1e-6)
+
+    assert w.camera_orbit(100.0, 0.0) == BS_OK
+    assert w.camera_read(mut c) == BS_OK && near(c[3], 0.15, 1e-5)
+    assert w.camera_orbit(0.0, -1000.0) == BS_OK
+    assert w.camera_read(mut c) == BS_OK && near(c[4], 1.45, 1e-6)
+    assert w.camera_orbit(0.0, 1000.0) == BS_OK
+    assert w.camera_read(mut c) == BS_OK && near(c[4], -0.10, 1e-6)
+
+    for i in 0..12u64 { let _ = w.camera_zoom(500.0) }
+    assert w.camera_read(mut c) == BS_OK && near(c[5], 40.0, 1e-6)
+    for i in 0..12u64 { let _ = w.camera_zoom(-500.0) }
+    assert w.camera_read(mut c) == BS_OK && near(c[5], 3.0, 1e-6)
+
+    for i in 0..20u64 { let _ = w.camera_pan(100000.0, 100000.0) }
+    assert w.camera_read(mut c) == BS_OK
+    assert c[0] >= -15.0 && c[0] <= 15.0 && c[1] >= -2.0 && c[1] <= 12.0 && c[2] >= -15.0 && c[2] <= 15.0
+    for i in 0..40u64 { let _ = w.camera_pan(-100000.0, -100000.0) }
+    assert w.camera_read(mut c) == BS_OK
+    assert near(c[0], 15.0, 1e-4) && near(c[1], -2.0, 1e-4) && near(c[2], -15.0, 1e-4)
+
+    let n32 = std.f32.from_bits(0x7FC00000u32)
+    assert w.camera_orbit(n32, 0.0) == BS_ERR_RANGE
+    assert w.camera_orbit(0.0, n32) == BS_ERR_RANGE
+    assert w.camera_zoom(n32) == BS_ERR_RANGE
+    assert w.camera_pan(0.0, n32) == BS_ERR_RANGE
+    assert w.camera_tick(n32, 0u32) == BS_ERR_RANGE
+
+    assert w.camera_reset() == BS_OK
+    assert w.camera_set_auto(1) == BS_OK && w.cam_auto == 1u8
+    assert w.camera_read(mut c) == BS_OK
+    assert near(c[3], 0.65, 1e-6) && near(c[5], 13.5, 1e-6)
+    let y0 = c[3]
+    assert w.camera_tick(0.5, 0u32) == BS_OK
+    assert w.camera_read(mut c) == BS_OK && near(c[3], y0 + 0.06, 1e-5)
+    let y1 = c[3]
+    assert w.camera_tick(0.5, 1u32) == BS_OK
+    assert w.camera_read(mut c) == BS_OK && c[3] == y1
+    assert w.camera_set_auto(0) == BS_OK && w.cam_auto == 0u8
+}
+
+test "camera matrices finite" {
+    let w = World {}
+    room_world(mut w)
+    let m0 = w.cam_view_proj(800.0, 600.0, 0u32)
+    let m1 = w.cam_view_proj(800.0, 600.0, 1u32)
+    assert std.f32.is_finite(m0.x_axis.x) && std.f32.is_finite(m0.x_axis.y) && std.f32.is_finite(m0.x_axis.z) && std.f32.is_finite(m0.x_axis.w)
+    assert std.f32.is_finite(m0.y_axis.x) && std.f32.is_finite(m0.y_axis.y) && std.f32.is_finite(m0.y_axis.z) && std.f32.is_finite(m0.y_axis.w)
+    assert std.f32.is_finite(m0.z_axis.x) && std.f32.is_finite(m0.z_axis.y) && std.f32.is_finite(m0.z_axis.z) && std.f32.is_finite(m0.z_axis.w)
+    assert std.f32.is_finite(m0.w_axis.x) && std.f32.is_finite(m0.w_axis.y) && std.f32.is_finite(m0.w_axis.z) && std.f32.is_finite(m0.w_axis.w)
+    assert std.f32.is_finite(m1.x_axis.x) && std.f32.is_finite(m1.y_axis.y) && std.f32.is_finite(m1.z_axis.z) && std.f32.is_finite(m1.w_axis.w)
+    // 列優先: clip = x_axis*p.x + y_axis*p.y + z_axis*p.z + w_axis
+    w.cam_target = math.Vec3.new(1.25, 0.75, -0.5)
+    w.cam_yaw = 0.4
+    w.cam_pitch = 0.3
+    w.cam_distance = 9.0
+    let mv0 = w.cam_view_proj(800.0, 600.0, 0u32)
+    let mv1 = w.cam_view_proj(800.0, 600.0, 1u32)
+    let tgt = w.cam_target
+    let cx = mv0.x_axis.x * tgt.x + mv0.y_axis.x * tgt.y + mv0.z_axis.x * tgt.z + mv0.w_axis.x
+    let cy = mv0.x_axis.y * tgt.x + mv0.y_axis.y * tgt.y + mv0.z_axis.y * tgt.z + mv0.w_axis.y
+    let cz0 = mv0.x_axis.z * tgt.x + mv0.y_axis.z * tgt.y + mv0.z_axis.z * tgt.z + mv0.w_axis.z
+    let cz1 = mv1.x_axis.z * tgt.x + mv1.y_axis.z * tgt.y + mv1.z_axis.z * tgt.z + mv1.w_axis.z
+    let cw = mv0.x_axis.w * tgt.x + mv0.y_axis.w * tgt.y + mv0.z_axis.w * tgt.z + mv0.w_axis.w
+    assert near(cx / cw, 0.0, 1e-5) && near(cy / cw, 0.0, 1e-5)
+    assert cw > 0.0
+    assert cz0 / cw >= -1.0 && cz0 / cw <= 1.0
+    assert cz1 / cw >= 0.0 && cz1 / cw <= 1.0
+    assert std.f32.abs(cz1 - cz0) > 1e-4
+    // eye は w=0 のクリップ面（透視投影）
+    let eye = w.cam_eye()
+    let ew = mv0.x_axis.w * eye.x + mv0.y_axis.w * eye.y + mv0.z_axis.w * eye.z + mv0.w_axis.w
+    assert std.f32.abs(ew) < 1e-3
+    // 右へずらした点は画面右 (clip x > 0)
+    let rx = mv0.x_axis.x
+    let ry = mv0.x_axis.y
+    let rz = mv0.x_axis.z
+    let rw = mv0.x_axis.w
+    let rlen = std.f32.sqrt(rx * rx + ry * ry + rz * rz)
+    let p2 = math.Vec3.new(tgt.x + rx / rlen, tgt.y + ry / rlen, tgt.z + rz / rlen)
+    let px = mv0.x_axis.x * p2.x + mv0.y_axis.x * p2.y + mv0.z_axis.x * p2.z + mv0.w_axis.x
+    let pw = mv0.x_axis.w * p2.x + mv0.y_axis.w * p2.y + mv0.z_axis.w * p2.z + mv0.w_axis.w
+    assert px / pw > 0.01
+    assert std.f32.is_finite(eye.x) && std.f32.is_finite(eye.y) && std.f32.is_finite(eye.z)
+    let _ = rw
+}
+
+test "camera pick nearest" {
+    let w = World {}
+    room_world(mut w)
+    let m = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let e0 = add_ent(mut w, m, 0, 0.0, 0.0, 0.0, 1.0)
+    let e1 = add_ent(mut w, m, 0, 0.0, 0.0, -5.0, 1.0)
+    w.cam_target = math.Vec3.ZERO
+    w.cam_yaw = 0.0
+    w.cam_pitch = 0.0
+    w.cam_distance = 10.0
+    assert w.pick(0.0, 0.0) == e0
+    assert w.pick(0.95, 0.95) == -1
+    assert w.entity_set_flags(e0, 0, 1) == BS_OK
+    assert w.pick(0.0, 0.0) == e1
+    assert w.pick(std.f32.from_bits(0x7FC00000u32), 0.0) == BS_ERR_RANGE
+    w.cam_target = math.Vec3.new(0.0, 100.0, 0.0)
+    assert w.pick(0.0, 0.0) == -1
+}
+
+test "camera pick aabb refinement" {
+    let w = World {}
+    room_world(mut w)
+    let m = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let front = add_ent(mut w, m, 0, 0.0, 0.0, 0.0, 1.0)
+    let trs: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.2]
+    assert w.entity_set_transform(front, trs) == BS_OK
+    let back = add_ent(mut w, m, 0, 0.0, 0.0, -5.0, 8.0)
+    w.cam_target = math.Vec3.ZERO
+    w.cam_yaw = 0.0
+    w.cam_pitch = 0.0
+    w.cam_distance = 10.0
+    assert w.pick(0.0, 0.05) == front
+    assert w.pick(0.0, 0.25) == back
+    assert w.entity_set_flags(front, 0, 1) == BS_OK
+    assert w.pick(0.0, 0.05) == back
+    assert w.entity_set_flags(back, 0, 1) == BS_OK
+    assert w.entity_set_flags(front, 1, 1) == BS_OK
+    assert w.pick(0.0, 0.05) == front
+    let spin: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.3826834, 0.0, 0.9238795, 2.0, 1.0, 0.2]
+    assert w.entity_set_transform(front, spin) == BS_OK
+    assert w.pick(0.05, 0.0) == front
+    assert w.pick(0.0, 0.25) == -1
+}
+
+// ---- 物理 ----
+
+priv fn drop_run(rest: f32, steps: u64) -> [f32; 4] {
+    let w = World {}
+    room_world(mut w)
+    w.gravity = math.Vec3.new(0.0, -9.81, 0.0)
+    let mp = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "plane")
+    let ms = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "sphere")
+    let ef = add_ent(mut w, mp, 0, 0.0, 0.0, 0.0, 1.0)
+    assert w.entity_set_body(ef, bspec(0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.7)) == BS_OK
+    let es = add_ent(mut w, ms, 0, 0.0, 2.0, 0.0, 1.0)
+    assert w.entity_set_body(es, bspec(1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, rest, 0.35)) == BS_OK
+    let mut_min: f32 = 100.0
+    let mut_max_after: f32 = 0.0
+    let mut_touched = false
+    for i in 0..steps {
+        let _ = w.physics_step_once()
+        let y = w.body_pos[1].y
+        if y < mut_min { mut_min = y }
+        if y < 0.56 { mut_touched = true }
+        if mut_touched && y > mut_max_after { mut_max_after = y }
+    }
+    [mut_min, mut_max_after, w.body_pos[1].y, w.body_vel[1].y]
+}
+
+test "physics sphere drop restitution" {
+    let a = drop_run(0.55, 360)
+    assert a[0] >= 0.48
+    assert a[1] > 0.70
+    assert a[2] >= 0.48 && a[2] <= 0.75
+    assert std.f32.abs(a[3]) < 0.5
+    let b = drop_run(0.0, 360)
+    assert b[0] >= 0.48
+    assert b[1] < 0.62
+    assert b[2] >= 0.48 && b[2] <= 0.60
+}
+
+test "physics sphere obb pushout" {
+    let h = sphere_box_hit(math.Vec3.new(1.4, 0.0, 0.0), 0.5, math.Vec3.ZERO, math.Quat.IDENTITY, math.Vec3.new(1.0, 1.0, 1.0))
+    assert h.hit != 0
+    assert near(h.pen, 0.1, 1e-4)
+    assert near(h.normal.x, -1.0, 1e-5) && near(h.normal.y, 0.0, 1e-5)
+    let miss = sphere_box_hit(math.Vec3.new(1.6, 0.0, 0.0), 0.5, math.Vec3.ZERO, math.Quat.IDENTITY, math.Vec3.new(1.0, 1.0, 1.0))
+    assert miss.hit == 0
+    let corner = sphere_box_hit(math.Vec3.new(1.3, 1.3, 0.0), 0.5, math.Vec3.ZERO, math.Quat.IDENTITY, math.Vec3.new(1.0, 1.0, 1.0))
+    assert corner.hit != 0 && near(corner.pen, 0.5 - 0.4242641, 1e-3)
+
+    let w = World {}
+    room_world(mut w)
+    w.gravity = math.Vec3.ZERO
+    let mb = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let ms = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "sphere")
+    let eb = add_ent(mut w, mb, 0, 0.0, 0.0, 0.0, 1.0)
+    assert w.entity_set_body(eb, bspec(0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.4)) == BS_OK
+    let es = add_ent(mut w, ms, 0, 1.45, 0.0, 0.0, 1.0)
+    assert w.entity_set_body(es, bspec(1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.4)) == BS_OK
+    for i in 0..30u64 { let _ = w.physics_step_once() }
+    assert w.body_pos[1].x > 1.49
+    let h2 = sphere_box_hit(w.body_pos[1], 0.5, w.body_pos[0], w.body_rot[0], w.body_half[0])
+    assert h2.hit == 0 || h2.pen < 0.008
+    assert near(w.body_pos[1].y, 0.0, 0.05)
+}
+
+test "physics box plane rest flat" {
+    let pts: [math.Vec3; 4] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+    let pens: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let cnt = box_plane_contacts(math.Vec3.new(0.0, 0.49, 0.0), math.Quat.IDENTITY, math.Vec3.new(0.5, 0.5, 0.5), math.Vec3.ZERO, math.Vec3.Y, mut pts, mut pens)
+    assert cnt == 4u64 && near(pens[0], 0.01, 1e-5)
+    let tilt = math.Quat.from_rotation_x(0.08)
+    let cnt2 = box_plane_contacts(math.Vec3.new(0.0, 0.5, 0.0), tilt, math.Vec3.new(0.5, 0.5, 0.5), math.Vec3.ZERO, math.Vec3.Y, mut pts, mut pens)
+    let cnt2t = box_plane_contacts(math.Vec3.new(0.0, 0.49, 0.0), tilt, math.Vec3.new(0.5, 0.5, 0.5), math.Vec3.ZERO, math.Vec3.Y, mut pts, mut pens)
+    assert cnt2t >= cnt2 && cnt2t <= 4u64
+    assert cnt2 >= 1u64 && cnt2 <= 4u64
+    assert box_plane_contacts(math.Vec3.new(0.0, 1.0, 0.0), math.Quat.IDENTITY, math.Vec3.new(0.5, 0.5, 0.5), math.Vec3.ZERO, math.Vec3.Y, mut pts, mut pens) == 0u64
+
+    let w = World {}
+    room_world(mut w)
+    w.gravity = math.Vec3.new(0.0, -9.81, 0.0)
+    let mp = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "plane")
+    let mb = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let ef = add_ent(mut w, mp, 0, 0.0, 0.0, 0.0, 1.0)
+    assert w.entity_set_body(ef, bspec(0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.7)) == BS_OK
+    let eb = w.entity_add(mb, 0)
+    let trs: [f32; 10] = [0.0, 0.53, 0.0, tilt.x, tilt.y, tilt.z, tilt.w, 1.0, 1.0, 1.0]
+    assert w.entity_set_transform(eb, trs) == BS_OK
+    assert w.entity_set_body(eb, bspec(1.0, 1.0, 0.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.5)) == BS_OK
+    for i in 0..240u64 { let _ = w.physics_step_once() }
+    assert all_finite(w)
+    assert std.f32.abs(w.body_rot[1].x) < 0.02
+    assert std.f32.abs(w.body_rot[1].z) < 0.02
+    assert near(w.body_pos[1].y, 0.5, 0.03)
+    assert near(w.body_pos[1].x, 0.0, 0.05) && near(w.body_pos[1].z, 0.0, 0.05)
+}
+
+test "physics box box manifold" {
+    let a_rot = math.Quat.IDENTITY
+    let a_half = math.Vec3.new(1.0, 1.0, 1.0)
+    let b_half = math.Vec3.new(1.0, 1.0, 1.0)
+    let m = box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(0.0, 1.95, 0.0), a_rot, b_half)
+    assert m.count == 4u64
+    assert near(std.f32.abs(m.normal.y), 1.0, 1e-4)
+    for i in 0..4u64 { assert near(m.pens[i], 0.05, 1e-3) }
+    assert box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(0.0, 2.05, 0.0), a_rot, b_half).count == 0u64
+    assert box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(2.05, 0.0, 0.0), a_rot, b_half).count == 0u64
+    let m2 = box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(1.9, 0.0, 0.0), a_rot, b_half)
+    assert m2.count == 4u64
+    assert near(std.f32.abs(m2.normal.x), 1.0, 1e-4)
+    let ry = math.Quat.from_rotation_y(0.7853982)
+    assert box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(2.5, 0.0, 0.0), ry, b_half).count == 0u64
+    let m3 = box_box_manifold(math.Vec3.ZERO, a_rot, a_half, math.Vec3.new(2.3, 0.0, 0.0), ry, b_half)
+    assert m3.count >= 1u64 && m3.count <= 4u64
+}
+
+test "physics dynamic box stability" {
+    let w = World {}
+    room_world(mut w)
+    w.gravity = math.Vec3.new(0.0, -9.81, 0.0)
+    let mb = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let ef = add_ent(mut w, mb, 0, 0.0, -0.5, 0.0, 1.0)
+    assert w.entity_set_body(ef, bspec(0.0, 1.0, 0.0, 10.0, 0.5, 10.0, 0.0, 0.0, 0.6)) == BS_OK
+    let eb = add_ent(mut w, mb, 0, 0.0, 0.5, 0.0, 1.0)
+    assert w.entity_set_body(eb, bspec(0.0, 1.0, 0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.6)) == BS_OK
+    let ed = add_ent(mut w, mb, 0, 0.01, 1.35, 0.0, 1.0)
+    assert w.entity_set_body(ed, bspec(1.0, 1.0, 0.0, 0.25, 0.25, 0.25, 1.0, 0.1, 0.5)) == BS_OK
+    let ed2 = add_ent(mut w, mb, 0, 2.5, 0.4, 0.0, 1.0)
+    assert w.entity_set_body(ed2, bspec(1.0, 1.0, 0.0, 0.25, 0.25, 0.25, 1.0, 0.1, 0.5)) == BS_OK
+    for i in 0..300u64 { let _ = w.physics_step_once() }
+    assert all_finite(w)
+    assert near(w.body_pos[2].y, 1.25, 0.03)
+    assert near(w.body_pos[3].y, 0.25, 0.03)
+    assert w.body_vel[2].length() < 0.3
+    assert w.body_vel[3].length() < 0.3
+}
+
+test "physics kinematic paddle pushes sphere" {
+    let w = World {}
+    room_world(mut w)
+    w.gravity = math.Vec3.ZERO
+    let mb = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    let ms = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "sphere")
+    let ep = add_ent(mut w, mb, 0, 0.0, 0.3, 0.0, 1.0)
+    let pad = bspec(2.0, 1.0, 0.0, 1.0, 0.2, 0.1, 0.0, 0.2, 0.4)
+    assert w.entity_set_body(ep, pad) == BS_OK
+    let es = add_ent(mut w, ms, 0, 1.0, 0.3, -0.55, 1.0)
+    assert w.entity_set_body(es, bspec(1.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0, 0.2, 0.4)) == BS_OK
+    w.body_omega[0] = math.Vec3.new(0.0, 3.0, 0.0)
+    w.body_init_omega[0] = math.Vec3.new(0.0, 3.0, 0.0)
+    w.body_pos[1] = math.Vec3.new(1.0, 0.3, -0.55)
+    let mut_pushed = false
+    for i in 0..120u64 {
+        let _ = w.physics_step_once()
+        if w.body_vel[1].length() > 0.3 { mut_pushed = true }
+    }
+    assert all_finite(w)
+    assert mut_pushed
+    assert w.body_pos[1].z < -0.62
+    assert w.body_pos[1].x > 1.02
+    assert near(w.body_pos[0].x, 0.0, 0.01) && near(w.body_pos[0].z, 0.0, 0.01)
+}
+
+test "physics determinism" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    for i in 0..180u64 { let _ = w.physics_step_once() }
+    let snap: [f32; 2048] = [0.0; 2048]
+    for b in 0..w.body_count.to_u64() {
+        let base = b * 16u64
+        let p = w.body_pos[b]
+        let r = w.body_rot[b]
+        let v = w.body_vel[b]
+        let o = w.body_omega[b]
+        snap[base] = p.x
+        snap[base + 1] = p.y
+        snap[base + 2] = p.z
+        snap[base + 3] = r.x
+        snap[base + 4] = r.y
+        snap[base + 5] = r.z
+        snap[base + 6] = r.w
+        snap[base + 7] = v.x
+        snap[base + 8] = v.y
+        snap[base + 9] = v.z
+        snap[base + 10] = o.x
+        snap[base + 11] = o.y
+        snap[base + 12] = o.z
+    }
+    assert w.demo_build() == BS_OK
+    for i in 0..180u64 { let _ = w.physics_step_once() }
+    assert w.body_count == 31u32
+    for b in 0..w.body_count.to_u64() {
+        let base = b * 16u64
+        let p = w.body_pos[b]
+        let r = w.body_rot[b]
+        let v = w.body_vel[b]
+        let o = w.body_omega[b]
+        assert std.f32.to_bits(p.x) == std.f32.to_bits(snap[base])
+        assert std.f32.to_bits(p.y) == std.f32.to_bits(snap[base + 1])
+        assert std.f32.to_bits(p.z) == std.f32.to_bits(snap[base + 2])
+        assert std.f32.to_bits(r.x) == std.f32.to_bits(snap[base + 3])
+        assert std.f32.to_bits(r.y) == std.f32.to_bits(snap[base + 4])
+        assert std.f32.to_bits(r.z) == std.f32.to_bits(snap[base + 5])
+        assert std.f32.to_bits(r.w) == std.f32.to_bits(snap[base + 6])
+        assert std.f32.to_bits(v.x) == std.f32.to_bits(snap[base + 7])
+        assert std.f32.to_bits(v.y) == std.f32.to_bits(snap[base + 8])
+        assert std.f32.to_bits(v.z) == std.f32.to_bits(snap[base + 9])
+        assert std.f32.to_bits(o.x) == std.f32.to_bits(snap[base + 10])
+        assert std.f32.to_bits(o.y) == std.f32.to_bits(snap[base + 11])
+        assert std.f32.to_bits(o.z) == std.f32.to_bits(snap[base + 12])
+    }
+}
+
+test "physics 300 steps finite" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    for i in 0..300u64 { let _ = w.physics_step_once() }
+    assert all_finite(w)
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        assert w.body_pos[b].y > -1.0 && w.body_pos[b].y < 30.0
+        let q = w.body_rot[b]
+        let ql = std.f32.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+        assert near(ql, 1.0, 1e-3)
+    }
+    // 有効ライトとエネルギーの健全性
+    let st: [f32; 40] = [0.0; 40]
+    assert w.world_state(mut st) == BS_OK
+    assert near(st[6], 300.0 * (1.0 / 120.0), 1e-3)
+    assert st[12] == 34.0 && st[13] == 34.0 && st[14] == 31.0 && st[15] == 31.0
+}
+
+test "physics controls clamp and state" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    let st: [f32; 40] = [0.0; 40]
+    assert w.set_paused(1) == BS_OK
+    assert w.physics_step(0.016) == 0
+    assert w.set_paused(0) == BS_OK
+    let n = w.physics_step(0.016)
+    assert n >= 1
+    let n32 = std.f32.from_bits(0x7FC00000u32)
+    assert w.physics_step(n32) == BS_ERR_RANGE
+    assert w.set_gravity(n32, 0.0, 0.0) == BS_ERR_RANGE
+    assert w.set_gravity(0.0, -500.0, 0.0) == BS_OK
+    assert w.world_state(mut st) == BS_OK && near(st[4], -100.0, 1e-5)
+    assert w.set_restitution_scale(-3.0) == BS_OK
+    assert w.world_state(mut st) == BS_OK && st[2] == 0.0
+    assert w.set_restitution_scale(n32) == BS_ERR_RANGE
+    assert w.set_restitution_scale(5.0) == BS_OK
+    assert w.world_state(mut st) == BS_OK && st[2] == 2.0
+    assert w.set_time_scale(5.0) == BS_OK
+    assert w.world_state(mut st) == BS_OK && st[1] == 2.0
+    assert w.set_time_scale(n32) == BS_ERR_RANGE
+    assert w.set_view_mode(4) == BS_ERR_RANGE
+    for m in 0..4u64 { assert w.set_view_mode(m.to_u32()) == BS_OK }
+    assert w.world_state(mut st) == BS_OK && st[8] == 3.0
+    assert w.set_paused(1) == BS_OK
+    w.physics_reset()
+    assert w.world_state(mut st) == BS_OK && near(st[6], 0.0, 1e-6) && near(st[9], 0.0, 1e-6)
+}
+
+// ---- マテリアル ----
+
+test "material prepare defaults clamp" {
+    let sp: [f32; 16] = [0.0, 2.0, -1.0, 0.5, 3.0, 1.5, -0.3, 9.0, -2.0, 0.5, 100.0, 100.0, -100.0, 0.25, 64.0, 7.0]
+    let out: [f32; 16] = [0.0; 16]
+    assert mat_prepare(sp, mut out) == BS_OK
+    assert out[0] == 0.0 && out[1] == 1.0 && out[2] == 0.0 && out[3] == 0.5 && out[4] == 1.0
+    assert out[5] == 1.0 && out[6] == 0.0 && out[7] == 8.0 && out[8] == 0.0 && out[9] == 0.5 && out[10] == 32.0
+    assert out[11] == 64.0 && out[12] == -64.0 && out[13] == 0.25 && out[14] == 64.0 && out[15] == 0.0
+    let n32 = std.f32.from_bits(0x7FC00000u32)
+    let bad: [f32; 16] = [0.0, n32, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert mat_prepare(bad, mut out) == BS_ERR_RANGE
+    let badk: [f32; 16] = [3.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert mat_prepare(badk, mut out) == BS_ERR_RANGE
+    let short: [f32; 8] = [0.0; 8]
+    assert mat_prepare(short, mut out) == BS_ERR_BUFFER_TOO_SMALL
+
+    let w = World {}
+    room_world(mut w)
+    let sp2: [f32; 16] = [0.0, 0.2, 0.3, 0.4, 1.0, 0.5, 0.25, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert w.material_add(sp2, "mat") == 1
+    let rd: [f32; 16] = [0.0; 16]
+    assert w.material_read(1, mut rd) == BS_OK
+    assert near(rd[6], 0.25, 1e-6) && near(rd[9], 1.0, 1e-6) && near(rd[10], 2.0, 1e-6)
+    assert w.material_find("mat") == 1 && w.material_find("nope") == -1
+    let nm: [u8; 48] = [0u8; 48]
+    let ln = w.material_name(1, mut nm)
+    assert ln == 3 && lit_eq(nm, 3, "mat")
+    assert w.material_read(9, mut rd) == BS_ERR_RANGE
+    let badk2: [f32; 16] = [7.0, 0.5, 0.5, 0.5, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert w.material_add(badk2, "bad") == BS_ERR_RANGE
+    assert w.mat_count == 2u32
+    // 容量
+    for i in 0..30u64 {
+        assert w.material_add(sp2, "f") == i.to_i32() + 2
+    }
+    assert w.mat_count == 32u32
+    assert w.material_add(sp2, "over") == BS_ERR_CAPACITY
+    assert w.mat_count == 32u32
+}
+
+test "material bmat roundtrip" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    assert w.mat_count == 13u32
+    let w2 = World {}
+    w2.zero_and_default()
+    for i in 0..13u64 {
+        let exp: [u8; 512] = [0u8; 512]
+        let n = w.material_export(i.to_i32(), mut exp)
+        assert n > 0
+        let rc = w2.material_import(exp[0..n.to_u64()])
+        assert rc == i.to_i32()
+        let s1: [f32; 16] = [0.0; 16]
+        let s2: [f32; 16] = [0.0; 16]
+        assert w.material_read(i.to_i32(), mut s1) == BS_OK
+        assert w2.material_read(rc, mut s2) == BS_OK
+        for k in 0..16u64 {
+            assert std.f32.to_bits(s1[k]) == std.f32.to_bits(s2[k])
+        }
+        let exp2: [u8; 512] = [0u8; 512]
+        let n2 = w2.material_export(rc, mut exp2)
+        assert n2 == n
+        for k in 0..n.to_u64() { assert exp[k] == exp2[k] }
+    }
+    assert w2.mat_count == 13u32
+}
+
+test "material import errors" {
+    let w = World {}
+    w.zero_and_default()
+    let ok = r#"{"format":"bloodstone.material","version":1,"name":"glass","kind":"pbr","baseColor":[0.1,0.2,0.3,1.0],"metallic":0.9,"roughness":0.2,"emissive":[0,0,0],"emissiveStrength":1.0,"params":[0,0,0,0]}"#
+    assert w.material_import(ok) == 0
+    let rd: [f32; 16] = [0.0; 16]
+    assert w.material_read(0, mut rd) == BS_OK
+    assert rd[0] == 0.0 && near(rd[1], 0.1, 1e-6) && near(rd[3], 0.3, 1e-6) && near(rd[5], 0.9, 1e-6) && near(rd[6], 0.2, 1e-6)
+    // 同名は更新
+    let upd = r#"{"format":"bloodstone.material","version":1,"name":"glass","kind":"pbr","roughness":0.8}"#
+    assert w.material_import(upd) == 0
+    assert w.mat_count == 1u32
+    assert w.material_read(0, mut rd) == BS_OK && near(rd[6], 0.8, 1e-6)
+    // 未知種別は UNSUPPORTED
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"x","kind":"glass"}"#) == BS_ERR_UNSUPPORTED
+    // 重複キー
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"a","name":"b","kind":"pbr"}"#) == BS_ERR_FORMAT
+    // バージョン
+    assert w.material_import(r#"{"format":"bloodstone.material","version":2,"name":"a","kind":"pbr"}"#) == BS_ERR_VERSION
+    // 形式
+    assert w.material_import(r#"{"format":"bloodstone.scene","version":1,"name":"a","kind":"pbr"}"#) == BS_ERR_FORMAT
+    assert w.material_import(r#"{"version":1,"name":"a","kind":"pbr"}"#) == BS_ERR_FORMAT
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"a","kind":"pbr""#) == BS_ERR_FORMAT
+    // 名前が長すぎる
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","kind":"pbr"}"#) == BS_ERR_RANGE
+    // 未知キーとネストは読み飛ばし
+    let extra = r#"{"format":"bloodstone.material","version":1,"name":"extra","kind":"pbr","foo":3,"bar":{"a":[1,2,{"b":null}]}}"#
+    assert w.material_import(extra) == 1
+    assert w.mat_count == 2u32
+    // 深すぎるネスト
+    let deep = r#"{"format":"bloodstone.material","version":1,"name":"deep","kind":"pbr","x":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"#
+    assert w.material_import(deep) == BS_ERR_FORMAT
+    // 末尾ゴミ
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"t","kind":"pbr"} x"#) == BS_ERR_FORMAT
+    assert w.mat_count == 2u32
+    // 既定値
+    assert w.material_import(r#"{"format":"bloodstone.material","version":1,"name":"plain","kind":"pbr"}"#) == 2
+    assert w.material_read(2, mut rd) == BS_OK
+    assert near(rd[1], 1.0, 1e-6) && near(rd[4], 1.0, 1e-6) && near(rd[5], 0.0, 1e-6) && near(rd[6], 0.5, 1e-6)
+    // 生成名
+    let gen: [u8; 48] = [0u8; 48]
+    let gn = w.material_generate_name("custom", mut gen)
+    assert gn > 0
+}
+
+// ---- シーン ----
+
+test "scene roundtrip" {
+    let w1 = World {}
+    room_world(mut w1)
+    assert w1.demo_build() == BS_OK
+    for i in 0..30u64 { let _ = w1.physics_step_once() }
+    let sbuf: [u8; 262144] = [0u8; 262144]
+    let n = w1.scene_save(mut sbuf)
+    assert n > 1000
+    let w2 = World {}
+    w2.zero_and_default()
+    let rc = w2.scene_load(sbuf[0..n.to_u64()])
+    assert rc == 34
+    let fb1: [f32; 8416] = [0.0; 8416]
+    let fb2: [f32; 8416] = [0.0; 8416]
+    let c1 = w1.build_frame(800, 600, 0u32, mut fb1)
+    let c2 = w2.build_frame(800, 600, 0u32, mut fb2)
+    assert c1 == c2 && c1 > 224
+    for i in 0..c1.to_u64() {
+        if std.f32.to_bits(fb1[i]) != std.f32.to_bits(fb2[i]) { assert false }
+    }
+    let s1: [f32; 40] = [0.0; 40]
+    let s2: [f32; 40] = [0.0; 40]
+    assert w1.world_state(mut s1) == BS_OK && w2.world_state(mut s2) == BS_OK
+    assert s1[0] == 0.0 && s2[0] == 1.0
+    for i in 1..16u64 {
+        if i == 11u64 || i == 13u64 || i == 15u64 { continue }
+        assert near(s1[i], s2[i], 1e-5)
+    }
+    // 再保存で同一バイト列
+    let sbuf2: [u8; 262144] = [0u8; 262144]
+    let n2 = w2.scene_save(mut sbuf2)
+    assert n2 == n
+    for i in 0..n.to_u64() { assert sbuf[i] == sbuf2[i] }
+    // 小さすぎるバッファ
+    let tiny: [u8; 64] = [0u8; 64]
+    assert w1.scene_save(mut tiny) == BS_ERR_BUFFER_TOO_SMALL
+}
+
+test "scene corrupt leaves state" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    let sbuf: [u8; 262144] = [0u8; 262144]
+    let n = w.scene_save(mut sbuf)
+    assert n > 1000
+    let fb1: [f32; 8416] = [0.0; 8416]
+    let fb2: [f32; 8416] = [0.0; 8416]
+    assert w.build_frame(800, 600, 0u32, mut fb1) == 1312
+    assert w.scene_load(sbuf[0..(n.to_u64() / 2u64)]) == BS_ERR_FORMAT
+    assert w.scene_load("not json") == BS_ERR_FORMAT
+    assert w.scene_load(r#"{"format":"bloodstone.scenX","version":1}"#) == BS_ERR_FORMAT
+    let cb: [u8; 262144] = [0u8; 262144]
+    let mut_i: u64 = 0
+    let nn = n.to_u64()
+    for i in 0..nn { cb[i] = sbuf[i] }
+    let mut_found = false
+    while mut_i + 11 < nn && !mut_found {
+        if cb[mut_i] == 34u8 && cb[mut_i + 1] == 118u8 && cb[mut_i + 2] == 101u8 && cb[mut_i + 3] == 114u8 && cb[mut_i + 4] == 115u8 && cb[mut_i + 5] == 105u8 && cb[mut_i + 6] == 111u8 && cb[mut_i + 7] == 110u8 && cb[mut_i + 8] == 34u8 && cb[mut_i + 9] == 58u8 && cb[mut_i + 10] == 49u8 {
+            cb[mut_i + 10] = 50u8
+            mut_found = true
+        }
+        mut_i += 1
+    }
+    assert mut_found
+    assert w.scene_load(cb[0..nn]) == BS_ERR_VERSION
+    // バージョン文字を戻す (mut_i は検出位置 +1)
+    cb[mut_i + 9] = 49u8
+    let mut_replaced = false
+    let mut_j: u64 = 0
+    while mut_j + 7 < nn && !mut_replaced {
+        if cb[mut_j] == 34u8 && cb[mut_j + 1] == 109u8 && cb[mut_j + 2] == 101u8 && cb[mut_j + 3] == 115u8 && cb[mut_j + 4] == 104u8 && cb[mut_j + 5] == 34u8 && cb[mut_j + 6] == 58u8 && cb[mut_j + 7] == 48u8 {
+            cb[mut_j + 7] = 57u8
+            mut_replaced = true
+        }
+        mut_j += 1
+    }
+    assert mut_replaced
+    assert w.scene_load(cb[0..nn]) == BS_ERR_RANGE
+    assert w.build_frame(800, 600, 0u32, mut fb2) == 1312
+    for i in 0..8416u64 {
+        if std.f32.to_bits(fb1[i]) != std.f32.to_bits(fb2[i]) { assert false }
+    }
+    assert w.entity_count == 34u32 && w.body_count == 31u32 && w.mat_count == 13u32
+}
+
+test "scene capacity reject" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    assert w.entity_count == 34u32 && w.body_count == 31u32
+    // 最小シーン
+    assert w.scene_load(r#"{"format":"bloodstone.scene","version":1}"#) == 0
+    assert w.entity_count == 0u32 && w.body_count == 0u32
+    // 既定シーン
+    assert w.scene_default() == BS_OK
+    assert w.mesh_count == 1u32 && w.mat_count == 2u32 && w.entity_count == 1u32 && w.body_count == 1u32 && w.light_count == 1u32
+    assert w.paused == 1u8 && w.cam_auto == 0u8
+}
+
+// ---- ショーケース ----
+
+test "showcase demo counts and materials" {
+    let w = World {}
+    room_world(mut w)
+    assert w.demo_build() == BS_OK
+    assert w.entity_count == 34u32
+    assert w.body_count == 31u32
+    assert w.mesh_count == 4u32
+    assert w.mat_count == 13u32
+    assert w.light_count == 2u32
+    assert w.paused == 0u8 && w.cam_auto == 1u8 && w.view_mode == 0u32
+
+    assert slot_eq(w.mat_names, 0u64, w.mat_name_len[0].to_u64(), "default")
+    assert slot_eq(w.mat_names, 48u64, w.mat_name_len[1].to_u64(), "floor")
+    assert slot_eq(w.mat_names, 96u64, w.mat_name_len[2].to_u64(), "wall")
+    assert slot_eq(w.mat_names, 144u64, w.mat_name_len[3].to_u64(), "brass")
+    assert slot_eq(w.mat_names, 192u64, w.mat_name_len[4].to_u64(), "copper")
+    assert slot_eq(w.mat_names, 240u64, w.mat_name_len[5].to_u64(), "chrome")
+    assert slot_eq(w.mat_names, 288u64, w.mat_name_len[6].to_u64(), "ivory")
+    assert slot_eq(w.mat_names, 336u64, w.mat_name_len[7].to_u64(), "teal")
+    assert slot_eq(w.mat_names, 384u64, w.mat_name_len[8].to_u64(), "vermilion")
+    assert slot_eq(w.mat_names, 432u64, w.mat_name_len[9].to_u64(), "terracotta")
+    assert slot_eq(w.mat_names, 480u64, w.mat_name_len[10].to_u64(), "slate")
+    assert slot_eq(w.mat_names, 528u64, w.mat_name_len[11].to_u64(), "gold_ring")
+    assert slot_eq(w.mat_names, 576u64, w.mat_name_len[12].to_u64(), "plasma")
+    // 代表値
+    assert near(w.mat_spec[0], 0.0, 1e-6) && near(w.mat_spec[1], 0.70, 1e-6) && near(w.mat_spec[6], 0.60, 1e-6)
+    assert near(w.mat_spec[16 * 1 + 0], 1.0, 1e-6) && near(w.mat_spec[16 * 1 + 6], 0.75, 1e-6) && near(w.mat_spec[16 * 1 + 14], 18.0, 1e-6)
+    assert near(w.mat_spec[16 * 2 + 1], 0.080, 1e-6) && near(w.mat_spec[16 * 2 + 5], 0.1, 1e-6) && near(w.mat_spec[16 * 2 + 6], 0.85, 1e-6)
+    assert near(w.mat_spec[16 * 3 + 1], 0.72, 1e-6) && near(w.mat_spec[16 * 3 + 5], 0.95, 1e-6) && near(w.mat_spec[16 * 3 + 6], 0.28, 1e-6)
+    assert near(w.mat_spec[16 * 4 + 1], 0.78, 1e-6) && near(w.mat_spec[16 * 4 + 6], 0.32, 1e-6)
+    assert near(w.mat_spec[16 * 5 + 5], 1.0, 1e-6) && near(w.mat_spec[16 * 5 + 6], 0.12, 1e-6)
+    assert near(w.mat_spec[16 * 6 + 1], 0.80, 1e-6) && near(w.mat_spec[16 * 6 + 6], 0.45, 1e-6)
+    assert near(w.mat_spec[16 * 7 + 1], 0.04, 1e-6) && near(w.mat_spec[16 * 7 + 2], 0.36, 1e-6) && near(w.mat_spec[16 * 7 + 6], 0.25, 1e-6)
+    assert near(w.mat_spec[16 * 8 + 1], 0.62, 1e-6) && near(w.mat_spec[16 * 8 + 2], 0.08, 1e-6) && near(w.mat_spec[16 * 8 + 6], 0.32, 1e-6)
+    assert near(w.mat_spec[16 * 9 + 1], 0.52, 1e-6) && near(w.mat_spec[16 * 9 + 6], 0.72, 1e-6)
+    assert near(w.mat_spec[16 * 10 + 1], 0.12, 1e-6) && near(w.mat_spec[16 * 10 + 5], 0.3, 1e-6) && near(w.mat_spec[16 * 10 + 6], 0.55, 1e-6)
+    assert near(w.mat_spec[16 * 11 + 7], 0.30, 1e-6) && near(w.mat_spec[16 * 11 + 10], 0.30, 1e-6)
+    assert near(w.mat_spec[16 * 12 + 0], 2.0, 1e-6) && near(w.mat_spec[16 * 12 + 10], 6.0, 1e-6) && near(w.mat_spec[16 * 12 + 11], 1.4, 1e-6) && near(w.mat_spec[16 * 12 + 14], 0.35, 1e-6)
+
+    // フレームパケット
+    let fb: [f32; 8416] = [0.0; 8416]
+    assert w.build_frame(800, 600, 0u32, mut fb) == 1312
+    assert fb[0] == 1.0 && fb[1] == 34.0 && fb[2] == 2.0 && fb[3] == 0.0
+    assert fb[4] == 800.0 && fb[5] == 600.0 && fb[7] == 0.0
+    // ライト: 0 = 指向性 (影あり, 強度 3.2), 1 = 点光源 (pulse で 5.0 基準)
+    assert fb[80] == 0.0 && fb[80 + 7] == 3.2 && fb[80 + 9] == 1.0
+    assert fb[80 + 16] == 1.0 && fb[80 + 16 + 8] == 14.0
+    assert fb[80 + 16 + 7] > 4.0 && fb[80 + 16 + 7] <= 5.0
+    // インスタンス 0 は床 (mesh 0, kind 1)
+    assert fb[224 + 26] == 1.0 && fb[224 + 27] == 0.0 && near(fb[224 + 21], 0.75, 1e-6)
+    // 地面エンティティのフラグ
+    assert w.ent_cast_shadow[0] == 0u8 && w.ent_visible[0] == 1u8
+    // 既定カメラ
+    assert near(w.cam_target.y, 1.6, 1e-6) && near(w.cam_yaw, 0.65, 1e-6) && near(w.cam_pitch, 0.42, 1e-6) && near(w.cam_distance, 13.5, 1e-6)
+    // 重力
+    assert near(w.gravity.y, -12.0, 1e-6)
+    // アクティブボディ数
+    let mut_active: u64 = 0
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] != 0 { mut_active += 1 }
+    }
+    assert mut_active == 31u64
+}
+
+test "showcase spawn primitive" {
+    let w = World {}
+    room_world(mut w)
+    assert w.scene_default() == BS_OK
+    let e0 = w.scene_spawn_primitive(0u32, 0)
+    assert e0 == 1
+    assert w.mesh_count == 1u32
+    let e1 = w.scene_spawn_primitive(1u32, 0)
+    assert e1 == 2 && w.mesh_count == 2u32
+    let e2 = w.scene_spawn_primitive(1u32, 0)
+    assert e2 == 3 && w.mesh_count == 2u32
+    assert w.scene_spawn_primitive(4u32, 0) == BS_ERR_RANGE
+    assert w.scene_spawn_primitive(1u32, 99) == BS_ERR_RANGE
+    assert w.entity_count == 4u32
+}

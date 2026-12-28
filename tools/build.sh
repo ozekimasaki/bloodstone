@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+
+BLOOD=${BLOOD:-"$HOME/.blood/bin/blood"}
+if [ ! -x "$BLOOD" ] && command -v blood >/dev/null 2>&1; then
+    BLOOD=blood
+fi
+
+mkdir -p dist
+
+"$BLOOD" check
+"$BLOOD" build bloodstone --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+"$BLOOD" build bloodstone --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+
+for f in dist/bloodstone.wasm dist/libbloodstone.a dist/bloodstone.h; do
+    if [ ! -s "$f" ]; then
+        echo "build.sh: missing output $f" >&2
+        exit 1
+    fi
+done
+
+echo "build.sh: ok"

@@ -1,0 +1,243 @@
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+in vec3 v_world_pos;
+in vec3 v_normal_world;
+in vec2 v_uv;
+
+out vec4 frag_color;
+
+const float PI = 3.141592653589793;
+const float ROUGH_MIN = 0.04;
+const float F0_DIELECTRIC = 0.04;
+const float SPEC_DENOM_EPS = 1e-4;
+const float GAMMA = 2.2;
+const float ACES_A = 2.51;
+const float ACES_B = 0.03;
+const float ACES_C = 2.43;
+const float ACES_D = 0.59;
+const float ACES_E = 0.14;
+const float DITHER_SCALE = 52.9829189;
+const float DITHER_DOT_X = 0.06711056;
+const float DITHER_DOT_Y = 0.00583715;
+
+uniform vec3 u_camera_pos;
+uniform vec3 u_ambient_sky;
+uniform vec3 u_ambient_ground;
+uniform float u_ambient_intensity;
+
+uniform mat4 u_shadow_view_proj;
+uniform sampler2D u_shadow_map;
+uniform vec2 u_shadow_texel;
+uniform float u_shadow_normal_bias;
+uniform float u_shadow_depth_bias;
+uniform int u_shadow_light;
+
+uniform int u_dir_shadow;
+uniform int u_has_dir;
+uniform vec3 u_dir_direction;
+uniform vec3 u_dir_color;
+uniform float u_dir_intensity;
+
+uniform int u_point_count;
+uniform vec3 u_point_pos[8];
+uniform vec3 u_point_color[8];
+uniform float u_point_intensity[8];
+uniform float u_point_range[8];
+
+uniform int u_view_mode;
+uniform int u_mat_kind;
+uniform vec4 u_base_color;
+uniform float u_metallic;
+uniform float u_roughness;
+uniform vec3 u_emissive;
+uniform float u_emissive_strength;
+uniform vec4 u_params;
+uniform float u_time;
+
+float dither_noise(vec2 pixel_coord) {
+    return fract(DITHER_SCALE * fract(dot(pixel_coord, vec2(DITHER_DOT_X, DITHER_DOT_Y))));
+}
+
+vec3 aces_tonemap(vec3 x) {
+    return clamp((x * (ACES_A * x + ACES_B)) / (x * (ACES_C * x + ACES_D) + ACES_E), 0.0, 1.0);
+}
+
+vec3 finalize_lit(vec3 linear_color, vec2 pixel_coord) {
+    vec3 color = pow(aces_tonemap(linear_color), vec3(1.0 / GAMMA));
+    color += vec3((dither_noise(pixel_coord) - 0.5) / 255.0);
+    return color;
+}
+
+float eval_shadow(vec3 world_pos, vec3 N) {
+    if (u_shadow_light < 0) {
+        return 1.0;
+    }
+    vec4 sp = u_shadow_view_proj * vec4(world_pos + N * u_shadow_normal_bias, 1.0);
+    vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
+    if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+        return 1.0;
+    }
+    float sum = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * u_shadow_texel;
+            float stored = texture(u_shadow_map, sample_uv).r;
+            sum += (stored + u_shadow_depth_bias < uvz.z) ? 0.0 : 1.0;
+        }
+    }
+    return sum / 9.0;
+}
+
+vec3 half_vector(vec3 L, vec3 V, vec3 N) {
+    vec3 s = L + V;
+    float len = length(s);
+    if (len > 1e-6) {
+        return s / len;
+    }
+    return N;
+}
+
+vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float ndh = clamp(dot(N, H), 0.0, 1.0);
+    float vdh = clamp(dot(V, H), 0.0, 1.0);
+    float alpha2 = alpha * alpha;
+    float denom_d = ndh * ndh * (alpha2 - 1.0) + 1.0;
+    float d = alpha2 / (PI * denom_d * denom_d);
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float g1_nl = ndl / (ndl * (1.0 - k) + k);
+    float g1_nv = ndv / (ndv * (1.0 - k) + k);
+    float g = g1_nl * g1_nv;
+    vec3 f = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
+    vec3 spec = d * g * f / (4.0 * ndl * ndv + SPEC_DENOM_EPS);
+    vec3 diff = (1.0 - f) * (1.0 - metallic) * base_color / PI;
+    return (spec + diff) * ndl;
+}
+
+vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        if (i >= u_point_count) {
+            break;
+        }
+        vec3 to_light = u_point_pos[i] - world_pos;
+        float dist = length(to_light);
+        float range = u_point_range[i];
+        float atten = 0.0;
+        if (dist < range) {
+            float ratio = dist / range;
+            float ratio2 = ratio * ratio;
+            float falloff = 1.0 - ratio2 * ratio2;
+            atten = falloff * falloff / (dist * dist + 0.25);
+        }
+        if (atten <= 0.0) {
+            continue;
+        }
+        vec3 L = to_light / max(dist, 1e-6);
+        float ndl = clamp(dot(N, L), 0.0, 1.0);
+        if (ndl <= 0.0) {
+            continue;
+        }
+        vec3 H = half_vector(L, V, N);
+        vec3 radiance = u_point_color[i] * u_point_intensity[i] * atten;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+    }
+    return sum;
+}
+
+vec3 eval_ambient(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, float rough) {
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 hemi = mix(u_ambient_ground, u_ambient_sky, 0.5 + 0.5 * N.y) * u_ambient_intensity;
+    vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    vec3 ambient_diff = (1.0 - f_amb) * (1.0 - metallic) * base_color * hemi;
+    vec3 ambient_spec = f_amb * hemi * (1.0 - rough * 0.7);
+    return ambient_diff + ambient_spec;
+}
+
+void eval_material_kind(int kind, vec3 world_pos, vec3 N, vec3 V, inout vec3 base_color, out vec3 emissive_term) {
+    if (kind == 1) {
+        float cell = max(u_params.x, 1e-4);
+        float line_intensity = u_params.y;
+        float major_strength = u_params.z;
+        float fade_distance = max(u_params.w, 1e-4);
+        vec2 p = world_pos.xz / cell;
+        vec2 p4 = p * 0.25;
+        vec2 fp = max(fwidth(p), vec2(1e-8));
+        vec2 fp4 = max(fwidth(p4), vec2(1e-8));
+        vec2 g = abs(fract(p - 0.5) - 0.5) / fp;
+        float minor = 1.0 - clamp(min(g.x, g.y), 0.0, 1.0);
+        vec2 g4 = abs(fract(p4 - 0.5) - 0.5) / fp4;
+        float major = 1.0 - clamp(min(g4.x, g4.y), 0.0, 1.0);
+        float fade = clamp(1.0 - length(world_pos.xz - u_camera_pos.xz) / fade_distance, 0.0, 1.0);
+        float line = max(minor * 0.45, major * major_strength) * fade * line_intensity;
+        base_color = mix(base_color, u_emissive, clamp(line, 0.0, 1.0) * 0.25);
+        emissive_term = u_emissive * line;
+    } else if (kind == 2) {
+        float speed = u_params.x;
+        float scale = u_params.y;
+        float rim_power = u_params.z;
+        float pulse_depth = u_params.w;
+        vec3 q = world_pos * scale + vec3(0.0, u_time * speed, 0.0);
+        float n1 = 0.5 + 0.5 * sin(q.x * 1.7 + 1.3 * sin(q.z * 2.3 + q.y * 1.1));
+        float n2 = 0.5 + 0.5 * sin(q.z * 2.9 - q.y * 1.9 + 1.7 * sin(q.x * 1.3));
+        float bands = pow(clamp(n1 * n2 * 1.6, 0.0, 1.0), 1.5);
+        float pulse = 1.0 - pulse_depth * (0.5 + 0.5 * sin(u_time * speed * 2.0));
+        float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), rim_power);
+        float energy = (0.25 + 0.75 * bands) * pulse;
+        vec3 hot = mix(base_color, vec3(1.0), clamp(rim * 0.8 + bands * 0.35, 0.0, 1.0));
+        emissive_term = hot * u_emissive_strength * (energy + rim * 1.2);
+    } else {
+        emissive_term = u_emissive * u_emissive_strength;
+    }
+}
+
+void main() {
+    vec3 N = normalize(v_normal_world);
+    if (!gl_FrontFacing) {
+        N = -N;
+    }
+    vec3 world_pos = v_world_pos;
+    vec3 V = normalize(u_camera_pos - world_pos);
+
+    if (u_view_mode == 1) {
+        frag_color = vec4(pow(u_base_color.rgb, vec3(1.0 / GAMMA)), 1.0);
+        return;
+    }
+    if (u_view_mode == 2) {
+        frag_color = vec4(N * 0.5 + 0.5, 1.0);
+        return;
+    }
+    float shadow = 1.0;
+    if (u_dir_shadow == 1) {
+        shadow = eval_shadow(world_pos, N);
+    }
+    if (u_view_mode == 3) {
+        frag_color = vec4(vec3(shadow), 1.0);
+        return;
+    }
+
+    float metallic = clamp(u_metallic, 0.0, 1.0);
+    float rough = clamp(u_roughness, ROUGH_MIN, 1.0);
+    float alpha = rough * rough;
+    vec3 base_color = u_base_color.rgb;
+    vec3 emissive_term = vec3(0.0);
+    eval_material_kind(u_mat_kind, world_pos, N, V, base_color, emissive_term);
+    vec3 f0 = mix(vec3(F0_DIELECTRIC), base_color, metallic);
+
+    vec3 direct = vec3(0.0);
+    if (u_has_dir == 1) {
+        vec3 L = u_dir_direction;
+        float ndl = clamp(dot(N, L), 0.0, 1.0);
+        if (ndl > 0.0) {
+            vec3 H = half_vector(L, V, N);
+            vec3 radiance = u_dir_color * u_dir_intensity * shadow;
+            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+        }
+    }
+    direct += eval_point_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha);
+    vec3 ambient = eval_ambient(N, V, f0, base_color, metallic, rough);
+    vec3 linear_color = direct + ambient + emissive_term;
+    frag_color = vec4(finalize_lit(linear_color, gl_FragCoord.xy), 1.0);
+}

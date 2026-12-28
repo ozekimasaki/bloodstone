@@ -1,0 +1,348 @@
+namespace bloodstone
+
+// ---- ライフサイクル ----
+
+@export("bs_abi_version")
+pub fn bs_abi_version() -> u32 {
+    ABI_VERSION
+}
+
+@export("bs_world_size")
+pub fn bs_world_size() -> u32 {
+    std.mem.size_of<World>().to_u32()
+}
+
+@export("bs_world_init")
+pub fn bs_world_init(mut w: World) -> i32 {
+    w.zero_and_default()
+    BS_OK
+}
+
+@export("bs_scene_clear")
+pub fn bs_scene_clear(mut w: World) -> i32 {
+    w.scene_clear()
+}
+
+@export("bs_scene_default")
+pub fn bs_scene_default(mut w: World) -> i32 {
+    w.scene_default()
+}
+
+@export("bs_demo_build")
+pub fn bs_demo_build(mut w: World) -> i32 {
+    w.demo_build()
+}
+
+@export("bs_scene_revision")
+pub fn bs_scene_revision(w: World) -> u32 {
+    w.scene_revision
+}
+
+@export("bs_world_state")
+pub fn bs_world_state(w: World, mut out: [f32]) -> i32 {
+    w.world_state(mut out)
+}
+
+@export("bs_set_viewport")
+pub fn bs_set_viewport(mut w: World, width: u32, height: u32) -> i32 {
+    if width == 0u32 || height == 0u32 { return BS_ERR_RANGE }
+    w.viewport_w = width
+    w.viewport_h = height
+    BS_OK
+}
+
+// ---- シミュレーション ----
+
+@export("bs_physics_step")
+pub fn bs_physics_step(mut w: World, dt: f32) -> i32 {
+    w.physics_step(dt)
+}
+
+@export("bs_physics_step_once")
+pub fn bs_physics_step_once(mut w: World) -> i32 {
+    w.physics_step_once()
+}
+
+@export("bs_physics_reset")
+pub fn bs_physics_reset(mut w: World) -> i32 {
+    w.physics_reset()
+}
+
+@export("bs_set_paused")
+pub fn bs_set_paused(mut w: World, paused: u32) -> i32 {
+    w.set_paused(paused)
+}
+
+@export("bs_set_gravity")
+pub fn bs_set_gravity(mut w: World, x: f32, y: f32, z: f32) -> i32 {
+    w.set_gravity(x, y, z)
+}
+
+@export("bs_set_restitution_scale")
+pub fn bs_set_restitution_scale(mut w: World, scale: f32) -> i32 {
+    w.set_restitution_scale(scale)
+}
+
+@export("bs_set_time_scale")
+pub fn bs_set_time_scale(mut w: World, scale: f32) -> i32 {
+    w.set_time_scale(scale)
+}
+
+@export("bs_set_pulse")
+pub fn bs_set_pulse(mut w: World, enabled: u32) -> i32 {
+    w.set_pulse(enabled)
+}
+
+@export("bs_set_view_mode")
+pub fn bs_set_view_mode(mut w: World, mode: u32) -> i32 {
+    w.set_view_mode(mode)
+}
+
+@export("bs_view_mode")
+pub fn bs_view_mode(w: World) -> u32 {
+    w.view_mode
+}
+
+// ---- カメラと選択 ----
+
+@export("bs_camera_orbit")
+pub fn bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32 {
+    w.camera_orbit(dx, dy)
+}
+
+@export("bs_camera_pan")
+pub fn bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32 {
+    w.camera_pan(dx, dy)
+}
+
+@export("bs_camera_zoom")
+pub fn bs_camera_zoom(mut w: World, delta: f32) -> i32 {
+    w.camera_zoom(delta)
+}
+
+@export("bs_camera_tick")
+pub fn bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32 {
+    w.camera_tick(dt, input_hold)
+}
+
+@export("bs_camera_reset")
+pub fn bs_camera_reset(mut w: World) -> i32 {
+    w.camera_reset()
+}
+
+@export("bs_camera_set_auto")
+pub fn bs_camera_set_auto(mut w: World, enabled: u32) -> i32 {
+    w.camera_set_auto(enabled)
+}
+
+@export("bs_camera_read")
+pub fn bs_camera_read(w: World, mut out: [f32]) -> i32 {
+    w.camera_read(mut out)
+}
+
+@export("bs_pick")
+pub fn bs_pick(w: World, ndc_x: f32, ndc_y: f32) -> i32 {
+    w.pick(ndc_x, ndc_y)
+}
+
+// ---- メッシュ ----
+
+@export("bs_mesh_add_primitive")
+pub fn bs_mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name: [u8]) -> i32 {
+    w.mesh_add_primitive(kind, p0, p1, name)
+}
+
+@export("bs_mesh_count")
+pub fn bs_mesh_count(w: World) -> u32 {
+    w.mesh_count
+}
+
+@export("bs_mesh_info")
+pub fn bs_mesh_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.mesh_info(idx, mut out)
+}
+
+@export("bs_mesh_read")
+pub fn bs_mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i32 {
+    w.mesh_read(idx, mut vout, mut iout)
+}
+
+// ---- マテリアル ----
+
+@export("bs_material_count")
+pub fn bs_material_count(w: World) -> u32 {
+    w.mat_count
+}
+
+@export("bs_material_add")
+pub fn bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
+    w.material_add(spec, name)
+}
+
+@export("bs_material_set")
+pub fn bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    w.material_set(idx, spec)
+}
+
+@export("bs_material_read")
+pub fn bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.material_read(idx, mut out)
+}
+
+@export("bs_material_name")
+pub fn bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32 {
+    w.material_name(idx, mut out)
+}
+
+@export("bs_material_find")
+pub fn bs_material_find(w: World, name: [u8]) -> i32 {
+    w.material_find(name)
+}
+
+@export("bs_material_import")
+pub fn bs_material_import(mut w: World, json: [u8]) -> i32 {
+    w.material_import(json)
+}
+
+@export("bs_material_export")
+pub fn bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32 {
+    w.material_export(idx, mut out)
+}
+
+@export("bs_scene_generate_material_name")
+pub fn bs_scene_generate_material_name(w: World, base: [u8], mut out: [u8]) -> i32 {
+    w.material_generate_name(base, mut out)
+}
+
+// ---- エンティティ ----
+
+@export("bs_entity_count")
+pub fn bs_entity_count(w: World) -> u32 {
+    w.entity_count
+}
+
+@export("bs_entity_add")
+pub fn bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32 {
+    w.entity_add(mesh, material)
+}
+
+@export("bs_entity_remove")
+pub fn bs_entity_remove(mut w: World, idx: i32) -> i32 {
+    w.entity_remove(idx)
+}
+
+@export("bs_entity_set_transform")
+pub fn bs_entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32 {
+    w.entity_set_transform(idx, trs)
+}
+
+@export("bs_entity_set_mesh")
+pub fn bs_entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32 {
+    w.entity_set_mesh(idx, mesh)
+}
+
+@export("bs_entity_set_material")
+pub fn bs_entity_set_material(mut w: World, idx: i32, material: i32) -> i32 {
+    w.entity_set_material(idx, material)
+}
+
+@export("bs_entity_set_flags")
+pub fn bs_entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32 {
+    w.entity_set_flags(idx, visible, cast_shadow)
+}
+
+@export("bs_entity_set_name")
+pub fn bs_entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32 {
+    w.entity_set_name(idx, name)
+}
+
+@export("bs_entity_read")
+pub fn bs_entity_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.entity_read(idx, mut out)
+}
+
+@export("bs_entity_name")
+pub fn bs_entity_name(w: World, idx: i32, mut out: [u8]) -> i32 {
+    w.entity_name(idx, mut out)
+}
+
+@export("bs_entity_set_body")
+pub fn bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    w.entity_set_body(idx, spec)
+}
+
+@export("bs_entity_clear_body")
+pub fn bs_entity_clear_body(mut w: World, idx: i32) -> i32 {
+    w.entity_clear_body(idx)
+}
+
+// ---- ライト ----
+
+@export("bs_light_count")
+pub fn bs_light_count(w: World) -> u32 {
+    w.light_count
+}
+
+@export("bs_light_add")
+pub fn bs_light_add(mut w: World, spec: [f32]) -> i32 {
+    w.light_add(spec)
+}
+
+@export("bs_light_set")
+pub fn bs_light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    w.light_set(idx, spec)
+}
+
+@export("bs_light_read")
+pub fn bs_light_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.light_read(idx, mut out)
+}
+
+@export("bs_light_remove")
+pub fn bs_light_remove(mut w: World, idx: i32) -> i32 {
+    w.light_remove(idx)
+}
+
+@export("bs_set_pulse_light")
+pub fn bs_set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32 {
+    w.set_pulse_light(light, base_intensity, depth, speed)
+}
+
+// ---- シーン ----
+
+@export("bs_scene_spawn_primitive")
+pub fn bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32 {
+    w.scene_spawn_primitive(kind, material)
+}
+
+@export("bs_scene_save")
+pub fn bs_scene_save(mut w: World, mut out: [u8]) -> i32 {
+    w.scene_save(mut out)
+}
+
+@export("bs_scene_load")
+pub fn bs_scene_load(mut w: World, bytes: [u8]) -> i32 {
+    w.scene_load(bytes)
+}
+
+@export("bs_scene_max_bytes")
+pub fn bs_scene_max_bytes() -> u32 {
+    MAX_SCENE_BYTES.to_u32()
+}
+
+@export("bs_gltf_import")
+pub fn bs_gltf_import(mut w: World, bytes: [u8]) -> i32 {
+    w.gltf_import(bytes)
+}
+
+// ---- フレーム ----
+
+@export("bs_frame_max_words")
+pub fn bs_frame_max_words() -> u32 {
+    FRAME_MAX_WORDS.to_u32()
+}
+
+@export("bs_build_frame")
+pub fn bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
+    w.build_frame(width, height, clip_zero_to_one, mut out)
+}

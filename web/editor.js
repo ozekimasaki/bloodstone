@@ -1,0 +1,1215 @@
+import { icon } from './icons.js';
+import {
+  BODY_KIND_LABELS,
+  BODY_SHAPE_LABELS,
+  hexToLinearRgb,
+  linearRgbToHex,
+  meshDisplayName,
+  normalizeHex,
+} from './materials.js';
+import { EngineError, errorMessage } from './wasm.js';
+
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const PRIMITIVES = [
+  { kind: 2, id: 'btn-add-sphere', label: '球' },
+  { kind: 1, id: 'btn-add-box', label: '直方体' },
+  { kind: 0, id: 'btn-add-plane', label: '平面' },
+  { kind: 3, id: 'btn-add-torus', label: 'トーラス' },
+];
+const MATERIAL_KIND_LABELS = ['PBR', 'グリッド', 'プラズマ'];
+
+function fmt(v, digits = 4) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0';
+  return String(Number(n.toFixed(digits)));
+}
+
+function check(rc) {
+  if (rc < 0) throw new EngineError(rc);
+  return rc;
+}
+
+function describeError(err) {
+  if (err instanceof EngineError) return err.message;
+  if (err instanceof Error && err.message) return err.message;
+  return errorMessage(err);
+}
+
+function elem(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+    else if (v === true) node.setAttribute(k, '');
+    else node.setAttribute(k, String(v));
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function iconSpan(name, size = 14) {
+  const span = document.createElement('span');
+  span.className = 'btn-icon';
+  span.innerHTML = icon(name, size);
+  return span;
+}
+
+function quatFromEulerDeg(deg) {
+  const rx = (deg[0] * Math.PI) / 360;
+  const ry = (deg[1] * Math.PI) / 360;
+  const rz = (deg[2] * Math.PI) / 360;
+  const sx = Math.sin(rx), cx = Math.cos(rx);
+  const sy = Math.sin(ry), cy = Math.cos(ry);
+  const sz = Math.sin(rz), cz = Math.cos(rz);
+  return [
+    sx * cy * cz - cx * sy * sz,
+    cx * sy * cz + sx * cy * sz,
+    cx * cy * sz - sx * sy * cz,
+    cx * cy * cz + sx * sy * sz,
+  ];
+}
+
+function eulerDegFromQuat(q) {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const r00 = 1 - 2 * (y * y + z * z);
+  const r10 = 2 * (x * y + w * z);
+  const r20 = 2 * (x * z - w * y);
+  const r21 = 2 * (y * z + w * x);
+  const r22 = 1 - 2 * (x * x + y * y);
+  const r11 = 1 - 2 * (x * x + z * z);
+  const r12 = 2 * (y * z - w * x);
+  const sy = Math.max(-1, Math.min(1, -r20));
+  const ry = Math.asin(sy);
+  let rx, rz;
+  if (Math.abs(sy) < 0.999999) {
+    rx = Math.atan2(r21, r22);
+    rz = Math.atan2(r10, r00);
+  } else {
+    rx = Math.atan2(-r12, r11);
+    rz = 0;
+  }
+  const d = 180 / Math.PI;
+  return [rx * d, ry * d, rz * d];
+}
+
+function meshKindFromInfo(info) {
+  if (!info) return null;
+  if (info.vertexCount === 4 && info.min[1] === 0 && info.max[1] === 0) return 'plane';
+  if (info.vertexCount === 24) return 'box';
+  if (info.vertexCount === 693) return 'sphere';
+  if (info.vertexCount === 1029) return 'torus';
+  return null;
+}
+
+export function initEditor(app) {
+  const engine = app.engine;
+  const sceneBody = document.getElementById('scene-panel-body');
+  const inspectorBody = document.getElementById('inspector-panel-body');
+  const sceneCount = document.getElementById('scene-count');
+
+  let selection = app.selection;
+  let addMenuOpen = false;
+  const pending = new Map();
+  let flushRaf = 0;
+  const state = { trs: null, trsSel: -1, omega: null, omegaSel: -1 };
+
+  // ---- 通知・エラー ----
+
+  function runOp(fn) {
+    try {
+      return fn();
+    } catch (err) {
+      if (!(err instanceof EngineError)) console.error(err);
+      app.notify(describeError(err), 'error');
+      return undefined;
+    }
+  }
+
+  // ---- 毎フレームのまとめ送信 ----
+
+  function flushNow() {
+    if (flushRaf) {
+      window.cancelAnimationFrame(flushRaf);
+      flushRaf = 0;
+    }
+    if (pending.size === 0) return;
+    const jobs = Array.from(pending.values());
+    pending.clear();
+    for (const job of jobs) {
+      try {
+        job();
+      } catch (err) {
+        if (!(err instanceof EngineError)) console.error(err);
+        app.notify(describeError(err), 'error');
+      }
+    }
+  }
+
+  function schedule(key, fn) {
+    pending.set(key, fn);
+    if (flushRaf) return;
+    flushRaf = window.requestAnimationFrame(() => {
+      flushRaf = 0;
+      flushNow();
+    });
+  }
+
+  // ---- ファイル ----
+
+  function pickFile(accept, onBytes) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.hidden = true;
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      input.remove();
+      if (!file) return;
+      if (file.size > MAX_FILE_BYTES) {
+        app.notify('ファイルが大きすぎます（4 MiB を超えています）。', 'error');
+        return;
+      }
+      try {
+        const buf = await file.arrayBuffer();
+        await onBytes(new Uint8Array(buf), file.name);
+      } catch (err) {
+        if (!(err instanceof EngineError)) console.error(err);
+        app.notify(describeError(err), 'error');
+      }
+    });
+    input.addEventListener('cancel', () => input.remove());
+    document.body.appendChild(input);
+    input.click();
+  }
+
+  function downloadBytes(filename, bytes, mime) {
+    const blob = new Blob([bytes], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function safeFilename(name) {
+    return name.replace(/[\\/:*?"<>|\s]+/g, '_');
+  }
+
+  // ---- フィールド部品 ----
+
+  function sliderField(opts) {
+    const num = elem('input', {
+      type: 'number',
+      id: opts.id,
+      min: opts.min,
+      max: opts.max,
+      step: opts.step,
+      value: fmt(opts.value),
+      disabled: opts.disabled || null,
+    });
+    const range = elem('input', {
+      type: 'range',
+      id: `${opts.id}-range`,
+      min: opts.min,
+      max: opts.max,
+      step: opts.step,
+      value: fmt(opts.value),
+      'aria-label': `${opts.label}（スライダー）`,
+      disabled: opts.disabled || null,
+    });
+    function clamp(v) {
+      return Math.min(opts.max, Math.max(opts.min, v));
+    }
+    range.addEventListener('input', () => {
+      const v = clamp(Number(range.value));
+      if (!Number.isFinite(v)) return;
+      num.value = fmt(v);
+      opts.onInput(v);
+    });
+    range.addEventListener('change', flushNow);
+    num.addEventListener('input', () => {
+      if (num.value === '') return;
+      const raw = Number(num.value);
+      if (!Number.isFinite(raw)) return;
+      const v = clamp(raw);
+      range.value = fmt(v);
+      opts.onInput(v);
+    });
+    num.addEventListener('change', () => {
+      let raw = Number(num.value);
+      if (num.value === '' || !Number.isFinite(raw)) raw = opts.value;
+      const v = clamp(raw);
+      num.value = fmt(v);
+      range.value = fmt(v);
+      opts.onInput(v);
+      flushNow();
+    });
+    return elem(
+      'div',
+      { class: 'field' },
+      elem(
+        'div',
+        { class: 'field-head' },
+        elem('label', { for: opts.id, class: 'field-label' }, opts.label),
+        elem('span', { class: 'field-unit' }, opts.unit || ''),
+      ),
+      elem('div', { class: 'field-controls' }, range, num),
+    );
+  }
+
+  function vec3Field(opts) {
+    const axes = ['x', 'y', 'z'];
+    const inputs = axes.map((axis, i) => {
+      const input = elem('input', {
+        type: 'number',
+        id: `${opts.id}-${axis}`,
+        step: opts.step,
+        value: fmt(opts.values[i]),
+        'aria-label': `${opts.label} ${axis.toUpperCase()}${opts.unit ? `（${opts.unit}）` : ''}`,
+        disabled: opts.disabled || null,
+      });
+      if (opts.min !== undefined) input.min = String(opts.min);
+      if (opts.max !== undefined) input.max = String(opts.max);
+      function clamp(v) {
+        let c = v;
+        if (opts.min !== undefined) c = Math.max(opts.min, c);
+        if (opts.max !== undefined) c = Math.min(opts.max, c);
+        return c;
+      }
+      input.addEventListener('input', () => {
+        if (input.value === '') return;
+        const raw = Number(input.value);
+        if (!Number.isFinite(raw)) return;
+        opts.onInput(i, clamp(raw));
+      });
+      input.addEventListener('change', () => {
+        let raw = Number(input.value);
+        if (input.value === '' || !Number.isFinite(raw)) raw = opts.values[i];
+        const v = clamp(raw);
+        input.value = fmt(v);
+        opts.onInput(i, v);
+        flushNow();
+      });
+      return elem(
+        'label',
+        { class: 'vec-cell' },
+        elem('span', { class: 'axis', 'aria-hidden': 'true' }, axis.toUpperCase()),
+        input,
+      );
+    });
+    return elem(
+      'div',
+      { class: 'field' },
+      elem(
+        'div',
+        { class: 'field-head' },
+        elem('span', { class: 'field-label' }, opts.label),
+        elem('span', { class: 'field-unit' }, opts.unit || ''),
+      ),
+      elem('div', { class: 'vec-row' }, inputs),
+    );
+  }
+
+  function checkField(opts) {
+    const input = elem('input', { type: 'checkbox', id: opts.id });
+    input.checked = !!opts.checked;
+    input.addEventListener('change', () => {
+      opts.onChange(input.checked);
+      flushNow();
+    });
+    return elem('div', { class: 'field check-field' }, input, elem('label', { for: opts.id }, opts.label));
+  }
+
+  function colorField(opts) {
+    const rgb = opts.rgb;
+    function hexOf() {
+      return linearRgbToHex([rgb[0], rgb[1], rgb[2]]);
+    }
+    const picker = elem('input', {
+      type: 'color',
+      id: opts.id,
+      value: hexOf(),
+      'aria-label': `${opts.label}（カラーピッカー）`,
+    });
+    const text = elem('input', {
+      type: 'text',
+      id: `${opts.id}-hex`,
+      value: hexOf(),
+      maxlength: '7',
+      spellcheck: 'false',
+      autocomplete: 'off',
+      'aria-label': `${opts.label}（16 進カラー）`,
+    });
+    text.value = hexOf();
+    picker.addEventListener('input', () => {
+      const lin = hexToLinearRgb(picker.value);
+      if (!lin) return;
+      rgb[0] = lin[0];
+      rgb[1] = lin[1];
+      rgb[2] = lin[2];
+      text.value = picker.value;
+      opts.onRgb();
+    });
+    picker.addEventListener('change', flushNow);
+    text.addEventListener('change', () => {
+      const norm = normalizeHex(text.value);
+      if (!norm) {
+        text.value = hexOf();
+        return;
+      }
+      const lin = hexToLinearRgb(norm);
+      rgb[0] = lin[0];
+      rgb[1] = lin[1];
+      rgb[2] = lin[2];
+      picker.value = norm;
+      text.value = norm;
+      opts.onRgb();
+      flushNow();
+    });
+    return elem(
+      'div',
+      { class: 'field' },
+      elem(
+        'div',
+        { class: 'field-head' },
+        elem('label', { for: `${opts.id}-hex`, class: 'field-label' }, opts.label),
+        elem('span', { class: 'field-unit' }, 'sRGB'),
+      ),
+      elem('div', { class: 'color-row' }, picker, text),
+    );
+  }
+
+  function button(opts) {
+    const btn = elem('button', {
+      type: 'button',
+      id: opts.id || null,
+      class: `btn btn-small${opts.danger ? ' btn-danger' : ''}`,
+      title: opts.title || null,
+    });
+    if (opts.icon) btn.append(iconSpan(opts.icon, 14));
+    btn.append(elem('span', {}, opts.label));
+    if (opts.onClick) btn.addEventListener('click', () => runOp(opts.onClick));
+    return btn;
+  }
+
+  // ---- シーン一覧 ----
+
+  function listEntities() {
+    const total = engine.entityCount();
+    const items = [];
+    for (let i = 0; i < total; i++) {
+      const e = engine.entityRead(i);
+      if (e && e[0] === 1) {
+        const name = engine.entityName(i);
+        items.push({ index: i, name: typeof name === 'string' ? name : `Entity ${i + 1}` });
+      }
+    }
+    return items;
+  }
+
+  function applyFlags(index, visible, castShadow) {
+    const name = engine.entityName(index);
+    const row = sceneBody ? sceneBody.querySelector(`.entity-row[data-index="${index}"]`) : null;
+    const btn = row ? row.querySelector('.row-btn') : null;
+    if (btn && (btn.getAttribute('aria-pressed') === 'true') !== visible) {
+      const label = typeof name === 'string' && name !== '' ? name : `Entity ${index + 1}`;
+      btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+      btn.setAttribute('aria-label', visible ? `${label} を非表示にする` : `${label} を表示する`);
+      btn.title = visible ? '非表示にする' : '表示する';
+      btn.innerHTML = icon(visible ? 'eye' : 'eye-off', 14);
+    }
+    if (index === selection) {
+      const v = document.getElementById('insp-visible');
+      if (v && v.checked !== visible) v.checked = visible;
+      const s = document.getElementById('insp-shadow');
+      if (s && s.checked !== castShadow) s.checked = castShadow;
+    }
+  }
+
+  function closeAddMenu() {
+    if (!addMenuOpen) return;
+    addMenuOpen = false;
+    const menu = document.getElementById('add-menu');
+    const btn = document.getElementById('btn-add');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function openAddMenu() {
+    addMenuOpen = true;
+    const menu = document.getElementById('add-menu');
+    const btn = document.getElementById('btn-add');
+    if (menu) menu.hidden = false;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    const first = menu && menu.querySelector('button');
+    if (first) first.focus();
+  }
+
+  function spawnPrimitive(kind) {
+    runOp(() => {
+      const defaultMat = engine.materialFind('default');
+      const idx = check(engine.sceneSpawnPrimitive(kind, defaultMat >= 0 ? defaultMat : 0));
+      buildSceneList();
+      app.setSelection(idx, 'add');
+      app.notify(`${PRIMITIVES.find((p) => p.kind === kind).label}を追加しました。`);
+    });
+  }
+
+  function deleteEntity(index) {
+    runOp(() => {
+      check(engine.entityRemove(index));
+      if (selection === index) {
+        app.setSelection(-1, 'delete');
+      } else {
+        buildSceneList();
+      }
+      app.notify('エンティティを削除しました。');
+    });
+  }
+
+  function buildSceneList() {
+    if (!sceneBody) return;
+    const items = listEntities();
+    if (sceneCount) sceneCount.textContent = `${items.length} 件`;
+    closeAddMenu();
+
+    const addMenu = elem('div', { id: 'add-menu', class: 'add-menu-list', role: 'menu', 'aria-label': '追加', hidden: true });
+    for (const p of PRIMITIVES) {
+      const item = elem('button', { type: 'button', id: p.id, class: 'menu-item', role: 'menuitem', 'data-kind': String(p.kind) }, p.label);
+      item.addEventListener('click', () => {
+        closeAddMenu();
+        spawnPrimitive(p.kind);
+      });
+      addMenu.append(item);
+    }
+    const addBtn = elem(
+      'button',
+      {
+        type: 'button',
+        id: 'btn-add',
+        class: 'btn btn-small',
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        title: 'プリミティブを追加',
+      },
+    );
+    addBtn.append(iconSpan('plus', 14), elem('span', {}, '追加'), iconSpan('chevron-down', 14));
+    addBtn.addEventListener('click', () => {
+      if (addMenuOpen) closeAddMenu();
+      else openAddMenu();
+    });
+    const addWrap = elem('div', { class: 'add-menu' }, addBtn, addMenu);
+    addWrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && addMenuOpen) {
+        e.stopPropagation();
+        e.preventDefault();
+        closeAddMenu();
+        addBtn.focus();
+      }
+    });
+
+    const gltfBtn = button({
+      id: 'btn-gltf',
+      label: 'glTF 取り込み',
+      icon: 'upload',
+      title: 'glTF（.glb）を取り込む',
+      onClick: () => {
+        closeAddMenu();
+        pickFile('.glb', (bytes) => {
+          const added = engine.gltfImport(bytes);
+          if (added < 0) throw new EngineError(added);
+          buildSceneList();
+          app.notify(`glTF から ${added} 件のエンティティを追加しました。`);
+        });
+      },
+    });
+
+    const toolbar = elem('div', { class: 'panel-toolbar' }, addWrap, gltfBtn);
+    const list = elem('div', { class: 'entity-list', role: 'list', 'aria-label': 'エンティティ' });
+    for (const it of items) {
+      const e = engine.entityRead(it.index);
+      const visible = e ? e[3] !== 0 : true;
+      const selected = it.index === selection;
+
+      const visBtn = elem('button', {
+        type: 'button',
+        class: 'row-btn',
+        'aria-label': visible ? `${it.name} を非表示にする` : `${it.name} を表示する`,
+        'aria-pressed': visible ? 'true' : 'false',
+        title: visible ? '非表示にする' : '表示する',
+      });
+      visBtn.innerHTML = icon(visible ? 'eye' : 'eye-off', 14);
+      visBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        runOp(() => {
+          const cur = engine.entityRead(it.index);
+          if (!cur || cur[0] !== 1) return;
+          const next = cur[3] < 0.5;
+          check(engine.entitySetFlags(it.index, next, cur[4] !== 0));
+          applyFlags(it.index, next, cur[4] !== 0);
+        });
+      });
+
+      const nameBtn = elem('button', {
+        type: 'button',
+        class: 'entity-name',
+        title: it.name,
+        'aria-current': selected ? 'true' : null,
+      }, it.name);
+      nameBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        app.setSelection(it.index, 'list');
+      });
+
+      const delBtn = elem('button', {
+        type: 'button',
+        class: 'row-btn row-btn-danger',
+        'aria-label': `${it.name} を削除`,
+        title: '削除',
+      });
+      delBtn.innerHTML = icon('trash-2', 14);
+      delBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        deleteEntity(it.index);
+      });
+
+      const row = elem('div', {
+        class: `entity-row${selected ? ' selected' : ''}`,
+        role: 'listitem',
+        'data-index': String(it.index),
+      }, visBtn, nameBtn, delBtn);
+      row.addEventListener('click', () => app.setSelection(it.index, 'list'));
+      list.append(row);
+    }
+    if (items.length === 0) {
+      list.append(elem('p', { class: 'insp-empty' }, 'エンティティがありません。'));
+    }
+    sceneBody.replaceChildren(toolbar, list);
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!addMenuOpen) return;
+    const wrap = e.target instanceof Element ? e.target.closest('.add-menu') : null;
+    if (!wrap) closeAddMenu();
+  }, true);
+
+  // ---- インスペクタ ----
+
+  function buildTransformSection(sel, e) {
+    const trs = {
+      pos: [e[8], e[9], e[10]],
+      euler: eulerDegFromQuat([e[11], e[12], e[13], e[14]]),
+      scale: [e[15], e[16], e[17]],
+    };
+    state.trs = trs;
+    state.trsSel = sel;
+    function push() {
+      const q = quatFromEulerDeg(trs.euler);
+      const arr = new Float32Array([trs.pos[0], trs.pos[1], trs.pos[2], q[0], q[1], q[2], q[3], trs.scale[0], trs.scale[1], trs.scale[2]]);
+      schedule(`trs:${sel}`, () => {
+        check(engine.entitySetTransform(sel, arr));
+      });
+    }
+    return elem(
+      'section',
+      { class: 'insp-section' },
+      elem('h3', { class: 'insp-title' }, 'トランスフォーム'),
+      vec3Field({
+        id: 'insp-pos', label: '位置', unit: 'm', step: 0.05, values: trs.pos,
+        onInput: (i, v) => { trs.pos[i] = v; push(); },
+      }),
+      vec3Field({
+        id: 'insp-rot', label: '回転', unit: '度（-180〜180）', step: 1, min: -180, max: 180, values: trs.euler,
+        onInput: (i, v) => { trs.euler[i] = v; push(); },
+      }),
+      vec3Field({
+        id: 'insp-scale', label: 'スケール', unit: '倍（0.01 以上）', step: 0.05, min: 0.01, values: trs.scale,
+        onInput: (i, v) => { trs.scale[i] = v; push(); },
+      }),
+    );
+  }
+
+  function materialNames() {
+    const count = engine.materialCount();
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const name = engine.materialName(i);
+      out.push({ index: i, name: typeof name === 'string' ? name : `Material ${i}` });
+    }
+    return out;
+  }
+
+  function buildRenderingSection(sel, e) {
+    const meshIdx = e[1] | 0;
+    const matIdx = e[2] | 0;
+    const info = engine.meshInfo(meshIdx);
+    const kind = meshKindFromInfo(info);
+    const meshText = kind ? meshDisplayName(kind) : `その他（${info ? info.vertexCount : 0} 頂点）`;
+
+    const select = elem('select', { id: 'insp-material', class: 'input' });
+    for (const m of materialNames()) {
+      select.append(elem('option', { value: String(m.index) }, m.name));
+    }
+    select.value = String(matIdx);
+    select.addEventListener('change', () => {
+      runOp(() => {
+        check(engine.entitySetMaterial(sel, Number(select.value)));
+        flushNow();
+        buildInspector();
+      });
+    });
+
+    const dupBtn = button({
+      id: 'btn-mat-dup',
+      label: '複製',
+      icon: 'copy',
+      title: 'マテリアルを複製して割り当てる',
+      onClick: () => {
+        const mat = engine.entityRead(sel);
+        if (!mat || mat[0] !== 1) return;
+        const src = mat[2] | 0;
+        const base = engine.materialName(src) || 'material';
+        const newName = engine.generateMaterialName(base);
+        if (typeof newName !== 'string') throw new EngineError(-3);
+        const spec = engine.materialRead(src);
+        if (!spec) throw new EngineError(-4);
+        const idx = check(engine.materialAdd(spec, newName));
+        check(engine.entitySetMaterial(sel, idx));
+        buildInspector();
+        app.notify(`マテリアル「${newName}」を作成しました。`);
+      },
+    });
+    const exportBtn = button({
+      id: 'btn-mat-export',
+      label: '書き出し',
+      icon: 'download',
+      title: 'マテリアルを .bmat で書き出す',
+      onClick: () => {
+        const mat = engine.entityRead(sel);
+        if (!mat || mat[0] !== 1) return;
+        const idx = mat[2] | 0;
+        const bytes = engine.materialExport(idx);
+        if (!bytes) throw new Error('マテリアルの書き出しに失敗しました。');
+        const name = engine.materialName(idx) || `material-${idx}`;
+        downloadBytes(`${safeFilename(name)}.bmat`, bytes, 'application/json');
+        app.notify(`マテリアル「${name}」を書き出しました。`);
+      },
+    });
+    const importBtn = button({
+      id: 'btn-mat-import',
+      label: '取り込み',
+      icon: 'upload',
+      title: 'マテリアルを .bmat から取り込む',
+      onClick: () => {
+        pickFile('.bmat', (bytes) => {
+          const idx = engine.materialImport(bytes);
+          if (idx < 0) throw new EngineError(idx);
+          check(engine.entitySetMaterial(sel, idx));
+          buildInspector();
+          const name = engine.materialName(idx) || '';
+          app.notify(`マテリアル「${name}」を取り込みました。`);
+        });
+      },
+    });
+
+    return elem(
+      'section',
+      { class: 'insp-section' },
+      elem('h3', { class: 'insp-title' }, 'レンダリング'),
+      elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'メッシュの種類')), elem('div', { class: 'readonly-value' }, meshText)),
+      elem('div', { class: 'field' }, elem('label', { for: 'insp-material', class: 'field-label' }, 'マテリアル'), select),
+      elem('div', { class: 'btn-row' }, dupBtn, exportBtn, importBtn),
+    );
+  }
+
+  function buildMaterialSection(sel, e) {
+    const matIdx = e[2] | 0;
+    const spec = engine.materialRead(matIdx);
+    if (!spec) {
+      return elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, 'マテリアル'), elem('p', { class: 'insp-note' }, 'マテリアルを読み込めませんでした。'));
+    }
+    const draft = Float32Array.from(spec);
+    const kind = draft[0] | 0;
+    function push() {
+      schedule(`mat:${matIdx}`, () => {
+        check(engine.materialSet(matIdx, draft));
+      });
+    }
+
+    const baseRgb = [draft[1], draft[2], draft[3]];
+    const baseColor = colorField({
+      id: 'insp-base-color',
+      label: 'ベースカラー',
+      rgb: baseRgb,
+      onRgb: () => {
+        draft[1] = baseRgb[0];
+        draft[2] = baseRgb[1];
+        draft[3] = baseRgb[2];
+        push();
+      },
+    });
+    const emissiveRgb = [draft[7], draft[8], draft[9]];
+    const emissiveColor = colorField({
+      id: 'insp-emissive',
+      label: '放射カラー',
+      rgb: emissiveRgb,
+      onRgb: () => {
+        draft[7] = emissiveRgb[0];
+        draft[8] = emissiveRgb[1];
+        draft[9] = emissiveRgb[2];
+        push();
+      },
+    });
+
+    const children = [
+      elem('h3', { class: 'insp-title' }, `マテリアル（${MATERIAL_KIND_LABELS[kind] || 'PBR'}）`),
+      baseColor,
+      sliderField({
+        id: 'insp-metallic', label: 'メタリック', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[5],
+        onInput: (v) => { draft[5] = v; push(); },
+      }),
+      sliderField({
+        id: 'insp-roughness', label: 'ラフネス', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[6],
+        onInput: (v) => { draft[6] = v; push(); },
+      }),
+      emissiveColor,
+      sliderField({
+        id: 'insp-emissive-strength', label: '放射強度', unit: '0〜16', min: 0, max: 16, step: 0.1, value: draft[10],
+        onInput: (v) => { draft[10] = v; push(); },
+      }),
+    ];
+    if (kind === 1) {
+      children.push(
+        sliderField({
+          id: 'insp-grid-cell', label: 'セル寸法', unit: '0.1〜10', min: 0.1, max: 10, step: 0.05, value: draft[11],
+          onInput: (v) => { draft[11] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-grid-line', label: '線の強度', unit: '0〜4', min: 0, max: 4, step: 0.05, value: draft[12],
+          onInput: (v) => { draft[12] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-grid-major', label: '主線の強さ', unit: '0〜4', min: 0, max: 4, step: 0.05, value: draft[13],
+          onInput: (v) => { draft[13] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-grid-fade', label: 'フェード距離', unit: '1〜60', min: 1, max: 60, step: 0.5, value: draft[14],
+          onInput: (v) => { draft[14] = v; push(); },
+        }),
+      );
+    } else if (kind === 2) {
+      children.push(
+        sliderField({
+          id: 'insp-plasma-speed', label: '速度', unit: '0〜6', min: 0, max: 6, step: 0.05, value: draft[11],
+          onInput: (v) => { draft[11] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-plasma-scale', label: '空間スケール', unit: '0.1〜8', min: 0.1, max: 8, step: 0.05, value: draft[12],
+          onInput: (v) => { draft[12] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-plasma-rim', label: 'リム指数', unit: '0.5〜6', min: 0.5, max: 6, step: 0.05, value: draft[13],
+          onInput: (v) => { draft[13] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-plasma-pulse', label: 'パルス深さ', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft[14],
+          onInput: (v) => { draft[14] = v; push(); },
+        }),
+      );
+    }
+    return elem('section', { class: 'insp-section' }, children);
+  }
+
+  function bodySpecForEntity(e) {
+    const info = engine.meshInfo(e[1] | 0);
+    const kind = meshKindFromInfo(info);
+    const sx = Math.max(Math.abs(e[15]), 0.01);
+    const sy = Math.max(Math.abs(e[16]), 0.01);
+    const sz = Math.max(Math.abs(e[17]), 0.01);
+    if (kind === 'plane') {
+      return new Float32Array([0, 2, 0, 0, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    if (kind === 'sphere') {
+      const r = 0.5 * Math.max(sx, sy, sz);
+      return new Float32Array([1, 0, r, 0, 0, 0, 1.0, 0.5, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]);
+    }
+    if (!info) return null;
+    const hx = Math.max(Math.abs(info.min[0]), Math.abs(info.max[0]), 1e-3) * sx;
+    const hy = Math.max(Math.abs(info.min[1]), Math.abs(info.max[1]), 1e-3) * sy;
+    const hz = Math.max(Math.abs(info.min[2]), Math.abs(info.max[2]), 1e-3) * sz;
+    return new Float32Array([1, 1, 0, hx, hy, hz, 1.0, 0.5, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]);
+  }
+
+  function buildPhysicsSection(sel, e) {
+    const sec = elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, '物理'));
+    if (e[5] < 0.5) {
+      sec.append(elem('p', { class: 'insp-note' }, 'このエンティティには物理ボディがありません。'));
+      sec.append(button({
+        id: 'btn-body-add',
+        label: '物理ボディを追加',
+        icon: 'plus',
+        title: 'メッシュの形から物理ボディを作る',
+        onClick: () => {
+          const fresh = engine.entityRead(sel);
+          if (!fresh || fresh[0] !== 1) return;
+          const spec = bodySpecForEntity(fresh);
+          if (!spec) {
+            app.notify('このメッシュからはボディ形状を決められませんでした。', 'error');
+            return;
+          }
+          check(engine.entitySetBody(sel, spec));
+          buildInspector();
+          app.notify('物理ボディを追加しました。');
+        },
+      }));
+      return sec;
+    }
+
+    const shape = e[7] | 0;
+    const draft = {
+      kind: e[6] | 0,
+      mass: e[22],
+      restitution: e[23],
+      friction: e[24],
+      linDamp: e[25],
+      angDamp: e[26],
+      omega: [e[27], e[28], e[29]],
+    };
+    state.omega = draft.omega;
+    state.omegaSel = sel;
+
+    function pushBody() {
+      schedule(`body:${sel}`, () => {
+        const cur = engine.entityRead(sel);
+        if (!cur || cur[0] !== 1 || cur[5] < 0.5) return;
+        const spec = new Float32Array([
+          draft.kind, cur[7] | 0, cur[18], cur[19], cur[20], cur[21],
+          draft.mass, draft.restitution, draft.friction, draft.linDamp, draft.angDamp,
+          draft.omega[0], draft.omega[1], draft.omega[2], 0, 0,
+        ]);
+        check(engine.entitySetBody(sel, spec));
+      });
+    }
+
+    const kindSel = elem('select', { id: 'insp-body-kind', class: 'input' });
+    BODY_KIND_LABELS.forEach((label, i) => kindSel.append(elem('option', { value: String(i) }, label)));
+    kindSel.value = String(draft.kind);
+    if (shape === 2) kindSel.disabled = true;
+    kindSel.addEventListener('change', () => {
+      runOp(() => {
+        draft.kind = Number(kindSel.value);
+        if (draft.kind === 1 && !(draft.mass > 0)) draft.mass = 1;
+        pushBody();
+        flushNow();
+        buildInspector();
+      });
+    });
+    sec.append(elem('div', { class: 'field' }, elem('label', { for: 'insp-body-kind', class: 'field-label' }, '種別'), kindSel));
+
+    if (draft.kind === 1) {
+      sec.append(sliderField({
+        id: 'insp-mass', label: '質量', unit: 'kg（0.01〜1000）', min: 0.01, max: 1000, step: 0.1, value: draft.mass,
+        onInput: (v) => { draft.mass = v; pushBody(); },
+      }));
+    }
+    sec.append(sliderField({
+      id: 'insp-restitution', label: '反発係数', unit: '0〜1', min: 0, max: 1, step: 0.01, value: draft.restitution,
+      onInput: (v) => { draft.restitution = v; pushBody(); },
+    }));
+    sec.append(sliderField({
+      id: 'insp-friction', label: '摩擦', unit: '0〜2', min: 0, max: 2, step: 0.01, value: draft.friction,
+      onInput: (v) => { draft.friction = v; pushBody(); },
+    }));
+    sec.append(sliderField({
+      id: 'insp-lin-damp', label: '線形減衰', unit: '0〜10', min: 0, max: 10, step: 0.01, value: draft.linDamp,
+      onInput: (v) => { draft.linDamp = v; pushBody(); },
+    }));
+    sec.append(sliderField({
+      id: 'insp-ang-damp', label: '角減衰', unit: '0〜10', min: 0, max: 10, step: 0.01, value: draft.angDamp,
+      onInput: (v) => { draft.angDamp = v; pushBody(); },
+    }));
+    sec.append(vec3Field({
+      id: 'insp-omega', label: '角速度', unit: 'rad/s', step: 0.05, values: draft.omega, disabled: draft.kind === 0,
+      onInput: (i, v) => { draft.omega[i] = v; pushBody(); },
+    }));
+
+    let shapeText = BODY_SHAPE_LABELS[shape] || String(shape);
+    if (shape === 0) shapeText += `・半径 ${fmt(e[18], 3)} m`;
+    else if (shape === 1) shapeText += `・半長 ${fmt(e[19], 3)} × ${fmt(e[20], 3)} × ${fmt(e[21], 3)} m`;
+    sec.append(elem('div', { class: 'field' }, elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, '形状')), elem('div', { class: 'readonly-value' }, shapeText)));
+    sec.append(button({
+      id: 'btn-body-remove',
+      label: '物理ボディを削除',
+      icon: 'trash-2',
+      danger: true,
+      title: '物理ボディを削除する',
+      onClick: () => {
+        check(engine.entityClearBody(sel));
+        buildInspector();
+        app.notify('物理ボディを削除しました。');
+      },
+    }));
+    return sec;
+  }
+
+  function buildSimulationSection() {
+    const st = engine.worldState();
+    return elem(
+      'section',
+      { class: 'insp-section' },
+      elem('h3', { class: 'insp-title' }, 'シミュレーション'),
+      sliderField({
+        id: 'insp-gravity-y', label: '重力 Y', unit: 'm/s²（-30〜0）', min: -30, max: 0, step: 0.1, value: st[4],
+        onInput: (v) => schedule('sim:gravity', () => check(engine.setGravity(0, v, 0))),
+      }),
+      sliderField({
+        id: 'insp-restitution-scale', label: '反発スケール', unit: '0〜1.5', min: 0, max: 1.5, step: 0.01, value: st[2],
+        onInput: (v) => schedule('sim:restitution', () => check(engine.setRestitutionScale(v))),
+      }),
+      sliderField({
+        id: 'insp-time-scale', label: 'タイムスケール', unit: '0〜2', min: 0, max: 2, step: 0.01, value: st[1],
+        onInput: (v) => schedule('sim:timescale', () => check(engine.setTimeScale(v))),
+      }),
+      checkField({
+        id: 'insp-pulse', label: 'パルス有効', checked: st[7] !== 0,
+        onChange: (v) => schedule('sim:pulse', () => check(engine.setPulse(v))),
+      }),
+    );
+  }
+
+  function buildInspector(resetScroll = false) {
+    if (!inspectorBody) return;
+    state.trs = null;
+    state.omega = null;
+    const scrollTop = resetScroll ? 0 : inspectorBody.scrollTop;
+    inspectorBody.replaceChildren();
+
+    if (selection >= 0) {
+      const e = engine.entityRead(selection);
+      if (e && e[0] === 1) {
+        const name = engine.entityName(selection);
+        const nameInput = elem('input', {
+          type: 'text',
+          id: 'insp-name',
+          class: 'input',
+          value: typeof name === 'string' ? name : '',
+          maxlength: '48',
+          autocomplete: 'off',
+          spellcheck: 'false',
+        });
+        nameInput.value = typeof name === 'string' ? name : '';
+        function commitName() {
+          const cur = engine.entityName(selection);
+          if (nameInput.value === cur) return;
+          if (nameInput.value.trim() === '') {
+            nameInput.value = typeof cur === 'string' ? cur : '';
+            app.notify('名前は空にできません。', 'error');
+            return;
+          }
+          const rc = engine.entitySetName(selection, nameInput.value);
+          if (rc < 0) {
+            nameInput.value = typeof cur === 'string' ? cur : '';
+            app.notify(errorMessage(rc), 'error');
+            return;
+          }
+          buildSceneList();
+        }
+        nameInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            nameInput.blur();
+          }
+        });
+        nameInput.addEventListener('change', commitName);
+        inspectorBody.append(
+          elem('section', { class: 'insp-section' }, elem('div', { class: 'field' }, elem('label', { for: 'insp-name', class: 'field-label' }, '名前'), nameInput)),
+          buildTransformSection(selection, e),
+          elem(
+            'section',
+            { class: 'insp-section' },
+            elem('h3', { class: 'insp-title' }, '表示'),
+            checkField({
+              id: 'insp-visible', label: '表示', checked: e[3] !== 0,
+              onChange: (v) => schedule(`flags:${selection}`, () => {
+                const cur = engine.entityRead(selection);
+                if (!cur || cur[0] !== 1) return;
+                check(engine.entitySetFlags(selection, v, cur[4] !== 0));
+                applyFlags(selection, v, cur[4] !== 0);
+              }),
+            }),
+            checkField({
+              id: 'insp-shadow', label: '影を落とす', checked: e[4] !== 0,
+              onChange: (v) => schedule(`flags:${selection}`, () => {
+                const cur = engine.entityRead(selection);
+                if (!cur || cur[0] !== 1) return;
+                check(engine.entitySetFlags(selection, cur[3] !== 0, v));
+                applyFlags(selection, cur[3] !== 0, v);
+              }),
+            }),
+          ),
+          buildRenderingSection(selection, e),
+          buildMaterialSection(selection, e),
+          buildPhysicsSection(selection, e),
+        );
+      } else {
+        inspectorBody.append(elem('p', { class: 'insp-empty' }, 'エンティティを選択してください'));
+      }
+    } else {
+      inspectorBody.append(elem('p', { class: 'insp-empty' }, 'エンティティを選択してください'));
+    }
+    inspectorBody.append(buildSimulationSection());
+    inspectorBody.scrollTop = scrollTop;
+  }
+
+  // ---- 動的な値の追従（物理実行中） ----
+
+  function setIfIdle(id, value, digits = 4) {
+    const el = document.getElementById(id);
+    if (!el || document.activeElement === el) return;
+    const s = fmt(value, digits);
+    if (el.value !== s) el.value = s;
+  }
+
+  function refreshDynamic() {
+    const st = engine.worldState();
+    const simBusy = document.activeElement instanceof Element && inspectorBody && inspectorBody.contains(document.activeElement);
+    if (!simBusy) {
+      if (!pending.has('sim:gravity')) setIfIdle('insp-gravity-y', st[4], 4);
+      if (!pending.has('sim:restitution')) setIfIdle('insp-restitution-scale', st[2], 4);
+      if (!pending.has('sim:timescale')) setIfIdle('insp-time-scale', st[1], 4);
+      const pulse = document.getElementById('insp-pulse');
+      if (pulse) pulse.checked = st[7] !== 0;
+    }
+    if (selection < 0) return;
+    const e = engine.entityRead(selection);
+    if (!e || e[0] !== 1) {
+      app.setSelection(-1, 'refresh');
+      return;
+    }
+    applyFlags(selection, e[3] !== 0, e[4] !== 0);
+    if (simBusy) return;
+    const trs = state.trs;
+    if (trs && state.trsSel === selection && !pending.has(`trs:${selection}`)) {
+      const euler = eulerDegFromQuat([e[11], e[12], e[13], e[14]]);
+      const next = { pos: [e[8], e[9], e[10]], euler, scale: [e[15], e[16], e[17]] };
+      const axes = ['x', 'y', 'z'];
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(trs.pos[i] - next.pos[i]) > 1e-5) {
+          trs.pos[i] = next.pos[i];
+          setIfIdle(`insp-pos-${axes[i]}`, next.pos[i]);
+        }
+        if (Math.abs(trs.euler[i] - next.euler[i]) > 1e-3) {
+          trs.euler[i] = next.euler[i];
+          setIfIdle(`insp-rot-${axes[i]}`, next.euler[i], 2);
+        }
+        if (Math.abs(trs.scale[i] - next.scale[i]) > 1e-5) {
+          trs.scale[i] = next.scale[i];
+          setIfIdle(`insp-scale-${axes[i]}`, next.scale[i]);
+        }
+      }
+    }
+    const omega = state.omega;
+    if (omega && state.omegaSel === selection && !pending.has(`body:${selection}`) && e[5] >= 0.5 && (e[6] | 0) !== 0) {
+      const axes = ['x', 'y', 'z'];
+      for (let i = 0; i < 3; i++) {
+        const cur = e[27 + i];
+        if (Math.abs(omega[i] - cur) > 1e-4) {
+          omega[i] = cur;
+          setIfIdle(`insp-omega-${axes[i]}`, cur);
+        }
+      }
+    }
+  }
+
+  let pollRaf = 0;
+  let lastPoll = 0;
+  function poll(now) {
+    pollRaf = window.requestAnimationFrame(poll);
+    if (app.mode !== 'editor') return;
+    if (now - lastPoll < 150) return;
+    lastPoll = now;
+    refreshDynamic();
+  }
+  pollRaf = window.requestAnimationFrame(poll);
+
+  // ---- ファイル操作 ----
+
+  function attachTopbar() {
+    const newBtn = document.getElementById('btn-new');
+    const loadBtn = document.getElementById('btn-load');
+    const saveBtn = document.getElementById('btn-save');
+    if (newBtn) {
+      newBtn.addEventListener('click', () => runOp(() => {
+        flushNow();
+        check(engine.sceneDefault());
+        app.setSelection(-1, 'new');
+        buildSceneList();
+        buildInspector();
+        app.notify('新しいシーンを作成しました。');
+      }));
+    }
+    if (loadBtn) {
+      loadBtn.addEventListener('click', () => {
+        pickFile('.bscene', (bytes) => {
+          flushNow();
+          const count = engine.sceneLoad(bytes);
+          if (count < 0) throw new EngineError(count);
+          app.setSelection(-1, 'load');
+          buildSceneList();
+          buildInspector();
+          app.notify(`シーンを読み込みました（${count} 件）。`);
+        });
+      });
+    }
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => runOp(() => {
+        flushNow();
+        const bytes = engine.sceneSave();
+        downloadBytes('scene.bscene', bytes, 'application/json');
+        app.notify('シーンを保存しました（scene.bscene）。');
+      }));
+    }
+  }
+
+  // ---- 公開ハンドル ----
+
+  function onSelectionChanged(next, source) {
+    selection = next;
+    closeAddMenu();
+    buildSceneList();
+    buildInspector(true);
+    if (selection >= 0 && (source === 'pick' || source === 'list' || source === 'add')) {
+      const row = sceneBody ? sceneBody.querySelector(`.entity-row[data-index="${selection}"]`) : null;
+      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function onModeChanged(mode) {
+    closeAddMenu();
+    if (mode === 'editor') {
+      buildSceneList();
+      buildInspector();
+    } else {
+      flushNow();
+    }
+  }
+
+  function deleteSelected() {
+    if (selection >= 0) deleteEntity(selection);
+  }
+
+  attachTopbar();
+  buildSceneList();
+  buildInspector();
+
+  return { onSelectionChanged, onModeChanged, deleteSelected };
+}

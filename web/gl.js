@@ -1,0 +1,530 @@
+const SHADER_FILES = [
+  'fullscreen.vert.glsl',
+  'sky.frag.glsl',
+  'shadow.vert.glsl',
+  'shadow.frag.glsl',
+  'main.vert.glsl',
+  'main.frag.glsl',
+  'line.vert.glsl',
+  'line.frag.glsl',
+];
+
+const SHADOW_SIZE = 2048;
+const VERTEX_STRIDE = 32;
+const SELECTION_COLOR = [0.30, 0.90, 1.00];
+const SELECTION_MARGIN = 0.04;
+
+export function trsToModel(pos, quat, scale, out = new Float32Array(16)) {
+  let x = quat[0];
+  let y = quat[1];
+  let z = quat[2];
+  let w = quat[3];
+  const len = Math.hypot(x, y, z, w);
+  if (len > 1e-8) {
+    x /= len;
+    y /= len;
+    z /= len;
+    w /= len;
+  } else {
+    x = 0;
+    y = 0;
+    z = 0;
+    w = 1;
+  }
+  const xx = x * x;
+  const yy = y * y;
+  const zz = z * z;
+  const xy = x * y;
+  const xz = x * z;
+  const yz = y * z;
+  const wx = w * x;
+  const wy = w * y;
+  const wz = w * z;
+  const r00 = 1 - 2 * (yy + zz);
+  const r01 = 2 * (xy - wz);
+  const r02 = 2 * (xz + wy);
+  const r10 = 2 * (xy + wz);
+  const r11 = 1 - 2 * (xx + zz);
+  const r12 = 2 * (yz - wx);
+  const r20 = 2 * (xz - wy);
+  const r21 = 2 * (yz + wx);
+  const r22 = 1 - 2 * (xx + yy);
+  const sx = scale[0];
+  const sy = scale[1];
+  const sz = scale[2];
+  out[0] = r00 * sx;
+  out[1] = r10 * sx;
+  out[2] = r20 * sx;
+  out[3] = 0;
+  out[4] = r01 * sy;
+  out[5] = r11 * sy;
+  out[6] = r21 * sy;
+  out[7] = 0;
+  out[8] = r02 * sz;
+  out[9] = r12 * sz;
+  out[10] = r22 * sz;
+  out[11] = 0;
+  out[12] = pos[0];
+  out[13] = pos[1];
+  out[14] = pos[2];
+  out[15] = 1;
+  return out;
+}
+
+export function normalFromModel(m, out = new Float32Array(9)) {
+  const c0x = m[0];
+  const c0y = m[1];
+  const c0z = m[2];
+  const c1x = m[4];
+  const c1y = m[5];
+  const c1z = m[6];
+  const c2x = m[8];
+  const c2y = m[9];
+  const c2z = m[10];
+  const u1x = c1y * c2z - c1z * c2y;
+  const u1y = c1z * c2x - c1x * c2z;
+  const u1z = c1x * c2y - c1y * c2x;
+  const det = c0x * u1x + c0y * u1y + c0z * u1z;
+  if (Math.abs(det) < 1e-12) {
+    out[0] = 1; out[1] = 0; out[2] = 0;
+    out[3] = 0; out[4] = 1; out[5] = 0;
+    out[6] = 0; out[7] = 0; out[8] = 1;
+    return out;
+  }
+  const inv = 1 / det;
+  const u2x = c2y * c0z - c2z * c0y;
+  const u2y = c2z * c0x - c2x * c0z;
+  const u2z = c2x * c0y - c2y * c0x;
+  const u3x = c0y * c1z - c0z * c1y;
+  const u3y = c0z * c1x - c0x * c1z;
+  const u3z = c0x * c1y - c0y * c1x;
+  out[0] = u1x * inv;
+  out[1] = u1y * inv;
+  out[2] = u1z * inv;
+  out[3] = u2x * inv;
+  out[4] = u2y * inv;
+  out[5] = u2z * inv;
+  out[6] = u3x * inv;
+  out[7] = u3y * inv;
+  out[8] = u3z * inv;
+  return out;
+}
+
+async function fetchShaderSources() {
+  const base = new URL('../shaders/glsl/', import.meta.url);
+  const entries = await Promise.all(
+    SHADER_FILES.map(async (file) => {
+      const res = await fetch(new URL(file, base));
+      if (!res.ok) {
+        throw new Error(`シェーダー ${file} の読み込みに失敗しました（HTTP ${res.status}）。`);
+      }
+      return [file, await res.text()];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
+function compileShader(gl, type, source, label) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, '#version 300 es\n' + source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) || '（ログなし）';
+    gl.deleteShader(shader);
+    throw new Error(`シェーダー ${label} のコンパイルに失敗しました: ${log}`);
+  }
+  return shader;
+}
+
+function linkProgram(gl, vertSource, fragSource, attribs, label) {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSource, `${label} 頂点`);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSource, `${label} フラグメント`);
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  for (const [location, name] of attribs) {
+    gl.bindAttribLocation(program, location, name);
+  }
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program) || '（ログなし）';
+    gl.deleteProgram(program);
+    throw new Error(`シェーダー ${label} のリンクに失敗しました: ${log}`);
+  }
+  return program;
+}
+
+function collectUniforms(gl, program) {
+  const out = {};
+  const n = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(program, i);
+    if (!info) continue;
+    const name = info.name.replace(/\[0\]$/, '');
+    out[name] = gl.getUniformLocation(program, name);
+  }
+  return out;
+}
+
+export class Renderer {
+  constructor(canvas, engine, options = {}) {
+    this.canvas = canvas;
+    this.engine = engine;
+    this.options = options;
+    this.gl = null;
+    this.sources = null;
+    this.meshes = [];
+    this.meshRevision = -1;
+    this._normalTmp = new Float32Array(9);
+  }
+
+  async init() {
+    this.sources = await fetchShaderSources();
+    this.gl = this.canvas.getContext('webgl2', {
+      alpha: false,
+      depth: true,
+      antialias: this.options.antialias !== false,
+      premultipliedAlpha: false,
+      preserveDrawingBuffer: this.options.preserveDrawingBuffer === true,
+      powerPreference: 'high-performance',
+    });
+    if (!this.gl) {
+      throw new Error('WebGL2 を初期化できませんでした。ブラウザが WebGL2 に対応しているか確認してください。');
+    }
+    this._createResources();
+  }
+
+  _createResources() {
+    const gl = this.gl;
+    const s = this.sources;
+    this.progSky = linkProgram(gl, s['fullscreen.vert.glsl'], s['sky.frag.glsl'], [], '空');
+    this.progShadow = linkProgram(gl, s['shadow.vert.glsl'], s['shadow.frag.glsl'], [[0, 'a_position']], 'シャドウ');
+    this.progMain = linkProgram(gl, s['main.vert.glsl'], s['main.frag.glsl'], [[0, 'a_position'], [1, 'a_normal'], [2, 'a_uv']], 'メイン');
+    this.progLine = linkProgram(gl, s['line.vert.glsl'], s['line.frag.glsl'], [[0, 'a_position']], '線分');
+    this.uShadow = collectUniforms(gl, this.progShadow);
+    this.uMain = collectUniforms(gl, this.progMain);
+    this.uLine = collectUniforms(gl, this.progLine);
+
+    this.emptyVao = gl.createVertexArray();
+
+    this.lineVao = gl.createVertexArray();
+    this.lineVbo = gl.createBuffer();
+    gl.bindVertexArray(this.lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, 24 * 3 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindVertexArray(null);
+
+    this.shadowTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+    this.shadowFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowTex, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error(`影のフレームバッファを作成できませんでした（0x${status.toString(16)}）。`);
+    }
+
+    this.meshes = [];
+    this.meshRevision = -1;
+  }
+
+  async restore() {
+    this._createResources();
+    this.syncMeshes();
+  }
+
+  _disposeMeshes() {
+    const gl = this.gl;
+    for (const m of this.meshes) {
+      if (!m) continue;
+      gl.deleteVertexArray(m.vao);
+      gl.deleteBuffer(m.vbo);
+      gl.deleteBuffer(m.ibo);
+    }
+    this.meshes = [];
+  }
+
+  syncMeshes() {
+    const engine = this.engine;
+    const gl = this.gl;
+    const rev = engine.sceneRevision();
+    const count = engine.meshCount();
+    if (this.meshRevision === rev && this.meshes.length === count) {
+      return;
+    }
+    this._disposeMeshes();
+    const meshes = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const data = engine.meshRead(i);
+      if (!data || data.indexCount === 0) continue;
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.STATIC_DRAW);
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE, 12);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, VERTEX_STRIDE, 24);
+      gl.bindVertexArray(null);
+      meshes[i] = { vao, vbo, ibo, indexCount: data.indexCount };
+    }
+    this.meshes = meshes;
+    this.meshRevision = rev;
+  }
+
+  _collectShadowCasters() {
+    const engine = this.engine;
+    const casters = [];
+    const n = engine.entityCount();
+    const pos = [0, 0, 0];
+    const quat = [0, 0, 0, 1];
+    const scale = [1, 1, 1];
+    for (let i = 0; i < n; i++) {
+      const e = engine.entityRead(i);
+      if (!e) continue;
+      if (e[0] !== 1 || e[3] !== 1 || e[4] !== 1) continue;
+      pos[0] = e[8]; pos[1] = e[9]; pos[2] = e[10];
+      quat[0] = e[11]; quat[1] = e[12]; quat[2] = e[13]; quat[3] = e[14];
+      scale[0] = e[15]; scale[1] = e[16]; scale[2] = e[17];
+      casters.push({ mesh: e[1] | 0, model: trsToModel(pos, quat, scale) });
+    }
+    return casters;
+  }
+
+  _buildSelectionLines(selection, out) {
+    const engine = this.engine;
+    const e = engine.entityRead(selection);
+    if (!e || e[0] !== 1) return false;
+    const info = engine.meshInfo(e[1] | 0);
+    if (!info) return false;
+    const pos = [e[8], e[9], e[10]];
+    const quat = [e[11], e[12], e[13], e[14]];
+    const scale = [e[15], e[16], e[17]];
+    const m = trsToModel(pos, quat, scale);
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let c = 0; c < 8; c++) {
+      const lx = (c & 1) ? info.max[0] : info.min[0];
+      const ly = (c & 2) ? info.max[1] : info.min[1];
+      const lz = (c & 4) ? info.max[2] : info.min[2];
+      const wx = m[0] * lx + m[4] * ly + m[8] * lz + m[12];
+      const wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
+      const wz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
+      if (wx < min[0]) min[0] = wx;
+      if (wy < min[1]) min[1] = wy;
+      if (wz < min[2]) min[2] = wz;
+      if (wx > max[0]) max[0] = wx;
+      if (wy > max[1]) max[1] = wy;
+      if (wz > max[2]) max[2] = wz;
+    }
+    for (let k = 0; k < 3; k++) {
+      min[k] -= SELECTION_MARGIN;
+      max[k] += SELECTION_MARGIN;
+    }
+    const edges = [
+      [0, 1], [2, 3], [4, 5], [6, 7],
+      [0, 2], [1, 3], [4, 6], [5, 7],
+      [0, 4], [1, 5], [2, 6], [3, 7],
+    ];
+    let at = 0;
+    for (const [a, b] of edges) {
+      for (const c of [a, b]) {
+        out[at++] = (c & 1) ? max[0] : min[0];
+        out[at++] = (c & 2) ? max[1] : min[1];
+        out[at++] = (c & 4) ? max[2] : min[2];
+      }
+    }
+    return true;
+  }
+
+  render(selection = -1) {
+    const gl = this.gl;
+    const canvas = this.canvas;
+    if (!gl || gl.isContextLost()) return;
+    const width = canvas.width;
+    const height = canvas.height;
+    if (width <= 0 || height <= 0) return;
+
+    this.syncMeshes();
+
+    const frame = this.engine.buildFrame(width, height, false);
+    const instanceCount = frame[1] | 0;
+    const lightCount = frame[2] | 0;
+    const shadowIndex = frame[3] | 0;
+    const viewMode = frame[7] | 0;
+    const time = frame[6];
+
+    let dirIndex = -1;
+    const pointOffsets = [];
+    for (let i = 0; i < lightCount && i < 9; i++) {
+      const off = 80 + i * 16;
+      const kind = frame[off];
+      if (kind === 0 && dirIndex < 0) {
+        dirIndex = i;
+      } else if (kind === 1 && pointOffsets.length < 8) {
+        pointOffsets.push(off);
+      }
+    }
+    const hasDir = dirIndex >= 0;
+    const dirOff = 80 + dirIndex * 16;
+    const dirShadow = hasDir && shadowIndex >= 0 && shadowIndex === dirIndex;
+
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+
+    if (shadowIndex >= 0) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.clearDepth(1.0);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.5, 2.0);
+      gl.useProgram(this.progShadow);
+      gl.uniformMatrix4fv(this.uShadow.u_light_view_proj, false, frame.subarray(48, 64));
+      const casters = this._collectShadowCasters();
+      let boundMesh = -1;
+      for (const c of casters) {
+        const mesh = this.meshes[c.mesh];
+        if (!mesh) continue;
+        if (boundMesh !== c.mesh) {
+          gl.bindVertexArray(mesh.vao);
+          boundMesh = c.mesh;
+        }
+        gl.uniformMatrix4fv(this.uShadow.u_model, false, c.model);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+      }
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(this.progSky);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.depthMask(true);
+    gl.clearDepth(1.0);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+
+    const u = this.uMain;
+    gl.useProgram(this.progMain);
+    gl.uniform3f(u.u_camera_pos, frame[8], frame[9], frame[10]);
+    gl.uniform3f(u.u_ambient_sky, frame[11], frame[12], frame[13]);
+    gl.uniform3f(u.u_ambient_ground, frame[14], frame[15], frame[16]);
+    gl.uniform1f(u.u_ambient_intensity, frame[17]);
+    gl.uniformMatrix4fv(u.u_shadow_view_proj, false, frame.subarray(48, 64));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.uniform1i(u.u_shadow_map, 0);
+    gl.uniform2f(u.u_shadow_texel, frame[64], frame[65]);
+    gl.uniform1f(u.u_shadow_normal_bias, frame[66]);
+    gl.uniform1f(u.u_shadow_depth_bias, frame[67]);
+    gl.uniform1i(u.u_shadow_light, shadowIndex);
+    gl.uniform1i(u.u_dir_shadow, dirShadow ? 1 : 0);
+    gl.uniform1i(u.u_has_dir, hasDir ? 1 : 0);
+    if (hasDir) {
+      gl.uniform3f(u.u_dir_direction, frame[dirOff + 1], frame[dirOff + 2], frame[dirOff + 3]);
+      gl.uniform3f(u.u_dir_color, frame[dirOff + 4], frame[dirOff + 5], frame[dirOff + 6]);
+      gl.uniform1f(u.u_dir_intensity, frame[dirOff + 7]);
+    }
+    gl.uniform1i(u.u_point_count, pointOffsets.length);
+    if (pointOffsets.length > 0) {
+      const posArr = new Float32Array(24);
+      const colorArr = new Float32Array(24);
+      const intensityArr = new Float32Array(8);
+      const rangeArr = new Float32Array(8);
+      for (let i = 0; i < pointOffsets.length; i++) {
+        const off = pointOffsets[i];
+        posArr[i * 3] = frame[off + 1];
+        posArr[i * 3 + 1] = frame[off + 2];
+        posArr[i * 3 + 2] = frame[off + 3];
+        colorArr[i * 3] = frame[off + 4];
+        colorArr[i * 3 + 1] = frame[off + 5];
+        colorArr[i * 3 + 2] = frame[off + 6];
+        intensityArr[i] = frame[off + 7];
+        rangeArr[i] = frame[off + 8];
+      }
+      gl.uniform3fv(u.u_point_pos, posArr);
+      gl.uniform3fv(u.u_point_color, colorArr);
+      gl.uniform1fv(u.u_point_intensity, intensityArr);
+      gl.uniform1fv(u.u_point_range, rangeArr);
+    }
+    gl.uniform1i(u.u_view_mode, viewMode);
+    gl.uniform1f(u.u_time, time);
+    gl.uniformMatrix4fv(u.u_view_proj, false, frame.subarray(32, 48));
+
+    const normalTmp = this._normalTmp;
+    let boundMesh = -1;
+    for (let i = 0; i < instanceCount; i++) {
+      const off = 224 + i * 32;
+      const meshIdx = frame[off + 27] | 0;
+      const mesh = this.meshes[meshIdx];
+      if (!mesh) continue;
+      if (boundMesh !== meshIdx) {
+        gl.bindVertexArray(mesh.vao);
+        boundMesh = meshIdx;
+      }
+      const model = frame.subarray(off, off + 16);
+      gl.uniformMatrix4fv(u.u_model, false, model);
+      gl.uniformMatrix3fv(u.u_normal_matrix, false, normalFromModel(model, normalTmp));
+      gl.uniform4f(u.u_base_color, frame[off + 16], frame[off + 17], frame[off + 18], frame[off + 19]);
+      gl.uniform1f(u.u_metallic, frame[off + 20]);
+      gl.uniform1f(u.u_roughness, frame[off + 21]);
+      gl.uniform3f(u.u_emissive, frame[off + 22], frame[off + 23], frame[off + 24]);
+      gl.uniform1f(u.u_emissive_strength, frame[off + 25]);
+      gl.uniform1i(u.u_mat_kind, frame[off + 26] | 0);
+      gl.uniform4f(u.u_params, frame[off + 28], frame[off + 29], frame[off + 30], frame[off + 31]);
+      gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+    }
+
+    if (selection >= 0) {
+      const lines = new Float32Array(24 * 3);
+      if (this._buildSelectionLines(selection, lines)) {
+        gl.useProgram(this.progLine);
+        gl.uniformMatrix4fv(this.uLine.u_view_proj, false, frame.subarray(32, 48));
+        gl.uniform3f(this.uLine.u_color, SELECTION_COLOR[0], SELECTION_COLOR[1], SELECTION_COLOR[2]);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, lines, gl.DYNAMIC_DRAW);
+        gl.bindVertexArray(this.lineVao);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(false);
+        gl.drawArrays(gl.LINES, 0, 24);
+        gl.depthMask(true);
+        gl.depthFunc(gl.LESS);
+      }
+    }
+
+    gl.bindVertexArray(null);
+  }
+}

@@ -1,0 +1,726 @@
+import { loadEngine, EngineError, BS_OK } from './wasm.js';
+import { Renderer } from './gl.js';
+import { icon } from './icons.js';
+
+const params = new URLSearchParams(window.location.search);
+
+function parseMode() {
+  const m = params.get('mode');
+  if (m === 'plain' || m === 'editor' || m === 'showcase') return m;
+  return 'showcase';
+}
+
+const MODE = parseMode();
+const VIEW_IDS = { lit: 0, albedo: 1, normal: 2, shadow: 3 };
+const VIEW_COUNT = 4;
+const STATUS_INTERVAL_MS = 200;
+
+const bs = (window.__bloodstone = window.__bloodstone || {});
+bs.ready = false;
+bs.error = null;
+bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
+bs.state = { paused: false, viewMode: 0, cameraAuto: false, selected: -1 };
+
+document.body.dataset.mode = MODE;
+
+function errorMessage(err) {
+  if (err && typeof err.message === 'string' && err.message.length > 0) return err.message;
+  return String(err);
+}
+
+function wasmUrl() {
+  return new URL('../dist/bloodstone.wasm', import.meta.url).href;
+}
+
+function clampIntParam(value, fallback, min, max) {
+  if (value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const i = Math.trunc(n);
+  if (i < min) return min;
+  if (i > max) return max;
+  return i;
+}
+
+function notify(message, kind = 'status', timeoutMs = 4000) {
+  const root = document.getElementById('notifications');
+  if (!root) return null;
+  const el = document.createElement('div');
+  el.className = 'notification';
+  el.dataset.kind = kind;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  const msg = document.createElement('span');
+  msg.className = 'notification-msg';
+  msg.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'notification-close';
+  close.setAttribute('aria-label', '通知を閉じる');
+  close.title = '閉じる';
+  close.innerHTML = icon('x', 14);
+  close.addEventListener('click', () => el.remove());
+  el.append(msg, close);
+  root.appendChild(el);
+  if (kind !== 'error') {
+    window.setTimeout(() => el.remove(), timeoutMs);
+  }
+  return el;
+}
+
+// ---- 描画専用モード ----
+
+async function bootPlain() {
+  const w = clampIntParam(params.get('w'), 800, 1, 8192);
+  const h = clampIntParam(params.get('h'), 600, 1, 8192);
+  const steps = clampIntParam(params.get('steps'), 0, 0, 100000);
+  const viewName = params.get('view') || 'lit';
+  if (!Object.prototype.hasOwnProperty.call(VIEW_IDS, viewName)) {
+    throw new Error(`未対応の表示モードです（${viewName}）。`);
+  }
+  const view = VIEW_IDS[viewName];
+  const sceneUrl = params.get('scene');
+  const gltfUrl = params.get('gltf');
+  const canvas = document.getElementById('view');
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.width = w;
+  canvas.height = h;
+
+  const engine = await loadEngine(wasmUrl());
+  if (sceneUrl) {
+    const res = await fetch(sceneUrl);
+    if (!res.ok) throw new Error(`シーンの読み込みに失敗しました（HTTP ${res.status}）。`);
+    const rc = engine.sceneLoad(new Uint8Array(await res.arrayBuffer()));
+    if (rc < 0) throw new EngineError(rc);
+  } else if (!gltfUrl) {
+    const rc = engine.demoBuild();
+    if (rc !== BS_OK) throw new EngineError(rc);
+  }
+  if (gltfUrl) {
+    const res = await fetch(gltfUrl);
+    if (!res.ok) throw new Error(`glTF の読み込みに失敗しました（HTTP ${res.status}）。`);
+    const rc = engine.gltfImport(new Uint8Array(await res.arrayBuffer()));
+    if (rc < 0) throw new EngineError(rc);
+  }
+  engine.setPaused(true);
+  for (let i = 0; i < steps; i++) {
+    engine.physicsStepOnce();
+  }
+  engine.setViewport(w, h);
+  const rcView = engine.setViewMode(view);
+  if (rcView !== BS_OK) throw new EngineError(rcView);
+
+  const renderer = new Renderer(canvas, engine, { antialias: false, preserveDrawingBuffer: true });
+  await renderer.init();
+  renderer.render(-1);
+
+  const st = engine.worldState();
+  bs.engine = engine;
+  bs.renderer = renderer;
+  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
+  bs.state = { paused: true, viewMode: view, cameraAuto: st[10] !== 0, selected: -1 };
+  bs.ready = true;
+  window.__bloodstoneReady = '1';
+}
+
+// ---- 通常モード ----
+
+async function importMaterials(engine) {
+  let names;
+  try {
+    const res = await fetch(new URL('../materials/index.json', import.meta.url).href);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    names = Array.isArray(data.materials) ? data.materials : [];
+  } catch (err) {
+    notify(`マテリアルの一覧を読み込めませんでした（${errorMessage(err)}）。`, 'error');
+    return { total: 0, failed: 1 };
+  }
+  let failed = 0;
+  for (const name of names) {
+    if (typeof name !== 'string' || name.length === 0) continue;
+    try {
+      const res = await fetch(new URL(`../materials/${encodeURIComponent(name)}.bmat`, import.meta.url).href);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rc = engine.materialImport(new Uint8Array(await res.arrayBuffer()));
+      if (rc < 0) throw new EngineError(rc);
+    } catch (err) {
+      failed += 1;
+      notify(`マテリアル「${name}」を読み込めませんでした（${errorMessage(err)}）`, 'error');
+    }
+  }
+  return { total: names.length, failed };
+}
+
+async function bootInteractive() {
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('view');
+  const wrap = $('view-wrap');
+  const playBtn = $('btn-play');
+  const playIcon = $('play-icon');
+  const playLabel = $('play-label');
+  const stepBtn = $('btn-step');
+  const resetBtn = $('btn-reset');
+  const autoBtn = $('btn-auto');
+  const editorBtn = $('btn-editor');
+  const drawerSceneBtn = $('btn-drawer-scene');
+  const drawerInspectorBtn = $('btn-drawer-inspector');
+  const panelScene = $('panel-scene');
+  const panelInspector = $('panel-inspector');
+  const viewBtns = Array.from(document.querySelectorAll('.view-btn'));
+  const statEls = {
+    fps: $('stat-fps-main'),
+    p95: $('stat-p95'),
+    entities: $('stat-entities'),
+    bodies: $('stat-bodies'),
+    substeps: $('stat-substeps'),
+    run: $('stat-run'),
+  };
+
+  stepBtn.innerHTML = icon('step-forward');
+  resetBtn.innerHTML = icon('rotate-ccw');
+  autoBtn.innerHTML = icon('orbit');
+  drawerSceneBtn.innerHTML = `${icon('panel-left')}<span class="drawer-label">シーン</span>`;
+  drawerInspectorBtn.innerHTML = `${icon('panel-right')}<span class="drawer-label">インスペクタ</span>`;
+  $('btn-new').innerHTML = `${icon('file-plus')}<span>新規</span>`;
+  $('btn-load').innerHTML = `${icon('upload')}<span>読み込み</span>`;
+  $('btn-save').innerHTML = `${icon('save')}<span>保存</span>`;
+
+  const engine = await loadEngine(wasmUrl());
+  const rcDemo = engine.demoBuild();
+  if (rcDemo !== BS_OK) throw new EngineError(rcDemo);
+
+  const renderer = new Renderer(canvas, engine, { antialias: true, preserveDrawingBuffer: false });
+  await renderer.init();
+
+  let selection = -1;
+  let editorHandle = null;
+  let editorLoading = null;
+  let contextLost = false;
+  let rafId = 0;
+  let lastFrameTime = 0;
+  let lastStatusAt = 0;
+  let announcedReady = false;
+
+  const frameRing = new Float32Array(300);
+  let ringCount = 0;
+  let ringPos = 0;
+
+  function currentMode() {
+    return document.body.dataset.mode;
+  }
+
+  // ---- ワールド状態の UI 反映 ----
+
+  let uiPaused = null;
+  let uiAuto = null;
+  let uiView = -1;
+  const uiText = { fps: '', p95: '', entities: '', bodies: '', substeps: '', run: '' };
+
+  function setStat(el, key, text) {
+    if (uiText[key] === text) return;
+    uiText[key] = text;
+    el.textContent = text;
+  }
+
+  function applyWorldState(st) {
+    const paused = st[0] !== 0;
+    const auto = st[10] !== 0;
+    const view = st[8] | 0;
+    bs.state.paused = paused;
+    bs.state.cameraAuto = auto;
+    bs.state.viewMode = view;
+    bs.state.selected = selection;
+    if (paused !== uiPaused) {
+      uiPaused = paused;
+      playIcon.innerHTML = icon(paused ? 'play' : 'pause');
+      playLabel.textContent = paused ? '一時停止' : '実行中';
+      playBtn.setAttribute('aria-label', paused ? '一時停止（押して再生）' : '実行中（押して一時停止）');
+      playBtn.title = paused ? '再生 (Space)' : '一時停止 (Space)';
+    }
+    if (auto !== uiAuto) {
+      uiAuto = auto;
+      autoBtn.setAttribute('aria-pressed', auto ? 'true' : 'false');
+    }
+    if (view !== uiView) {
+      uiView = view;
+      for (const b of viewBtns) {
+        b.setAttribute('aria-pressed', Number(b.dataset.view) === view ? 'true' : 'false');
+      }
+    }
+  }
+
+  function updateStatusBar(substeps, st) {
+    setStat(statEls.fps, 'fps', `${bs.stats.fps} fps`);
+    setStat(statEls.p95, 'p95', bs.stats.frames > 0 ? ` ・ p95 ${bs.stats.frameMsP95} ms` : '');
+    setStat(statEls.entities, 'entities', `エンティティ ${st[13] | 0}`);
+    setStat(statEls.bodies, 'bodies', `ボディ ${st[15] | 0}`);
+    setStat(statEls.substeps, 'substeps', `サブステップ ${substeps}`);
+    setStat(statEls.run, 'run', (st[0] | 0) !== 0 ? '一時停止' : '実行中');
+  }
+
+  // ---- 操作 ----
+
+  function togglePlay() {
+    const paused = engine.worldState()[0] !== 0;
+    engine.setPaused(!paused);
+    applyWorldState(engine.worldState());
+  }
+
+  function stepOnce() {
+    engine.physicsStepOnce();
+  }
+
+  function resetPhysics() {
+    engine.physicsReset();
+    applyWorldState(engine.worldState());
+  }
+
+  function toggleAuto() {
+    const auto = engine.worldState()[10] !== 0;
+    engine.cameraSetAuto(!auto);
+    applyWorldState(engine.worldState());
+  }
+
+  function setViewMode(mode) {
+    if (!Number.isInteger(mode) || mode < 0 || mode >= VIEW_COUNT) return;
+    engine.setViewMode(mode);
+    applyWorldState(engine.worldState());
+  }
+
+  function setSelection(index, source = 'api') {
+    let next = -1;
+    if (typeof index === 'number' && Number.isInteger(index) && index >= 0) {
+      const e = engine.entityRead(index);
+      if (e && e[0] === 1) next = index;
+    }
+    if (next === selection) return;
+    selection = next;
+    bs.state.selected = selection;
+    if (editorHandle && typeof editorHandle.onSelectionChanged === 'function') {
+      editorHandle.onSelectionChanged(selection, source);
+    }
+  }
+
+  // ---- モード切替 ----
+
+  function updateUrlMode(m) {
+    const url = new URL(window.location.href);
+    if (m === 'showcase') url.searchParams.delete('mode');
+    else url.searchParams.set('mode', m);
+    try {
+      window.history.replaceState(null, '', url.toString());
+    } catch (err) {
+      // file:// など履歴を書き換えられない環境では無視する
+    }
+  }
+
+  function setBodyMode(m) {
+    document.body.dataset.mode = m;
+    editorBtn.setAttribute('aria-pressed', m === 'editor' ? 'true' : 'false');
+    updateUrlMode(m);
+    if (m === 'showcase') closeDrawers();
+    if (editorHandle && typeof editorHandle.onModeChanged === 'function') {
+      editorHandle.onModeChanged(m);
+    }
+  }
+
+  function closeDrawers() {
+    panelScene.classList.remove('open');
+    panelInspector.classList.remove('open');
+    drawerSceneBtn.setAttribute('aria-expanded', 'false');
+    drawerInspectorBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleDrawer(which) {
+    const panel = which === 'scene' ? panelScene : panelInspector;
+    const btn = which === 'scene' ? drawerSceneBtn : drawerInspectorBtn;
+    const willOpen = !panel.classList.contains('open');
+    closeDrawers();
+    if (willOpen) {
+      panel.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  async function enterEditor() {
+    if (editorHandle) {
+      setBodyMode('editor');
+      return true;
+    }
+    if (editorLoading) return editorLoading;
+    setBodyMode('editor');
+    editorLoading = (async () => {
+      try {
+        const mod = await import('./editor.js');
+        editorHandle = mod.initEditor(app);
+        if (typeof editorHandle.onModeChanged === 'function') editorHandle.onModeChanged('editor');
+        return true;
+      } catch (err) {
+        console.error(err);
+        setBodyMode('showcase');
+        notify(`エディタを読み込めませんでした（${errorMessage(err)}）`, 'error');
+        return false;
+      } finally {
+        editorLoading = null;
+      }
+    })();
+    return editorLoading;
+  }
+
+  function leaveEditor() {
+    setBodyMode('showcase');
+  }
+
+  const app = {
+    engine,
+    renderer,
+    canvas,
+    params,
+    notify,
+    get mode() { return currentMode(); },
+    get selection() { return selection; },
+    setSelection,
+    getEditor: () => editorHandle,
+    enterEditor,
+    leaveEditor,
+    togglePlay,
+    stepOnce,
+    resetPhysics,
+    toggleAuto,
+    setViewMode,
+    resize,
+    requestRender() {},
+  };
+
+  bs.engine = engine;
+  bs.renderer = renderer;
+  bs.app = app;
+
+  // ---- ボタン ----
+
+  playBtn.addEventListener('click', togglePlay);
+  stepBtn.addEventListener('click', stepOnce);
+  resetBtn.addEventListener('click', resetPhysics);
+  autoBtn.addEventListener('click', toggleAuto);
+  for (const b of viewBtns) {
+    b.addEventListener('click', () => setViewMode(Number(b.dataset.view)));
+  }
+  editorBtn.addEventListener('click', () => {
+    if (currentMode() === 'editor') leaveEditor();
+    else enterEditor();
+  });
+  drawerSceneBtn.addEventListener('click', () => toggleDrawer('scene'));
+  drawerInspectorBtn.addEventListener('click', () => toggleDrawer('inspector'));
+
+  document.addEventListener('pointerdown', (e) => {
+    if (currentMode() !== 'editor') return;
+    const t = e.target;
+    if (t instanceof Element && (t.closest('.panel') || t.closest('.drawer-btn'))) return;
+    closeDrawers();
+  }, true);
+
+  // ---- 3D ビューの入力 ----
+
+  const pointers = new Map();
+  let mouseDrag = null;
+  let twoFinger = null;
+
+  function measureTouches() {
+    const it = pointers.values();
+    const a = it.next().value;
+    const b = it.next().value;
+    return {
+      cx: (a.x + b.x) * 0.5,
+      cy: (a.y + b.y) * 0.5,
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+
+  function handleCanvasClick(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+    const hit = engine.pick(nx, ny);
+    setSelection(hit >= 0 ? hit : -1, 'pick');
+  }
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (err) {
+      // ポインタが既に解放されている場合は無視する
+    }
+    pointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      type: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+    });
+    if (e.pointerType === 'touch') {
+      if (pointers.size >= 2) {
+        twoFinger = measureTouches();
+      }
+    } else {
+      const dragMode = e.button === 2 || (e.button === 0 && e.shiftKey) ? 'pan' : 'orbit';
+      mouseDrag = { id: e.pointerId, mode: dragMode, moved: 0, startX: e.clientX, startY: e.clientY };
+      canvas.classList.add('dragging');
+    }
+    e.preventDefault();
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (p.type === 'touch') {
+      if (pointers.size >= 2) {
+        const m = measureTouches();
+        if (twoFinger) {
+          engine.cameraPan(m.cx - twoFinger.cx, m.cy - twoFinger.cy);
+          engine.cameraZoom(-(m.dist - twoFinger.dist) * 2.5);
+        }
+        twoFinger = m;
+      } else if (dx !== 0 || dy !== 0) {
+        engine.cameraOrbit(dx, dy);
+      }
+    } else if (mouseDrag && mouseDrag.id === e.pointerId) {
+      if (dx === 0 && dy === 0) return;
+      if (mouseDrag.mode === 'orbit') engine.cameraOrbit(dx, dy);
+      else engine.cameraPan(dx, dy);
+      const dist = Math.hypot(e.clientX - mouseDrag.startX, e.clientY - mouseDrag.startY);
+      if (dist > mouseDrag.moved) mouseDrag.moved = dist;
+      e.preventDefault();
+    }
+  });
+
+  function endPointer(e) {
+    const p = pointers.get(e.pointerId);
+    pointers.delete(e.pointerId);
+    if (!p) return;
+    if (p.type === 'touch') {
+      twoFinger = pointers.size >= 2 ? measureTouches() : null;
+      return;
+    }
+    if (mouseDrag && mouseDrag.id === e.pointerId) {
+      const drag = mouseDrag;
+      mouseDrag = null;
+      canvas.classList.remove('dragging');
+      if (e.type === 'pointerup' && drag.mode === 'orbit' && drag.moved < 4) {
+        handleCanvasClick(e);
+      }
+    }
+  }
+
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    let delta = e.deltaY;
+    if (e.deltaMode === 1) delta *= 16;
+    else if (e.deltaMode === 2) delta *= 100;
+    engine.cameraZoom(delta);
+  }, { passive: false });
+
+  // ---- キーボード ----
+
+  function isTextTarget(t) {
+    if (!(t instanceof Element)) return false;
+    const tag = t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return t.isContentEditable === true;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.repeat) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTextTarget(e.target)) return;
+    const key = e.key;
+    if (key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
+    } else if (key === '.') {
+      e.preventDefault();
+      stepOnce();
+    } else if (key === 'r' || key === 'R') {
+      e.preventDefault();
+      resetPhysics();
+    } else if (key === 'a' || key === 'A') {
+      e.preventDefault();
+      toggleAuto();
+    } else if (key >= '1' && key <= '4') {
+      e.preventDefault();
+      setViewMode(Number(key) - 1);
+    } else if (key === 'Escape') {
+      if (currentMode() === 'editor') {
+        closeDrawers();
+        setSelection(-1, 'escape');
+      }
+    } else if (key === 'Delete' || key === 'Backspace') {
+      if (currentMode() === 'editor') {
+        e.preventDefault();
+        if (editorHandle && typeof editorHandle.deleteSelected === 'function') {
+          editorHandle.deleteSelected();
+        }
+      }
+    }
+  });
+
+  // ---- リサイズ ----
+
+  function resize() {
+    const rect = wrap.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    engine.setViewport(w, h);
+  }
+
+  const ro = new ResizeObserver(resize);
+  ro.observe(wrap);
+  window.addEventListener('resize', resize);
+
+  // ---- コンテキスト喪失 ----
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    stopLoop();
+    notify('WebGL コンテキストが失われました。復元を待っています。', 'error');
+  });
+
+  canvas.addEventListener('webglcontextrestored', async () => {
+    try {
+      await renderer.restore();
+      contextLost = false;
+      lastFrameTime = 0;
+      startLoop();
+      notify('WebGL コンテキストを復元しました。');
+    } catch (err) {
+      console.error(err);
+      notify(`WebGL コンテキストの復元に失敗しました（${errorMessage(err)}）`, 'error');
+    }
+  });
+
+  // ---- フレームループ ----
+
+  function recordFrame(ms) {
+    frameRing[ringPos] = ms;
+    ringPos = (ringPos + 1) % frameRing.length;
+    if (ringCount < frameRing.length) ringCount += 1;
+  }
+
+  function computeFrameStats() {
+    const n = ringCount;
+    if (n === 0) return;
+    const arr = new Float32Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const v = frameRing[i];
+      arr[i] = v;
+      sum += v;
+    }
+    arr.sort();
+    const avg = sum / n;
+    const idx = Math.min(n - 1, Math.max(0, Math.ceil(0.95 * n) - 1));
+    bs.stats.fps = avg > 0 ? Math.round(1000 / avg) : 0;
+    bs.stats.frameMsAvg = Math.round(avg * 100) / 100;
+    bs.stats.frameMsP95 = Math.round(arr[idx] * 100) / 100;
+    bs.stats.frames = n;
+  }
+
+  function tick(now) {
+    rafId = window.requestAnimationFrame(tick);
+    if (contextLost) return;
+    const dtMs = lastFrameTime > 0 ? now - lastFrameTime : 0;
+    lastFrameTime = now;
+    const dt = Math.min(Math.max(dtMs / 1000, 0), 0.05);
+    engine.cameraTick(dt, pointers.size > 0);
+    const substeps = engine.physicsStep(dt);
+    renderer.render(currentMode() === 'editor' ? selection : -1);
+    if (dtMs > 0 && dtMs < 250) recordFrame(dtMs);
+    computeFrameStats();
+    const st = engine.worldState();
+    bs.stats.entities = st[13] | 0;
+    bs.stats.bodies = st[15] | 0;
+    bs.stats.substeps = substeps;
+    bs.stats.backend = 'WebGL2';
+    applyWorldState(st);
+    if (now - lastStatusAt >= STATUS_INTERVAL_MS) {
+      lastStatusAt = now;
+      updateStatusBar(substeps, st);
+    }
+    if (!announcedReady) {
+      announcedReady = true;
+      bs.ready = true;
+      window.__bloodstoneReady = '1';
+    }
+  }
+
+  function startLoop() {
+    if (rafId) return;
+    rafId = window.requestAnimationFrame(tick);
+  }
+
+  function stopLoop() {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  // ---- 初期化の続き ----
+
+  resize();
+  await importMaterials(engine);
+
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reducedMotion.matches) {
+    engine.cameraSetAuto(false);
+    engine.setPaused(true);
+  }
+  if (typeof reducedMotion.addEventListener === 'function') {
+    reducedMotion.addEventListener('change', (ev) => {
+      if (ev.matches) engine.cameraSetAuto(false);
+    });
+  }
+
+  if (MODE === 'editor') {
+    await enterEditor();
+  }
+  applyWorldState(engine.worldState());
+  startLoop();
+}
+
+async function boot() {
+  if (MODE === 'plain') {
+    try {
+      await bootPlain();
+    } catch (err) {
+      console.error(err);
+      bs.error = errorMessage(err);
+      window.__bloodstoneError = bs.error;
+    }
+    return;
+  }
+  try {
+    await bootInteractive();
+  } catch (err) {
+    console.error(err);
+    bs.error = errorMessage(err);
+    notify(bs.error, 'error');
+  }
+}
+
+boot();

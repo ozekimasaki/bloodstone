@@ -1,0 +1,348 @@
+namespace bloodstone
+
+pub fn ent_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32() >= w.entity_count { return BS_ERR_RANGE }
+    BS_OK
+}
+
+pub fn ent_active_ok(w: World, idx: i32) -> i32 {
+    let rc = ent_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if w.ent_active[idx.to_u32().to_u64()] == 0 { return BS_ERR_STATE }
+    BS_OK
+}
+
+/// ボディ spec を検証して正規化する。out 長 16 以上。
+pub fn body_prepare(spec: [f32], mut out: [f32]) -> i32 {
+    if spec.len() < 16u64 || out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    for i in 0..14u64 {
+        if std.f32.is_nan(spec[i]) { return BS_ERR_RANGE }
+    }
+    let k = spec[0]
+    let s = spec[1]
+    if k != 0.0 && k != 1.0 && k != 2.0 { return BS_ERR_RANGE }
+    if s != 0.0 && s != 1.0 && s != 2.0 { return BS_ERR_RANGE }
+    let kind = k.to_i32()
+    let shape = s.to_i32()
+    if shape == 2 && kind != 0 { return BS_ERR_RANGE }
+    let mut_r: f32 = 0.0
+    let mut_hx: f32 = 0.0
+    let mut_hy: f32 = 0.0
+    let mut_hz: f32 = 0.0
+    let mut_m: f32 = 0.0
+    if shape == 0 {
+        if !(spec[2] > 0.0) { return BS_ERR_RANGE }
+        mut_r = clampf(spec[2], 0.0, 1000.0)
+    } else if shape == 1 {
+        if !(spec[3] > 0.0) || !(spec[4] > 0.0) || !(spec[5] > 0.0) { return BS_ERR_RANGE }
+        mut_hx = clampf(spec[3], 0.0, 1000.0)
+        mut_hy = clampf(spec[4], 0.0, 1000.0)
+        mut_hz = clampf(spec[5], 0.0, 1000.0)
+    }
+    if kind == 1 {
+        if !(spec[6] > 0.0) { return BS_ERR_RANGE }
+        mut_m = clampf(spec[6], 0.001, 10000.0)
+    }
+    out[0] = kind.to_f32()
+    out[1] = shape.to_f32()
+    out[2] = mut_r
+    out[3] = mut_hx
+    out[4] = mut_hy
+    out[5] = mut_hz
+    out[6] = mut_m
+    out[7] = saturate(spec[7])
+    out[8] = clampf(spec[8], 0.0, 2.0)
+    out[9] = clampf(spec[9], 0.0, 10.0)
+    out[10] = clampf(spec[10], 0.0, 10.0)
+    out[11] = clampf(spec[11], -100.0, 100.0)
+    out[12] = clampf(spec[12], -100.0, 100.0)
+    out[13] = clampf(spec[13], -100.0, 100.0)
+    out[14] = 0.0
+    out[15] = 0.0
+    BS_OK
+}
+
+/// 動的ボディのローカル逆慣性（対角）。それ以外は零ベクトル。
+pub fn body_inv_inertia_local(kind: i32, shape: i32, mass: f32, radius: f32, half: math.Vec3) -> math.Vec3 {
+    if kind != 1 { return math.Vec3.ZERO }
+    if shape == 0 {
+        let i = 0.4 * mass * radius * radius
+        if i > 0.0 {
+            let inv = 1.0 / i
+            return math.Vec3.new(inv, inv, inv)
+        }
+        return math.Vec3.ZERO
+    }
+    if shape == 1 {
+        let hx = half.x
+        let hy = half.y
+        let hz = half.z
+        let ix = mass * (4.0 * hy * hy + 4.0 * hz * hz) / 12.0
+        let iy = mass * (4.0 * hx * hx + 4.0 * hz * hz) / 12.0
+        let iz = mass * (4.0 * hx * hx + 4.0 * hy * hy) / 12.0
+        let mut_inv = math.Vec3.new(0.0, 0.0, 0.0)
+        if ix > 0.0 { mut_inv.x = 1.0 / ix }
+        if iy > 0.0 { mut_inv.y = 1.0 / iy }
+        if iz > 0.0 { mut_inv.z = 1.0 / iz }
+        return mut_inv
+    }
+    math.Vec3.ZERO
+}
+
+/// 空きエンティティスロットを得る。なければ -1 ではなく負のエラー。
+priv fn ent_alloc(mut w: World) -> i32 {
+    for i in 0..w.entity_count.to_u64() {
+        if w.ent_active[i] == 0 { return i.to_i32() }
+    }
+    if w.entity_count.to_u64() >= MAX_ENTITIES { return BS_ERR_CAPACITY }
+    let s = w.entity_count.to_u64()
+    w.entity_count += 1
+    s.to_i32()
+}
+
+pub fn World.entity_add(mut w: World, mesh: i32, material: i32) -> i32 {
+    if mesh < 0 || mesh.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
+    if material < 0 || material.to_u32() >= w.mat_count { return BS_ERR_RANGE }
+    let slot_rc = ent_alloc(mut w)
+    if slot_rc < 0 { return slot_rc }
+    let slot = slot_rc.to_u32().to_u64()
+    w.ent_active[slot] = 1
+    w.ent_visible[slot] = 1
+    w.ent_cast_shadow[slot] = 1
+    w.ent_mesh[slot] = mesh.to_u32()
+    w.ent_mat[slot] = material.to_u32()
+    w.ent_pos[slot] = math.Vec3.ZERO
+    w.ent_rot[slot] = math.Quat.IDENTITY
+    w.ent_scale[slot] = math.Vec3.ONE
+    w.ent_body[slot] = -1
+    let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let n = default_name_into(mut nb, "Entity ", slot + 1u64)
+    let rc = name_slot_set_n(mut w.ent_names, slot, mut w.ent_name_len, nb, n)
+    let _ = rc
+    bump_revision(mut w)
+    slot_rc
+}
+
+pub fn World.entity_remove(mut w: World, idx: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let slot = idx.to_u32().to_u64()
+    w.ent_active[slot] = 0
+    let b = w.ent_body[slot]
+    if b >= 0 {
+        let bs = b.to_u32().to_u64()
+        if bs < MAX_BODIES && w.body_active[bs] != 0 && w.body_entity[bs] == idx {
+            w.body_active[bs] = 0
+            w.body_entity[bs] = -1
+        }
+        w.ent_body[slot] = -1
+    }
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32 {
+    if trs.len() < 10u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    for i in 0..10u64 {
+        if std.f32.is_nan(trs[i]) { return BS_ERR_RANGE }
+    }
+    let px = clampf(trs[0], -1000000.0, 1000000.0)
+    let py = clampf(trs[1], -1000000.0, 1000000.0)
+    let pz = clampf(trs[2], -1000000.0, 1000000.0)
+    let q = math.Quat.from_xyzw(trs[3], trs[4], trs[5], trs[6]).normalize_or_identity()
+    let sx = clampf(trs[7], -10000.0, 10000.0)
+    let sy = clampf(trs[8], -10000.0, 10000.0)
+    let sz = clampf(trs[9], -10000.0, 10000.0)
+    let slot = idx.to_u32().to_u64()
+    let pos = math.Vec3.new(px, py, pz)
+    let scl = math.Vec3.new(sx, sy, sz)
+    w.ent_pos[slot] = pos
+    w.ent_rot[slot] = q
+    w.ent_scale[slot] = scl
+    let b = w.ent_body[slot]
+    if b >= 0 {
+        let bs = b.to_u32().to_u64()
+        if bs < MAX_BODIES && w.body_active[bs] != 0 {
+            w.body_pos[bs] = pos
+            w.body_rot[bs] = q
+            w.body_init_pos[bs] = pos
+            w.body_init_rot[bs] = q
+            w.body_vel[bs] = math.Vec3.ZERO
+            if w.body_kind[bs] == 1u8 {
+                w.body_omega[bs] = math.Vec3.ZERO
+            }
+            w.body_sleeping[bs] = 0
+            w.body_sleep_timer[bs] = 0.0
+            w.body_prev_pos[bs] = pos
+            w.body_prev_rot[bs] = q
+        }
+    }
+    BS_OK
+}
+
+pub fn World.entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if mesh < 0 || mesh.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
+    w.ent_mesh[idx.to_u32().to_u64()] = mesh.to_u32()
+    BS_OK
+}
+
+pub fn World.entity_set_material(mut w: World, idx: i32, material: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if material < 0 || material.to_u32() >= w.mat_count { return BS_ERR_RANGE }
+    w.ent_mat[idx.to_u32().to_u64()] = material.to_u32()
+    BS_OK
+}
+
+pub fn World.entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let slot = idx.to_u32().to_u64()
+    w.ent_visible[slot] = 0
+    if visible != 0u32 { w.ent_visible[slot] = 1 }
+    w.ent_cast_shadow[slot] = 0
+    if cast_shadow != 0u32 { w.ent_cast_shadow[slot] = 1 }
+    BS_OK
+}
+
+pub fn World.entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if name.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
+    name_slot_set(mut w.ent_names, idx.to_u32().to_u64(), mut w.ent_name_len, name)
+}
+
+pub fn World.entity_name(w: World, idx: i32, mut out: [u8]) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    name_slot_get(w.ent_names, idx.to_u32().to_u64(), w.ent_name_len, mut out)
+}
+
+pub fn World.entity_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 40u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if ent_slot_ok(w, idx) != BS_OK { return BS_ERR_RANGE }
+    for i in 0..40u64 { out[i] = 0.0 }
+    let slot = idx.to_u32().to_u64()
+    if w.ent_active[slot] == 0 { return BS_OK }
+    out[0] = 1.0
+    out[1] = w.ent_mesh[slot].to_f32()
+    out[2] = w.ent_mat[slot].to_f32()
+    out[3] = w.ent_visible[slot].to_f32()
+    out[4] = w.ent_cast_shadow[slot].to_f32()
+    let b = w.ent_body[slot]
+    if b >= 0 {
+        let bs = b.to_u32().to_u64()
+        if bs < MAX_BODIES && w.body_active[bs] != 0 && w.body_entity[bs] == idx {
+            out[5] = 1.0
+            out[6] = w.body_kind[bs].to_f32()
+            out[7] = w.body_shape[bs].to_f32()
+            out[18] = w.body_radius[bs]
+            out[19] = w.body_half[bs].x
+            out[20] = w.body_half[bs].y
+            out[21] = w.body_half[bs].z
+            out[22] = w.body_mass[bs]
+            out[23] = w.body_restitution[bs]
+            out[24] = w.body_friction[bs]
+            out[25] = w.body_lin_damp[bs]
+            out[26] = w.body_ang_damp[bs]
+            out[27] = w.body_omega[bs].x
+            out[28] = w.body_omega[bs].y
+            out[29] = w.body_omega[bs].z
+            out[30] = w.body_vel[bs].x
+            out[31] = w.body_vel[bs].y
+            out[32] = w.body_vel[bs].z
+        }
+    }
+    out[8] = w.ent_pos[slot].x
+    out[9] = w.ent_pos[slot].y
+    out[10] = w.ent_pos[slot].z
+    out[11] = w.ent_rot[slot].x
+    out[12] = w.ent_rot[slot].y
+    out[13] = w.ent_rot[slot].z
+    out[14] = w.ent_rot[slot].w
+    out[15] = w.ent_scale[slot].x
+    out[16] = w.ent_scale[slot].y
+    out[17] = w.ent_scale[slot].z
+    BS_OK
+}
+
+pub fn World.entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    if spec.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let prc = body_prepare(spec, mut tmp)
+    if prc != BS_OK { return prc }
+    let slot = idx.to_u32().to_u64()
+    let mut_b: i32 = w.ent_body[slot]
+    if mut_b < 0 {
+        let mut_found: i32 = -1
+        for i in 0..w.body_count.to_u64() {
+            if w.body_active[i] == 0 && mut_found < 0 { mut_found = i.to_i32() }
+        }
+        if mut_found < 0 {
+            if w.body_count.to_u64() >= MAX_BODIES { return BS_ERR_CAPACITY }
+            mut_found = w.body_count.to_i32()
+            w.body_count += 1
+        }
+        mut_b = mut_found
+        w.ent_body[slot] = mut_b
+    }
+    let bs = mut_b.to_u32().to_u64()
+    let kind = tmp[0].to_i32()
+    let shape = tmp[1].to_i32()
+    let radius = tmp[2]
+    let half = math.Vec3.new(tmp[3], tmp[4], tmp[5])
+    let mass = tmp[6]
+    let omega0 = math.Vec3.new(tmp[11], tmp[12], tmp[13])
+    let pos = w.ent_pos[slot]
+    let rot = w.ent_rot[slot]
+    w.body_active[bs] = 1
+    w.body_entity[bs] = idx
+    w.body_kind[bs] = kind.to_u8()
+    w.body_shape[bs] = shape.to_u8()
+    w.body_radius[bs] = radius
+    w.body_half[bs] = half
+    w.body_mass[bs] = mass
+    w.body_restitution[bs] = tmp[7]
+    w.body_friction[bs] = tmp[8]
+    w.body_lin_damp[bs] = tmp[9]
+    w.body_ang_damp[bs] = tmp[10]
+    w.body_pos[bs] = pos
+    w.body_rot[bs] = rot
+    w.body_vel[bs] = math.Vec3.ZERO
+    w.body_omega[bs] = omega0
+    w.body_init_pos[bs] = pos
+    w.body_init_rot[bs] = rot
+    w.body_init_omega[bs] = omega0
+    w.body_prev_pos[bs] = pos
+    w.body_prev_rot[bs] = rot
+    w.body_sleeping[bs] = 0
+    w.body_sleep_timer[bs] = 0.0
+    if kind == 1 {
+        w.body_inv_mass[bs] = 1.0 / mass
+    } else {
+        w.body_inv_mass[bs] = 0.0
+    }
+    w.body_inv_inertia[bs] = body_inv_inertia_local(kind, shape, mass, radius, half)
+    BS_OK
+}
+
+pub fn World.entity_clear_body(mut w: World, idx: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let slot = idx.to_u32().to_u64()
+    let b = w.ent_body[slot]
+    if b < 0 { return BS_OK }
+    let bs = b.to_u32().to_u64()
+    if bs < MAX_BODIES && w.body_active[bs] != 0 && w.body_entity[bs] == idx {
+        w.body_active[bs] = 0
+        w.body_entity[bs] = -1
+    }
+    w.ent_body[slot] = -1
+    BS_OK
+}

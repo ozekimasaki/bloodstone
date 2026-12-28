@@ -1,0 +1,386 @@
+namespace bloodstone
+
+pub fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+pub fn bytes_starts_with(a: [u8], prefix: [u8]) -> bool {
+    if a.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if a[i] != prefix[i] { return false }
+    }
+    true
+}
+
+/// UTF-8 のコードポイント境界を保って `max` バイト以下に切り詰めた長さを返す。
+pub fn utf8_truncate_len(src: [u8], max: u64) -> u64 {
+    if src.len() <= max { return src.len() }
+    let mut_cut = max
+    while mut_cut > 0 && (src[mut_cut] & 0xC0u8) == 0x80u8 {
+        mut_cut -= 1
+    }
+    mut_cut
+}
+
+/// 固定長スロットの名前を設定する。48 バイト超は BS_ERR_RANGE。
+pub fn name_slot_set(mut buf: [u8], slot: u64, mut lens: [u8], name: [u8]) -> i32 {
+    name_slot_set_n(mut buf, slot, mut lens, name, name.len())
+}
+
+/// バッファ先頭 n バイトをスロットへ設定する。48 バイト超は BS_ERR_RANGE。
+pub fn name_slot_set_n(mut buf: [u8], slot: u64, mut lens: [u8], src: [u8], n: u64) -> i32 {
+    if n > MAX_NAME_BYTES { return BS_ERR_RANGE }
+    let base = slot * MAX_NAME_BYTES
+    for i in 0..MAX_NAME_BYTES { buf[base + i] = 0 }
+    for i in 0..n { buf[base + i] = src[i] }
+    lens[slot] = n.to_u8()
+    BS_OK
+}
+
+/// UTF-8 境界で切り詰めて設定する。
+pub fn name_slot_set_trunc(mut buf: [u8], slot: u64, mut lens: [u8], name: [u8]) -> i32 {
+    let n = utf8_truncate_len(name, MAX_NAME_BYTES)
+    let base = slot * MAX_NAME_BYTES
+    for i in 0..MAX_NAME_BYTES { buf[base + i] = 0 }
+    for i in 0..n { buf[base + i] = name[i] }
+    lens[slot] = n.to_u8()
+    BS_OK
+}
+
+/// 名前を出力バッファへ書く。不足は BS_ERR_BUFFER_TOO_SMALL、成功時はバイト数。
+pub fn name_slot_get(buf: [u8], slot: u64, lens: [u8], mut out: [u8]) -> i32 {
+    let n = lens[slot].to_u64()
+    if out.len() < n { return BS_ERR_BUFFER_TOO_SMALL }
+    let base = slot * MAX_NAME_BYTES
+    for i in 0..n { out[i] = buf[base + i] }
+    n.to_i32()
+}
+
+pub fn name_slot_eq(buf: [u8], slot: u64, lens: [u8], name: [u8]) -> bool {
+    let n = lens[slot].to_u64()
+    if n != name.len() { return false }
+    let base = slot * MAX_NAME_BYTES
+    for i in 0..n {
+        if buf[base + i] != name[i] { return false }
+    }
+    true
+}
+
+pub fn name_slot_copy(mut dst_buf: [u8], dst_slot: u64, mut dst_lens: [u8], src_buf: [u8], src_slot: u64, src_lens: [u8]) {
+    let n = src_lens[src_slot].to_u64()
+    let sb = src_slot * MAX_NAME_BYTES
+    let db = dst_slot * MAX_NAME_BYTES
+    for i in 0..MAX_NAME_BYTES { dst_buf[db + i] = 0 }
+    for i in 0..n { dst_buf[db + i] = src_buf[sb + i] }
+    dst_lens[dst_slot] = n.to_u8()
+}
+
+pub fn write_u64(mut out: [u8], at: u64, value: u64) -> u64 {
+    let mut_v = value
+    let mut_pos = at
+    if mut_v == 0 {
+        out[mut_pos] = 48
+        return mut_pos + 1
+    }
+    let mut_digs: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut_nd: u64 = 0
+    while mut_v > 0 {
+        mut_digs[mut_nd] = 48 + (mut_v % 10).to_u8()
+        mut_v /= 10
+        mut_nd += 1
+    }
+    let mut_k = mut_nd
+    while mut_k > 0 {
+        mut_k -= 1
+        out[mut_pos] = mut_digs[mut_k]
+        mut_pos += 1
+    }
+    mut_pos
+}
+
+pub fn write_i64(mut out: [u8], at: u64, value: i64) -> u64 {
+    if value < 0 {
+        out[at] = 45
+        return write_u64(mut out, at + 1, (-value).to_u64())
+    }
+    write_u64(mut out, at, value.to_u64())
+}
+
+pub fn write_lit(mut out: [u8], at: u64, lit: [u8]) -> u64 {
+    for i in 0..lit.len() { out[at + i] = lit[i] }
+    at + lit.len()
+}
+
+/// "Entity 12" のような名前を組み立てる。48 バイトを超える分は切り詰める。
+pub fn default_name_into(mut out: [u8], prefix: [u8], num: u64) -> u64 {
+    let mut_pos: u64 = 0
+    for i in 0..prefix.len() {
+        if mut_pos < MAX_NAME_BYTES {
+            out[mut_pos] = prefix[i]
+            mut_pos += 1
+        }
+    }
+    if mut_pos < MAX_NAME_BYTES {
+        let tmp: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let end = write_u64(mut tmp, 0, num)
+        for i in 0..end {
+            if mut_pos < MAX_NAME_BYTES {
+                out[mut_pos] = tmp[i]
+                mut_pos += 1
+            }
+        }
+    }
+    mut_pos
+}
+
+// ---- 10 進浮動小数 ----
+
+pub fn pow10_f64(e: i32) -> f64 {
+    if e >= 0 {
+        let mut_r: f64 = 1.0
+        let mut_i: i32 = 0
+        while mut_i < e {
+            mut_r *= 10.0
+            mut_i += 1
+        }
+        return mut_r
+    }
+    let mut_r: f64 = 1.0
+    let mut_i: i32 = 0
+    while mut_i > e {
+        mut_r *= 10.0
+        mut_i -= 1
+    }
+    1.0 / mut_r
+}
+
+/// f32 を 10 進の最大 9 桁有効数字で書く。読み戻すとビット単位で一致する。
+pub fn fmt_f32(mut out: [u8], at: u64, v: f32) -> u64 {
+    if !std.f32.is_finite(v) {
+        return write_lit(mut out, at, "0.0")
+    }
+    let bits = std.f32.to_bits(v)
+    let mut_pos = at
+    if (bits & 0x7FFFFFFFu32) == 0u32 {
+        if (bits >> 31) != 0u32 {
+            mut_pos = write_lit(mut out, mut_pos, "-0.0")
+        } else {
+            mut_pos = write_lit(mut out, mut_pos, "0.0")
+        }
+        return mut_pos
+    }
+    if (bits >> 31) != 0u32 {
+        out[mut_pos] = 45
+        mut_pos += 1
+    }
+    let ax = std.f32.abs(v).to_f64()
+    let mut_e = std.f64.floor(std.f64.log10(ax)).to_i32()
+    let mut_m = ax / pow10_f64(mut_e)
+    if mut_m >= 10.0 {
+        mut_e += 1
+        mut_m = ax / pow10_f64(mut_e)
+    }
+    if mut_m < 1.0 {
+        mut_e -= 1
+        mut_m = ax / pow10_f64(mut_e)
+    }
+    let mut_d = std.f64.round(mut_m * 100000000.0).to_i64()
+    if mut_d >= 1000000000 {
+        mut_e += 1
+        mut_d = 100000000
+    }
+    let mut_nd: u64 = 9
+    while mut_nd > 1 && (mut_d % 10) == 0 {
+        mut_d /= 10
+        mut_nd -= 1
+    }
+    let mut_digs: [u8; 9] = [48, 48, 48, 48, 48, 48, 48, 48, 48]
+    let mut_k = mut_nd
+    while mut_k > 0 {
+        mut_k -= 1
+        mut_digs[mut_k] = 48 + (mut_d % 10).to_u8()
+        mut_d /= 10
+    }
+    if mut_e >= -4 && mut_e <= 8 {
+        if mut_e >= 0 {
+            let int_digits = mut_e.to_u64() + 1
+            let mut_i: u64 = 0
+            while mut_i < int_digits {
+                if mut_i < mut_nd { out[mut_pos] = mut_digs[mut_i] } else { out[mut_pos] = 48 }
+                mut_pos += 1
+                mut_i += 1
+            }
+            if mut_nd > int_digits {
+                out[mut_pos] = 46
+                mut_pos += 1
+                for i in int_digits..mut_nd {
+                    out[mut_pos] = mut_digs[i]
+                    mut_pos += 1
+                }
+            } else {
+                mut_pos = write_lit(mut out, mut_pos, ".0")
+            }
+        } else {
+            mut_pos = write_lit(mut out, mut_pos, "0.")
+            let zeros = (-mut_e - 1).to_u64()
+            for i in 0..zeros {
+                out[mut_pos] = 48
+                mut_pos += 1
+            }
+            for i in 0..mut_nd {
+                out[mut_pos] = mut_digs[i]
+                mut_pos += 1
+            }
+        }
+        return mut_pos
+    }
+    out[mut_pos] = mut_digs[0]
+    mut_pos += 1
+    if mut_nd > 1 {
+        out[mut_pos] = 46
+        mut_pos += 1
+        for i in 1..mut_nd {
+            out[mut_pos] = mut_digs[i]
+            mut_pos += 1
+        }
+    }
+    out[mut_pos] = 101
+    mut_pos += 1
+    if mut_e < 0 {
+        out[mut_pos] = 45
+        mut_pos += 1
+        mut_pos = write_u64(mut out, mut_pos, (-mut_e).to_u64())
+    } else {
+        out[mut_pos] = 43
+        mut_pos += 1
+        mut_pos = write_u64(mut out, mut_pos, mut_e.to_u64())
+    }
+    mut_pos
+}
+
+// ---- base64 ----
+
+pub fn b64_char(v: u8) -> u8 {
+    if v < 26u8 { return 65u8 + v }
+    if v < 52u8 { return 97u8 + (v - 26u8) }
+    if v < 62u8 { return 48u8 + (v - 52u8) }
+    if v == 62u8 { return 43u8 }
+    47u8
+}
+
+pub fn b64_val(c: u8) -> i32 {
+    if c >= 65u8 && c <= 90u8 { return (c - 65u8).to_i32() }
+    if c >= 97u8 && c <= 122u8 { return (c - 97u8).to_i32() + 26 }
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_i32() + 52 }
+    if c == 43u8 { return 62 }
+    if c == 47u8 { return 63 }
+    -1
+}
+
+/// エンコード後の長さ。
+pub fn b64_encode_len(n: u64) -> u64 { ((n + 2) / 3) * 4 }
+
+/// base64 へ符号化する。成功時は書いたバイト数、不足は負のエラーコード。
+pub fn b64_encode(src: [u8], mut out: [u8]) -> i64 {
+    let need = b64_encode_len(src.len())
+    if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+    let mut_at: u64 = 0
+    let mut_i: u64 = 0
+    while mut_i + 3 <= src.len() {
+        let a = src[mut_i]
+        let b = src[mut_i + 1]
+        let c = src[mut_i + 2]
+        out[mut_at] = b64_char(a >> 2)
+        out[mut_at + 1] = b64_char(((a & 0x03u8) << 4) | (b >> 4))
+        out[mut_at + 2] = b64_char(((b & 0x0Fu8) << 2) | (c >> 6))
+        out[mut_at + 3] = b64_char(c & 0x3Fu8)
+        mut_at += 4
+        mut_i += 3
+    }
+    let rem = src.len() - mut_i
+    if rem == 1 {
+        let a = src[mut_i]
+        out[mut_at] = b64_char(a >> 2)
+        out[mut_at + 1] = b64_char((a & 0x03u8) << 4)
+        out[mut_at + 2] = 61
+        out[mut_at + 3] = 61
+        mut_at += 4
+    } else if rem == 2 {
+        let a = src[mut_i]
+        let b = src[mut_i + 1]
+        out[mut_at] = b64_char(a >> 2)
+        out[mut_at + 1] = b64_char(((a & 0x03u8) << 4) | (b >> 4))
+        out[mut_at + 2] = b64_char((b & 0x0Fu8) << 2)
+        out[mut_at + 3] = 61
+        mut_at += 4
+    }
+    mut_at.to_i64()
+}
+
+priv fn b64_is_space(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+/// base64 を復号する。空白は無視する。成功時は書いたバイト数、失敗は負のエラーコード。
+pub fn b64_decode(src: [u8], mut out: [u8]) -> i64 {
+    let mut_at: u64 = 0
+    let mut_i: u64 = 0
+    let mut_grp: [u8; 4] = [0, 0, 0, 0]
+    let mut_gn: u64 = 0
+    let mut_done = false
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        mut_i += 1
+        if b64_is_space(c) { continue }
+        if mut_done { return BS_ERR_FORMAT.to_i64() }
+        if c == 61u8 {
+            if mut_gn != 2 && mut_gn != 3 { return BS_ERR_FORMAT.to_i64() }
+            mut_grp[mut_gn] = 61
+            mut_gn += 1
+            if mut_gn == 4 {
+                let v0 = b64_val(mut_grp[0])
+                let v1 = b64_val(mut_grp[1])
+                if v0 < 0 || v1 < 0 { return BS_ERR_FORMAT.to_i64() }
+                if mut_grp[2] == 61u8 && mut_grp[3] == 61u8 {
+                    if mut_at + 1 > out.len() { return BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+                    out[mut_at] = ((v0 << 2) | (v1 >> 4)).to_u8()
+                    mut_at += 1
+                } else if mut_grp[3] == 61u8 {
+                    let v2 = b64_val(mut_grp[2])
+                    if v2 < 0 { return BS_ERR_FORMAT.to_i64() }
+                    if mut_at + 2 > out.len() { return BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+                    out[mut_at] = ((v0 << 2) | (v1 >> 4)).to_u8()
+                    out[mut_at + 1] = (((v1 & 15) << 4) | (v2 >> 2)).to_u8()
+                    mut_at += 2
+                } else {
+                    return BS_ERR_FORMAT.to_i64()
+                }
+                mut_done = true
+                mut_gn = 0
+            }
+            continue
+        }
+        let v = b64_val(c)
+        if v < 0 { return BS_ERR_FORMAT.to_i64() }
+        mut_grp[mut_gn] = c
+        mut_gn += 1
+        if mut_gn == 4 {
+            let v0 = b64_val(mut_grp[0])
+            let v1 = b64_val(mut_grp[1])
+            let v2 = b64_val(mut_grp[2])
+            let v3 = b64_val(mut_grp[3])
+            if mut_at + 3 > out.len() { return BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+            out[mut_at] = ((v0 << 2) | (v1 >> 4)).to_u8()
+            out[mut_at + 1] = (((v1 & 15) << 4) | (v2 >> 2)).to_u8()
+            out[mut_at + 2] = (((v2 & 3) << 6) | v3).to_u8()
+            mut_at += 3
+            mut_gn = 0
+        }
+    }
+    if mut_gn != 0 { return BS_ERR_FORMAT.to_i64() }
+    mut_at.to_i64()
+}

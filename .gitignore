@@ -1,0 +1,6 @@
+.blood/
+dist/
+tests/fixtures/out/
+*.o
+*.dSYM/
+.DS_Store

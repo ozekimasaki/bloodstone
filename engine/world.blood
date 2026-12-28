@@ -1,0 +1,330 @@
+namespace bloodstone
+
+pub const ABI_VERSION: u32 = 1
+pub const FRAME_VERSION: u32 = 1
+pub const SCENE_FORMAT_VERSION: u32 = 1
+pub const MATERIAL_FORMAT_VERSION: u32 = 1
+
+pub const BS_OK: i32 = 0
+pub const BS_ERR_FORMAT: i32 = -1
+pub const BS_ERR_VERSION: i32 = -2
+pub const BS_ERR_CAPACITY: i32 = -3
+pub const BS_ERR_RANGE: i32 = -4
+pub const BS_ERR_BUFFER_TOO_SMALL: i32 = -5
+pub const BS_ERR_UNSUPPORTED: i32 = -6
+pub const BS_ERR_STATE: i32 = -7
+
+pub const MAX_VERTICES: u64 = 32768
+pub const MAX_INDICES: u64 = 131072
+pub const MAX_MESHES: u64 = 32
+pub const MAX_MATERIALS: u64 = 32
+pub const MAX_ENTITIES: u64 = 256
+pub const MAX_BODIES: u64 = 128
+pub const MAX_LIGHTS: u64 = 9
+pub const MAX_NAME_BYTES: u64 = 48
+pub const MAX_CONTACTS: u64 = 2048
+pub const MAX_SCENE_BYTES: u64 = 4194304
+pub const FRAME_HEADER_WORDS: u64 = 80
+pub const FRAME_LIGHT_OFFSET: u64 = 80
+pub const FRAME_INSTANCE_OFFSET: u64 = 224
+pub const FRAME_INSTANCE_WORDS: u64 = 32
+pub const FRAME_MAX_WORDS: u64 = 8416
+
+pub const FIXED_STEP: f32 = 1.0 / 120.0
+pub const SHADOW_SIZE: f32 = 2048.0
+pub const SHADOW_TEXEL: f32 = 1.0 / 2048.0
+pub const SHADOW_NORMAL_BIAS: f32 = 0.02
+pub const SHADOW_DEPTH_BIAS: f32 = 0.0015
+
+pub const CAM_DEFAULT_TARGET_X: f32 = 0.0
+pub const CAM_DEFAULT_TARGET_Y: f32 = 1.6
+pub const CAM_DEFAULT_TARGET_Z: f32 = 0.0
+pub const CAM_DEFAULT_YAW: f32 = 0.65
+pub const CAM_DEFAULT_PITCH: f32 = 0.42
+pub const CAM_DEFAULT_DISTANCE: f32 = 13.5
+pub const CAM_FOV: f32 = 0.785398
+pub const CAM_NEAR: f32 = 0.1
+pub const CAM_FAR: f32 = 120.0
+
+pub const AMB_SKY_X: f32 = 0.055
+pub const AMB_SKY_Y: f32 = 0.070
+pub const AMB_SKY_Z: f32 = 0.100
+pub const AMB_GROUND_X: f32 = 0.020
+pub const AMB_GROUND_Y: f32 = 0.018
+pub const AMB_GROUND_Z: f32 = 0.015
+pub const AMB_INTENSITY: f32 = 1.0
+
+/// 1 頂点 32 バイト。位置、法線、UV。
+@derive(Copy)
+@repr(C)
+pub struct Vtx {
+    px: f32 = 0.0
+    py: f32 = 0.0
+    pz: f32 = 0.0
+    nx: f32 = 0.0
+    ny: f32 = 0.0
+    nz: f32 = 0.0
+    u: f32 = 0.0
+    v: f32 = 0.0
+}
+
+/// ホストが確保する固定容量のエンジン状態。動的確保は行わない。
+@repr(C)
+pub struct World {
+    // メッシュストア
+    verts: [Vtx; 32768] = [Vtx {}; 32768]
+    indices: [u32; 131072] = [0u32; 131072]
+    mesh_v_off: [u32; 32] = [0u32; 32]
+    mesh_i_off: [u32; 32] = [0u32; 32]
+    mesh_v_count: [u32; 32] = [0u32; 32]
+    mesh_i_count: [u32; 32] = [0u32; 32]
+    mesh_min: [math.Vec3; 32] = [math.Vec3 {}; 32]
+    mesh_max: [math.Vec3; 32] = [math.Vec3 {}; 32]
+    mesh_names: [u8; 1536] = [0u8; 1536]
+    mesh_name_len: [u8; 32] = [0u8; 32]
+    mesh_count: u32 = 0u32
+    vert_total: u32 = 0u32
+    index_total: u32 = 0u32
+    // マテリアル表
+    mat_spec: [f32; 512] = [0.0; 512]
+    mat_names: [u8; 1536] = [0u8; 1536]
+    mat_name_len: [u8; 32] = [0u8; 32]
+    mat_count: u32 = 0u32
+    // ECS 列
+    ent_active: [u8; 256] = [0u8; 256]
+    ent_visible: [u8; 256] = [0u8; 256]
+    ent_cast_shadow: [u8; 256] = [0u8; 256]
+    ent_mesh: [u32; 256] = [0u32; 256]
+    ent_mat: [u32; 256] = [0u32; 256]
+    ent_pos: [math.Vec3; 256] = [math.Vec3 {}; 256]
+    ent_rot: [math.Quat; 256] = [math.Quat {}; 256]
+    ent_scale: [math.Vec3; 256] = [math.Vec3 {}; 256]
+    ent_body: [i32; 256] = [0i32; 256]
+    ent_names: [u8; 12288] = [0u8; 12288]
+    ent_name_len: [u8; 256] = [0u8; 256]
+    entity_count: u32 = 0u32
+    // 剛体列
+    body_active: [u8; 128] = [0u8; 128]
+    body_entity: [i32; 128] = [0i32; 128]
+    body_kind: [u8; 128] = [0u8; 128]
+    body_shape: [u8; 128] = [0u8; 128]
+    body_radius: [f32; 128] = [0.0; 128]
+    body_half: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_mass: [f32; 128] = [0.0; 128]
+    body_restitution: [f32; 128] = [0.0; 128]
+    body_friction: [f32; 128] = [0.0; 128]
+    body_lin_damp: [f32; 128] = [0.0; 128]
+    body_ang_damp: [f32; 128] = [0.0; 128]
+    body_pos: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_rot: [math.Quat; 128] = [math.Quat {}; 128]
+    body_vel: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_omega: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_init_pos: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_init_rot: [math.Quat; 128] = [math.Quat {}; 128]
+    body_init_omega: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_prev_pos: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_prev_rot: [math.Quat; 128] = [math.Quat {}; 128]
+    body_sleeping: [u8; 128] = [0u8; 128]
+    body_sleep_timer: [f32; 128] = [0.0; 128]
+    body_inv_mass: [f32; 128] = [0.0; 128]
+    body_inv_inertia: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_count: u32 = 0u32
+    // 接触スクラッチ
+    ct_a: [u16; 2048] = [0u16; 2048]
+    ct_b: [u16; 2048] = [0u16; 2048]
+    ct_point: [math.Vec3; 2048] = [math.Vec3 {}; 2048]
+    ct_normal: [math.Vec3; 2048] = [math.Vec3 {}; 2048]
+    ct_pen: [f32; 2048] = [0.0; 2048]
+    ct_accum_n: [f32; 2048] = [0.0; 2048]
+    ct_accum_t1: [f32; 2048] = [0.0; 2048]
+    ct_accum_t2: [f32; 2048] = [0.0; 2048]
+    ct_bias: [f32; 2048] = [0.0; 2048]
+    ct_eff_n: [f32; 2048] = [0.0; 2048]
+    ct_eff_t1: [f32; 2048] = [0.0; 2048]
+    ct_eff_t2: [f32; 2048] = [0.0; 2048]
+    ct_n: u32 = 0u32
+    // ライト列
+    light_active: [u8; 9] = [0u8; 9]
+    light_kind: [u8; 9] = [0u8; 9]
+    light_vec: [math.Vec3; 9] = [math.Vec3 {}; 9]
+    light_color: [math.Vec3; 9] = [math.Vec3 {}; 9]
+    light_intensity: [f32; 9] = [0.0; 9]
+    light_range: [f32; 9] = [0.0; 9]
+    light_shadow: [u8; 9] = [0u8; 9]
+    light_count: u32 = 0u32
+    // カメラ
+    cam_target: math.Vec3 = math.Vec3 {}
+    cam_yaw: f32 = 0.0
+    cam_pitch: f32 = 0.0
+    cam_distance: f32 = 0.0
+    cam_fov: f32 = 0.0
+    cam_near: f32 = 0.0
+    cam_far: f32 = 0.0
+    cam_auto: u8 = 0u8
+    viewport_w: u32 = 0u32
+    viewport_h: u32 = 0u32
+    // シミュレーション
+    gravity: math.Vec3 = math.Vec3 {}
+    time_scale: f32 = 0.0
+    restitution_scale: f32 = 0.0
+    paused: u8 = 0u8
+    accumulator: f32 = 0.0
+    time: f32 = 0.0
+    pulse_enabled: u8 = 0u8
+    pulse_light: i32 = 0i32
+    pulse_base: f32 = 0.0
+    pulse_depth: f32 = 0.0
+    pulse_speed: f32 = 0.0
+    // 表示
+    view_mode: u32 = 0u32
+    amb_sky: math.Vec3 = math.Vec3 {}
+    amb_ground: math.Vec3 = math.Vec3 {}
+    amb_intensity: f32 = 0.0
+    scene_revision: u32 = 0u32
+}
+
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+pub fn saturate(x: f32) -> f32 { clampf(x, 0.0, 1.0) }
+
+pub fn bump_revision(mut w: World) {
+    w.scene_revision += 1
+}
+
+pub fn zero_vtx() -> Vtx {
+    Vtx { px: 0.0, py: 0.0, pz: 0.0, nx: 0.0, ny: 0.0, nz: 0.0, u: 0.0, v: 0.0 }
+}
+
+pub fn World.camera_defaults(mut w: World) {
+    w.cam_target = math.Vec3.new(CAM_DEFAULT_TARGET_X, CAM_DEFAULT_TARGET_Y, CAM_DEFAULT_TARGET_Z)
+    w.cam_yaw = CAM_DEFAULT_YAW
+    w.cam_pitch = CAM_DEFAULT_PITCH
+    w.cam_distance = CAM_DEFAULT_DISTANCE
+    w.cam_fov = CAM_FOV
+    w.cam_near = CAM_NEAR
+    w.cam_far = CAM_FAR
+}
+
+pub fn World.env_defaults(mut w: World) {
+    w.amb_sky = math.Vec3.new(AMB_SKY_X, AMB_SKY_Y, AMB_SKY_Z)
+    w.amb_ground = math.Vec3.new(AMB_GROUND_X, AMB_GROUND_Y, AMB_GROUND_Z)
+    w.amb_intensity = AMB_INTENSITY
+}
+
+pub fn World.sim_defaults(mut w: World) {
+    w.gravity = math.Vec3.new(0.0, -9.81, 0.0)
+    w.time_scale = 1.0
+    w.restitution_scale = 1.0
+    w.accumulator = 0.0
+    w.time = 0.0
+    w.pulse_enabled = 0
+    w.pulse_light = -1
+    w.pulse_base = 0.0
+    w.pulse_depth = 0.0
+    w.pulse_speed = 0.0
+}
+
+/// 全配列をゼロ化し、既定値へ戻す。シーンは空。
+pub fn World.zero_and_default(mut w: World) {
+    let zv = math.Vec3.ZERO
+    let zq = math.Quat.IDENTITY
+    let zvt = zero_vtx()
+    for i in 0..32768 { w.verts[i] = zvt }
+    for i in 0..131072 { w.indices[i] = 0 }
+    for i in 0..32 {
+        w.mesh_v_off[i] = 0
+        w.mesh_i_off[i] = 0
+        w.mesh_v_count[i] = 0
+        w.mesh_i_count[i] = 0
+        w.mesh_min[i] = zv
+        w.mesh_max[i] = zv
+        w.mesh_name_len[i] = 0
+        w.mat_name_len[i] = 0
+        for j in 0..48 { w.mesh_names[i * 48 + j] = 0 }
+        for j in 0..48 { w.mat_names[i * 48 + j] = 0 }
+        for j in 0..16 { w.mat_spec[i * 16 + j] = 0.0 }
+    }
+    w.mesh_count = 0
+    w.vert_total = 0
+    w.index_total = 0
+    w.mat_count = 0
+    for i in 0..256 {
+        w.ent_active[i] = 0
+        w.ent_visible[i] = 0
+        w.ent_cast_shadow[i] = 0
+        w.ent_mesh[i] = 0
+        w.ent_mat[i] = 0
+        w.ent_pos[i] = zv
+        w.ent_rot[i] = zq
+        w.ent_scale[i] = zv
+        w.ent_body[i] = -1
+        w.ent_name_len[i] = 0
+        for j in 0..48 { w.ent_names[i * 48 + j] = 0 }
+    }
+    w.entity_count = 0
+    for i in 0..128 {
+        w.body_active[i] = 0
+        w.body_entity[i] = -1
+        w.body_kind[i] = 0
+        w.body_shape[i] = 0
+        w.body_radius[i] = 0.0
+        w.body_half[i] = zv
+        w.body_mass[i] = 0.0
+        w.body_restitution[i] = 0.0
+        w.body_friction[i] = 0.0
+        w.body_lin_damp[i] = 0.0
+        w.body_ang_damp[i] = 0.0
+        w.body_pos[i] = zv
+        w.body_rot[i] = zq
+        w.body_vel[i] = zv
+        w.body_omega[i] = zv
+        w.body_init_pos[i] = zv
+        w.body_init_rot[i] = zq
+        w.body_init_omega[i] = zv
+        w.body_prev_pos[i] = zv
+        w.body_prev_rot[i] = zq
+        w.body_sleeping[i] = 0
+        w.body_sleep_timer[i] = 0.0
+        w.body_inv_mass[i] = 0.0
+        w.body_inv_inertia[i] = zv
+    }
+    w.body_count = 0
+    for i in 0..2048 {
+        w.ct_a[i] = 0
+        w.ct_b[i] = 0
+        w.ct_point[i] = zv
+        w.ct_normal[i] = zv
+        w.ct_pen[i] = 0.0
+        w.ct_accum_n[i] = 0.0
+        w.ct_accum_t1[i] = 0.0
+        w.ct_accum_t2[i] = 0.0
+        w.ct_bias[i] = 0.0
+        w.ct_eff_n[i] = 0.0
+        w.ct_eff_t1[i] = 0.0
+        w.ct_eff_t2[i] = 0.0
+    }
+    w.ct_n = 0
+    for i in 0..9 {
+        w.light_active[i] = 0
+        w.light_kind[i] = 0
+        w.light_vec[i] = zv
+        w.light_color[i] = zv
+        w.light_intensity[i] = 0.0
+        w.light_range[i] = 0.0
+        w.light_shadow[i] = 0
+    }
+    w.light_count = 0
+    w.cam_auto = 0
+    w.viewport_w = 800
+    w.viewport_h = 600
+    w.paused = 0
+    w.view_mode = 0
+    w.scene_revision = 0
+    w.camera_defaults()
+    w.env_defaults()
+    w.sim_defaults()
+}

@@ -1,0 +1,496 @@
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder('utf-8');
+
+export const BS_OK = 0;
+export const BS_ERR_FORMAT = -1;
+export const BS_ERR_VERSION = -2;
+export const BS_ERR_CAPACITY = -3;
+export const BS_ERR_RANGE = -4;
+export const BS_ERR_BUFFER_TOO_SMALL = -5;
+export const BS_ERR_UNSUPPORTED = -6;
+export const BS_ERR_STATE = -7;
+
+export function errorMessage(code) {
+  switch (code) {
+    case BS_ERR_FORMAT: return 'ファイルの形式が正しくありません。';
+    case BS_ERR_VERSION: return '未対応のバージョンです。';
+    case BS_ERR_CAPACITY: return '容量の上限に達しました（頂点、インデックス、メッシュ、マテリアル、エンティティ、ボディ、ライトのいずれか）。';
+    case BS_ERR_RANGE: return '値またはインデックスが範囲外です。';
+    case BS_ERR_BUFFER_TOO_SMALL: return '出力バッファが不足しています。';
+    case BS_ERR_UNSUPPORTED: return '未対応の機能が含まれています。';
+    case BS_ERR_STATE: return '現在の状態では実行できません。';
+    default: return `不明なエラーが発生しました（コード ${code}）。`;
+  }
+}
+
+export class EngineError extends Error {
+  constructor(code) {
+    super(errorMessage(code));
+    this.name = 'EngineError';
+    this.code = code;
+  }
+}
+
+export async function loadEngine(url = 'dist/bloodstone.wasm') {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`WASM の読み込みに失敗しました（HTTP ${res.status}）。`);
+  }
+  const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
+  return new Engine(instance);
+}
+
+const NAME_SCRATCH = 128;
+const MAT_JSON_SCRATCH = 4096;
+
+export class Engine {
+  constructor(instance) {
+    const ex = instance.exports;
+    this.ex = ex;
+    if (typeof ex.__wasm_call_ctors === 'function') {
+      ex.__wasm_call_ctors();
+    }
+    const abi = ex.bs_abi_version();
+    if (abi !== 1) {
+      throw new Error(`未対応の ABI バージョンです（${abi}）。`);
+    }
+    this.worldSize = ex.bs_world_size();
+    this.frameMaxWords = ex.bs_frame_max_words();
+    this.sceneMaxBytes = ex.bs_scene_max_bytes();
+    this.world = this._alloc(this.worldSize, 16);
+    const rc = ex.bs_world_init(this.world);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    this.framePtr = this._alloc(this.frameMaxWords * 4, 16);
+    this.scenePtr = this._alloc(this.sceneMaxBytes, 16);
+    this.vPtr = this._alloc(32768 * 32, 16);
+    this.iPtr = this._alloc(131072 * 4, 16);
+    this.scratch = this._alloc(8192, 16);
+    this.off = {
+      state: 0,
+      cam: 256,
+      mat: 320,
+      ent: 384,
+      info: 544,
+      light: 576,
+      name: 640,
+      matJson: 768,
+      trs: 4864,
+      body: 4928,
+    };
+  }
+
+  _alloc(size, align) {
+    const p = this.ex.blood_alloc(size, align);
+    if (!p) {
+      throw new Error('WASM メモリの確保に失敗しました。');
+    }
+    return p;
+  }
+
+  _readF32(ptr, n) {
+    return new Float32Array(this.ex.memory.buffer, ptr, n).slice();
+  }
+
+  _writeF32(ptr, arr) {
+    new Float32Array(this.ex.memory.buffer, ptr, arr.length).set(arr);
+  }
+
+  _readU8(ptr, n) {
+    return new Uint8Array(this.ex.memory.buffer, ptr, n).slice();
+  }
+
+  _putBytes(ptr, bytes) {
+    new Uint8Array(this.ex.memory.buffer, ptr, bytes.length).set(bytes);
+  }
+
+  _decode(ptr, n) {
+    return textDecoder.decode(new Uint8Array(this.ex.memory.buffer, ptr, n));
+  }
+
+  _putName(name) {
+    const bytes = textEncoder.encode(name);
+    if (bytes.length > NAME_SCRATCH) {
+      return -1;
+    }
+    this._putBytes(this.scratch + this.off.name, bytes);
+    return bytes.length;
+  }
+
+  // ---- ライフサイクル ----
+
+  demoBuild() {
+    return this.ex.bs_demo_build(this.world);
+  }
+
+  sceneClear() {
+    return this.ex.bs_scene_clear(this.world);
+  }
+
+  sceneDefault() {
+    return this.ex.bs_scene_default(this.world);
+  }
+
+  sceneRevision() {
+    return this.ex.bs_scene_revision(this.world) >>> 0;
+  }
+
+  worldState() {
+    const rc = this.ex.bs_world_state(this.world, this.scratch + this.off.state, 40);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    return this._readF32(this.scratch + this.off.state, 40);
+  }
+
+  setViewport(width, height) {
+    return this.ex.bs_set_viewport(this.world, width, height);
+  }
+
+  setViewMode(mode) {
+    return this.ex.bs_set_view_mode(this.world, mode);
+  }
+
+  viewMode() {
+    return this.ex.bs_view_mode(this.world) >>> 0;
+  }
+
+  // ---- シミュレーション ----
+
+  physicsStep(dt) {
+    return this.ex.bs_physics_step(this.world, dt);
+  }
+
+  physicsStepOnce() {
+    return this.ex.bs_physics_step_once(this.world);
+  }
+
+  physicsReset() {
+    return this.ex.bs_physics_reset(this.world);
+  }
+
+  setPaused(paused) {
+    return this.ex.bs_set_paused(this.world, paused ? 1 : 0);
+  }
+
+  setGravity(x, y, z) {
+    return this.ex.bs_set_gravity(this.world, x, y, z);
+  }
+
+  setRestitutionScale(scale) {
+    return this.ex.bs_set_restitution_scale(this.world, scale);
+  }
+
+  setTimeScale(scale) {
+    return this.ex.bs_set_time_scale(this.world, scale);
+  }
+
+  setPulse(enabled) {
+    return this.ex.bs_set_pulse(this.world, enabled ? 1 : 0);
+  }
+
+  setPulseLight(light, baseIntensity, depth, speed) {
+    return this.ex.bs_set_pulse_light(this.world, light, baseIntensity, depth, speed);
+  }
+
+  // ---- カメラと選択 ----
+
+  cameraOrbit(dx, dy) {
+    return this.ex.bs_camera_orbit(this.world, dx, dy);
+  }
+
+  cameraPan(dx, dy) {
+    return this.ex.bs_camera_pan(this.world, dx, dy);
+  }
+
+  cameraZoom(delta) {
+    return this.ex.bs_camera_zoom(this.world, delta);
+  }
+
+  cameraTick(dt, inputHold) {
+    return this.ex.bs_camera_tick(this.world, dt, inputHold ? 1 : 0);
+  }
+
+  cameraReset() {
+    return this.ex.bs_camera_reset(this.world);
+  }
+
+  cameraSetAuto(enabled) {
+    return this.ex.bs_camera_set_auto(this.world, enabled ? 1 : 0);
+  }
+
+  cameraRead() {
+    const rc = this.ex.bs_camera_read(this.world, this.scratch + this.off.cam, 12);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    return this._readF32(this.scratch + this.off.cam, 12);
+  }
+
+  pick(ndcX, ndcY) {
+    return this.ex.bs_pick(this.world, ndcX, ndcY);
+  }
+
+  // ---- メッシュ ----
+
+  meshCount() {
+    return this.ex.bs_mesh_count(this.world) >>> 0;
+  }
+
+  meshAddPrimitive(kind, p0, p1, name = '') {
+    const n = this._putName(name);
+    if (n < 0) {
+      return BS_ERR_RANGE;
+    }
+    return this.ex.bs_mesh_add_primitive(this.world, kind, p0, p1, this.scratch + this.off.name, n);
+  }
+
+  meshInfo(idx) {
+    const rc = this.ex.bs_mesh_info(this.world, idx, this.scratch + this.off.info, 8);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    const f = this._readF32(this.scratch + this.off.info, 8);
+    return {
+      vertexCount: f[0],
+      indexCount: f[1],
+      min: [f[2], f[3], f[4]],
+      max: [f[5], f[6], f[7]],
+    };
+  }
+
+  meshRead(idx) {
+    const info = this.meshInfo(idx);
+    if (!info) {
+      return null;
+    }
+    const vCount = info.vertexCount;
+    const iCount = info.indexCount;
+    const rc = this.ex.bs_mesh_read(
+      this.world, idx,
+      this.vPtr, vCount * 32,
+      this.iPtr, iCount,
+    );
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return {
+      vertexCount: vCount,
+      indexCount: iCount,
+      vertices: this._readU8(this.vPtr, vCount * 32),
+      indices: new Uint32Array(this.ex.memory.buffer, this.iPtr, iCount).slice(),
+    };
+  }
+
+  // ---- マテリアル ----
+
+  materialCount() {
+    return this.ex.bs_material_count(this.world) >>> 0;
+  }
+
+  materialAdd(spec, name) {
+    this._writeF32(this.scratch + this.off.mat, spec);
+    const n = this._putName(name);
+    if (n < 0) {
+      return BS_ERR_RANGE;
+    }
+    return this.ex.bs_material_add(this.world, this.scratch + this.off.mat, 16, this.scratch + this.off.name, n);
+  }
+
+  materialSet(idx, spec) {
+    this._writeF32(this.scratch + this.off.mat, spec);
+    return this.ex.bs_material_set(this.world, idx, this.scratch + this.off.mat, 16);
+  }
+
+  materialRead(idx) {
+    const rc = this.ex.bs_material_read(this.world, idx, this.scratch + this.off.mat, 16);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.mat, 16);
+  }
+
+  materialName(idx) {
+    const rc = this.ex.bs_material_name(this.world, idx, this.scratch + this.off.name, NAME_SCRATCH);
+    if (rc < 0) {
+      return null;
+    }
+    return this._decode(this.scratch + this.off.name, rc);
+  }
+
+  materialFind(name) {
+    const n = this._putName(name);
+    if (n < 0) {
+      return -1;
+    }
+    return this.ex.bs_material_find(this.world, this.scratch + this.off.name, n);
+  }
+
+  materialImport(bytes) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    return this.ex.bs_material_import(this.world, this.scenePtr, bytes.length);
+  }
+
+  materialExport(idx) {
+    const rc = this.ex.bs_material_export(this.world, idx, this.scratch + this.off.matJson, MAT_JSON_SCRATCH);
+    if (rc < 0) {
+      return null;
+    }
+    return this._readU8(this.scratch + this.off.matJson, rc);
+  }
+
+  generateMaterialName(base) {
+    const n = this._putName(base);
+    if (n < 0) {
+      return null;
+    }
+    const rc = this.ex.bs_scene_generate_material_name(
+      this.world,
+      this.scratch + this.off.name, n,
+      this.scratch + this.off.matJson, NAME_SCRATCH,
+    );
+    if (rc < 0) {
+      return null;
+    }
+    return this._decode(this.scratch + this.off.matJson, rc);
+  }
+
+  // ---- エンティティ ----
+
+  entityCount() {
+    return this.ex.bs_entity_count(this.world) >>> 0;
+  }
+
+  entityAdd(mesh, material) {
+    return this.ex.bs_entity_add(this.world, mesh, material);
+  }
+
+  entityRemove(idx) {
+    return this.ex.bs_entity_remove(this.world, idx);
+  }
+
+  entitySetTransform(idx, trs) {
+    this._writeF32(this.scratch + this.off.trs, trs);
+    return this.ex.bs_entity_set_transform(this.world, idx, this.scratch + this.off.trs, 10);
+  }
+
+  entitySetMesh(idx, mesh) {
+    return this.ex.bs_entity_set_mesh(this.world, idx, mesh);
+  }
+
+  entitySetMaterial(idx, material) {
+    return this.ex.bs_entity_set_material(this.world, idx, material);
+  }
+
+  entitySetFlags(idx, visible, castShadow) {
+    return this.ex.bs_entity_set_flags(this.world, idx, visible ? 1 : 0, castShadow ? 1 : 0);
+  }
+
+  entitySetName(idx, name) {
+    const n = this._putName(name);
+    if (n < 0) {
+      return BS_ERR_RANGE;
+    }
+    return this.ex.bs_entity_set_name(this.world, idx, this.scratch + this.off.name, n);
+  }
+
+  entityRead(idx) {
+    const rc = this.ex.bs_entity_read(this.world, idx, this.scratch + this.off.ent, 40);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.ent, 40);
+  }
+
+  entityName(idx) {
+    const rc = this.ex.bs_entity_name(this.world, idx, this.scratch + this.off.name, NAME_SCRATCH);
+    if (rc < 0) {
+      return null;
+    }
+    return this._decode(this.scratch + this.off.name, rc);
+  }
+
+  entitySetBody(idx, spec) {
+    this._writeF32(this.scratch + this.off.body, spec);
+    return this.ex.bs_entity_set_body(this.world, idx, this.scratch + this.off.body, 16);
+  }
+
+  entityClearBody(idx) {
+    return this.ex.bs_entity_clear_body(this.world, idx);
+  }
+
+  // ---- ライト ----
+
+  lightCount() {
+    return this.ex.bs_light_count(this.world) >>> 0;
+  }
+
+  lightAdd(spec) {
+    this._writeF32(this.scratch + this.off.mat, spec);
+    return this.ex.bs_light_add(this.world, this.scratch + this.off.mat, 16);
+  }
+
+  lightSet(idx, spec) {
+    this._writeF32(this.scratch + this.off.mat, spec);
+    return this.ex.bs_light_set(this.world, idx, this.scratch + this.off.mat, 16);
+  }
+
+  lightRead(idx) {
+    const rc = this.ex.bs_light_read(this.world, idx, this.scratch + this.off.light, 16);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.light, 16);
+  }
+
+  lightRemove(idx) {
+    return this.ex.bs_light_remove(this.world, idx);
+  }
+
+  // ---- シーン入出力 ----
+
+  sceneSpawnPrimitive(kind, material) {
+    return this.ex.bs_scene_spawn_primitive(this.world, kind, material);
+  }
+
+  sceneSave() {
+    const rc = this.ex.bs_scene_save(this.world, this.scenePtr, this.sceneMaxBytes);
+    if (rc < 0) {
+      throw new EngineError(rc);
+    }
+    return this._readU8(this.scenePtr, rc);
+  }
+
+  sceneLoad(bytes) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    return this.ex.bs_scene_load(this.world, this.scenePtr, bytes.length);
+  }
+
+  gltfImport(bytes) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    return this.ex.bs_gltf_import(this.world, this.scenePtr, bytes.length);
+  }
+
+  // ---- フレーム ----
+
+  buildFrame(width, height, clipZeroToOne) {
+    const wc = this.ex.bs_build_frame(
+      this.world, width, height, clipZeroToOne ? 1 : 0,
+      this.framePtr, this.frameMaxWords,
+    );
+    if (wc < 0) {
+      throw new EngineError(wc);
+    }
+    return this._readF32(this.framePtr, wc);
+  }
+}

@@ -1,0 +1,320 @@
+namespace bloodstone
+
+pub fn World.clear_content(mut w: World) {
+    w.mesh_clear_all()
+    w.material_clear_all()
+    w.light_clear_all()
+    for i in 0..256 {
+        w.ent_active[i] = 0
+        w.ent_visible[i] = 0
+        w.ent_cast_shadow[i] = 0
+        w.ent_mesh[i] = 0
+        w.ent_mat[i] = 0
+        w.ent_pos[i] = math.Vec3.ZERO
+        w.ent_rot[i] = math.Quat.IDENTITY
+        w.ent_scale[i] = math.Vec3.ONE
+        w.ent_body[i] = -1
+        w.ent_name_len[i] = 0
+    }
+    w.entity_count = 0
+    for i in 0..128 {
+        w.body_active[i] = 0
+        w.body_entity[i] = -1
+        w.body_sleeping[i] = 0
+        w.body_sleep_timer[i] = 0.0
+        w.body_vel[i] = math.Vec3.ZERO
+        w.body_omega[i] = math.Vec3.ZERO
+        w.body_inv_mass[i] = 0.0
+        w.body_inv_inertia[i] = math.Vec3.ZERO
+    }
+    w.body_count = 0
+    w.ct_n = 0
+    bump_revision(mut w)
+}
+
+pub fn World.scene_clear(mut w: World) -> i32 {
+    w.clear_content()
+    w.camera_defaults()
+    w.env_defaults()
+    w.sim_defaults()
+    w.paused = 1
+    w.view_mode = 0
+    BS_OK
+}
+
+pub fn World.scene_default(mut w: World) -> i32 {
+    w.scene_clear()
+    let mut_rc = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "plane")
+    if mut_rc < 0 { return mut_rc }
+    let m_plane = mut_rc
+    let mut_rc2 = add_default_materials(mut w)
+    if mut_rc2 < 0 { return mut_rc2 }
+    let mat_default = w.material_find("default")
+    let mat_grid = w.material_find("grid")
+    if mat_grid < 0 {
+        // grid は scene_default 専用の追加マテリアル
+        let grid_spec: [f32; 16] = [1.0, 0.035, 0.040, 0.050, 1.0, 0.0, 0.75, 0.10, 0.42, 0.50, 1.0, 1.5, 1.0, 1.0, 18.0, 0.0]
+        let rc_g = w.material_add(grid_spec, "grid")
+        if rc_g < 0 { return rc_g }
+    }
+    let mut_grid = w.material_find("grid")
+    let e = w.entity_add(m_plane, mut_grid)
+    if e < 0 { return e }
+    let trs: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 25.0, 1.0, 25.0]
+    let _ = w.entity_set_transform(e, trs)
+    let _ = w.entity_set_name(e, "Floor")
+    let _ = w.entity_set_flags(e, 1, 0)
+    let body: [f32; 16] = [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let rc_b = w.entity_set_body(e, body)
+    if rc_b < 0 { return rc_b }
+    let dir: [f32; 16] = [0.0, -0.45, 0.80, 0.40, 1.0, 0.94, 0.86, 3.2, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let l = w.light_add(dir)
+    if l < 0 { return l }
+    w.cam_auto = 0
+    w.paused = 1
+    let _ = mat_default
+    BS_OK
+}
+
+fn add_default_materials(mut w: World) -> i32 {
+    let default_spec: [f32; 16] = [0.0, 0.70, 0.70, 0.70, 1.0, 0.0, 0.60, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let rc = w.material_add(default_spec, "default")
+    if rc < 0 { return rc }
+    BS_OK
+}
+
+// ---- ショーケース ----
+
+priv fn demo_entity(mut w: World, mesh: i32, mat: i32, name: [u8], pos: math.Vec3, rot: math.Quat, scale: math.Vec3) -> i32 {
+    let e = w.entity_add(mesh, mat)
+    if e < 0 { return e }
+    let trs: [f32; 10] = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, scale.x, scale.y, scale.z]
+    let rc = w.entity_set_transform(e, trs)
+    if rc < 0 { return rc }
+    if name.len() > 0 {
+        let rc2 = w.entity_set_name(e, name)
+        if rc2 < 0 { return rc2 }
+    }
+    e
+}
+
+priv fn demo_entity_num(mut w: World, mesh: i32, mat: i32, prefix: [u8], num: u64, pos: math.Vec3, rot: math.Quat, scale: math.Vec3) -> i32 {
+    let e = w.entity_add(mesh, mat)
+    if e < 0 { return e }
+    let trs: [f32; 10] = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, scale.x, scale.y, scale.z]
+    let rc = w.entity_set_transform(e, trs)
+    if rc < 0 { return rc }
+    let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let n = default_name_into(mut nb, prefix, num)
+    let rc2 = name_slot_set_n(mut w.ent_names, e.to_u32().to_u64(), mut w.ent_name_len, nb, n)
+    if rc2 < 0 { return rc2 }
+    e
+}
+
+priv fn demo_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    w.entity_set_body(idx, spec)
+}
+
+pub fn World.demo_build(mut w: World) -> i32 {
+    w.clear_content()
+    w.camera_defaults()
+    w.env_defaults()
+    w.sim_defaults()
+    w.gravity = math.Vec3.new(0.0, -12.0, 0.0)
+    w.paused = 0
+    w.view_mode = 0
+    w.time = 0.0
+    w.accumulator = 0.0
+    w.cam_auto = 1
+
+    let m_plane = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "plane")
+    if m_plane < 0 { return m_plane }
+    let m_box = w.mesh_add_primitive(PRIM_BOX, 0.0, 0.0, "box")
+    if m_box < 0 { return m_box }
+    let m_sphere = w.mesh_add_primitive(PRIM_SPHERE, 0.0, 0.0, "sphere")
+    if m_sphere < 0 { return m_sphere }
+    let m_torus = w.mesh_add_primitive(PRIM_TORUS, 1.35, 0.045, "torus")
+    if m_torus < 0 { return m_torus }
+
+    // マテリアル（§7.2 の表順）
+    let sp_default: [f32; 16] = [0.0, 0.70, 0.70, 0.70, 1.0, 0.0, 0.60, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_floor: [f32; 16] = [1.0, 0.035, 0.040, 0.050, 1.0, 0.0, 0.75, 0.10, 0.42, 0.50, 1.0, 1.5, 1.0, 1.0, 18.0, 0.0]
+    let sp_wall: [f32; 16] = [0.0, 0.080, 0.090, 0.110, 1.0, 0.1, 0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_brass: [f32; 16] = [0.0, 0.72, 0.45, 0.12, 1.0, 0.95, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_copper: [f32; 16] = [0.0, 0.78, 0.34, 0.18, 1.0, 0.95, 0.32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_chrome: [f32; 16] = [0.0, 0.82, 0.84, 0.87, 1.0, 1.0, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_ivory: [f32; 16] = [0.0, 0.80, 0.76, 0.66, 1.0, 0.0, 0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_teal: [f32; 16] = [0.0, 0.04, 0.36, 0.34, 1.0, 0.2, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_vermilion: [f32; 16] = [0.0, 0.62, 0.08, 0.04, 1.0, 0.05, 0.32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_terracotta: [f32; 16] = [0.0, 0.52, 0.22, 0.12, 1.0, 0.0, 0.72, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_slate: [f32; 16] = [0.0, 0.12, 0.13, 0.16, 1.0, 0.3, 0.55, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_gold: [f32; 16] = [0.0, 0.80, 0.58, 0.20, 1.0, 1.0, 0.20, 0.30, 0.20, 0.05, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let sp_plasma: [f32; 16] = [2.0, 0.05, 0.12, 0.15, 1.0, 0.0, 0.30, 0.25, 0.85, 1.00, 6.0, 1.4, 1.8, 2.2, 0.35, 0.0]
+
+    let rc0 = w.material_add(sp_default, "default")
+    if rc0 < 0 { return rc0 }
+    let rc1 = w.material_add(sp_floor, "floor")
+    if rc1 < 0 { return rc1 }
+    let rc2 = w.material_add(sp_wall, "wall")
+    if rc2 < 0 { return rc2 }
+    let rc3 = w.material_add(sp_brass, "brass")
+    if rc3 < 0 { return rc3 }
+    let rc4 = w.material_add(sp_copper, "copper")
+    if rc4 < 0 { return rc4 }
+    let rc5 = w.material_add(sp_chrome, "chrome")
+    if rc5 < 0 { return rc5 }
+    let rc6 = w.material_add(sp_ivory, "ivory")
+    if rc6 < 0 { return rc6 }
+    let rc7 = w.material_add(sp_teal, "teal")
+    if rc7 < 0 { return rc7 }
+    let rc8 = w.material_add(sp_vermilion, "vermilion")
+    if rc8 < 0 { return rc8 }
+    let rc9 = w.material_add(sp_terracotta, "terracotta")
+    if rc9 < 0 { return rc9 }
+    let rc10 = w.material_add(sp_slate, "slate")
+    if rc10 < 0 { return rc10 }
+    let rc11 = w.material_add(sp_gold, "gold_ring")
+    if rc11 < 0 { return rc11 }
+    let rc12 = w.material_add(sp_plasma, "plasma")
+    if rc12 < 0 { return rc12 }
+    let mat_floor = rc1
+    let mat_wall = rc2
+    let mat_brass = rc3
+    let mat_copper = rc4
+    let mat_chrome = rc5
+    let mat_ivory = rc6
+    let mat_teal = rc7
+    let mat_vermilion = rc8
+    let mat_terracotta = rc9
+    let mat_slate = rc10
+    let mat_gold = rc11
+    let mat_plasma = rc12
+
+    // 床
+    let floor_spec: [f32; 16] = [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let e_floor = demo_entity(mut w, m_plane, mat_floor, "Floor", math.Vec3.ZERO, math.Quat.IDENTITY, math.Vec3.new(25.0, 1.0, 25.0))
+    if e_floor < 0 { return e_floor }
+    let _ = w.entity_set_flags(e_floor, 1, 0)
+    let _ = demo_body(mut w, e_floor, floor_spec)
+
+    // 壁 4 枚: x=±12.2（厚さ 0.4, 長さ 24.8）, z=±12.2
+    let wall_x_rot = math.Quat.IDENTITY
+    let wall_spec_x: [f32; 16] = [0.0, 1.0, 0.0, 0.2, 0.6, 12.4, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let wall_spec_z: [f32; 16] = [0.0, 1.0, 0.0, 12.4, 0.6, 0.2, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let e_w1 = demo_entity_num(mut w, m_box, mat_wall, "Wall ", 1, math.Vec3.new(12.2, 0.6, 0.0), wall_x_rot, math.Vec3.new(0.4, 1.2, 24.8))
+    if e_w1 < 0 { return e_w1 }
+    let _ = w.entity_set_flags(e_w1, 1, 1)
+    let _ = demo_body(mut w, e_w1, wall_spec_x)
+    let e_w2 = demo_entity_num(mut w, m_box, mat_wall, "Wall ", 2, math.Vec3.new(-12.2, 0.6, 0.0), wall_x_rot, math.Vec3.new(0.4, 1.2, 24.8))
+    if e_w2 < 0 { return e_w2 }
+    let _ = w.entity_set_flags(e_w2, 1, 1)
+    let _ = demo_body(mut w, e_w2, wall_spec_x)
+    let e_w3 = demo_entity_num(mut w, m_box, mat_wall, "Wall ", 3, math.Vec3.new(0.0, 0.6, 12.2), wall_x_rot, math.Vec3.new(24.8, 1.2, 0.4))
+    if e_w3 < 0 { return e_w3 }
+    let _ = w.entity_set_flags(e_w3, 1, 1)
+    let _ = demo_body(mut w, e_w3, wall_spec_z)
+    let e_w4 = demo_entity_num(mut w, m_box, mat_wall, "Wall ", 4, math.Vec3.new(0.0, 0.6, -12.2), wall_x_rot, math.Vec3.new(24.8, 1.2, 0.4))
+    if e_w4 < 0 { return e_w4 }
+    let _ = w.entity_set_flags(e_w4, 1, 1)
+    let _ = demo_body(mut w, e_w4, wall_spec_z)
+
+    // パドル 2 本（キネマティック）
+    let paddle_half_x: f32 = 0.25
+    let paddle_half_y: f32 = 1.0
+    let paddle_half_z: f32 = 3.0
+    let pad_l_spec: [f32; 16] = [2.0, 1.0, 0.0, paddle_half_x, paddle_half_y, paddle_half_z, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.55, 0.0, 0.0, 0.0]
+    let pad_r_spec: [f32; 16] = [2.0, 1.0, 0.0, paddle_half_x, paddle_half_y, paddle_half_z, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, -0.55, 0.0, 0.0, 0.0]
+    let e_pl = demo_entity(mut w, m_box, mat_brass, "Paddle Left", math.Vec3.new(-5.2, 1.0, 0.0), math.Quat.IDENTITY, math.Vec3.new(0.5, 2.0, 6.0))
+    if e_pl < 0 { return e_pl }
+    let _ = demo_body(mut w, e_pl, pad_l_spec)
+    let e_pr = demo_entity(mut w, m_box, mat_brass, "Paddle Right", math.Vec3.new(5.2, 1.0, 0.0), math.Quat.IDENTITY, math.Vec3.new(0.5, 2.0, 6.0))
+    if e_pr < 0 { return e_pr }
+    let _ = demo_body(mut w, e_pr, pad_r_spec)
+
+    // 球 20 個: 5 列 × 4 行、行ごとに高さを変える
+    let sphere_x: [f32; 5] = [-4.2, -2.1, 0.0, 2.1, 4.2]
+    let sphere_z: [f32; 4] = [-2.4, -0.8, 0.8, 2.4]
+    let sphere_y: [f32; 4] = [3.0, 4.3, 5.6, 7.0]
+    let sphere_r: [f32; 20] = [0.35, 0.44, 0.53, 0.36, 0.46, 0.55, 0.38, 0.47, 0.56, 0.39, 0.48, 0.57, 0.40, 0.49, 0.59, 0.42, 0.51, 0.60, 0.43, 0.52]
+    let sphere_m: [f32; 20] = [0.85, 1.15, 1.45, 0.90, 1.20, 1.50, 0.95, 1.25, 1.55, 1.00, 1.30, 1.60, 1.05, 1.35, 1.60, 1.10, 1.40, 1.55, 0.80, 1.45]
+    let sphere_mats: [i32; 5] = [mat_copper, mat_chrome, mat_ivory, mat_teal, mat_vermilion]
+    for i in 0..20u64 {
+        let col = i % 5u64
+        let row = i / 5u64
+        let x = sphere_x[col]
+        let z = sphere_z[row]
+        let y = sphere_y[row]
+        let r = sphere_r[i]
+        let m = sphere_m[i]
+        let mi = sphere_mats[col]
+        let e = demo_entity_num(mut w, m_sphere, mi, "Sphere ", i + 1u64, math.Vec3.new(x, y, z), math.Quat.IDENTITY, math.Vec3.new(r * 2.0, r * 2.0, r * 2.0))
+        if e < 0 { return e }
+        let bsp: [f32; 16] = [1.0, 0.0, r, 0.0, 0.0, 0.0, m, 0.55, 0.35, 0.02, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let _ = demo_body(mut w, e, bsp)
+    }
+
+    // 立方体 4 個
+    let cube_x: [f32; 4] = [-3.4, 3.4, -3.4, 3.4]
+    let cube_y: [f32; 4] = [4.0, 5.0, 6.2, 7.5]
+    let cube_z: [f32; 4] = [-1.6, -1.6, 1.6, 1.6]
+    let cube_s: [f32; 4] = [0.60, 0.70, 0.55, 0.75]
+    let cube_m: [f32; 4] = [1.0, 1.4, 1.2, 1.8]
+    let cube_mats: [i32; 2] = [mat_terracotta, mat_slate]
+    for i in 0..4u64 {
+        let s = cube_s[i]
+        let mi = cube_mats[i % 2u64]
+        let e = demo_entity_num(mut w, m_box, mi, "Cube ", i + 1u64, math.Vec3.new(cube_x[i], cube_y[i], cube_z[i]), math.Quat.IDENTITY, math.Vec3.new(s, s, s))
+        if e < 0 { return e }
+        let h = s * 0.5
+        let bsp: [f32; 16] = [1.0, 1.0, 0.0, h, h, h, cube_m[i], 0.30, 0.50, 0.02, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let _ = demo_body(mut w, e, bsp)
+    }
+
+    // プラズマ球
+    let e_orb = demo_entity(mut w, m_sphere, mat_plasma, "Plasma Orb", math.Vec3.new(0.0, 2.6, 0.0), math.Quat.IDENTITY, math.Vec3.new(1.6, 1.6, 1.6))
+    if e_orb < 0 { return e_orb }
+    let _ = w.entity_set_flags(e_orb, 1, 0)
+
+    // リング 2 本
+    let q1 = math.Quat.mul(math.Quat.from_rotation_z(0.34906585), math.Quat.from_rotation_x(1.2217305))
+    let q2 = math.Quat.mul(math.Quat.from_rotation_y(0.5235988), math.Quat.from_rotation_x(-0.9599311))
+    let e_r1 = demo_entity_num(mut w, m_torus, mat_gold, "Ring ", 1, math.Vec3.new(0.0, 2.6, 0.0), q1, math.Vec3.new(1.0, 1.0, 1.0))
+    if e_r1 < 0 { return e_r1 }
+    let _ = w.entity_set_flags(e_r1, 1, 0)
+    let e_r2 = demo_entity_num(mut w, m_torus, mat_gold, "Ring ", 2, math.Vec3.new(0.0, 2.6, 0.0), q2, math.Vec3.new(1.0, 1.0, 1.0))
+    if e_r2 < 0 { return e_r2 }
+    let _ = w.entity_set_flags(e_r2, 1, 0)
+
+    // ライト: 指向性キーライト + プラズマ位置の点光源
+    let dir: [f32; 16] = [0.0, -0.45, 0.80, 0.40, 1.0, 0.94, 0.86, 3.2, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let ldir = w.light_add(dir)
+    if ldir < 0 { return ldir }
+    let pt: [f32; 16] = [1.0, 0.0, 2.6, 0.0, 0.35, 0.85, 1.0, 5.0, 14.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let lpt = w.light_add(pt)
+    if lpt < 0 { return lpt }
+    let rc_p = w.set_pulse_light(lpt, 5.0, 0.35, 2.8)
+    if rc_p < 0 { return rc_p }
+    let _ = w.set_pulse(1)
+    pulse_apply(mut w)
+    BS_OK
+}
+
+pub fn World.scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32 {
+    if kind > 3u32 { return BS_ERR_RANGE }
+    if material < 0 || material.to_u32() >= w.mat_count { return BS_ERR_RANGE }
+    let dname = mesh_default_name(kind)
+    let mut_m = w.mesh_find(dname)
+    if mut_m < 0 {
+        mut_m = w.mesh_add_primitive(kind, 0.0, 0.0, dname)
+        if mut_m < 0 { return mut_m }
+    }
+    let e = w.entity_add(mut_m, material)
+    if e < 0 { return e }
+    let t = w.cam_target
+    let mut_py = t.y
+    if kind == 0u32 { mut_py = 0.0 }
+    let trs: [f32; 10] = [t.x, mut_py, t.z, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    let rc = w.entity_set_transform(e, trs)
+    if rc < 0 { return rc }
+    e
+}

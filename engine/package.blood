@@ -1,0 +1,8 @@
+Package {
+    name: "bloodstone"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["bs_*"] }
+    caps: []
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    test_caps: []
+}

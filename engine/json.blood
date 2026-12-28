@@ -1,0 +1,501 @@
+namespace bloodstone
+
+/// パース失敗を表すカーソル値。
+pub const JSON_ERR: u64 = 18446744073709551615
+
+/// 文字列パース結果。`pos == JSON_ERR` のとき `val` は負のエラーコード。
+@derive(Copy)
+pub struct PRes {
+    pos: u64
+    val: i64
+}
+
+pub fn json_bad() -> PRes {
+    PRes { pos: JSON_ERR, val: BS_ERR_FORMAT.to_i64() }
+}
+
+pub fn json_small() -> PRes {
+    PRes { pos: JSON_ERR, val: BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+}
+
+pub fn json_skip_ws(src: [u8], p: u64) -> u64 {
+    let mut_i = p
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        if c == 32u8 || c == 10u8 || c == 13u8 || c == 9u8 {
+            mut_i += 1
+        } else {
+            return mut_i
+        }
+    }
+    mut_i
+}
+
+pub fn json_hex_val(c: u8) -> i32 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_i32() }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8).to_i32() }
+    if c >= 97u8 && c <= 102u8 { return (c - 87u8).to_i32() }
+    -1
+}
+
+/// `out[at..cap)` へ UTF-8 で書き、新しい位置を返す。入らない場合は JSON_ERR。
+pub fn json_utf8_write(cp: u32, mut out: [u8], at: u64, cap: u64) -> u64 {
+    if cp < 0x80u32 {
+        if at + 1 > cap { return JSON_ERR }
+        out[at] = cp.to_u8()
+        return at + 1
+    }
+    if cp < 0x800u32 {
+        if at + 2 > cap { return JSON_ERR }
+        out[at] = (0xC0u32 | (cp >> 6)).to_u8()
+        out[at + 1] = (0x80u32 | (cp & 0x3Fu32)).to_u8()
+        return at + 2
+    }
+    if cp < 0x10000u32 {
+        if at + 3 > cap { return JSON_ERR }
+        out[at] = (0xE0u32 | (cp >> 12)).to_u8()
+        out[at + 1] = (0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8()
+        out[at + 2] = (0x80u32 | (cp & 0x3Fu32)).to_u8()
+        return at + 3
+    }
+    if at + 4 > cap { return JSON_ERR }
+    out[at] = (0xF0u32 | (cp >> 18)).to_u8()
+    out[at + 1] = (0x80u32 | ((cp >> 12) & 0x3Fu32)).to_u8()
+    out[at + 2] = (0x80u32 | ((cp >> 6) & 0x3Fu32)).to_u8()
+    out[at + 3] = (0x80u32 | (cp & 0x3Fu32)).to_u8()
+    at + 4
+}
+
+pub fn json_read_hex4(src: [u8], p: u64) -> i64 {
+    if p + 4 > src.len() { return -1 }
+    let h0 = json_hex_val(src[p])
+    let h1 = json_hex_val(src[p + 1])
+    let h2 = json_hex_val(src[p + 2])
+    let h3 = json_hex_val(src[p + 3])
+    if h0 < 0 || h1 < 0 || h2 < 0 || h3 < 0 { return -1 }
+    (h0 * 4096 + h1 * 256 + h2 * 16 + h3).to_i64()
+}
+
+/// p は `"` を指す。デコード結果を out へ書き、終端の次の位置と長さを返す。
+pub fn json_read_string(src: [u8], p: u64, mut out: [u8]) -> PRes {
+    if p >= src.len() || src[p] != 34u8 { return json_bad() }
+    let mut_i = p + 1
+    let mut_n: u64 = 0
+    let cap = out.len()
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        if c == 34u8 {
+            return PRes { pos: mut_i + 1, val: mut_n.to_i64() }
+        }
+        if c < 0x20u8 { return json_bad() }
+        if c == 92u8 {
+            mut_i += 1
+            if mut_i >= src.len() { return json_bad() }
+            let e = src[mut_i]
+            mut_i += 1
+            if e == 34u8 || e == 92u8 || e == 47u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = e
+                mut_n += 1
+            } else if e == 98u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = 8
+                mut_n += 1
+            } else if e == 102u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = 12
+                mut_n += 1
+            } else if e == 110u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = 10
+                mut_n += 1
+            } else if e == 114u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = 13
+                mut_n += 1
+            } else if e == 116u8 {
+                if mut_n >= cap { return json_small() }
+                out[mut_n] = 9
+                mut_n += 1
+            } else if e == 117u8 {
+                let h = json_read_hex4(src, mut_i)
+                if h < 0 { return json_bad() }
+                mut_i += 4
+                let mut_cp = h.to_u32()
+                if mut_cp >= 0xD800u32 && mut_cp <= 0xDBFFu32 {
+                    if mut_i + 6 > src.len() { return json_bad() }
+                    if src[mut_i] != 92u8 || src[mut_i + 1] != 117u8 { return json_bad() }
+                    let l = json_read_hex4(src, mut_i + 2)
+                    if l < 0 { return json_bad() }
+                    let lo = l.to_u32()
+                    if lo < 0xDC00u32 || lo > 0xDFFFu32 { return json_bad() }
+                    mut_i += 6
+                    mut_cp = 0x10000u32 + ((mut_cp - 0xD800u32) << 10) + (lo - 0xDC00u32)
+                } else if mut_cp >= 0xDC00u32 && mut_cp <= 0xDFFFu32 {
+                    return json_bad()
+                }
+                let na = json_utf8_write(mut_cp, mut out, mut_n, cap)
+                if na == JSON_ERR { return json_small() }
+                mut_n = na
+            } else {
+                return json_bad()
+            }
+        } else {
+            if mut_n >= cap { return json_small() }
+            out[mut_n] = c
+            mut_n += 1
+            mut_i += 1
+        }
+    }
+    json_bad()
+}
+
+/// 文字列の中身だけを検証して読み飛ばす。p は `"` を指す。
+pub fn json_skip_string(src: [u8], p: u64) -> u64 {
+    if p >= src.len() || src[p] != 34u8 { return JSON_ERR }
+    let mut_i = p + 1
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        if c == 34u8 { return mut_i + 1 }
+        if c < 0x20u8 { return JSON_ERR }
+        if c == 92u8 {
+            mut_i += 1
+            if mut_i >= src.len() { return JSON_ERR }
+            let e = src[mut_i]
+            mut_i += 1
+            if e == 117u8 {
+                let h = json_read_hex4(src, mut_i)
+                if h < 0 { return JSON_ERR }
+                let cp = h.to_u32()
+                mut_i += 4
+                if cp >= 0xD800u32 && cp <= 0xDBFFu32 {
+                    if mut_i + 6 > src.len() { return JSON_ERR }
+                    if src[mut_i] != 92u8 || src[mut_i + 1] != 117u8 { return JSON_ERR }
+                    let l = json_read_hex4(src, mut_i + 2)
+                    if l < 0 { return JSON_ERR }
+                    if l < 0xDC00 || l > 0xDFFF { return JSON_ERR }
+                    mut_i += 6
+                } else if cp >= 0xDC00u32 && cp <= 0xDFFFu32 {
+                    return JSON_ERR
+                }
+            } else if e == 34u8 || e == 92u8 || e == 47u8 || e == 98u8 || e == 102u8 || e == 110u8 || e == 114u8 || e == 116u8 {
+                // ok
+            } else {
+                return JSON_ERR
+            }
+        } else {
+            mut_i += 1
+        }
+    }
+    JSON_ERR
+}
+
+/// JSON 数値を f32 として読む。p は数値の先頭。out 長 1 以上。新しい位置か JSON_ERR。
+pub fn json_read_number(src: [u8], p: u64, mut out: [f32]) -> u64 {
+    let mut_i = p
+    let mut_neg = false
+    if mut_i < src.len() && src[mut_i] == 45u8 {
+        mut_neg = true
+        mut_i += 1
+    }
+    if mut_i >= src.len() { return JSON_ERR }
+    let first = src[mut_i]
+    if first < 48u8 || first > 57u8 { return JSON_ERR }
+    let mut_mant: f64 = 0.0
+    let mut_frac: i32 = 0
+    let mut_extra: i32 = 0
+    if first == 48u8 {
+        mut_i += 1
+        if mut_i < src.len() && src[mut_i] >= 48u8 && src[mut_i] <= 57u8 { return JSON_ERR }
+    } else {
+        while mut_i < src.len() && src[mut_i] >= 48u8 && src[mut_i] <= 57u8 {
+            if mut_mant < 1000000000000000.0 {
+                mut_mant = mut_mant * 10.0 + (src[mut_i] - 48u8).to_f64()
+            } else {
+                mut_extra += 1
+            }
+            mut_i += 1
+        }
+    }
+    if mut_i < src.len() && src[mut_i] == 46u8 {
+        mut_i += 1
+        if mut_i >= src.len() || src[mut_i] < 48u8 || src[mut_i] > 57u8 { return JSON_ERR }
+        while mut_i < src.len() && src[mut_i] >= 48u8 && src[mut_i] <= 57u8 {
+            if mut_mant < 1000000000000000.0 {
+                mut_mant = mut_mant * 10.0 + (src[mut_i] - 48u8).to_f64()
+                mut_frac += 1
+            }
+            mut_i += 1
+        }
+    }
+    let mut_exp: i32 = 0
+    if mut_i < src.len() && (src[mut_i] == 101u8 || src[mut_i] == 69u8) {
+        mut_i += 1
+        let mut_esign: i32 = 1
+        if mut_i < src.len() && (src[mut_i] == 43u8 || src[mut_i] == 45u8) {
+            if src[mut_i] == 45u8 { mut_esign = -1 }
+            mut_i += 1
+        }
+        if mut_i >= src.len() || src[mut_i] < 48u8 || src[mut_i] > 57u8 { return JSON_ERR }
+        while mut_i < src.len() && src[mut_i] >= 48u8 && src[mut_i] <= 57u8 {
+            if mut_exp < 100000 {
+                mut_exp = mut_exp * 10 + (src[mut_i] - 48u8).to_i32()
+            }
+            mut_i += 1
+        }
+        mut_exp *= mut_esign
+    }
+    let e10 = mut_exp + mut_extra - mut_frac
+    let mut_v: f64 = 0.0
+    if mut_mant != 0.0 {
+        if e10 > 60 {
+            return JSON_ERR
+        }
+        if e10 < -320 {
+            mut_v = 0.0
+        } else {
+            mut_v = mut_mant * pow10_f64(e10)
+        }
+        if mut_neg { mut_v = -mut_v }
+    }
+    let v32 = mut_v.to_f32()
+    if !std.f32.is_finite(v32) { return JSON_ERR }
+    out[0] = v32
+    mut_i
+}
+
+pub fn json_lit(src: [u8], p: u64, lit: [u8]) -> u64 {
+    if p + lit.len() > src.len() { return JSON_ERR }
+    for i in 0..lit.len() {
+        if src[p + i] != lit[i] { return JSON_ERR }
+    }
+    p + lit.len()
+}
+
+/// `true` なら 1、`false` なら 0 を out[0] に書き、新しい位置を返す。
+pub fn json_read_bool(src: [u8], p: u64, mut out: [u8]) -> u64 {
+    let a = json_lit(src, p, "true")
+    if a != JSON_ERR {
+        out[0] = 1
+        return a
+    }
+    let b = json_lit(src, p, "false")
+    if b != JSON_ERR {
+        out[0] = 0
+        return b
+    }
+    JSON_ERR
+}
+
+pub fn json_skip_value(src: [u8], p: u64, depth: u64, max_depth: u64) -> u64 {
+    if depth > max_depth { return JSON_ERR }
+    let q = json_skip_ws(src, p)
+    if q >= src.len() { return JSON_ERR }
+    let c = src[q]
+    if c == 123u8 {
+        let mut_i = json_skip_ws(src, q + 1)
+        if mut_i < src.len() && src[mut_i] == 125u8 { return mut_i + 1 }
+        loop {
+            mut_i = json_skip_ws(src, mut_i)
+            if mut_i >= src.len() || src[mut_i] != 34u8 { return JSON_ERR }
+            mut_i = json_skip_string(src, mut_i)
+            if mut_i == JSON_ERR { return JSON_ERR }
+            mut_i = json_skip_ws(src, mut_i)
+            if mut_i >= src.len() || src[mut_i] != 58u8 { return JSON_ERR }
+            mut_i = json_skip_value(src, mut_i + 1, depth + 1, max_depth)
+            if mut_i == JSON_ERR { return JSON_ERR }
+            mut_i = json_skip_ws(src, mut_i)
+            if mut_i >= src.len() { return JSON_ERR }
+            if src[mut_i] == 44u8 {
+                mut_i += 1
+                continue
+            }
+            if src[mut_i] == 125u8 { return mut_i + 1 }
+            return JSON_ERR
+        }
+    }
+    if c == 91u8 {
+        let mut_i = json_skip_ws(src, q + 1)
+        if mut_i < src.len() && src[mut_i] == 93u8 { return mut_i + 1 }
+        loop {
+            mut_i = json_skip_value(src, mut_i, depth + 1, max_depth)
+            if mut_i == JSON_ERR { return JSON_ERR }
+            mut_i = json_skip_ws(src, mut_i)
+            if mut_i >= src.len() { return JSON_ERR }
+            if src[mut_i] == 44u8 {
+                mut_i += 1
+                continue
+            }
+            if src[mut_i] == 93u8 { return mut_i + 1 }
+            return JSON_ERR
+        }
+    }
+    if c == 34u8 { return json_skip_string(src, q) }
+    if c == 116u8 { return json_lit(src, q, "true") }
+    if c == 102u8 { return json_lit(src, q, "false") }
+    if c == 110u8 { return json_lit(src, q, "null") }
+    if c == 45u8 || (c >= 48u8 && c <= 57u8) {
+        let mut_tmp: [f32; 1] = [0.0]
+        return json_read_number(src, q, mut mut_tmp)
+    }
+    JSON_ERR
+}
+
+/// キー文字列（`"key"`）と続く `:` を読み、`:` の次の位置を返す。デコード済みキーは keybuf に書く。
+pub fn json_read_key(src: [u8], p: u64, mut keybuf: [u8]) -> PRes {
+    let r = json_read_string(src, p, mut keybuf)
+    if r.pos == JSON_ERR { return r }
+    let q = json_skip_ws(src, r.pos)
+    if q >= src.len() || src[q] != 58u8 { return json_bad() }
+    PRes { pos: q + 1, val: r.val }
+}
+
+/// デコード済みキー（keybuf の先頭 n バイト）がリテラルと一致するか。
+pub fn key_is(keybuf: [u8], n: i64, lit: [u8]) -> bool {
+    let m = n.to_u64()
+    if m != lit.len() { return false }
+    for i in 0..m {
+        if keybuf[i] != lit[i] { return false }
+    }
+    true
+}
+
+/// 数値配列を読む。out 長 need 以上。新しい位置か JSON_ERR。
+pub fn json_read_f32_array(src: [u8], p: u64, mut out: [f32], need: u64) -> u64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 91u8 { return JSON_ERR }
+    mut_i = json_skip_ws(src, mut_i + 1)
+    if mut_i < src.len() && src[mut_i] == 93u8 {
+        if need == 0 { return mut_i + 1 }
+        return JSON_ERR
+    }
+    let mut_k: u64 = 0
+    loop {
+        let mut_one: [f32; 1] = [0.0]
+        mut_i = json_read_number(src, mut_i, mut mut_one)
+        if mut_i == JSON_ERR { return JSON_ERR }
+        if mut_k >= need { return JSON_ERR }
+        out[mut_k] = mut_one[0]
+        mut_k += 1
+        mut_i = json_skip_ws(src, mut_i)
+        if mut_i >= src.len() { return JSON_ERR }
+        if src[mut_i] == 44u8 {
+            mut_i = json_skip_ws(src, mut_i + 1)
+            continue
+        }
+        if src[mut_i] == 93u8 {
+            if mut_k != need { return JSON_ERR }
+            return mut_i + 1
+        }
+        return JSON_ERR
+    }
+}
+
+// ---- ライタ ----
+
+@derive(Copy)
+pub struct Wr {
+    pos: u64
+    cap: u64
+    overflow: u8
+}
+
+pub fn wr_new(cap: u64) -> Wr {
+    Wr { pos: 0, cap: cap, overflow: 0 }
+}
+
+pub fn wr_fail(mut w: Wr) {
+    w.overflow = 1
+}
+
+pub fn wr_put(mut w: Wr, mut out: [u8], lit: [u8]) {
+    if w.overflow != 0 { return }
+    if w.pos + lit.len() > w.cap { w.overflow = 1; return }
+    for i in 0..lit.len() { out[w.pos + i] = lit[i] }
+    w.pos += lit.len()
+}
+
+pub fn wr_u64(mut w: Wr, mut out: [u8], value: u64) {
+    if w.overflow != 0 { return }
+    if w.pos + 24 > w.cap { w.overflow = 1; return }
+    let np = write_u64(mut out, w.pos, value)
+    w.pos = np
+}
+
+pub fn wr_i64(mut w: Wr, mut out: [u8], value: i64) {
+    if w.overflow != 0 { return }
+    if w.pos + 24 > w.cap { w.overflow = 1; return }
+    let np = write_i64(mut out, w.pos, value)
+    w.pos = np
+}
+
+pub fn wr_f32(mut w: Wr, mut out: [u8], value: f32) {
+    if w.overflow != 0 { return }
+    if w.pos + 32 > w.cap { w.overflow = 1; return }
+    let np = fmt_f32(mut out, w.pos, value)
+    w.pos = np
+}
+
+pub fn wr_bool(mut w: Wr, mut out: [u8], value: bool) {
+    if value {
+        wr_put(mut w, mut out, "true")
+    } else {
+        wr_put(mut w, mut out, "false")
+    }
+}
+
+pub fn wr_str(mut w: Wr, mut out: [u8], s: [u8]) {
+    wr_str_n(mut w, mut out, s, s.len())
+}
+
+pub fn wr_str_n(mut w: Wr, mut out: [u8], s: [u8], n: u64) {
+    wr_put(mut w, mut out, "\"")
+    for i in 0..n {
+        let c = s[i]
+        if c == 34u8 {
+            wr_put(mut w, mut out, "\\\"")
+        } else if c == 92u8 {
+            wr_put(mut w, mut out, "\\\\")
+        } else if c == 10u8 {
+            wr_put(mut w, mut out, "\\n")
+        } else if c == 13u8 {
+            wr_put(mut w, mut out, "\\r")
+        } else if c == 9u8 {
+            wr_put(mut w, mut out, "\\t")
+        } else if c == 8u8 {
+            wr_put(mut w, mut out, "\\b")
+        } else if c == 12u8 {
+            wr_put(mut w, mut out, "\\f")
+        } else if c < 0x20u8 {
+            let hex: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+            let hi = (c >> 4) & 15u8
+            let lo = c & 15u8
+            let esc: [u8; 6] = [92, 117, 48, 48, hex[hi], hex[lo]]
+            wr_put(mut w, mut out, esc)
+        } else {
+            if w.overflow == 0 {
+                if w.pos + 1 > w.cap { w.overflow = 1 }
+            }
+            if w.overflow == 0 {
+                out[w.pos] = c
+                w.pos += 1
+            }
+        }
+    }
+    wr_put(mut w, mut out, "\"")
+}
+
+pub fn wr_f32_array(mut w: Wr, mut out: [u8], arr: [f32], n: u64) {
+    wr_put(mut w, mut out, "[")
+    for i in 0..n {
+        if i > 0 { wr_put(mut w, mut out, ",") }
+        wr_f32(mut w, mut out, arr[i])
+    }
+    wr_put(mut w, mut out, "]")
+}
+
+/// 書き込み結果。成功時はバイト数、あふれた場合は BS_ERR_BUFFER_TOO_SMALL。
+pub fn wr_result(w: Wr) -> i32 {
+    if w.overflow != 0 { return BS_ERR_BUFFER_TOO_SMALL }
+    w.pos.to_i32()
+}

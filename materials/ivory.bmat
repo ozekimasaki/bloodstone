@@ -1,0 +1,26 @@
+{
+  "format": "bloodstone.material",
+  "version": 1,
+  "name": "ivory",
+  "kind": "pbr",
+  "baseColor": [
+    0.8,
+    0.76,
+    0.66,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.45,
+  "emissive": [
+    0,
+    0,
+    0
+  ],
+  "emissiveStrength": 0,
+  "params": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

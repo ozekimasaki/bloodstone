@@ -1,0 +1,573 @@
+#import "renderer.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <mach-o/dyld.h>
+
+NSString *const BSRendererErrorDomain = @"BSRendererErrorDomain";
+
+static const int BS_MAX_MESHES = 32;
+static const int BS_MAX_VERTICES = 32768;
+static const int BS_MAX_INDICES = 131072;
+static const float BS_SELECTION_COLOR[3] = { 0.30f, 0.90f, 1.00f };
+static const float BS_SELECTION_MARGIN = 0.04f;
+
+static NSError *bs_error(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:BSRendererErrorDomain
+                               code:code
+                           userInfo:@{ NSLocalizedDescriptionKey: message }];
+}
+
+// シェーダー探索順: 環境変数 BLOODSTONE_SHADERS → 実行ファイルの ../shaders/msl/shaders.metal → カレントディレクトリ
+static NSString *bs_load_shader_source(NSError **error) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    const char *env = getenv("BLOODSTONE_SHADERS");
+    if (env && env[0] != '\0') {
+        NSString *p = [NSString stringWithUTF8String:env];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:p isDirectory:&isDir] && isDir) {
+            [candidates addObject:[p stringByAppendingPathComponent:@"shaders.metal"]];
+        } else {
+            [candidates addObject:p];
+        }
+    }
+    char exe[PATH_MAX];
+    uint32_t exeSize = (uint32_t)sizeof(exe);
+    if (_NSGetExecutablePath(exe, &exeSize) == 0) {
+        NSString *exePath = [NSString stringWithUTF8String:exe];
+        NSString *dir = [exePath stringByDeletingLastPathComponent];
+        NSString *rel = [dir stringByAppendingPathComponent:@"../shaders/msl/shaders.metal"];
+        [candidates addObject:[rel stringByStandardizingPath]];
+    }
+    [candidates addObject:@"shaders/msl/shaders.metal"];
+
+    for (NSString *path in candidates) {
+        NSError *readError = nil;
+        NSString *source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&readError];
+        if (source) {
+            return source;
+        }
+    }
+    if (error) {
+        *error = bs_error(BSRendererErrorShader,
+                          [NSString stringWithFormat:@"シェーダーファイルを読み込めませんでした: %@",
+                                                     candidates.lastObject ?: @"shaders/msl/shaders.metal"]);
+    }
+    return nil;
+}
+
+static id<MTLDepthStencilState> bs_depth_state(id<MTLDevice> device, MTLCompareFunction compare, BOOL write) {
+    MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
+    d.depthCompareFunction = compare;
+    d.depthWriteEnabled = write;
+    return [device newDepthStencilStateWithDescriptor:d];
+}
+
+static MTLVertexDescriptor *bs_main_vertex_descriptor(void) {
+    MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat3;
+    vd.attributes[0].offset = 0;
+    vd.attributes[0].bufferIndex = 0;
+    vd.attributes[1].format = MTLVertexFormatFloat3;
+    vd.attributes[1].offset = 12;
+    vd.attributes[1].bufferIndex = 0;
+    vd.attributes[2].format = MTLVertexFormatFloat2;
+    vd.attributes[2].offset = 24;
+    vd.attributes[2].bufferIndex = 0;
+    vd.layouts[0].stride = 32;
+    vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    vd.layouts[0].stepRate = 1;
+    return vd;
+}
+
+static MTLVertexDescriptor *bs_line_vertex_descriptor(void) {
+    MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat3;
+    vd.attributes[0].offset = 0;
+    vd.attributes[0].bufferIndex = 0;
+    vd.layouts[0].stride = 12;
+    vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    vd.layouts[0].stepRate = 1;
+    return vd;
+}
+
+static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
+                                              id<MTLLibrary> library,
+                                              NSString *vertexName,
+                                              NSString *fragmentName,
+                                              MTLPixelFormat colorFormat,
+                                              MTLVertexDescriptor *vertexDescriptor,
+                                              NSUInteger sampleCount,
+                                              NSError **error) {
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.label = vertexName;
+    d.vertexFunction = [library newFunctionWithName:vertexName];
+    d.fragmentFunction = fragmentName ? [library newFunctionWithName:fragmentName] : nil;
+    if (!d.vertexFunction || (fragmentName && !d.fragmentFunction)) {
+        if (error) {
+            *error = bs_error(BSRendererErrorShader,
+                              [NSString stringWithFormat:@"シェーダー関数 %@ / %@ が見つかりません。",
+                                                         vertexName, fragmentName ?: @"(なし)"]);
+        }
+        return nil;
+    }
+    if (colorFormat != MTLPixelFormatInvalid) {
+        d.colorAttachments[0].pixelFormat = colorFormat;
+    }
+    d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    d.vertexDescriptor = vertexDescriptor;
+    d.rasterSampleCount = sampleCount;
+    NSError *pipelineError = nil;
+    id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:d error:&pipelineError];
+    if (!state && error) {
+        *error = bs_error(BSRendererErrorShader,
+                          [NSString stringWithFormat:@"パイプライン %@ の作成に失敗しました: %@",
+                                                     vertexName, pipelineError.localizedDescription ?: @"不明"]);
+    }
+    return state;
+}
+
+// web/gl.js の _buildSelectionLines と同じ AABB 線分（24 頂点）を作る。
+static bool bs_build_selection_lines(bloodstone_World *world, int selection, float *out) {
+    float e[40];
+    if (bs_entity_read(world, selection, e, sizeof(e) / sizeof(e[0])) != 0) {
+        return false;
+    }
+    if (e[0] < 0.5f) {
+        return false;
+    }
+    float info[8];
+    if (bs_mesh_info(world, (int32_t)e[1], info, 8) != 0) {
+        return false;
+    }
+    simd_float4x4 model = bs_model_from_trs(e + 8, e + 11, e + 15);
+    float minv[3] = { INFINITY, INFINITY, INFINITY };
+    float maxv[3] = { -INFINITY, -INFINITY, -INFINITY };
+    for (int c = 0; c < 8; c++) {
+        float lx = (c & 1) ? info[5] : info[2];
+        float ly = (c & 2) ? info[6] : info[3];
+        float lz = (c & 4) ? info[7] : info[4];
+        simd_float4 w = simd_mul(model, simd_make_float4(lx, ly, lz, 1.0f));
+        if (w.x < minv[0]) minv[0] = w.x;
+        if (w.y < minv[1]) minv[1] = w.y;
+        if (w.z < minv[2]) minv[2] = w.z;
+        if (w.x > maxv[0]) maxv[0] = w.x;
+        if (w.y > maxv[1]) maxv[1] = w.y;
+        if (w.z > maxv[2]) maxv[2] = w.z;
+    }
+    for (int k = 0; k < 3; k++) {
+        minv[k] -= BS_SELECTION_MARGIN;
+        maxv[k] += BS_SELECTION_MARGIN;
+    }
+    static const int edges[12][2] = {
+        { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 },
+        { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 },
+        { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 },
+    };
+    int at = 0;
+    for (int ei = 0; ei < 12; ei++) {
+        for (int side = 0; side < 2; side++) {
+            int c = edges[ei][side];
+            out[at++] = (c & 1) ? maxv[0] : minv[0];
+            out[at++] = (c & 2) ? maxv[1] : minv[1];
+            out[at++] = (c & 4) ? maxv[2] : minv[2];
+        }
+    }
+    return true;
+}
+
+@implementation BSRenderer {
+    id<MTLDevice> _device;
+    id<MTLCommandQueue> _commandQueue;
+    id<MTLLibrary> _library;
+    id<MTLRenderPipelineState> _skyPipeline;
+    id<MTLRenderPipelineState> _shadowPipeline;
+    id<MTLRenderPipelineState> _mainPipeline;
+    id<MTLRenderPipelineState> _linePipeline;
+    id<MTLDepthStencilState> _depthSky;
+    id<MTLDepthStencilState> _depthShadow;
+    id<MTLDepthStencilState> _depthMain;
+    id<MTLDepthStencilState> _depthLine;
+    id<MTLTexture> _shadowTexture;
+    MTLPixelFormat _colorPixelFormat;
+    NSUInteger _sampleCount;
+
+    id<MTLBuffer> _meshVB[32];
+    id<MTLBuffer> _meshIB[32];
+    uint32_t _meshIndexCount[32];
+    uint32_t _meshCount;
+    uint32_t _meshRevision;
+    BOOL _meshesValid;
+    uint8_t *_vertexStage;
+    uint32_t *_indexStage;
+}
+
++ (instancetype)rendererWithDevice:(id<MTLDevice>)device
+                      colorFormat:(MTLPixelFormat)colorFormat
+                       sampleCount:(NSUInteger)sampleCount
+                             error:(NSError **)error {
+    return [[self alloc] initWithDevice:device colorFormat:colorFormat sampleCount:sampleCount error:error];
+}
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device
+                   colorFormat:(MTLPixelFormat)colorFormat
+                   sampleCount:(NSUInteger)sampleCount
+                         error:(NSError **)outError {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _device = device;
+    _colorPixelFormat = colorFormat;
+    _sampleCount = sampleCount;
+    _commandQueue = [device newCommandQueue];
+    if (!_commandQueue) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"Metal コマンドキューを作成できませんでした。");
+        }
+        return nil;
+    }
+    _vertexStage = malloc((size_t)BS_MAX_VERTICES * 32);
+    _indexStage = malloc((size_t)BS_MAX_INDICES * sizeof(uint32_t));
+    if (!_vertexStage || !_indexStage) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"ステージングバッファを確保できませんでした。");
+        }
+        return nil;
+    }
+
+    NSString *source = bs_load_shader_source(outError);
+    if (!source) {
+        return nil;
+    }
+    NSError *compileError = nil;
+    _library = [device newLibraryWithSource:source options:nil error:&compileError];
+    if (!_library) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorShader,
+                                 [NSString stringWithFormat:@"シェーダーのコンパイルに失敗しました:\n%@",
+                                                            compileError.localizedDescription ?: @"不明なエラー"]);
+        }
+        return nil;
+    }
+
+    MTLVertexDescriptor *mainVD = bs_main_vertex_descriptor();
+    MTLVertexDescriptor *lineVD = bs_line_vertex_descriptor();
+
+    _skyPipeline = bs_pipeline(device, _library, @"sky_vertex", @"sky_fragment",
+                               colorFormat, nil, sampleCount, outError);
+    if (!_skyPipeline) {
+        return nil;
+    }
+    _shadowPipeline = bs_pipeline(device, _library, @"shadow_vertex", nil,
+                                  MTLPixelFormatInvalid, mainVD, 1, outError);
+    if (!_shadowPipeline) {
+        return nil;
+    }
+    _mainPipeline = bs_pipeline(device, _library, @"main_vertex", @"main_fragment",
+                                colorFormat, mainVD, sampleCount, outError);
+    if (!_mainPipeline) {
+        return nil;
+    }
+    _linePipeline = bs_pipeline(device, _library, @"line_vertex", @"line_fragment",
+                                colorFormat, lineVD, sampleCount, outError);
+    if (!_linePipeline) {
+        return nil;
+    }
+
+    _depthSky = bs_depth_state(device, MTLCompareFunctionAlways, NO);
+    _depthShadow = bs_depth_state(device, MTLCompareFunctionLess, YES);
+    _depthMain = bs_depth_state(device, MTLCompareFunctionLess, YES);
+    _depthLine = bs_depth_state(device, MTLCompareFunctionLessEqual, NO);
+    if (!_depthSky || !_depthShadow || !_depthMain || !_depthLine) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"深度ステンシル状態を作成できませんでした。");
+        }
+        return nil;
+    }
+
+    MTLTextureDescriptor *shadowDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                           width:BS_SHADOW_SIZE
+                                                          height:BS_SHADOW_SIZE
+                                                       mipmapped:NO];
+    shadowDesc.storageMode = MTLStorageModePrivate;
+    shadowDesc.usage = MTLTextureUsageRenderTarget;
+    _shadowTexture = [device newTextureWithDescriptor:shadowDesc];
+    if (!_shadowTexture) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"シャドウテクスチャを作成できませんでした。");
+        }
+        return nil;
+    }
+    _meshesValid = NO;
+    _meshRevision = 0;
+    _meshCount = 0;
+    return self;
+}
+
+- (void)dealloc {
+    free(_vertexStage);
+    free(_indexStage);
+}
+
+- (id<MTLDevice>)device { return _device; }
+- (id<MTLCommandQueue>)commandQueue { return _commandQueue; }
+- (MTLPixelFormat)colorPixelFormat { return _colorPixelFormat; }
+- (NSUInteger)sampleCount { return _sampleCount; }
+
+- (void)syncMeshesWithWorld:(bloodstone_World *)world {
+    uint32_t revision = bs_scene_revision(world);
+    uint32_t count = bs_mesh_count(world);
+    if (_meshesValid && revision == _meshRevision && count == _meshCount) {
+        return;
+    }
+    for (uint32_t i = 0; i < _meshCount && i < (uint32_t)BS_MAX_MESHES; i++) {
+        _meshVB[i] = nil;
+        _meshIB[i] = nil;
+        _meshIndexCount[i] = 0;
+    }
+    _meshCount = 0;
+    _meshRevision = revision;
+    _meshesValid = YES;
+    if (count > (uint32_t)BS_MAX_MESHES) {
+        count = (uint32_t)BS_MAX_MESHES;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        float info[8];
+        if (bs_mesh_info(world, (int32_t)i, info, 8) != 0) {
+            continue;
+        }
+        uint32_t vertexCount = (uint32_t)info[0];
+        uint32_t indexCount = (uint32_t)info[1];
+        if (vertexCount == 0 || vertexCount > (uint32_t)BS_MAX_VERTICES ||
+            indexCount == 0 || indexCount > (uint32_t)BS_MAX_INDICES) {
+            continue;
+        }
+        if (bs_mesh_read(world, (int32_t)i, _vertexStage, (size_t)vertexCount * 32, _indexStage, indexCount) != 0) {
+            continue;
+        }
+        _meshVB[i] = [_device newBufferWithBytes:_vertexStage
+                                          length:(size_t)vertexCount * 32
+                                         options:MTLResourceStorageModeShared];
+        _meshIB[i] = [_device newBufferWithBytes:_indexStage
+                                          length:(size_t)indexCount * sizeof(uint32_t)
+                                         options:MTLResourceStorageModeShared];
+        _meshIndexCount[i] = indexCount;
+        if (!_meshVB[i] || !_meshIB[i]) {
+            _meshVB[i] = nil;
+            _meshIB[i] = nil;
+            _meshIndexCount[i] = 0;
+            continue;
+        }
+    }
+    _meshCount = count;
+}
+
+- (BOOL)encodeShadowPassForFrame:(const float *)frame
+                           world:(bloodstone_World *)world
+                   commandBuffer:(id<MTLCommandBuffer>)cmd
+                           error:(NSError **)error {
+    int shadowIndex = (int)frame[BS_HDR_SHADOW_LIGHT_INDEX];
+    if (shadowIndex < 0) {
+        return YES;
+    }
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.depthAttachment.texture = _shadowTexture;
+    pass.depthAttachment.loadAction = MTLLoadActionClear;
+    pass.depthAttachment.clearDepth = 1.0;
+    pass.depthAttachment.storeAction = MTLStoreActionStore;
+    pass.renderTargetWidth = BS_SHADOW_SIZE;
+    pass.renderTargetHeight = BS_SHADOW_SIZE;
+
+    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
+    if (!enc) {
+        if (error) {
+            *error = bs_error(BSRendererErrorMetal, @"シャドウパスのエンコーダを作成できませんでした。");
+        }
+        return NO;
+    }
+    enc.label = @"Shadow";
+    MTLViewport vp = { 0.0, 0.0, BS_SHADOW_SIZE, BS_SHADOW_SIZE, 0.0, 1.0 };
+    [enc setViewport:vp];
+    [enc setRenderPipelineState:_shadowPipeline];
+    [enc setDepthStencilState:_depthShadow];
+    [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
+    [enc setCullMode:MTLCullModeNone];
+
+    simd_float4x4 lightViewProj = bs_mat4_from_cols(frame + BS_HDR_SHADOW_VIEW_PROJ);
+    uint32_t slotCount = bs_entity_count(world);
+    for (uint32_t i = 0; i < slotCount; i++) {
+        float e[40];
+        if (bs_entity_read(world, (int32_t)i, e, sizeof(e) / sizeof(e[0])) != 0) {
+            continue;
+        }
+        if (e[0] < 0.5f || e[3] < 0.5f || e[4] < 0.5f) {
+            continue;
+        }
+        int mesh = (int)e[1];
+        if (mesh < 0 || (uint32_t)mesh >= _meshCount) {
+            continue;
+        }
+        if (!_meshVB[mesh] || !_meshIB[mesh]) {
+            continue;
+        }
+        ShadowVertexUniforms u;
+        u.u_model = bs_model_from_trs(e + 8, e + 11, e + 15);
+        u.u_light_view_proj = lightViewProj;
+        [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
+        [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                        indexCount:_meshIndexCount[mesh]
+                         indexType:MTLIndexTypeUInt32
+                       indexBuffer:_meshIB[mesh]
+                 indexBufferOffset:0];
+    }
+    [enc endEncoding];
+    return YES;
+}
+
+- (BOOL)encodeScenePassForFrame:(const float *)frame
+                          world:(bloodstone_World *)world
+                  passDescriptor:(MTLRenderPassDescriptor *)pass
+                  commandBuffer:(id<MTLCommandBuffer>)cmd
+                      selection:(int)selection
+                          error:(NSError **)error {
+    int instanceCount = (int)frame[BS_HDR_INSTANCE_COUNT];
+    int lightCount = (int)frame[BS_HDR_LIGHT_COUNT];
+    int shadowIndex = (int)frame[BS_HDR_SHADOW_LIGHT_INDEX];
+    int viewMode = (int)frame[BS_HDR_VIEW_MODE];
+    float width = frame[BS_HDR_WIDTH];
+    float height = frame[BS_HDR_HEIGHT];
+    if (instanceCount < 0) instanceCount = 0;
+    if (instanceCount > BS_FRAME_MAX_INSTANCES) instanceCount = BS_FRAME_MAX_INSTANCES;
+    if (lightCount < 0) lightCount = 0;
+    if (lightCount > BS_FRAME_MAX_LIGHTS) lightCount = BS_FRAME_MAX_LIGHTS;
+
+    int dirIndex = -1;
+    int pointCount = 0;
+    int pointLight[8];
+    for (int li = 0; li < lightCount; li++) {
+        const float *L = frame + BS_FRAME_LIGHT_OFFSET + li * BS_FRAME_LIGHT_STRIDE;
+        int kind = (int)L[BS_LIGHT_KIND];
+        if (kind == 0) {
+            if (dirIndex < 0) {
+                dirIndex = li;
+            }
+        } else if (kind == 1) {
+            if (pointCount < 8) {
+                pointLight[pointCount++] = li;
+            }
+        }
+    }
+    int hasDir = dirIndex >= 0;
+    int dirShadow = (hasDir && shadowIndex >= 0 && shadowIndex == dirIndex) ? 1 : 0;
+
+    simd_float4x4 viewProj = bs_mat4_from_cols(frame + BS_HDR_VIEW_PROJ);
+
+    MainFragmentUniforms u;
+    memset(&u, 0, sizeof(u));
+    u.u_camera_pos_t = simd_make_float4(frame[BS_HDR_CAMERA_POS], frame[BS_HDR_CAMERA_POS + 1], frame[BS_HDR_CAMERA_POS + 2], 0.0f);
+    u.u_ambient_sky_t = simd_make_float4(frame[BS_HDR_AMBIENT_SKY], frame[BS_HDR_AMBIENT_SKY + 1], frame[BS_HDR_AMBIENT_SKY + 2], 0.0f);
+    u.u_ambient_ground_t = simd_make_float4(frame[BS_HDR_AMBIENT_GROUND], frame[BS_HDR_AMBIENT_GROUND + 1], frame[BS_HDR_AMBIENT_GROUND + 2], 0.0f);
+    u.u_ambient_intensity_t = simd_make_float4(frame[BS_HDR_AMBIENT_INTENSITY], 0.0f, 0.0f, 0.0f);
+    u.u_shadow_texel_t = simd_make_float4(frame[BS_HDR_SHADOW_TEXEL_X], frame[BS_HDR_SHADOW_TEXEL_Y],
+                                          frame[BS_HDR_SHADOW_NORMAL_BIAS], frame[BS_HDR_SHADOW_DEPTH_BIAS]);
+    u.u_shadow_params_t = simd_make_float4((float)shadowIndex, (float)dirShadow, (float)hasDir, (float)viewMode);
+    for (int k = 0; k < 4; k++) {
+        const float *c = frame + BS_HDR_SHADOW_VIEW_PROJ + k * 4;
+        u.u_shadow_view_proj_t[k] = simd_make_float4(c[0], c[1], c[2], c[3]);
+    }
+    u.u_point_count_t = simd_make_float4((float)pointCount, 0.0f, 0.0f, 0.0f);
+    if (hasDir) {
+        const float *L = frame + BS_FRAME_LIGHT_OFFSET + dirIndex * BS_FRAME_LIGHT_STRIDE;
+        u.u_dir_direction_t = simd_make_float4(L[BS_LIGHT_VEC], L[BS_LIGHT_VEC + 1], L[BS_LIGHT_VEC + 2], 0.0f);
+        u.u_dir_color_t = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
+    }
+    for (int k = 0; k < pointCount; k++) {
+        const float *L = frame + BS_FRAME_LIGHT_OFFSET + pointLight[k] * BS_FRAME_LIGHT_STRIDE;
+        u.u_point_pos_t[k] = simd_make_float4(L[BS_LIGHT_VEC], L[BS_LIGHT_VEC + 1], L[BS_LIGHT_VEC + 2], 0.0f);
+        u.u_point_color_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
+        u.u_point_range_t[k] = simd_make_float4(L[BS_LIGHT_RANGE], 0.0f, 0.0f, 0.0f);
+    }
+    u.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
+
+    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
+    if (!enc) {
+        if (error) {
+            *error = bs_error(BSRendererErrorMetal, @"メインパスのエンコーダを作成できませんでした。");
+        }
+        return NO;
+    }
+    enc.label = @"Scene";
+    MTLViewport vp = { 0.0, 0.0, (double)width, (double)height, 0.0, 1.0 };
+    [enc setViewport:vp];
+
+    // 1. 空（全画面三角形、深度テストなし、深度書き込みなし）
+    [enc setRenderPipelineState:_skyPipeline];
+    [enc setDepthStencilState:_depthSky];
+    [enc setCullMode:MTLCullModeNone];
+    [enc setFragmentTexture:_shadowTexture atIndex:0];
+    SkyFragmentUniforms skyU = { height, 0.0f, 0.0f, 0.0f };
+    [enc setFragmentBytes:&skyU length:sizeof(skyU) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+
+    // 2. メイン（深度テスト Less、深度書き込み有効、カリングなし）
+    // GLSL の gl_FrontFacing と同じ判定にする（エンコーダ既定の Clockwise では逆になる）。
+    [enc setFrontFacingWinding:MTLWindingCounterClockwise];
+    [enc setRenderPipelineState:_mainPipeline];
+    [enc setDepthStencilState:_depthMain];
+    [enc setCullMode:MTLCullModeNone];
+    [enc setFragmentTexture:_shadowTexture atIndex:0];
+    for (int i = 0; i < instanceCount; i++) {
+        const float *inst = frame + BS_FRAME_INSTANCE_OFFSET + i * BS_FRAME_INSTANCE_STRIDE;
+        int mesh = (int)inst[BS_INST_MESH];
+        if (mesh < 0 || (uint32_t)mesh >= _meshCount || !_meshVB[mesh] || !_meshIB[mesh]) {
+            continue;
+        }
+        MainVertexUniforms vu;
+        vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
+        vu.u_view_proj = viewProj;
+        vu.u_normal_matrix = bs_normal_from_model(inst + BS_INST_MODEL);
+        u.u_base_color_t = simd_make_float4(inst[BS_INST_BASE_COLOR], inst[BS_INST_BASE_COLOR + 1],
+                                            inst[BS_INST_BASE_COLOR + 2], inst[BS_INST_BASE_COLOR + 3]);
+        u.u_emissive_t = simd_make_float4(inst[BS_INST_EMISSIVE], inst[BS_INST_EMISSIVE + 1], inst[BS_INST_EMISSIVE + 2],
+                                          inst[BS_INST_EMISSIVE_STRENGTH]);
+        u.u_material_t = simd_make_float4(inst[BS_INST_METALLIC], inst[BS_INST_ROUGHNESS],
+                                          inst[BS_INST_MAT_KIND], frame[BS_HDR_TIME]);
+        u.u_params_t = simd_make_float4(inst[BS_INST_PARAMS], inst[BS_INST_PARAMS + 1],
+                                        inst[BS_INST_PARAMS + 2], inst[BS_INST_PARAMS + 3]);
+        [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
+        [enc setVertexBytes:&vu length:sizeof(vu) atIndex:1];
+        [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                        indexCount:_meshIndexCount[mesh]
+                         indexType:MTLIndexTypeUInt32
+                       indexBuffer:_meshIB[mesh]
+                 indexBufferOffset:0];
+    }
+
+    // 3. 選択枠線（深度テスト LessEqual、深度書き込みなし）
+    if (selection >= 0) {
+        float lines[24 * 3];
+        if (bs_build_selection_lines(world, selection, lines)) {
+            LineVertexUniforms lu;
+            lu.u_view_proj = viewProj;
+            LineFragmentUniforms lf;
+            lf.u_color = simd_make_float4(BS_SELECTION_COLOR[0], BS_SELECTION_COLOR[1], BS_SELECTION_COLOR[2], 1.0f);
+            [enc setRenderPipelineState:_linePipeline];
+            [enc setDepthStencilState:_depthLine];
+            [enc setCullMode:MTLCullModeNone];
+            [enc setVertexBytes:lines length:sizeof(lines) atIndex:0];
+            [enc setVertexBytes:&lu length:sizeof(lu) atIndex:1];
+            [enc setFragmentBytes:&lf length:sizeof(lf) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeLine vertexStart:0 vertexCount:24];
+        }
+    }
+    [enc endEncoding];
+    return YES;
+}
+
+@end

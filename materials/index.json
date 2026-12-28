@@ -1,0 +1,17 @@
+{
+  "materials": [
+    "default",
+    "floor",
+    "wall",
+    "brass",
+    "copper",
+    "chrome",
+    "ivory",
+    "teal",
+    "vermilion",
+    "terracotta",
+    "slate",
+    "gold_ring",
+    "plasma"
+  ]
+}

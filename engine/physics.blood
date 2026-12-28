@@ -1,0 +1,1026 @@
+namespace bloodstone
+
+pub const SOLVER_ITERATIONS: u64 = 8
+pub const POSITION_ITERATIONS: u64 = 2
+pub const CONTACT_SLOP: f32 = 0.005
+pub const CONTACT_PERCENT: f32 = 0.4
+pub const RESTITUTION_THRESHOLD: f32 = 1.0
+pub const SLEEP_LIN_SQ: f32 = 0.0025
+pub const SLEEP_ANG_SQ: f32 = 0.0225
+pub const SLEEP_TIME: f32 = 0.6
+pub const WAKE_SPEED: f32 = 0.05
+pub const SAT_TOLERANCE: f32 = 1e-5
+pub const EDGE_AXIS_MIN_SQ: f32 = 1e-12
+
+@derive(Copy)
+pub struct Hit1 {
+    hit: u8
+    point: math.Vec3
+    normal: math.Vec3
+    pen: f32
+}
+
+pub struct Manifold4 {
+    count: u64
+    normal: math.Vec3
+    points: [math.Vec3; 4]
+    pens: [f32; 4]
+}
+
+// ---- 慣性と速度 ----
+
+pub fn inv_inertia_world(w: World, b: u64, v: math.Vec3) -> math.Vec3 {
+    let inv = w.body_inv_inertia[b]
+    if inv.x == 0.0 && inv.y == 0.0 && inv.z == 0.0 { return math.Vec3.ZERO }
+    let q = w.body_rot[b]
+    let local = math.Quat.mul_vec3(math.Quat.conjugate(q), v)
+    let scaled = math.Vec3.mul(local, inv)
+    math.Quat.mul_vec3(q, scaled)
+}
+
+/// スリープ中の動的ボディは無限質量として扱う。
+priv fn eff_inv_mass(w: World, b: u64) -> f32 {
+    if w.body_kind[b] == 1u8 && w.body_sleeping[b] != 0 { return 0.0 }
+    w.body_inv_mass[b]
+}
+
+priv fn eff_inv_inertia_world(w: World, b: u64, v: math.Vec3) -> math.Vec3 {
+    if w.body_kind[b] != 1u8 { return math.Vec3.ZERO }
+    if w.body_sleeping[b] != 0 { return math.Vec3.ZERO }
+    inv_inertia_world(w, b, v)
+}
+
+/// 接触点での速度（保存された v と omega から。スリープ中は両者 0）。
+pub fn body_point_vel(w: World, b: u64, r: math.Vec3) -> math.Vec3 {
+    math.Vec3.add(w.body_vel[b], math.Vec3.cross(w.body_omega[b], r))
+}
+
+fn dummy_anchor() {}
+
+fn effective_mass(w: World, a: u64, b: u64, ra: math.Vec3, rb: math.Vec3, axis: math.Vec3) -> f32 {
+    let mut_k = eff_inv_mass(w, a) + eff_inv_mass(w, b)
+    let ta = math.Vec3.cross(ra, axis)
+    let wa = eff_inv_inertia_world(w, a, ta)
+    mut_k += math.Vec3.dot(math.Vec3.cross(wa, ra), axis)
+    let tb = math.Vec3.cross(rb, axis)
+    let wb = eff_inv_inertia_world(w, b, tb)
+    mut_k += math.Vec3.dot(math.Vec3.cross(wb, rb), axis)
+    if mut_k > 0.0 { 1.0 / mut_k } else { 0.0 }
+}
+
+priv fn apply_impulse(mut w: World, a: u64, b: u64, ra: math.Vec3, rb: math.Vec3, j: math.Vec3) {
+    if eff_inv_mass(w, a) != 0.0 {
+        let ima = eff_inv_mass(w, a)
+        w.body_vel[a] = w.body_vel[a].sub(j.scale(ima))
+        let dwa = eff_inv_inertia_world(w, a, math.Vec3.cross(ra, j))
+        w.body_omega[a] = w.body_omega[a].sub(dwa)
+    }
+    if eff_inv_mass(w, b) != 0.0 {
+        let imb = eff_inv_mass(w, b)
+        w.body_vel[b] = w.body_vel[b].add(j.scale(imb))
+        let dwb = eff_inv_inertia_world(w, b, math.Vec3.cross(rb, j))
+        w.body_omega[b] = w.body_omega[b].add(dwb)
+    }
+}
+
+// ---- 接触出力 ----
+
+priv fn emit_contact(mut w: World, a: u64, b: u64, point: math.Vec3, normal: math.Vec3, pen: f32) {
+    let n = w.ct_n.to_u64()
+    if n >= MAX_CONTACTS { return }
+    w.ct_a[n] = a.to_u16()
+    w.ct_b[n] = b.to_u16()
+    w.ct_point[n] = point
+    w.ct_normal[n] = normal
+    w.ct_pen[n] = pen
+    w.ct_accum_n[n] = 0.0
+    w.ct_accum_t1[n] = 0.0
+    w.ct_accum_t2[n] = 0.0
+    w.ct_bias[n] = 0.0
+    w.ct_eff_n[n] = 0.0
+    w.ct_eff_t1[n] = 0.0
+    w.ct_eff_t2[n] = 0.0
+    w.ct_n += 1
+}
+
+// ---- 球と球 ----
+
+priv fn collide_sphere_sphere(mut w: World, a: u64, b: u64) {
+    let pa = w.body_pos[a]
+    let pb = w.body_pos[b]
+    let ra = w.body_radius[a]
+    let rb = w.body_radius[b]
+    let d = pb.sub(pa)
+    let dist2 = d.length_sq()
+    let rsum = ra + rb
+    if dist2 >= rsum * rsum { return }
+    let mut_n = math.Vec3.new(0.0, 1.0, 0.0)
+    let mut_dist = 0.0
+    if dist2 > 0.0 {
+        mut_dist = std.f32.sqrt(dist2)
+        mut_n = d.scale(1.0 / mut_dist)
+    }
+    let pen = rsum - mut_dist
+    let point = pa.add(mut_n.scale(ra - 0.5 * pen))
+    emit_contact(mut w, a, b, point, mut_n, pen)
+}
+
+// ---- 球と OBB（法線は球から箱へ） ----
+
+pub fn sphere_box_hit(sphere_pos: math.Vec3, radius: f32, box_pos: math.Vec3, box_rot: math.Quat, box_half: math.Vec3) -> Hit1 {
+    let qc = math.Quat.conjugate(box_rot)
+    let c_local = math.Quat.mul_vec3(qc, sphere_pos.sub(box_pos))
+    let hx = box_half.x
+    let hy = box_half.y
+    let hz = box_half.z
+    let cl = math.Vec3.new(clampf(c_local.x, -hx, hx), clampf(c_local.y, -hy, hy), clampf(c_local.z, -hz, hz))
+    let d = c_local.sub(cl)
+    let d2 = d.length_sq()
+    if d2 > radius * radius {
+        return Hit1 { hit: 0, point: math.Vec3.ZERO, normal: math.Vec3.new(0.0, 1.0, 0.0), pen: 0.0 }
+    }
+    let mut_n_local = math.Vec3.new(0.0, 1.0, 0.0)
+    let mut_point_local = cl
+    let mut_pen = 0.0
+    if d2 > 0.0 {
+        let dist = std.f32.sqrt(d2)
+        mut_n_local = d.scale(-1.0 / dist)
+        mut_pen = radius - dist
+    } else {
+        let dx = hx - std.f32.abs(c_local.x)
+        let dy = hy - std.f32.abs(c_local.y)
+        let dz = hz - std.f32.abs(c_local.z)
+        let mut_sx: f32 = 1.0
+        if c_local.x < 0.0 { mut_sx = -1.0 }
+        let mut_sy: f32 = 1.0
+        if c_local.y < 0.0 { mut_sy = -1.0 }
+        let mut_sz: f32 = 1.0
+        if c_local.z < 0.0 { mut_sz = -1.0 }
+        if dx <= dy && dx <= dz {
+            // 面 +X/-X のうち中心に近い側。法線は外向き面法線の逆（-sx）で球を外へ押す。
+            mut_point_local = math.Vec3.new(mut_sx * hx, c_local.y, c_local.z)
+            mut_n_local = math.Vec3.new(-mut_sx, 0.0, 0.0)
+            mut_pen = radius + dx
+        } else if dy <= dz {
+            mut_point_local = math.Vec3.new(c_local.x, mut_sy * hy, c_local.z)
+            mut_n_local = math.Vec3.new(0.0, -mut_sy, 0.0)
+            mut_pen = radius + dy
+        } else {
+            mut_point_local = math.Vec3.new(c_local.x, c_local.y, mut_sz * hz)
+            mut_n_local = math.Vec3.new(0.0, 0.0, -mut_sz)
+            mut_pen = radius + dz
+        }
+    }
+    let n_world = math.Quat.mul_vec3(box_rot, mut_n_local)
+    let p_world = box_pos.add(math.Quat.mul_vec3(box_rot, mut_point_local))
+    Hit1 { hit: 1, point: p_world, normal: n_world, pen: mut_pen }
+}
+
+// ---- 平面との接触 ----
+
+/// 球と平面。法線は球から平面へ。接触なしなら hit=0。
+pub fn sphere_plane_hit(sphere_pos: math.Vec3, radius: f32, plane_pos: math.Vec3, plane_rot: math.Quat) -> Hit1 {
+    let n = math.Quat.mul_vec3(plane_rot, math.Vec3.Y)
+    let dist = math.Vec3.dot(n, sphere_pos.sub(plane_pos))
+    let pen = radius - dist
+    if pen <= 0.0 {
+        return Hit1 { hit: 0, point: math.Vec3.ZERO, normal: math.Vec3.new(0.0, -1.0, 0.0), pen: 0.0 }
+    }
+    let point = sphere_pos.sub(n.scale(radius))
+    Hit1 { hit: 1, point: point, normal: n.neg(), pen: pen }
+}
+
+/// 箱と平面。接触点を out_pts へ最大 4 点（深い順の選択後、頂点番号順）書く。法線は箱から平面へ。
+pub fn box_plane_contacts(box_pos: math.Vec3, box_rot: math.Quat, box_half: math.Vec3, plane_pos: math.Vec3, plane_n: math.Vec3, mut out_pts: [math.Vec3], mut out_pens: [f32]) -> u64 {
+    let mut_cpts: [math.Vec3; 8] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+    let mut_cpen: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut_chosen: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let hx = box_half.x
+    let hy = box_half.y
+    let hz = box_half.z
+    let mut_c = 0u64
+    for ci in 0..8u64 {
+        let mut_sx: f32 = -1.0
+        if (ci & 1u64) != 0 { mut_sx = 1.0 }
+        let mut_sy: f32 = -1.0
+        if (ci & 2u64) != 0 { mut_sy = 1.0 }
+        let mut_sz: f32 = -1.0
+        if (ci & 4u64) != 0 { mut_sz = 1.0 }
+        let local = math.Vec3.new(mut_sx * hx, mut_sy * hy, mut_sz * hz)
+        let world = box_pos.add(math.Quat.mul_vec3(box_rot, local))
+        let depth = math.Vec3.dot(plane_n, world.sub(plane_pos))
+        if depth < 0.0 {
+            mut_cpts[mut_c] = world
+            mut_cpen[mut_c] = -depth
+            mut_c += 1
+        }
+    }
+    let mut_want = mut_c
+    if mut_want > 4u64 { mut_want = 4u64 }
+    for _pick in 0..mut_want {
+        let mut_best: i64 = -1
+        let mut_bestp: f32 = -1.0
+        for ci in 0..mut_c {
+            if mut_chosen[ci] == 0 && mut_cpen[ci] > mut_bestp {
+                mut_bestp = mut_cpen[ci]
+                mut_best = ci.to_i64()
+            }
+        }
+        if mut_best < 0 { break }
+        mut_chosen[mut_best.to_u64()] = 1
+    }
+    let mut_k = 0u64
+    for ci in 0..mut_c {
+        if mut_chosen[ci] != 0 {
+            out_pts[mut_k] = mut_cpts[ci]
+            out_pens[mut_k] = mut_cpen[ci]
+            mut_k += 1
+        }
+    }
+    mut_k
+}
+
+// ---- OBB と OBB ----
+
+priv fn clip_poly(pts: [math.Vec3], n: u64, nrm: math.Vec3, offset: f32, mut out: [math.Vec3]) -> u64 {
+    let mut_oc = 0u64
+    for i in 0..n {
+        let cur = pts[i]
+        let ni = if i + 1 == n { 0u64 } else { i + 1 }
+        let nxt = pts[ni]
+        let dc = math.Vec3.dot(nrm, cur) - offset
+        let dn = math.Vec3.dot(nrm, nxt) - offset
+        let in_c = dc <= 0.0
+        let in_n = dn <= 0.0
+        if in_c && in_n {
+            out[mut_oc] = nxt
+            mut_oc += 1
+        } else if in_c && !in_n {
+            let t = dc / (dc - dn)
+            out[mut_oc] = cur.add(nxt.sub(cur).scale(t))
+            mut_oc += 1
+        } else if !in_c && in_n {
+            let t = dc / (dc - dn)
+            out[mut_oc] = cur.add(nxt.sub(cur).scale(t))
+            mut_oc += 1
+            out[mut_oc] = nxt
+            mut_oc += 1
+        }
+    }
+    mut_oc
+}
+
+fn proj_radius(axes: [math.Vec3; 3], halfs: [f32; 3], u: math.Vec3) -> f32 {
+    halfs[0] * std.f32.abs(math.Vec3.dot(axes[0], u))
+        + halfs[1] * std.f32.abs(math.Vec3.dot(axes[1], u))
+        + halfs[2] * std.f32.abs(math.Vec3.dot(axes[2], u))
+}
+
+/// OBB と OBB のマニフォールド。法線は A から B へ。
+pub fn box_box_manifold(a_pos: math.Vec3, a_rot: math.Quat, a_half: math.Vec3, b_pos: math.Vec3, b_rot: math.Quat, b_half: math.Vec3) -> Manifold4 {
+    let a_axes: [math.Vec3; 3] = [math.Quat.mul_vec3(a_rot, math.Vec3.X), math.Quat.mul_vec3(a_rot, math.Vec3.Y), math.Quat.mul_vec3(a_rot, math.Vec3.Z)]
+    let b_axes: [math.Vec3; 3] = [math.Quat.mul_vec3(b_rot, math.Vec3.X), math.Quat.mul_vec3(b_rot, math.Vec3.Y), math.Quat.mul_vec3(b_rot, math.Vec3.Z)]
+    let ah: [f32; 3] = [a_half.x, a_half.y, a_half.z]
+    let bh: [f32; 3] = [b_half.x, b_half.y, b_half.z]
+    let d = b_pos.sub(a_pos)
+    let mut_best = -1.0e30
+    let mut_kind: i32 = -1
+    let mut_axis = math.Vec3.new(0.0, 1.0, 0.0)
+    let mut_ok = true
+    // A の面軸
+    for i in 0..3u64 {
+        let u = a_axes[i]
+        let du = math.Vec3.dot(u, d)
+        let mut_ud = u
+        if du < 0.0 { mut_ud = u.neg() }
+        let sep = std.f32.abs(du) - ah[i] - proj_radius(b_axes, bh, mut_ud)
+        if sep > SAT_TOLERANCE { mut_ok = false }
+        if sep > mut_best {
+            mut_best = sep
+            mut_kind = i.to_i32()
+            mut_axis = mut_ud
+        }
+    }
+    // B の面軸
+    if mut_ok {
+        for j in 0..3u64 {
+            let u = b_axes[j]
+            let du = math.Vec3.dot(u, d)
+            let mut_ud = u
+            if du < 0.0 { mut_ud = u.neg() }
+            let sep = std.f32.abs(du) - bh[j] - proj_radius(a_axes, ah, mut_ud)
+            if sep > SAT_TOLERANCE { mut_ok = false }
+            if sep > mut_best {
+                mut_best = sep
+                mut_kind = 3i32 + j.to_i32()
+                mut_axis = mut_ud
+            }
+        }
+    }
+    // 辺の外積軸
+    if mut_ok {
+        for i in 0..3u64 {
+            for j in 0..3u64 {
+                let c = math.Vec3.cross(a_axes[i], b_axes[j])
+                let len2 = c.length_sq()
+                if len2 < EDGE_AXIS_MIN_SQ { continue }
+                let u = c.scale(1.0 / std.f32.sqrt(len2))
+                let du = math.Vec3.dot(u, d)
+                let mut_ud = u
+                if du < 0.0 { mut_ud = u.neg() }
+                let sep = std.f32.abs(du) - proj_radius(a_axes, ah, mut_ud) - proj_radius(b_axes, bh, mut_ud)
+                if sep > SAT_TOLERANCE { mut_ok = false }
+                if sep > mut_best {
+                    mut_best = sep
+                    mut_kind = 6i32 + (i * 3u64 + j).to_i32()
+                    mut_axis = mut_ud
+                }
+            }
+        }
+    }
+    let mut_res = Manifold4 {
+        count: 0u64,
+        normal: mut_axis,
+        points: [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO],
+        pens: [0.0, 0.0, 0.0, 0.0],
+    }
+    if !mut_ok { return mut_res }
+    if mut_kind >= 6 {
+        // 辺接触: 各箱のサポート辺を求めて最近接点をとる
+        let mut_ei = (mut_kind - 6).to_u64()
+        let ai = mut_ei / 3u64
+        let bj = mut_ei - ai * 3u64
+        let axis = mut_axis
+        let mut_ca = a_pos
+        let mut_cb = b_pos
+        for k in 0..3u64 {
+            if k != ai {
+                let mut_sa: f32 = 1.0
+                if math.Vec3.dot(a_axes[k], axis) < 0.0 { mut_sa = -1.0 }
+                mut_ca = mut_ca.add(a_axes[k].scale(ah[k] * mut_sa))
+            }
+            if k != bj {
+                let mut_sb: f32 = 1.0
+                if math.Vec3.dot(b_axes[k], axis) > 0.0 { mut_sb = -1.0 }
+                mut_cb = mut_cb.add(b_axes[k].scale(bh[k] * mut_sb))
+            }
+        }
+        let a0 = mut_ca.sub(a_axes[ai].scale(ah[ai]))
+        let a1 = mut_ca.add(a_axes[ai].scale(ah[ai]))
+        let b0 = mut_cb.sub(b_axes[bj].scale(bh[bj]))
+        let b1 = mut_cb.add(b_axes[bj].scale(bh[bj]))
+        let cp = math.closest_seg_seg(a0, a1, b0, b1)
+        let mut_pen = -mut_best
+        if mut_pen < 0.0 { mut_pen = 0.0 }
+        mut_res.count = 1u64
+        mut_res.points[0] = cp.point_a.add(cp.point_b).scale(0.5)
+        mut_res.pens[0] = mut_pen
+        return mut_res
+    }
+    // 面接触
+    let mut_ref_is_a = true
+    let mut_ri: u64 = 0
+    if mut_kind < 3 {
+        mut_ref_is_a = true
+        mut_ri = mut_kind.to_u64()
+    } else {
+        mut_ref_is_a = false
+        mut_ri = (mut_kind - 3).to_u64()
+    }
+    let mut_nf = mut_axis
+    if !mut_ref_is_a { mut_nf = mut_axis.neg() }
+    let ref_pos = if mut_ref_is_a { a_pos } else { b_pos }
+    let ref_axes = if mut_ref_is_a { a_axes } else { b_axes }
+    let ref_h = if mut_ref_is_a { ah } else { bh }
+    let inc_pos = if mut_ref_is_a { b_pos } else { a_pos }
+    let inc_axes = if mut_ref_is_a { b_axes } else { a_axes }
+    let inc_h = if mut_ref_is_a { bh } else { ah }
+    let rc = ref_pos.add(mut_nf.scale(ref_h[mut_ri]))
+    let mut_rt1: u64 = 0
+    let mut_rt2: u64 = 1
+    if mut_ri == 0 {
+        mut_rt1 = 1
+        mut_rt2 = 2
+    } else if mut_ri == 1 {
+        mut_rt1 = 0
+        mut_rt2 = 2
+    } else {
+        mut_rt1 = 0
+        mut_rt2 = 1
+    }
+    let rp = ref_axes[mut_rt1]
+    let rq = ref_axes[mut_rt2]
+    let hp = ref_h[mut_rt1]
+    let hq = ref_h[mut_rt2]
+    // 入射面: 参照法線と最も逆向きの面を選ぶ
+    let mut_ik: u64 = 0
+    let mut_ibest: f32 = -1.0
+    for k in 0..3u64 {
+        let dv = std.f32.abs(math.Vec3.dot(inc_axes[k], mut_nf))
+        if dv > mut_ibest {
+            mut_ibest = dv
+            mut_ik = k
+        }
+    }
+    let mut_ni = inc_axes[mut_ik]
+    if math.Vec3.dot(mut_ni, mut_nf) > 0.0 { mut_ni = mut_ni.neg() }
+    let ic = inc_pos.add(mut_ni.scale(inc_h[mut_ik]))
+    let mut_ip1: u64 = 1
+    let mut_ip2: u64 = 2
+    if mut_ik == 0 {
+        mut_ip1 = 1
+        mut_ip2 = 2
+    } else if mut_ik == 1 {
+        mut_ip1 = 0
+        mut_ip2 = 2
+    } else {
+        mut_ip1 = 0
+        mut_ip2 = 1
+    }
+    let ip = inc_axes[mut_ip1].scale(inc_h[mut_ip1])
+    let iq = inc_axes[mut_ip2].scale(inc_h[mut_ip2])
+    let mut_poly_a: [math.Vec3; 12] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+    let mut_poly_b: [math.Vec3; 12] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+    mut_poly_a[0] = ic.sub(ip).sub(iq)
+    mut_poly_a[1] = ic.add(ip).sub(iq)
+    mut_poly_a[2] = ic.add(ip).add(iq)
+    mut_poly_a[3] = ic.sub(ip).add(iq)
+    let mut_np = 4u64
+    let mut_nrm = rp
+    let mut_off = math.Vec3.dot(mut_nrm, rc) + hp
+    mut_np = clip_poly(mut_poly_a, mut_np, mut_nrm, mut_off, mut mut_poly_b)
+    for k in 0..mut_np { mut_poly_a[k] = mut_poly_b[k] }
+    mut_nrm = rp.neg()
+    mut_off = math.Vec3.dot(mut_nrm, rc) + hp
+    mut_np = clip_poly(mut_poly_a, mut_np, mut_nrm, mut_off, mut mut_poly_b)
+    for k in 0..mut_np { mut_poly_a[k] = mut_poly_b[k] }
+    mut_nrm = rq
+    mut_off = math.Vec3.dot(mut_nrm, rc) + hq
+    mut_np = clip_poly(mut_poly_a, mut_np, mut_nrm, mut_off, mut mut_poly_b)
+    for k in 0..mut_np { mut_poly_a[k] = mut_poly_b[k] }
+    mut_nrm = rq.neg()
+    mut_off = math.Vec3.dot(mut_nrm, rc) + hq
+    mut_np = clip_poly(mut_poly_a, mut_np, mut_nrm, mut_off, mut mut_poly_b)
+    for k in 0..mut_np { mut_poly_a[k] = mut_poly_b[k] }
+    let mut_cpts: [math.Vec3; 12] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+    let mut_cpen: [f32; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut_chosen: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut_nc = 0u64
+    for k in 0..mut_np {
+        let pen = -math.Vec3.dot(mut_nf, mut_poly_a[k].sub(rc))
+        if pen >= 0.0 {
+            mut_cpts[mut_nc] = mut_poly_a[k]
+            mut_cpen[mut_nc] = pen
+            mut_nc += 1
+        }
+    }
+    if mut_nc == 0u64 {
+        let mut_pen = -mut_best
+        if mut_pen < 0.0 { mut_pen = 0.0 }
+        mut_res.count = 1u64
+        mut_res.points[0] = a_pos.add(b_pos).scale(0.5)
+        mut_res.pens[0] = mut_pen
+        return mut_res
+    }
+    let mut_want = mut_nc
+    if mut_want > 4u64 { mut_want = 4u64 }
+    for _pick in 0..mut_want {
+        let mut_besti: i64 = -1
+        let mut_bestp: f32 = -1.0
+        for k in 0..mut_nc {
+            if mut_chosen[k] == 0 && mut_cpen[k] > mut_bestp {
+                mut_bestp = mut_cpen[k]
+                mut_besti = k.to_i64()
+            }
+        }
+        if mut_besti < 0 { break }
+        mut_chosen[mut_besti.to_u64()] = 1
+    }
+    let mut_out: u64 = 0
+    for k in 0..mut_nc {
+        if mut_chosen[k] != 0 && mut_out < 4u64 {
+            mut_res.points[mut_out] = mut_cpts[k]
+            mut_res.pens[mut_out] = mut_cpen[k]
+            mut_out += 1
+        }
+    }
+    mut_res.count = mut_out
+    mut_res
+}
+
+// ---- ペア衝突 ----
+
+priv fn collide_pair(mut w: World, a: u64, b: u64) {
+    let sa = w.body_shape[a].to_u64()
+    let sb = w.body_shape[b].to_u64()
+    if sa == 0u64 && sb == 0u64 {
+        collide_sphere_sphere(mut w, a, b)
+        return
+    }
+    if sa == 0u64 && sb == 1u64 {
+        let h = sphere_box_hit(w.body_pos[a], w.body_radius[a], w.body_pos[b], w.body_rot[b], w.body_half[b])
+        if h.hit != 0 { emit_contact(mut w, a, b, h.point, h.normal, h.pen) }
+        return
+    }
+    if sa == 1u64 && sb == 0u64 {
+        let h = sphere_box_hit(w.body_pos[b], w.body_radius[b], w.body_pos[a], w.body_rot[a], w.body_half[a])
+        if h.hit != 0 { emit_contact(mut w, a, b, h.point, h.normal.neg(), h.pen) }
+        return
+    }
+    if sa == 0u64 && sb == 2u64 {
+        let h = sphere_plane_hit(w.body_pos[a], w.body_radius[a], w.body_pos[b], w.body_rot[b])
+        if h.hit != 0 { emit_contact(mut w, a, b, h.point, h.normal, h.pen) }
+        return
+    }
+    if sa == 2u64 && sb == 0u64 {
+        let h = sphere_plane_hit(w.body_pos[b], w.body_radius[b], w.body_pos[a], w.body_rot[a])
+        if h.hit != 0 { emit_contact(mut w, a, b, h.point, h.normal.neg(), h.pen) }
+        return
+    }
+    if sa == 1u64 && sb == 2u64 {
+        let n = math.Quat.mul_vec3(w.body_rot[b], math.Vec3.Y)
+        let mut_pts: [math.Vec3; 4] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+        let mut_pens: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let cnt = box_plane_contacts(w.body_pos[a], w.body_rot[a], w.body_half[a], w.body_pos[b], n, mut mut_pts, mut mut_pens)
+        for k in 0..cnt {
+            emit_contact(mut w, a, b, mut_pts[k], n.neg(), mut_pens[k])
+        }
+        return
+    }
+    if sa == 2u64 && sb == 1u64 {
+        let n = math.Quat.mul_vec3(w.body_rot[a], math.Vec3.Y)
+        let mut_pts: [math.Vec3; 4] = [math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO, math.Vec3.ZERO]
+        let mut_pens: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let cnt = box_plane_contacts(w.body_pos[b], w.body_rot[b], w.body_half[b], w.body_pos[a], n, mut mut_pts, mut mut_pens)
+        for k in 0..cnt {
+            emit_contact(mut w, a, b, mut_pts[k], n, mut_pens[k])
+        }
+        return
+    }
+    if sa == 1u64 && sb == 1u64 {
+        let m = box_box_manifold(w.body_pos[a], w.body_rot[a], w.body_half[a], w.body_pos[b], w.body_rot[b], w.body_half[b])
+        for k in 0..m.count {
+            emit_contact(mut w, a, b, m.points[k], m.normal, m.pens[k])
+        }
+        return
+    }
+}
+
+// ---- スリープと連鎖起床 ----
+
+priv fn is_dormant_dynamic(w: World, b: u64) -> bool {
+    w.body_kind[b] == 1u8 && w.body_sleeping[b] != 0
+}
+
+priv fn wake_pair_scan(mut w: World, mut queue: [u16], mut qlen: [u64], mut queued: [u8]) {
+    let n = w.ct_n.to_u64()
+    let mut_tail = qlen[0]
+    for k in 0..n {
+        let a = w.ct_a[k].to_u64()
+        let b = w.ct_b[k].to_u64()
+        let p = w.ct_point[k]
+        let ra = p.sub(w.body_pos[a])
+        let rb = p.sub(w.body_pos[b])
+        let va = body_point_vel(w, a, ra)
+        let vb = body_point_vel(w, b, rb)
+        let rel = vb.sub(va).length()
+        if is_dormant_dynamic(w, a) && queued[a] == 0 {
+            let mut_moving = false
+            if w.body_kind[b] == 2u8 { mut_moving = true }
+            if w.body_kind[b] == 1u8 && w.body_sleeping[b] == 0 { mut_moving = true }
+            if mut_moving && rel > WAKE_SPEED {
+                queued[a] = 1
+                queue[mut_tail] = a.to_u16()
+                mut_tail += 1
+            }
+        }
+        if is_dormant_dynamic(w, b) && queued[b] == 0 {
+            let mut_moving = false
+            if w.body_kind[a] == 2u8 { mut_moving = true }
+            if w.body_kind[a] == 1u8 && w.body_sleeping[a] == 0 { mut_moving = true }
+            if mut_moving && rel > WAKE_SPEED {
+                queued[b] = 1
+                queue[mut_tail] = b.to_u16()
+                mut_tail += 1
+            }
+        }
+    }
+    // 幅優先で接触グラフをたどる
+    let mut_head = qlen[1]
+    while mut_head < mut_tail {
+        let cur = queue[mut_head].to_u64()
+        mut_head += 1
+        for k in 0..n {
+            let ca = w.ct_a[k].to_u64()
+            let cb = w.ct_b[k].to_u64()
+            let mut_other: i64 = -1
+            if ca == cur { mut_other = cb.to_i64() }
+            if cb == cur { mut_other = ca.to_i64() }
+            if mut_other >= 0 {
+                let o = mut_other.to_u64()
+                if is_dormant_dynamic(w, o) && queued[o] == 0 {
+                    queued[o] = 1
+                    queue[mut_tail] = o.to_u16()
+                    mut_tail += 1
+                }
+            }
+        }
+    }
+    // 起床を適用
+    let mut_i = qlen[1]
+    while mut_i < mut_tail {
+        let b = queue[mut_i].to_u64()
+        w.body_sleeping[b] = 0
+        w.body_sleep_timer[b] = 0.0
+        mut_i += 1
+    }
+    qlen[0] = mut_tail
+    qlen[1] = mut_tail
+}
+
+// ---- サブステップ ----
+
+pub fn World.physics_substep(mut w: World) {
+    let h = FIXED_STEP
+    // 直前の有効値スナップショット
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        w.body_prev_pos[b] = w.body_pos[b]
+        w.body_prev_rot[b] = w.body_rot[b]
+    }
+    // 1. キネマティック姿勢
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 || w.body_kind[b] != 2u8 { continue }
+        let q = math.Quat.integrate(w.body_rot[b], w.body_omega[b], h).normalize_or_identity()
+        w.body_rot[b] = q
+    }
+    // 2. 重力と減衰
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 || w.body_kind[b] != 1u8 || w.body_sleeping[b] != 0 { continue }
+        let mut_v = w.body_vel[b].add(w.gravity.scale(h))
+        let ld = w.body_lin_damp[b]
+        mut_v = mut_v.scale(1.0 / (1.0 + ld * h))
+        w.body_vel[b] = mut_v
+        let ad = w.body_ang_damp[b]
+        w.body_omega[b] = w.body_omega[b].scale(1.0 / (1.0 + ad * h))
+    }
+    // 3-4. 候補ペアと衝突検出
+    w.ct_n = 0
+    for i in 0..w.body_count.to_u64() {
+        if w.body_active[i] == 0 { continue }
+        let ki = w.body_kind[i]
+        for j in (i + 1)..w.body_count.to_u64() {
+            if w.body_active[j] == 0 { continue }
+            let kj = w.body_kind[j]
+            if ki == 0u8 && kj == 0u8 { continue }
+            if ki == 2u8 && kj == 2u8 { continue }
+            collide_pair(mut w, i, j)
+        }
+    }
+    // 4b. 接触による起床と連鎖
+    let mut_q: [u16; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut_qlen: [u64; 2] = [0, 0]
+    let mut_queued: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    if w.ct_n > 0u32 {
+        wake_pair_scan(mut w, mut mut_q, mut mut_qlen, mut mut_queued)
+    }
+    // 5. 速度反復
+    let cnt = w.ct_n.to_u64()
+    // 5a. 接触ごとの前計算
+    for k in 0..cnt {
+        let a = w.ct_a[k].to_u64()
+        let b = w.ct_b[k].to_u64()
+        let n = w.ct_normal[k]
+        let p = w.ct_point[k]
+        let ra = p.sub(w.body_pos[a])
+        let rb = p.sub(w.body_pos[b])
+        // 接線基底
+        let mut_ref = math.Vec3.new(0.0, 1.0, 0.0)
+        if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
+        let t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
+        let t2 = math.Vec3.cross(n, t1)
+        let en = effective_mass(w, a, b, ra, rb, n)
+        let et1 = effective_mass(w, a, b, ra, rb, t1)
+        let et2 = effective_mass(w, a, b, ra, rb, t2)
+        w.ct_eff_n[k] = en
+        w.ct_eff_t1[k] = et1
+        w.ct_eff_t2[k] = et2
+        // 反発バイアス
+        let va = body_point_vel(w, a, ra)
+        let vb = body_point_vel(w, b, rb)
+        let vn0 = math.Vec3.dot(vb.sub(va), n)
+        let mut_bias = 0.0
+        if en > 0.0 && vn0 < -RESTITUTION_THRESHOLD {
+            let mut_e = w.body_restitution[a]
+            if w.body_restitution[b] > mut_e { mut_e = w.body_restitution[b] }
+            let mut_e2 = clampf(mut_e * w.restitution_scale, 0.0, 1.0)
+            mut_bias = -mut_e2 * vn0
+        }
+        w.ct_bias[k] = mut_bias
+    }
+    // 5b. 反復
+    for _iter in 0..SOLVER_ITERATIONS {
+        for k in 0..cnt {
+            let en = w.ct_eff_n[k]
+            if en == 0.0 { continue }
+            let a = w.ct_a[k].to_u64()
+            let b = w.ct_b[k].to_u64()
+            let n = w.ct_normal[k]
+            let p = w.ct_point[k]
+            let ra = p.sub(w.body_pos[a])
+            let rb = p.sub(w.body_pos[b])
+            let mut_ref = math.Vec3.new(0.0, 1.0, 0.0)
+            if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
+            let t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
+            let t2 = math.Vec3.cross(n, t1)
+            // 法線
+            let va = body_point_vel(w, a, ra)
+            let vb = body_point_vel(w, b, rb)
+            let vn = math.Vec3.dot(vb.sub(va), n)
+            let lambda = -(vn - w.ct_bias[k]) * en
+            let mut_new = w.ct_accum_n[k] + lambda
+            if mut_new < 0.0 { mut_new = 0.0 }
+            let mut_dl = mut_new - w.ct_accum_n[k]
+            w.ct_accum_n[k] = mut_new
+            apply_impulse(mut w, a, b, ra, rb, n.scale(mut_dl))
+            // 摩擦
+            let mut_mu = std.f32.sqrt(w.body_friction[a] * w.body_friction[b])
+            let mut_limit = mut_mu * w.ct_accum_n[k]
+            let et1 = w.ct_eff_t1[k]
+            if et1 > 0.0 {
+                let va1 = body_point_vel(w, a, ra)
+                let vb1 = body_point_vel(w, b, rb)
+                let vt1 = math.Vec3.dot(vb1.sub(va1), t1)
+                let mut_c = w.ct_accum_t1[k] + (-vt1 * et1)
+                if mut_c > mut_limit { mut_c = mut_limit }
+                if mut_c < -mut_limit { mut_c = -mut_limit }
+                let mut_d = mut_c - w.ct_accum_t1[k]
+                w.ct_accum_t1[k] = mut_c
+                apply_impulse(mut w, a, b, ra, rb, t1.scale(mut_d))
+            }
+            let et2 = w.ct_eff_t2[k]
+            if et2 > 0.0 {
+                let va2 = body_point_vel(w, a, ra)
+                let vb2 = body_point_vel(w, b, rb)
+                let vt2 = math.Vec3.dot(vb2.sub(va2), t2)
+                let mut_c2 = w.ct_accum_t2[k] + (-vt2 * et2)
+                if mut_c2 > mut_limit { mut_c2 = mut_limit }
+                if mut_c2 < -mut_limit { mut_c2 = -mut_limit }
+                let mut_d2 = mut_c2 - w.ct_accum_t2[k]
+                w.ct_accum_t2[k] = mut_c2
+                apply_impulse(mut w, a, b, ra, rb, t2.scale(mut_d2))
+            }
+        }
+    }
+    // 6. 速度積分と姿勢更新
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 || w.body_kind[b] != 1u8 || w.body_sleeping[b] != 0 { continue }
+        let mut_p = w.body_pos[b].add(w.body_vel[b].scale(h))
+        let mut_q2 = math.Quat.integrate(w.body_rot[b], w.body_omega[b], h).normalize_or_identity()
+        w.body_pos[b] = mut_p
+        w.body_rot[b] = mut_q2
+    }
+    // 7. 位置補正
+    for _pass in 0..POSITION_ITERATIONS {
+        for k in 0..cnt {
+            let pen = w.ct_pen[k]
+            if pen <= CONTACT_SLOP { continue }
+            let a = w.ct_a[k].to_u64()
+            let b = w.ct_b[k].to_u64()
+            let wa = eff_inv_mass(w, a)
+            let wb = eff_inv_mass(w, b)
+            let wsum = wa + wb
+            if wsum <= 0.0 { continue }
+            let corr = CONTACT_PERCENT * (pen - CONTACT_SLOP)
+            let n = w.ct_normal[k]
+            if wa > 0.0 {
+                w.body_pos[a] = w.body_pos[a].sub(n.scale(corr * (wa / wsum)))
+            }
+            if wb > 0.0 {
+                w.body_pos[b] = w.body_pos[b].add(n.scale(corr * (wb / wsum)))
+            }
+        }
+    }
+    // 非有限値の復旧
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        let mut_ok2 = true
+        if !w.body_pos[b].is_finite() { mut_ok2 = false }
+        if !w.body_rot[b].is_finite() { mut_ok2 = false }
+        if !w.body_vel[b].is_finite() { mut_ok2 = false }
+        if !w.body_omega[b].is_finite() { mut_ok2 = false }
+        if !mut_ok2 {
+            w.body_pos[b] = w.body_prev_pos[b]
+            w.body_rot[b] = w.body_prev_rot[b]
+            w.body_vel[b] = math.Vec3.ZERO
+            w.body_omega[b] = math.Vec3.ZERO
+            w.body_sleeping[b] = 1
+            w.body_sleep_timer[b] = 0.0
+        }
+    }
+    // 8. スリープ判定
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 || w.body_kind[b] != 1u8 || w.body_sleeping[b] != 0 { continue }
+        let lin2 = w.body_vel[b].length_sq()
+        let ang2 = w.body_omega[b].length_sq()
+        if lin2 < SLEEP_LIN_SQ && ang2 < SLEEP_ANG_SQ {
+            w.body_sleep_timer[b] += h
+            if w.body_sleep_timer[b] >= SLEEP_TIME {
+                w.body_sleeping[b] = 1
+                w.body_sleep_timer[b] = 0.0
+                w.body_vel[b] = math.Vec3.ZERO
+                w.body_omega[b] = math.Vec3.ZERO
+            }
+        } else {
+            w.body_sleep_timer[b] = 0.0
+        }
+    }
+    // 9. エンティティへ書き戻し
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        let e = w.body_entity[b]
+        if e >= 0 {
+            let es = e.to_u32().to_u64()
+            if es < MAX_ENTITIES && w.ent_active[es] != 0 {
+                w.ent_pos[es] = w.body_pos[b]
+                w.ent_rot[es] = w.body_rot[b]
+            }
+        }
+    }
+    // 10. 時刻とパルス
+    w.time += h
+    pulse_apply(mut w)
+}
+
+pub fn pulse_apply(mut w: World) {
+    if w.pulse_enabled == 0 { return }
+    let l = w.pulse_light
+    if l < 0 { return }
+    let ls = l.to_u32().to_u64()
+    if ls >= w.light_count.to_u64() || w.light_active[ls] == 0 || w.light_kind[ls] != 1u8 { return }
+    let s = std.f32.sin(w.time * w.pulse_speed)
+    let factor = 1.0 - w.pulse_depth * (0.5 + 0.5 * s)
+    w.light_intensity[ls] = w.pulse_base * factor
+}
+
+pub fn World.physics_step(mut w: World, dt: f32) -> i32 {
+    if std.f32.is_nan(dt) { return BS_ERR_RANGE }
+    if w.paused != 0 { return 0 }
+    let mut_dt = clampf(dt, 0.0, 0.05)
+    let ts = w.time_scale
+    if !(ts > 0.0) { return 0 }
+    w.accumulator += mut_dt * ts
+    let mut_steps: i32 = 0
+    while w.accumulator >= FIXED_STEP && mut_steps < 6 {
+        w.accumulator -= FIXED_STEP
+        w.physics_substep()
+        mut_steps += 1
+    }
+    if w.accumulator >= FIXED_STEP { w.accumulator = 0.0 }
+    mut_steps
+}
+
+pub fn World.physics_step_once(mut w: World) -> i32 {
+    w.physics_substep()
+    1
+}
+
+pub fn World.physics_reset(mut w: World) -> i32 {
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        w.body_pos[b] = w.body_init_pos[b]
+        w.body_rot[b] = w.body_init_rot[b]
+        w.body_vel[b] = math.Vec3.ZERO
+        w.body_omega[b] = w.body_init_omega[b]
+        w.body_prev_pos[b] = w.body_init_pos[b]
+        w.body_prev_rot[b] = w.body_init_rot[b]
+        w.body_sleeping[b] = 0
+        w.body_sleep_timer[b] = 0.0
+        let e = w.body_entity[b]
+        if e >= 0 {
+            let es = e.to_u32().to_u64()
+            if es < MAX_ENTITIES && w.ent_active[es] != 0 {
+                w.ent_pos[es] = w.body_pos[b]
+                w.ent_rot[es] = w.body_rot[b]
+            }
+        }
+    }
+    w.accumulator = 0.0
+    w.time = 0.0
+    w.ct_n = 0
+    let l = w.pulse_light
+    if l >= 0 {
+        let ls = l.to_u32().to_u64()
+        if ls < w.light_count.to_u64() && w.light_active[ls] != 0 {
+            w.light_intensity[ls] = w.pulse_base
+        }
+    }
+    BS_OK
+}
+
+pub fn World.set_paused(mut w: World, paused: u32) -> i32 {
+    w.paused = 0
+    if paused != 0u32 { w.paused = 1 }
+    BS_OK
+}
+
+priv fn wake_all_dynamic(mut w: World) {
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] != 0 && w.body_kind[b] == 1u8 && w.body_sleeping[b] != 0 {
+            w.body_sleeping[b] = 0
+            w.body_sleep_timer[b] = 0.0
+        }
+    }
+}
+
+pub fn World.set_gravity(mut w: World, x: f32, y: f32, z: f32) -> i32 {
+    if std.f32.is_nan(x) || std.f32.is_nan(y) || std.f32.is_nan(z) { return BS_ERR_RANGE }
+    w.gravity = math.Vec3.new(clampf(x, -100.0, 100.0), clampf(y, -100.0, 100.0), clampf(z, -100.0, 100.0))
+    wake_all_dynamic(mut w)
+    BS_OK
+}
+
+pub fn World.set_restitution_scale(mut w: World, scale: f32) -> i32 {
+    if std.f32.is_nan(scale) { return BS_ERR_RANGE }
+    w.restitution_scale = clampf(scale, 0.0, 2.0)
+    wake_all_dynamic(mut w)
+    BS_OK
+}
+
+pub fn World.set_time_scale(mut w: World, scale: f32) -> i32 {
+    if std.f32.is_nan(scale) { return BS_ERR_RANGE }
+    w.time_scale = clampf(scale, 0.0, 2.0)
+    BS_OK
+}
+
+pub fn World.set_pulse(mut w: World, enabled: u32) -> i32 {
+    if enabled != 0u32 {
+        w.pulse_enabled = 1
+    } else {
+        w.pulse_enabled = 0
+        let l = w.pulse_light
+        if l >= 0 {
+            let ls = l.to_u32().to_u64()
+            if ls < w.light_count.to_u64() && w.light_active[ls] != 0 {
+                w.light_intensity[ls] = w.pulse_base
+            }
+        }
+    }
+    BS_OK
+}
+
+pub fn World.set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32 {
+    if std.f32.is_nan(base_intensity) || std.f32.is_nan(depth) || std.f32.is_nan(speed) { return BS_ERR_RANGE }
+    if light == -1 {
+        w.pulse_light = -1
+        w.pulse_enabled = 0
+        w.pulse_base = 0.0
+        w.pulse_depth = 0.0
+        w.pulse_speed = 0.0
+        return BS_OK
+    }
+    if light < 0 || light.to_u32() >= w.light_count { return BS_ERR_RANGE }
+    let ls = light.to_u32().to_u64()
+    if w.light_active[ls] == 0 || w.light_kind[ls] != 1u8 { return BS_ERR_RANGE }
+    w.pulse_light = light
+    w.pulse_base = clampf(base_intensity, 0.0, 1000.0)
+    w.pulse_depth = clampf(depth, 0.0, 1.0)
+    w.pulse_speed = clampf(speed, 0.0, 100.0)
+    BS_OK
+}
+
+pub fn World.set_view_mode(mut w: World, mode: u32) -> i32 {
+    if mode > 3u32 { return BS_ERR_RANGE }
+    w.view_mode = mode
+    BS_OK
+}
+
+pub fn World.world_state(w: World, mut out: [f32]) -> i32 {
+    if out.len() < 40u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    for i in 0..40u64 { out[i] = 0.0 }
+    out[0] = w.paused.to_f32()
+    out[1] = w.time_scale
+    out[2] = w.restitution_scale
+    out[3] = w.gravity.x
+    out[4] = w.gravity.y
+    out[5] = w.gravity.z
+    out[6] = w.time
+    out[7] = w.pulse_enabled.to_f32()
+    out[8] = w.view_mode.to_f32()
+    out[9] = w.accumulator
+    out[10] = w.cam_auto.to_f32()
+    out[11] = w.scene_revision.to_f32()
+    out[12] = w.entity_count.to_f32()
+    let mut_active_e: u32 = 0
+    for i in 0..w.entity_count.to_u64() {
+        if w.ent_active[i] != 0 { mut_active_e += 1 }
+    }
+    let mut_active_b: u32 = 0
+    for i in 0..w.body_count.to_u64() {
+        if w.body_active[i] != 0 { mut_active_b += 1 }
+    }
+    out[13] = mut_active_e.to_f32()
+    out[14] = w.body_count.to_f32()
+    out[15] = mut_active_b.to_f32()
+    BS_OK
+}

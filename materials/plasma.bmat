@@ -1,0 +1,26 @@
+{
+  "format": "bloodstone.material",
+  "version": 1,
+  "name": "plasma",
+  "kind": "plasma",
+  "baseColor": [
+    0.05,
+    0.12,
+    0.15,
+    1
+  ],
+  "metallic": 0,
+  "roughness": 0.3,
+  "emissive": [
+    0.25,
+    0.85,
+    1
+  ],
+  "emissiveStrength": 6,
+  "params": [
+    1.4,
+    1.8,
+    2.2,
+    0.35
+  ]
+}

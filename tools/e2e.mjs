@@ -1,0 +1,811 @@
+// ブラウザ E2E（SPEC 17.3）。`node tools/e2e.mjs` で実行する。
+// 自分自身を ego-browser nodejs に読み込ませ、ブラウザ側の検証スクリプトとして再実行する。
+
+const fs = await import("node:fs");
+
+if (typeof globalThis.createTaskSpace !== "function") {
+  const path = await import("node:path");
+  const { spawnSync, spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const port = Number(process.env.BLOODSTONE_PORT || 4173);
+  const health = `http://localhost:${port}/web/index.html`;
+
+  async function alive() {
+    try {
+      const res = await fetch(health);
+      return res.status === 200;
+    } catch {
+      return false;
+    }
+  }
+
+  let server = null;
+  if (!(await alive())) {
+    const log = fs.openSync("/tmp/bloodstone-serve-e2e.log", "w");
+    server = spawn(process.execPath, [path.join(root, "tools/serve.mjs"), "--port", String(port), "--quiet"], {
+      cwd: root,
+      stdio: ["ignore", log, log],
+    });
+    for (let i = 0; i < 100 && !(await alive()); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!(await alive())) {
+      server.kill();
+      console.error("e2e: ローカルサーバーを起動できませんでした。");
+      process.exit(1);
+    }
+  }
+
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const prelude = `const E2E_ROOT = ${JSON.stringify(root)};\nconst E2E_PORT = ${port};\n`;
+  const res = spawnSync("ego-browser", ["nodejs"], {
+    input: prelude + source,
+    stdio: ["pipe", "inherit", "inherit"],
+    cwd: root,
+    timeout: 420000,
+  });
+  let status = res.status ?? 1;
+  if (res.error) {
+    console.error("e2e: ego-browser の実行に失敗しました:", res.error.message);
+    status = 1;
+  }
+  if (server) server.kill();
+  if (status === 0) {
+    const finish = [
+      'const NAME = "bloodstone e2e";',
+      "const entry = (await listTaskSpaces()).find((s) => s.name === NAME);",
+      "if (entry) { const task = await useTaskSpace(NAME); await task.finish({ keep: [] }); }",
+      'console.log("e2e space finished");',
+    ].join("\n");
+    spawnSync("ego-browser", ["nodejs"], {
+      input: finish,
+      stdio: ["pipe", "inherit", "inherit"],
+      cwd: root,
+      timeout: 60000,
+    });
+  }
+  process.exit(status);
+}
+
+// ---- ここから ego-browser 内 ----
+
+const ROOT = E2E_ROOT;
+const PORT = E2E_PORT;
+const BASE = `http://localhost:${PORT}`;
+const OUT = `${ROOT}/tests/fixtures/out`;
+const TMP = `${(await import("node:os")).tmpdir()}/bloodstone-e2e`;
+fs.mkdirSync(TMP, { recursive: true });
+fs.mkdirSync(OUT, { recursive: true });
+
+let failed = 0;
+let passed = 0;
+function check(name, ok, detail) {
+  if (ok) {
+    passed += 1;
+    console.log(`ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail !== undefined ? ` ${JSON.stringify(detail)}` : ""}`);
+  }
+}
+
+const NAME = "bloodstone e2e";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+let task;
+if (!entry) task = await createTaskSpace(NAME);
+else if (entry.ownership === "user") task = await claimTaskSpace(NAME);
+else if (entry.ownership === "agentDelegatedToUser") task = await takeOverTaskSpace(NAME);
+else {
+  try {
+    task = await useTaskSpace(NAME);
+  } catch {
+    task = await claimTaskSpace(NAME);
+  }
+}
+let page;
+try {
+  page = task.page("p1");
+} catch {
+  const tabs = await task.tabs();
+  page = task.page(tabs[0].label);
+}
+
+await page.cdp("Page.addScriptToEvaluateOnNewDocument", {
+  source: [
+    "window.__e2eErrors = [];",
+    "const __oe = console.error;",
+    "console.error = function (...a) { window.__e2eErrors.push('console: ' + a.map(String).join(' ')); __oe.apply(console, a); };",
+    "window.addEventListener('error', (e) => window.__e2eErrors.push('error: ' + e.message));",
+    "window.addEventListener('unhandledrejection', (e) => window.__e2eErrors.push('rejection: ' + ((e.reason && e.reason.message) || e.reason)));",
+  ].join("\n"),
+});
+
+const metrics = (w, h) => page.cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+const waitReady = () => page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
+const waitTime = (ms) => page.waitForTimeout(ms);
+const state = () =>
+  page.evaluate(() => {
+    const bs = window.__bloodstone;
+    const eng = bs && bs.engine;
+    return {
+      st: eng ? Array.from(eng.worldState()) : null,
+      cam: eng ? Array.from(eng.cameraRead()) : null,
+      stats: bs && bs.stats ? bs.stats : null,
+      sel: bs && bs.state ? bs.state.selected : null,
+      errors: window.__e2eErrors || [],
+      ready: window.__bloodstoneReady || null,
+      err: window.__bloodstoneError || null,
+    };
+  });
+const notes = () =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll(".notification")).map((n) => ({
+      role: n.getAttribute("role"),
+      msg: n.querySelector(".notification-msg").textContent,
+    })),
+  );
+const clearNotes = () => page.evaluate(() => document.querySelectorAll(".notification-close").forEach((b) => b.click()));
+const pngSize = (p) => {
+  const b = fs.readFileSync(p);
+  return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), bytes: b.length };
+};
+
+// ---- 1. ショーケース初期化 ----
+
+await metrics(1440, 900);
+await page.cdp("Emulation.setEmulatedMedia", { features: [] });
+await page.goto(`${BASE}/web/?mode=showcase`);
+await waitReady();
+await waitTime(500);
+let s = await state();
+check(
+  "1. showcase が 1440×900 で初期化され、コンソールエラー 0",
+  s.ready === "1" && !s.err && s.errors.length === 0 && !!s.stats && s.stats.backend === "WebGL2",
+  { ready: s.ready, err: s.err, errors: s.errors, stats: s.stats },
+);
+
+// ---- 2. ショーケースの内容 ----
+
+const shot1 = `${OUT}/e2e-01-showcase.png`;
+await page.screenshot({ path: shot1 });
+const dim1 = pngSize(shot1);
+check(
+  "2. ショーケースのエンティティ 34・ボディ 31・スクリーンショット 1440×900",
+  s.st[12] === 34 && s.st[14] === 31 && dim1.w === 1440 && dim1.h === 900,
+  { st: s.st.slice(0, 16), dim1 },
+);
+
+// ---- 3. カメラ操作 ----
+
+const rect = await page.evaluate(() => {
+  const r = document.getElementById("view").getBoundingClientRect();
+  return { x: r.x, y: r.y, w: r.width, h: r.height };
+});
+const cx = Math.round(rect.x + rect.w / 2);
+const cy = Math.round(rect.y + rect.h / 2);
+const cam0 = (await state()).cam;
+await page.mouse.move(cx, cy, { label: "orbit start" });
+await page.mouse.down({ label: "orbit down" });
+await page.mouse.move(cx + 140, cy + 30, { label: "orbit drag" });
+await page.mouse.up({ label: "orbit up" });
+await waitTime(150);
+const cam1 = (await state()).cam;
+check("3a. ドラッグでカメラが周回する", Math.abs(cam1[3] - cam0[3]) > 0.15, { yaw0: cam0[3], yaw1: cam1[3] });
+await page.mouse.move(cx, cy, { label: "wheel position" });
+await page.mouse.wheel(0, 300, { label: "wheel zoom" });
+await waitTime(150);
+const cam2 = (await state()).cam;
+check("3b. ホイールでカメラ距離が変わる", Math.abs(cam2[5] - cam1[5]) > 0.5, { dist0: cam1[5], dist1: cam2[5] });
+await page.keyboard.down("Shift");
+await page.mouse.move(cx, cy, { label: "pan start" });
+await page.mouse.down({ label: "pan down" });
+await page.mouse.move(cx + 90, cy - 40, { label: "pan drag" });
+await page.mouse.up({ label: "pan up" });
+await page.keyboard.up("Shift");
+await waitTime(150);
+const cam3 = (await state()).cam;
+const panDist = Math.hypot(cam3[0] - cam2[0], cam3[1] - cam2[1], cam3[2] - cam2[2]);
+check("3c. Shift + ドラッグでカメラ注視点が移動する", panDist > 0.1, { target0: cam2.slice(0, 3), target1: cam3.slice(0, 3) });
+
+// ---- 4. 再生制御・表示モード・自動周回 ----
+
+await page.click("#btn-play");
+await waitTime(180);
+s = await state();
+let ui = await page.evaluate(() => ({
+  run: document.getElementById("stat-run").textContent,
+  label: document.getElementById("play-label").textContent,
+  statePaused: window.__bloodstone.state.paused,
+}));
+check("4a. 一時停止で状態と文言が変わる", s.st[0] === 1 && ui.run === "一時停止" && ui.label === "一時停止" && ui.statePaused === true, { st0: s.st[0], ui });
+
+const t0 = s.st[6];
+await page.click("#btn-step");
+await waitTime(180);
+s = await state();
+check("4b. ステップで時間が進む", s.st[6] > t0 + 0.005, { t0, t1: s.st[6] });
+
+await page.click("#btn-reset");
+await waitTime(180);
+s = await state();
+check("4c. リセットで時間が 0 に戻る", Math.abs(s.st[6]) < 1e-4, { t: s.st[6] });
+
+const viewResults = [];
+for (const v of [1, 2, 3, 0]) {
+  await page.click(`.view-btn[data-view="${v}"]`);
+  await waitTime(150);
+  const vv = await page.evaluate(() => ({
+    mode: window.__bloodstone.engine.viewMode(),
+    pressed: Array.from(document.querySelectorAll(".view-btn"))
+      .filter((b) => b.getAttribute("aria-pressed") === "true")
+      .map((b) => Number(b.dataset.view)),
+  }));
+  viewResults.push({ v, mode: vv.mode, pressed: vv.pressed });
+}
+check(
+  "4d. 表示モード 4 種が切り替わる",
+  viewResults.every((r) => r.mode === r.v && r.pressed.length === 1 && r.pressed[0] === r.v),
+  viewResults,
+);
+
+const auto0 = (await state()).st[10];
+await page.click("#btn-auto");
+await waitTime(180);
+s = await state();
+ui = await page.evaluate(() => ({ pressed: document.getElementById("btn-auto").getAttribute("aria-pressed") }));
+check(
+  "4e. 自動周回トグルが状態と aria-pressed に反映される",
+  s.st[10] === (auto0 ? 0 : 1) && ui.pressed === (s.st[10] ? "true" : "false"),
+  { auto0, auto1: s.st[10], ui },
+);
+await page.screenshot({ path: `${OUT}/e2e-04-paused.png` });
+
+// ---- 5. エディタとトランスフォーム編集 ----
+
+await page.click("#btn-editor");
+await page.waitForFunction(() => document.body.dataset.mode === "editor");
+await page.waitForSelector(".entity-row");
+const rows0 = await page.evaluate(() => document.querySelectorAll(".entity-row").length);
+await page.click('.entity-row[data-index="5"] .entity-name');
+await page.waitForSelector("#insp-pos-x");
+s = await state();
+if (s.st[0] === 0) {
+  await page.click("#btn-play");
+  await waitTime(180);
+}
+if ((await state()).st[10] !== 0) {
+  await page.click("#btn-auto");
+  await waitTime(120);
+}
+await page.focus("#insp-pos-x");
+await page.fill("#insp-pos-x", "2.5");
+await page.press("#insp-pos-x", "Tab");
+await page
+  .waitForFunction(() => Math.abs(window.__bloodstone.engine.entityRead(5)[8] - 2.5) < 0.001, undefined, { timeout: 3000 })
+  .catch(() => {});
+await page.click('.entity-row[data-index="6"] .entity-name');
+await page.waitForSelector("#insp-name");
+await page.click('.entity-row[data-index="5"] .entity-name');
+await page.waitForSelector("#insp-pos-x");
+const posVal = await page.evaluate(() => ({
+  input: document.getElementById("insp-pos-x").value,
+  engine: window.__bloodstone.engine.entityRead(5)[8],
+}));
+check(
+  "5. 位置 X の変更が保持される",
+  rows0 === 34 && Number(posVal.input) === 2.5 && Math.abs(posVal.engine - 2.5) < 0.001,
+  { rows0, posVal },
+);
+await page.screenshot({ path: `${OUT}/e2e-05-editor.png` });
+
+// ---- 6. 追加と削除 ----
+
+await page.click("#btn-add");
+await page.waitForSelector("#add-menu:not([hidden])");
+await page.click("#btn-add-sphere");
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 35, undefined, { timeout: 3000 });
+const added = await page.evaluate(() => ({
+  sel: window.__bloodstone.state.selected,
+  name: document.getElementById("insp-name") ? document.getElementById("insp-name").value : null,
+}));
+await page.click('.entity-row[data-index="34"] .row-btn-danger');
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 34, undefined, { timeout: 3000 });
+const deleted = await page.evaluate(() => ({
+  sel: window.__bloodstone.state.selected,
+  empty: document.querySelector(".insp-empty") ? document.querySelector(".insp-empty").textContent : null,
+  rows: document.querySelectorAll(".entity-row").length,
+}));
+check(
+  "6. 球を追加して削除すると選択が解除される",
+  added.sel === 34 && added.name === "Entity 35" && deleted.rows === 34 && deleted.sel === -1 && deleted.empty === "エンティティを選択してください",
+  { added, deleted },
+);
+
+// ---- 7. マテリアル編集 ----
+
+await clearNotes();
+await page.click('.entity-name:text-is("Sphere 1")');
+await page.waitForSelector("#insp-roughness");
+await waitTime(300);
+await page.screenshot({ path: `${OUT}/e2e-07-mat-before.png` });
+const readMat = () =>
+  page.evaluate(() => {
+    const eng = window.__bloodstone.engine;
+    const e = eng.entityRead(window.__bloodstone.state.selected);
+    const spec = eng.materialRead(e[2] | 0);
+    return {
+      name: eng.materialName(e[2] | 0),
+      roughness: spec[6],
+      base: [spec[1], spec[2], spec[3]],
+      hex: document.getElementById("insp-base-color-hex").value,
+      range: document.getElementById("insp-roughness-range").value,
+    };
+  });
+const matBefore = await readMat();
+await page.focus("#insp-roughness");
+await page.fill("#insp-roughness", "0.05");
+await page.press("#insp-roughness", "Tab");
+await waitTime(150);
+await page.focus("#insp-base-color-hex");
+await page.fill("#insp-base-color-hex", "#ff3366");
+await page.press("#insp-base-color-hex", "Tab");
+await waitTime(350);
+await page.screenshot({ path: `${OUT}/e2e-07-mat-after.png` });
+const matAfter = await readMat();
+check(
+  "7. ラフネスとベースカラーの変更がマテリアルへ反映される",
+  Math.abs(matAfter.roughness - 0.05) < 0.001 &&
+    matAfter.hex === "#ff3366" &&
+    matAfter.range === "0.05" &&
+    Math.abs(matAfter.base[0] - matBefore.base[0]) > 0.1,
+  { matBefore, matAfter },
+);
+
+// ---- 8. 物理ボディ追加と再生 ----
+
+await page.click("#btn-add");
+await page.waitForSelector("#add-menu:not([hidden])");
+await page.click("#btn-add-sphere");
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 35, undefined, { timeout: 3000 });
+await page.waitForSelector("#btn-body-add");
+const pre8 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const i = window.__bloodstone.state.selected;
+  const e = eng.entityRead(i);
+  return { i, has: e[5], pos: [e[8], e[9], e[10]] };
+});
+await page.click("#btn-body-add");
+await page.waitForSelector("#btn-body-remove");
+const bodied = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const i = window.__bloodstone.state.selected;
+  const e = eng.entityRead(i);
+  return {
+    has: e[5],
+    kind: e[6],
+    shape: e[7],
+    radius: e[18],
+    mass: e[22],
+    shapeText: Array.from(document.querySelectorAll(".readonly-value")).map((n) => n.textContent),
+  };
+});
+await page.click("#btn-play");
+await page
+  .waitForFunction(
+    (y0) => {
+      const eng = window.__bloodstone.engine;
+      const e = eng.entityRead(window.__bloodstone.state.selected);
+      return e && Math.abs(e[9] - y0) > 0.1;
+    },
+    pre8.pos[1],
+    { timeout: 5000 },
+  )
+  .catch(() => {});
+const post8 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const i = window.__bloodstone.state.selected;
+  const e = eng.entityRead(i);
+  return { pos: [e[8], e[9], e[10]], vel: [e[30], e[31], e[32]], paused: eng.worldState()[0] };
+});
+await page.screenshot({ path: `${OUT}/e2e-08-physics.png` });
+await page.click("#btn-play");
+await waitTime(180);
+const paused8 = (await state()).st[0];
+check(
+  "8. 物理ボディ追加と再生で球が落下する",
+  pre8.has < 0.5 &&
+    bodied.has >= 0.5 &&
+    bodied.kind === 1 &&
+    bodied.shape === 0 &&
+    Math.abs(bodied.radius - 0.5) < 0.05 &&
+    post8.paused === 0 &&
+    Math.abs(post8.pos[1] - pre8.pos[1]) > 0.1 &&
+    paused8 === 1,
+  { pre8, bodied, post8, paused8 },
+);
+await page.click('.entity-row[data-index="34"] .row-btn-danger');
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 34, undefined, { timeout: 3000 });
+await clearNotes();
+
+// ---- 9. .bscene 保存と再入力 ----
+
+const rowCount9 = await page.evaluate(() => document.querySelectorAll(".entity-row").length);
+const dlP = page.waitForEvent("download", { timeout: 15000 });
+await page.click("#btn-save");
+const dl = await dlP;
+const savedName = dl.suggestedFilename();
+const savedPath = `${OUT}/e2e-scene.bscene`;
+await dl.saveAs(savedPath);
+const savedBuf = fs.readFileSync(savedPath);
+let savedJson = null;
+try {
+  savedJson = JSON.parse(savedBuf.toString("utf8"));
+} catch {
+  savedJson = null;
+}
+const rt = await page.evaluate(async (b64) => {
+  const bin = atob(b64);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const mod = await import("/web/wasm.js");
+  const { instance } = await WebAssembly.instantiate(await (await fetch("/dist/bloodstone.wasm")).arrayBuffer(), {});
+  const eng = new mod.Engine(instance);
+  const rc = eng.sceneLoad(u8);
+  return { rc, entities: eng.entityCount(), active: eng.worldState()[13] };
+}, savedBuf.toString("base64"));
+check(
+  "9. .bscene を保存し bs_scene_load に再入力できる",
+  savedName === "scene.bscene" &&
+    !!savedJson &&
+    savedJson.format === "bloodstone.scene" &&
+    savedJson.version === 1 &&
+    rt.rc === rowCount9 &&
+    rt.entities === rowCount9,
+  { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
+);
+await clearNotes();
+
+// ---- 10. glTF 取り込み ----
+
+const ch10 = page.waitForFileChooser({ timeout: 10000 });
+await page.click("#btn-gltf");
+const chooser10 = await ch10;
+await chooser10.setFiles(`${ROOT}/assets/sample.glb`);
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 38, undefined, { timeout: 5000 });
+const g10 = await page.evaluate(() => ({
+  rows: document.querySelectorAll(".entity-row").length,
+  notes: Array.from(document.querySelectorAll(".notification-msg")).map((n) => n.textContent),
+}));
+await page.screenshot({ path: `${OUT}/e2e-10-gltf.png` });
+check("10. glTF 取り込みでエンティティが 4 件増える", g10.rows === 38 && g10.notes.some((t) => t.includes("4 件")), g10);
+await clearNotes();
+
+// ---- 11. 入力欄フォーカス中のショートカット無効化 ----
+
+await page.click('.entity-row[data-index="0"] .entity-name');
+await page.waitForSelector("#insp-name");
+if ((await state()).st[0] === 0) {
+  await page.click("#btn-play");
+  await waitTime(180);
+}
+const before11 = await page.evaluate(() => ({
+  paused: window.__bloodstone.engine.worldState()[0],
+  sel: window.__bloodstone.state.selected,
+  rows: document.querySelectorAll(".entity-row").length,
+}));
+await page.focus("#insp-name");
+await page.keyboard.press("Space");
+await waitTime(180);
+const afterSpace = await page.evaluate(() => ({
+  paused: window.__bloodstone.engine.worldState()[0],
+  sel: window.__bloodstone.state.selected,
+  name: document.getElementById("insp-name").value,
+}));
+await page.keyboard.press("Delete");
+await page.keyboard.press("Backspace");
+await waitTime(180);
+const afterDel = await page.evaluate(() => ({
+  sel: window.__bloodstone.state.selected,
+  rows: document.querySelectorAll(".entity-row").length,
+  name: document.getElementById("insp-name").value,
+}));
+await page.fill("#insp-name", "Floor");
+await page.evaluate(() => document.activeElement && document.activeElement.blur());
+await waitTime(180);
+await page.keyboard.press("Space");
+await waitTime(250);
+const resumed = await page.evaluate(() => ({
+  paused: window.__bloodstone.engine.worldState()[0],
+  active: document.activeElement ? document.activeElement.id || document.activeElement.tagName : null,
+}));
+await page.keyboard.press("Space");
+await waitTime(180);
+const pausedAgain = (await state()).st[0];
+check(
+  "11. 入力欄フォーカス中は Space と Delete が効かず、外すと再び効く",
+  before11.paused === 1 &&
+    afterSpace.paused === 1 &&
+    afterSpace.sel === 0 &&
+    afterSpace.name.length === 6 &&
+    afterSpace.name.trim() === "Floor" &&
+    afterDel.sel === 0 &&
+    afterDel.rows === 38 &&
+    afterDel.name.length < 6 &&
+    resumed.paused === 0 &&
+    resumed.active !== "insp-name" &&
+    pausedAgain === 1,
+  { before11, afterSpace, afterDel, resumed, pausedAgain },
+);
+await clearNotes();
+
+// ---- 12. prefers-reduced-motion ----
+
+await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+await page.goto(`${BASE}/web/?mode=editor`);
+await waitReady();
+await waitTime(500);
+const rm1 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const st = Array.from(eng.worldState());
+  const cs = (sel) => getComputedStyle(document.querySelector(sel)).transitionDuration;
+  return {
+    reduce: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    paused: st[0],
+    auto: st[10],
+    time: st[6],
+    tr: cs(".btn"),
+    panelTr: cs(".panel"),
+    autoPressed: document.getElementById("btn-auto").getAttribute("aria-pressed"),
+    run: document.getElementById("stat-run").textContent,
+  };
+});
+await waitTime(700);
+const rm2 = await page.evaluate(() => {
+  const st = Array.from(window.__bloodstone.engine.worldState());
+  return { paused: st[0], time: st[6] };
+});
+await page.screenshot({ path: `${OUT}/e2e-12-reduced-motion.png` });
+await page.click("#btn-play");
+await waitTime(450);
+const rm3 = await page.evaluate(() => {
+  const st = Array.from(window.__bloodstone.engine.worldState());
+  return { paused: st[0], time: st[6] };
+});
+check(
+  "12. reduced-motion で自動周回 0・遷移 0・再生を押すまで物理が進まない",
+  rm1.reduce &&
+    rm1.auto === 0 &&
+    rm1.paused === 1 &&
+    rm1.tr === "0s" &&
+    rm1.panelTr === "0s" &&
+    rm1.autoPressed === "false" &&
+    Math.abs(rm2.time - rm1.time) < 1e-4 &&
+    rm3.paused === 0 &&
+    rm3.time > rm1.time + 0.05,
+  { rm1, rm2, rm3 },
+);
+await page.cdp("Emulation.setEmulatedMedia", { features: [] });
+
+// ---- 13. 幅 800px と 375px の引き出し ----
+
+async function drawerCase(width, height, tag) {
+  await metrics(width, height);
+  await page.goto(`${BASE}/web/?mode=editor`);
+  await waitReady();
+  await page.waitForSelector(".entity-row");
+  await waitTime(300);
+  const base = await page.evaluate(() => {
+    const b = document.getElementById("btn-drawer-scene");
+    const r = b.getBoundingClientRect();
+    const label = b.querySelector(".drawer-label");
+    return {
+      vw: window.innerWidth,
+      scrollW: document.documentElement.scrollWidth,
+      scrollH: document.documentElement.scrollHeight,
+      innerH: window.innerHeight,
+      btnW: r.width,
+      btnText: b.innerText.trim(),
+      labelDisplay: label ? getComputedStyle(label).display : "none",
+    };
+  });
+  const box = (id) =>
+    page.evaluate((pid) => {
+      const p = document.getElementById(pid);
+      const r = p.getBoundingClientRect();
+      return { open: p.classList.contains("open"), x: r.x, right: r.right, w: r.width, scrollW: document.documentElement.scrollWidth };
+    }, id);
+
+  await page.click("#btn-drawer-scene");
+  await waitTime(350);
+  const openScene = await box("panel-scene");
+  const expandedScene = await page.evaluate(() => document.getElementById("btn-drawer-scene").getAttribute("aria-expanded"));
+  await page.screenshot({ path: `${OUT}/e2e-13-${tag}-scene.png` });
+  await page.click("#btn-drawer-scene");
+  await waitTime(350);
+  const closedScene = await box("panel-scene");
+
+  await page.click("#btn-drawer-inspector");
+  await waitTime(350);
+  const openInsp = await box("panel-inspector");
+  const expandedInsp = await page.evaluate(() => document.getElementById("btn-drawer-inspector").getAttribute("aria-expanded"));
+  await page.screenshot({ path: `${OUT}/e2e-13-${tag}-inspector.png` });
+  await page.click("#btn-drawer-inspector");
+  await waitTime(350);
+  const closedInsp = await box("panel-inspector");
+
+  const ok =
+    base.vw === width &&
+    base.scrollW === width &&
+    openScene.open &&
+    openScene.x >= 0 &&
+    openScene.right <= width + 0.5 &&
+    !closedScene.open &&
+    (closedScene.right <= 0.5 || closedScene.x >= width - 0.5) &&
+    openInsp.open &&
+    openInsp.right <= width + 0.5 &&
+    openInsp.x >= -0.5 &&
+    !closedInsp.open &&
+    (closedInsp.x >= width - 0.5 || closedInsp.right <= 0.5) &&
+    expandedScene === "true" &&
+    expandedInsp === "true" &&
+    openScene.scrollW === width &&
+    closedScene.scrollW === width &&
+    openInsp.scrollW === width &&
+    closedInsp.scrollW === width;
+  check(`13. 幅 ${tag}px で引き出しが開閉でき横スクロールなし`, ok, { base, openScene, closedScene, openInsp, closedInsp, expandedScene, expandedInsp });
+  return base;
+}
+const base800 = await drawerCase(800, 700, "800");
+const base375 = await drawerCase(375, 700, "375");
+check(
+  "13e. 幅 800 ではラベル、375 ではアイコンのみ表示",
+  base800.btnText === "シーン" && base800.labelDisplay !== "none" && base375.btnText === "" && base375.labelDisplay === "none",
+  { base800, base375 },
+);
+
+// ---- 14. plain モード lit ----
+
+await metrics(800, 600);
+await page.goto(`${BASE}/web/?mode=plain&w=800&h=600&steps=0&view=lit`);
+await waitReady();
+await waitTime(350);
+const p14 = await page.evaluate(() => {
+  const c = document.getElementById("view");
+  const r = c.getBoundingClientRect();
+  return {
+    ready: window.__bloodstoneReady,
+    err: window.__bloodstoneError || null,
+    w: c.width,
+    h: c.height,
+    rw: Math.round(r.width),
+    rh: Math.round(r.height),
+    scrollW: document.documentElement.scrollWidth,
+    errors: window.__e2eErrors || [],
+  };
+});
+const shot14 = `${OUT}/e2e-14-plain-lit.png`;
+await page.screenshot({ path: shot14 });
+const dim14 = pngSize(shot14);
+check(
+  "14. plain モード lit が 800×600 で描画される",
+  p14.ready === "1" && !p14.err && p14.w === 800 && p14.h === 600 && p14.rw === 800 && p14.rh === 600 && dim14.w === 800 && dim14.h === 600 && p14.errors.length === 0,
+  { p14, dim14 },
+);
+
+// ---- 15. plain モード scene + gltf ----
+
+await page.goto(
+  `${BASE}/web/?mode=plain&w=800&h=600&steps=0&view=lit&gltf=${encodeURIComponent("/assets/sample.glb")}&scene=${encodeURIComponent("/tests/fixtures/out/e2e-scene.bscene")}`,
+);
+await waitReady();
+await waitTime(350);
+const p15 = await page.evaluate(() => {
+  const c = document.getElementById("view");
+  return {
+    ready: window.__bloodstoneReady,
+    err: window.__bloodstoneError || null,
+    w: c.width,
+    h: c.height,
+    errors: window.__e2eErrors || [],
+    stats: window.__bloodstone.stats || null,
+  };
+});
+const shot15 = `${OUT}/e2e-15-plain-gltf-scene.png`;
+await page.screenshot({ path: shot15 });
+const dim15 = pngSize(shot15);
+check(
+  "15. plain モードで scene と gltf を併用して描画される",
+  p15.ready === "1" && !p15.err && p15.w === 800 && p15.h === 600 && dim15.w === 800 && dim15.h === 600 && p15.errors.length === 0 && !!p15.stats && p15.stats.entities === 38,
+  { p15, dim15 },
+);
+
+// ---- 16. 追加: エラー通知とファイル検証（SPEC 14.5） ----
+
+await metrics(1440, 900);
+await page.goto(`${BASE}/web/?mode=editor`);
+await waitReady();
+await page.waitForSelector(".entity-row");
+await waitTime(300);
+await page.click('.entity-row[data-index="5"] .entity-name');
+await page.waitForSelector("#insp-material");
+const snap16 = () =>
+  page.evaluate(() => ({
+    rows: document.querySelectorAll(".entity-row").length,
+    matOpts: document.querySelectorAll("#insp-material option").length,
+    selMat: (() => {
+      const sel = document.getElementById("insp-material");
+      return sel && sel.selectedOptions.length ? sel.selectedOptions[0].textContent : null;
+    })(),
+  }));
+const before16 = await snap16();
+
+async function pickWith(button, file) {
+  const ch = page.waitForFileChooser({ timeout: 10000 });
+  await page.click(button);
+  const chooser = await ch;
+  await chooser.setFiles(file);
+}
+
+await pickWith("#btn-mat-import", `${ROOT}/tests/fixtures/invalid/invalid.bmat`);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 5000 });
+const n1 = await notes();
+await page.click(".notification-close");
+const closedN = await page.evaluate(() => document.querySelectorAll(".notification").length);
+check(
+  "16a. 不正な .bmat は alert 通知になり、状態は変わらず、閉じるボタンで消える",
+  n1.length === 1 && n1[0].role === "alert" && n1[0].msg === "ファイルの形式が正しくありません。" && closedN === 0,
+  { n1, closedN },
+);
+
+await pickWith("#btn-gltf", `${ROOT}/tests/fixtures/invalid/invalid.glb`);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 8000 });
+const n2 = await notes();
+await clearNotes();
+
+await pickWith("#btn-load", `${ROOT}/tests/fixtures/invalid/invalid.bscene`);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 5000 });
+const n3 = await notes();
+await clearNotes();
+
+const bigFile = `${TMP}/big.bmat`;
+fs.writeFileSync(bigFile, Buffer.alloc(4 * 1024 * 1024 + 1, 0x20));
+await pickWith("#btn-mat-import", bigFile);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 5000 });
+const n4 = await notes();
+const after16 = await snap16();
+check(
+  "16b. 不正な glb / bscene と 4MiB 超ファイルを日本語エラーで拒否",
+  n2[0] && n2[0].role === "alert" && n2[0].msg === "ファイルの形式が正しくありません。" &&
+    n3[0] && n3[0].role === "alert" && n3[0].msg === "ファイルの形式が正しくありません。" &&
+    n4[0] && n4[0].role === "alert" && n4[0].msg === "ファイルが大きすぎます（4 MiB を超えています）。" &&
+    JSON.stringify(after16) === JSON.stringify(before16),
+  { n2, n3, n4, before16, after16 },
+);
+
+// 複数通知の重ね表示（スクリーンショット用）
+await pickWith("#btn-gltf", `${ROOT}/tests/fixtures/invalid/invalid.glb`);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 2, undefined, { timeout: 8000 });
+await page.screenshot({ path: `${OUT}/e2e-errors.png` });
+await clearNotes();
+
+// 新規名の .bmat 取り込み
+await pickWith("#btn-mat-import", `${ROOT}/tests/fixtures/invalid/crimson.bmat`);
+await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 5000 });
+const n5 = await notes();
+const afterImport = await snap16();
+check(
+  "16c. 新しい名前の .bmat を取り込むとマテリアルが増えて選択エンティティに適用される",
+  n5[0] && n5[0].role === "status" && n5[0].msg === "マテリアル「crimson」を取り込みました。" &&
+    afterImport.matOpts === before16.matOpts + 1 &&
+    afterImport.selMat === "crimson" &&
+    afterImport.rows === before16.rows,
+  { n5, before16, afterImport },
+);
+
+const errs16 = (await state()).errors;
+check("16d. エディタ操作中もコンソールエラー 0", errs16.length === 0, errs16);
+
+console.log(`e2e: ${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);

@@ -1,0 +1,26 @@
+{
+  "format": "bloodstone.material",
+  "version": 1,
+  "name": "gold_ring",
+  "kind": "pbr",
+  "baseColor": [
+    0.8,
+    0.58,
+    0.2,
+    1
+  ],
+  "metallic": 1,
+  "roughness": 0.2,
+  "emissive": [
+    0.3,
+    0.2,
+    0.05
+  ],
+  "emissiveStrength": 0.3,
+  "params": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

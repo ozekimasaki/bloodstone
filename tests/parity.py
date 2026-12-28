@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""WebGL2 と Metal のパリティ検証（SPEC 11.9 / 17.5）。
+
+1. Node で demo_build + 180 ステップのシーンを tests/fixtures/out/parity.bscene に保存する。
+2. Web の plain モードで parity.bscene を 4 表示モード描画し、canvas の PNG を保存する。
+3. ネイティブを同じシーン・同じモードでオフスクリーン描画する。
+4. Pillow で比較し、閾値を超えたら差分画像を保存して非ゼロ終了する。
+"""
+
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "fixtures" / "out"
+SCENE = OUT / "parity.bscene"
+VIEWER = ROOT / "dist" / "bloodstone-view"
+MODES = ["lit", "albedo", "normal", "shadow"]
+WIDTH = 800
+HEIGHT = 600
+STEPS = 180
+
+MAE_LIMIT = 4.0
+P99_LIMIT = 24
+LARGE_DIFF = 24
+LARGE_LIMIT = 0.01
+
+DEFAULT_PORT = 4173
+
+
+def ensure_pillow():
+    try:
+        import PIL  # noqa: F401
+        return
+    except ImportError:
+        pass
+    me = os.path.realpath(sys.executable)
+    candidates = ["/usr/bin/python3", shutil.which("python3.13"), shutil.which("python3.12"),
+                  shutil.which("python3.11"), shutil.which("python3.10"), shutil.which("python3.9")]
+    for cand in candidates:
+        if not cand or not os.path.exists(cand) or os.path.realpath(cand) == me:
+            continue
+        probe = subprocess.run([cand, "-c", "import PIL"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if probe.returncode == 0:
+            os.execv(cand, [cand, os.path.abspath(__file__), *sys.argv[1:]])
+    sys.exit("Pillow を読み込める Python が見つかりません（Pillow をインストールしてください）。")
+
+
+ensure_pillow()
+from PIL import Image, ImageChops  # noqa: E402
+
+NODE_MAKE_SCENE = """
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+let rc = engine.demoBuild();
+if (rc !== 0) { console.error("demoBuild failed", rc); process.exit(1); }
+for (let i = 0; i < %d; i++) {
+  rc = engine.physicsStepOnce();
+  if (rc < 0) { console.error("physicsStepOnce failed", rc); process.exit(1); }
+}
+const scene = engine.sceneSave();
+fs.writeFileSync(%s, scene);
+console.log("parity.bscene bytes=" + scene.length);
+""" % (STEPS, repr(str(SCENE)))
+
+
+def run_node(args, **kwargs):
+    return subprocess.run(["node", "--no-warnings", *args], cwd=str(ROOT), text=True, **kwargs)
+
+
+def make_scene():
+    OUT.mkdir(parents=True, exist_ok=True)
+    res = run_node(["--input-type=module", "-e", NODE_MAKE_SCENE], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError("parity.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
+
+
+def server_alive(port):
+    try:
+        with urllib.request.urlopen(f"http://localhost:{port}/web/index.html", timeout=1.0) as res:
+            return res.status == 200
+    except Exception:
+        return False
+
+
+def pick_port():
+    env = os.environ.get("BLOODSTONE_PORT")
+    if env:
+        return int(env)
+    return DEFAULT_PORT
+
+
+WEB_SCRIPT = r"""
+const fs = await import("node:fs");
+const OUT = __OUT__;
+const PORT = __PORT__;
+const W = __W__;
+const H = __H__;
+const NAME = "bloodstone parity";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+let task;
+if (!entry) task = await createTaskSpace(NAME);
+else if (entry.ownership === "user") task = await claimTaskSpace(NAME);
+else if (entry.ownership === "agentDelegatedToUser") task = await takeOverTaskSpace(NAME);
+else {
+  try {
+    task = await useTaskSpace(NAME);
+  } catch (err) {
+    task = await claimTaskSpace(NAME);
+  }
+}
+let page;
+try {
+  page = task.page("p1");
+} catch (err) {
+  const tabs = await task.tabs();
+  page = task.page(tabs[0].label);
+}
+let failed = false;
+const done = [];
+for (const view of ["lit", "albedo", "normal", "shadow"]) {
+  const scene = encodeURIComponent("/tests/fixtures/out/parity.bscene");
+  const url = `http://localhost:${PORT}/web/?mode=plain&w=${W}&h=${H}&steps=0&view=${view}&scene=${scene}`;
+  await page.goto(url);
+  await page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
+  const status = await page.evaluate(() => {
+    const c = document.getElementById("view");
+    return { ready: window.__bloodstoneReady, error: window.__bloodstoneError, w: c ? c.width : 0, h: c ? c.height : 0 };
+  });
+  if (status.error || status.ready !== "1" || status.w !== W || status.h !== H) {
+    console.log("WEB_FAIL " + view + " " + JSON.stringify(status));
+    failed = true;
+    continue;
+  }
+  const data = await page.evaluate(() => document.getElementById("view").toDataURL("image/png"));
+  fs.writeFileSync(`${OUT}/parity_web_${view}.png`, Buffer.from(data.split(",")[1], "base64"));
+  done.push(view);
+}
+console.log("WEB_DONE " + done.join(","));
+if (failed) process.exit(1);
+"""
+
+FINISH_SCRIPT = r"""
+const NAME = "bloodstone parity";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+if (entry) {
+  const task = await useTaskSpace(NAME);
+  await task.finish({ keep: [] });
+}
+console.log("parity space finished");
+"""
+
+
+def capture_web(port):
+    script = (WEB_SCRIPT
+              .replace("__OUT__", repr(str(OUT)))
+              .replace("__PORT__", str(port))
+              .replace("__W__", str(WIDTH))
+              .replace("__H__", str(HEIGHT)))
+    res = subprocess.run(["ego-browser", "nodejs"], input=script, text=True, capture_output=True, cwd=str(ROOT), timeout=180)
+    sys.stdout.write(res.stdout)
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr)
+        raise RuntimeError("Web のスクリーンショット取得に失敗しました。")
+    fin = subprocess.run(["ego-browser", "nodejs"], input=FINISH_SCRIPT, text=True, capture_output=True, cwd=str(ROOT), timeout=60)
+    if fin.returncode == 0:
+        sys.stdout.write(fin.stdout)
+
+
+def render_native():
+    if not VIEWER.exists():
+        raise RuntimeError("dist/bloodstone-view がありません。先に ./native/build.sh を実行してください。")
+    for mode in MODES:
+        png = OUT / f"parity_native_{mode}.png"
+        res = subprocess.run(
+            [str(VIEWER), "--offscreen", str(png), "--scene", str(SCENE),
+             "--width", str(WIDTH), "--height", str(HEIGHT), "--view", mode],
+            cwd=str(ROOT), text=True, capture_output=True,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"ネイティブ描画に失敗しました（{mode}、終了コード {res.returncode}）:\n{res.stderr}")
+
+
+def compare(mode):
+    web_path = OUT / f"parity_web_{mode}.png"
+    native_path = OUT / f"parity_native_{mode}.png"
+    diff_path = OUT / f"parity_diff_{mode}.png"
+    web = Image.open(web_path).convert("RGB")
+    native = Image.open(native_path).convert("RGB")
+    if web.size != (WIDTH, HEIGHT) or native.size != (WIDTH, HEIGHT):
+        raise RuntimeError(f"{mode}: 画像サイズが {WIDTH}x{HEIGHT} ではありません（Web {web.size}、ネイティブ {native.size}）")
+    diff = ImageChops.difference(web, native)
+    pixels = diff.getdata()
+    total = WIDTH * HEIGHT
+    hist = [0] * 256
+    sum_diff = 0
+    for r, g, b in pixels:
+        d = r if r >= g and r >= b else (g if g >= b else b)
+        hist[d] += 1
+        sum_diff += d
+    mae = sum_diff / total
+    target = math.ceil(0.99 * total)
+    acc = 0
+    p99 = 0
+    for v in range(256):
+        acc += hist[v]
+        if acc >= target:
+            p99 = v
+            break
+    large = sum(hist[LARGE_DIFF + 1:]) / total
+    ok = mae <= MAE_LIMIT and p99 <= P99_LIMIT and large < LARGE_LIMIT
+    print(f"{mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'}")
+    if ok:
+        if diff_path.exists():
+            diff_path.unlink()
+    else:
+        amp = diff.point(lambda v: min(255, v * 8))
+        amp.save(diff_path)
+        print(f"  差分画像を保存しました: {diff_path}")
+    return ok
+
+
+def main():
+    port = pick_port()
+    server_proc = None
+    if not server_alive(port):
+        log = open("/tmp/bloodstone-serve-parity.log", "w")
+        server_proc = subprocess.Popen(
+            ["node", "tools/serve.mjs", "--port", str(port), "--quiet"],
+            cwd=str(ROOT), stdout=log, stderr=log,
+        )
+        try:
+            for _ in range(50):
+                if server_alive(port):
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError(f"ローカルサーバーがポート {port} で起動しませんでした。")
+        except Exception:
+            server_proc.terminate()
+            raise
+    try:
+        make_scene()
+        capture_web(port)
+        render_native()
+        results = [compare(mode) for mode in MODES]
+    finally:
+        if server_proc is not None:
+            server_proc.terminate()
+            try:
+                server_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server_proc.kill()
+    if all(results):
+        print("parity: ok")
+        return 0
+    print("parity: failed")
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        print(f"parity: error: {exc}", file=sys.stderr)
+        sys.exit(1)
