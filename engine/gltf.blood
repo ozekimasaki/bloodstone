@@ -18,6 +18,9 @@ const GV_CT_FLOAT: u32 = 5126
 const GV_T_SCALAR: u8 = 0
 const GV_T_VEC2: u8 = 1
 const GV_T_VEC3: u8 = 2
+const GV_T_VEC4: u8 = 3
+
+const GV_MAX_TEX: u64 = 256
 
 @derive(Copy)
 struct GlbInfo {
@@ -61,6 +64,20 @@ struct GvTables {
     has_buf0: u8 = 0
     sec_pos: [u64; 5] = [0u64; 5]
     sec_n: [u64; 5] = [0u64; 5]
+    acc_norm: [u8; 512] = [0u8; 512]
+    tex_arr_pos: u64 = 0
+    tex_arr_n: u64 = 0
+    tex_n: u64 = 0
+    tex_src: [u32; 256] = [0u32; 256]
+    tex_has_src: [u8; 256] = [0u8; 256]
+    img_arr_pos: u64 = 0
+    img_n: u64 = 0
+    has_images: u8 = 0
+    scenes_pos: u64 = 0
+    scenes_n: u64 = 0
+    has_scenes: u8 = 0
+    scene_index: i64 = 0
+    has_scene: u8 = 0
 }
 
 struct GvCount {
@@ -70,7 +87,9 @@ struct GvCount {
     indices: u64 = 0
     mat_n: u64 = 0
     mat_ids: [u32; 256] = [0u32; 256]
+    mat_vcol: [u8; 256] = [0u8; 256]
     needs_default: u8 = 0
+    default_vcol: u8 = 0
     err: i32 = 0
 }
 
@@ -78,7 +97,10 @@ struct GvApply {
     mat_ids: [u32; 256] = [0u32; 256]
     mat_slots: [i32; 256] = [0i32; 256]
     mat_used: u64 = 0
+    mat_vcol: [u8; 256] = [0u8; 256]
     default_slot: i32 = -1
+    default_vcol: u8 = 0
+    tex_ids: [u32; 256] = [0u32; 256]
     err: i32 = 0
     added: i32 = 0
 }
@@ -88,6 +110,8 @@ struct GvPrim {
     pos_acc: i32 = -1
     nrm_acc: i32 = -1
     uv_acc: i32 = -1
+    tan_acc: i32 = -1
+    col_acc: i32 = -1
     idx_acc: i32 = -1
     mat: i32 = -1
     mode: i32 = 4
@@ -95,7 +119,7 @@ struct GvPrim {
 }
 
 struct GvMat {
-    spec: [f32; 16] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    spec: [f32; 32] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
     name_len: u64 = 0
     has_name: u8 = 0
     name_buf: [u8; 256] = [0u8; 256]
@@ -246,6 +270,7 @@ priv fn gv_comp_size(ct: u32) -> u64 {
 priv fn gv_type_comps(t: u8) -> u64 {
     if t == GV_T_VEC2 { return 2u64 }
     if t == GV_T_VEC3 { return 3u64 }
+    if t == GV_T_VEC4 { return 4u64 }
     1u64
 }
 
@@ -253,6 +278,7 @@ priv fn gv_type_id(buf: [u8], n: i64) -> i32 {
     if key_is(buf, n, "SCALAR") { return 0 }
     if key_is(buf, n, "VEC2") { return 1 }
     if key_is(buf, n, "VEC3") { return 2 }
+    if key_is(buf, n, "VEC4") { return 3 }
     -1
 }
 
@@ -303,6 +329,134 @@ priv fn gv_scan_glb(src: [u8]) -> GlbInfo {
 }
 
 // ---- テーブル解析 ----
+
+/// トップレベルのセクション位置を走査して g へ入れる。
+priv fn gv_scan_sections(src: [u8], gi: GlbInfo, mut g: GvTables) -> i32 {
+    let mut_kb: [u8; 48] = [0u8; 48]
+    let end = gi.json_end
+    let mut_q = json_skip_ws(src, gi.json_off)
+    if mut_q >= end || src[mut_q] != 123u8 { return BS_ERR_FORMAT }
+    mut_q = json_skip_ws(src, mut_q + 1u64)
+    let mut_seen: [u32; 1] = [0u32]
+    let mut_scene_i: [i64; 1] = [0i64]
+    let mut_has_scene = false
+    g.bin_off = gi.bin_off
+    g.bin_len = gi.bin_len
+    if mut_q < end && src[mut_q] == 125u8 {
+        mut_q += 1u64
+    } else {
+        loop {
+            let kr = gv_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR || kr.pos > end { return BS_ERR_FORMAT }
+            let vp = json_skip_ws(src, kr.pos)
+            if vp >= end { return BS_ERR_FORMAT }
+            let mut_nx: u64 = JSON_ERR
+            if key_is(mut_kb, kr.val, "buffers") {
+                if gv_mark(mut mut_seen, 1u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.sec_pos[0] = mut_arr[0]
+                g.sec_n[0] = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "bufferViews") {
+                if gv_mark(mut mut_seen, 2u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.sec_pos[1] = mut_arr[0]
+                g.sec_n[1] = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "accessors") {
+                if gv_mark(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.sec_pos[2] = mut_arr[0]
+                g.sec_n[2] = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "meshes") {
+                if gv_mark(mut mut_seen, 8u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.sec_pos[3] = mut_arr[0]
+                g.sec_n[3] = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "materials") {
+                if gv_mark(mut mut_seen, 16u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.mat_arr_pos = mut_arr[0]
+                g.mat_count = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "nodes") {
+                if gv_mark(mut mut_seen, 32u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.sec_pos[4] = mut_arr[0]
+                g.sec_n[4] = mut_arr[1]
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "scenes") {
+                if gv_mark(mut mut_seen, 64u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.scenes_pos = mut_arr[0]
+                g.scenes_n = mut_arr[1]
+                g.has_scenes = 1u8
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "scene") {
+                if gv_mark(mut mut_seen, 128u32) { return BS_ERR_FORMAT }
+                mut_nx = gv_int(src, vp, mut mut_scene_i)
+                if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+                if mut_scene_i[0] < 0i64 { return BS_ERR_FORMAT }
+                mut_has_scene = true
+            } else if key_is(mut_kb, kr.val, "images") {
+                if gv_mark(mut mut_seen, 256u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.img_arr_pos = mut_arr[0]
+                g.img_n = mut_arr[1]
+                g.has_images = 1u8
+                mut_nx = ar
+            } else if key_is(mut_kb, kr.val, "textures") {
+                if gv_mark(mut mut_seen, 512u32) { return BS_ERR_FORMAT }
+                let mut_arr: [u64; 2] = [0u64, 0u64]
+                let ar = gv_array_scan(src, vp, end, 1u64, mut mut_arr)
+                if ar == JSON_ERR { return BS_ERR_FORMAT }
+                g.tex_arr_pos = mut_arr[0]
+                g.tex_arr_n = mut_arr[1]
+                mut_nx = ar
+            } else {
+                mut_nx = json_skip_value(src, vp, 1u64, GV_JSON_DEPTH)
+            }
+            if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+            mut_q = json_skip_ws(src, mut_nx)
+            if mut_q >= end { return BS_ERR_FORMAT }
+            if src[mut_q] == 44u8 {
+                mut_q = json_skip_ws(src, mut_q + 1u64)
+                continue
+            }
+            if src[mut_q] == 125u8 {
+                mut_q += 1u64
+                break
+            }
+            return BS_ERR_FORMAT
+        }
+    }
+    let tail = json_skip_ws(src, mut_q)
+    if tail != end { return BS_ERR_FORMAT }
+    if g.has_scenes == 0u8 { return BS_ERR_FORMAT }
+    if mut_has_scene {
+        g.scene_index = mut_scene_i[0]
+        g.has_scene = 1u8
+    }
+    BS_OK
+}
 
 priv fn gv_parse_buffers(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvTables) -> i32 {
     let mut_kb: [u8; 48] = [0u8; 48]
@@ -452,6 +606,7 @@ priv fn gv_parse_accessors(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvT
         let mut_count: i64 = 0i64
         let mut_has_count = false
         let mut_type: i64 = -1i64
+        let mut_norm = false
         if mut_q < end && src[mut_q] == 125u8 {
             mut_q += 1u64
         } else {
@@ -492,7 +647,7 @@ priv fn gv_parse_accessors(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvT
                     let mut_bv: [u8; 1] = [0u8]
                     mut_nx = json_read_bool(src, vp, mut mut_bv)
                     if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
-                    if mut_bv[0] != 0u8 { return BS_ERR_UNSUPPORTED }
+                    mut_norm = mut_bv[0] != 0u8
                 } else if key_is(mut_kb, kr.val, "count") {
                     if gv_mark(mut mut_aseen, 16u32) { return BS_ERR_FORMAT }
                     let mut_iv: [i64; 1] = [0i64]
@@ -552,6 +707,8 @@ priv fn gv_parse_accessors(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvT
         g.acc_comp[mut_i] = cu
         g.acc_num[mut_i] = cnt
         g.acc_type[mut_i] = tu
+        g.acc_norm[mut_i] = 0u8
+        if mut_norm { g.acc_norm[mut_i] = 1u8 }
         mut_i += 1u64
         if mut_i < n {
             let q2 = json_skip_ws(src, mut_q)
@@ -899,6 +1056,69 @@ priv fn gv_parse_scenes(src: [u8], arr_pos: u64, n: u64, scene_idx: i64, end: u6
     BS_OK
 }
 
+/// textures 配列（texture index -> image index）を解析する。
+priv fn gv_parse_textures(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvTables) -> i32 {
+    let mut_kb: [u8; 48] = [0u8; 48]
+    if n > GV_MAX_TEX { return BS_ERR_CAPACITY }
+    if n == 0u64 {
+        g.tex_n = 0u64
+        return BS_OK
+    }
+    let mut_q0 = json_skip_ws(src, arr_pos + 1u64)
+    let mut_i: u64 = 0
+    while mut_i < n {
+        if mut_q0 >= end || src[mut_q0] != 123u8 { return BS_ERR_FORMAT }
+        let mut_q = json_skip_ws(src, mut_q0 + 1u64)
+        let mut_tseen: [u32; 1] = [0u32]
+        let mut_src_i: i64 = -1i64
+        if mut_q < end && src[mut_q] == 125u8 {
+            mut_q += 1u64
+        } else {
+            loop {
+                let kr = gv_key(src, mut_q, mut mut_kb)
+                if kr.pos == JSON_ERR || kr.pos > end { return BS_ERR_FORMAT }
+                let vp = json_skip_ws(src, kr.pos)
+                if vp >= end { return BS_ERR_FORMAT }
+                let mut_nx: u64 = JSON_ERR
+                if key_is(mut_kb, kr.val, "source") {
+                    if gv_mark(mut mut_tseen, 1u32) { return BS_ERR_FORMAT }
+                    let mut_iv: [i64; 1] = [0i64]
+                    mut_nx = gv_int(src, vp, mut mut_iv)
+                    if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+                    if mut_iv[0] < 0i64 || mut_iv[0] > 1000000i64 { return BS_ERR_FORMAT }
+                    mut_src_i = mut_iv[0]
+                } else {
+                    mut_nx = json_skip_value(src, vp, 3u64, GV_JSON_DEPTH)
+                }
+                if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+                mut_q = json_skip_ws(src, mut_nx)
+                if mut_q >= end { return BS_ERR_FORMAT }
+                if src[mut_q] == 44u8 { mut_q = json_skip_ws(src, mut_q + 1u64); continue }
+                if src[mut_q] == 125u8 { mut_q += 1u64; break }
+                return BS_ERR_FORMAT
+            }
+        }
+        g.tex_has_src[mut_i] = 0u8
+        g.tex_src[mut_i] = 0u32
+        if mut_src_i >= 0i64 {
+            if mut_src_i.to_u64() >= g.img_n { return BS_ERR_FORMAT }
+            g.tex_has_src[mut_i] = 1u8
+            g.tex_src[mut_i] = mut_src_i.to_u32()
+        }
+        mut_i += 1u64
+        if mut_i < n {
+            let q2 = json_skip_ws(src, mut_q)
+            if q2 >= end || src[q2] != 44u8 { return BS_ERR_FORMAT }
+            mut_q0 = json_skip_ws(src, q2 + 1u64)
+        } else {
+            let q2 = json_skip_ws(src, mut_q)
+            if q2 >= end || src[q2] != 93u8 { return BS_ERR_FORMAT }
+        }
+    }
+    g.tex_n = n
+    BS_OK
+}
+
 // ---- アクセサ読み出し ----
 
 priv fn gv_read_index(src: [u8], g: GvTables, acc: u64, k: u64) -> u32 {
@@ -930,6 +1150,55 @@ priv fn gv_read_comp(src: [u8], g: GvTables, acc: u64, k: u64, comp: u64) -> f32
     if ct == GV_CT_BYTE { return src[addr].to_f32() }
     if ct == GV_CT_SHORT { return (src[addr].to_u32() | (src[addr + 1u64].to_u32() << 8)).to_f32() }
     (src[addr].to_u32() | (src[addr + 1u64].to_u32() << 8) | (src[addr + 2u64].to_u32() << 16) | (src[addr + 3u64].to_u32() << 24)).to_f32()
+}
+
+/// テクスチャ参照オブジェクト {index, texCoord, scale/strength} を読む。
+/// out[0] = index + 1、out[1] = scale / strength（無ければ -1）。
+priv fn gv_tex_ref(src: [u8], p: u64, end: u64, mut m: GvMat, mut out: [f32; 2]) -> u64 {
+    let mut_kb: [u8; 48] = [0u8; 48]
+    out[0] = 0.0
+    out[1] = -1.0
+    if p >= end || src[p] != 123u8 { m.err = BS_ERR_FORMAT; return JSON_ERR }
+    let mut_q = json_skip_ws(src, p + 1u64)
+    if mut_q < end && src[mut_q] == 125u8 { m.err = BS_ERR_FORMAT; return JSON_ERR }
+    let mut_rs: [u32; 1] = [0u32]
+    loop {
+        let kr = gv_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR || kr.pos > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        let vp = json_skip_ws(src, kr.pos)
+        if vp >= end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        let mut_nx: u64 = JSON_ERR
+        if key_is(mut_kb, kr.val, "index") {
+            if gv_mark(mut mut_rs, 1u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            let mut_iv: [i64; 1] = [0i64]
+            mut_nx = gv_int(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            if mut_iv[0] < 0i64 || mut_iv[0] >= GV_MAX_TEX.to_i64() { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            out[0] = (mut_iv[0] + 1i64).to_f32()
+        } else if key_is(mut_kb, kr.val, "texCoord") {
+            if gv_mark(mut mut_rs, 2u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            let mut_iv: [i64; 1] = [0i64]
+            mut_nx = gv_int(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            if mut_iv[0] != 0i64 { m.err = BS_ERR_UNSUPPORTED; return JSON_ERR }
+        } else if key_is(mut_kb, kr.val, "scale") || key_is(mut_kb, kr.val, "strength") {
+            if gv_mark(mut mut_rs, 4u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            let tmp: [f32; 1] = [0.0]
+            mut_nx = json_read_number(src, vp, mut tmp)
+            if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            if !std.f32.is_finite(tmp[0]) { m.err = BS_ERR_RANGE; return JSON_ERR }
+            out[1] = tmp[0]
+        } else {
+            mut_nx = json_skip_value(src, vp, 5u64, GV_JSON_DEPTH)
+        }
+        if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        mut_q = json_skip_ws(src, mut_nx)
+        if mut_q >= end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        if src[mut_q] == 44u8 { mut_q = json_skip_ws(src, mut_q + 1u64); continue }
+        if src[mut_q] == 125u8 { return mut_q + 1u64 }
+        m.err = BS_ERR_FORMAT
+        return JSON_ERR
+    }
 }
 
 // ---- マテリアル ----
@@ -967,6 +1236,22 @@ priv fn gv_mat_pbr(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
             mut_nx = json_read_number(src, vp, mut tmp)
             if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
             m.spec[6] = tmp[0]
+        } else if key_is(mut_kb, kr.val, "baseColorTexture") {
+            if gv_mark(mut mut_ps, 8u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            let mut_tout: [f32; 2] = [0.0, -1.0]
+            mut_nx = gv_tex_ref(src, vp, end, mut m, mut mut_tout)
+            if mut_nx == JSON_ERR || mut_nx > end { if m.err == 0 { m.err = BS_ERR_FORMAT }; return JSON_ERR }
+            if mut_tout[0] < 0.5 { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            m.spec[16] = mut_tout[0]
+            m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_MAP_ALBEDO).to_f32()
+        } else if key_is(mut_kb, kr.val, "metallicRoughnessTexture") {
+            if gv_mark(mut mut_ps, 16u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            let mut_tout: [f32; 2] = [0.0, -1.0]
+            mut_nx = gv_tex_ref(src, vp, end, mut m, mut mut_tout)
+            if mut_nx == JSON_ERR || mut_nx > end { if m.err == 0 { m.err = BS_ERR_FORMAT }; return JSON_ERR }
+            if mut_tout[0] < 0.5 { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            m.spec[17] = mut_tout[0]
+            m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_MAP_METAL_ROUGH).to_f32()
         } else {
             mut_nx = json_skip_value(src, vp, 4u64, GV_JSON_DEPTH)
         }
@@ -1024,6 +1309,10 @@ priv fn gv_mat_ext(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
                     return JSON_ERR
                 }
             }
+        } else if key_is(mut_kb, kr.val, "KHR_materials_unlit") {
+            if gv_mark(mut mut_es, 2u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_UNLIT).to_f32()
+            mut_nx = json_skip_value(src, vp, 4u64, GV_JSON_DEPTH)
         } else {
             mut_nx = json_skip_value(src, vp, 4u64, GV_JSON_DEPTH)
         }
@@ -1080,6 +1369,66 @@ priv fn gv_parse_material(src: [u8], end: u64, g: GvTables, index: u64, mut m: G
                 m.spec[7] = tmp[0]
                 m.spec[8] = tmp[1]
                 m.spec[9] = tmp[2]
+            } else if key_is(mut_kb, kr.val, "normalTexture") {
+                if gv_mark(mut mut_ms, 16u32) { m.err = BS_ERR_FORMAT; return }
+                let mut_tout: [f32; 2] = [0.0, -1.0]
+                mut_nx = gv_tex_ref(src, vp, end, mut m, mut mut_tout)
+                if mut_nx == JSON_ERR || mut_nx > end { if m.err == 0 { m.err = BS_ERR_FORMAT }; return }
+                if mut_tout[0] < 0.5 { m.err = BS_ERR_FORMAT; return }
+                m.spec[18] = mut_tout[0]
+                m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_MAP_NORMAL).to_f32()
+                if mut_tout[1] >= 0.0 { m.spec[22] = mut_tout[1] }
+            } else if key_is(mut_kb, kr.val, "occlusionTexture") {
+                if gv_mark(mut mut_ms, 32u32) { m.err = BS_ERR_FORMAT; return }
+                let mut_tout: [f32; 2] = [0.0, -1.0]
+                mut_nx = gv_tex_ref(src, vp, end, mut m, mut mut_tout)
+                if mut_nx == JSON_ERR || mut_nx > end { if m.err == 0 { m.err = BS_ERR_FORMAT }; return }
+                if mut_tout[0] < 0.5 { m.err = BS_ERR_FORMAT; return }
+                m.spec[19] = mut_tout[0]
+                m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_MAP_OCCLUSION).to_f32()
+                if mut_tout[1] >= 0.0 { m.spec[23] = mut_tout[1] }
+            } else if key_is(mut_kb, kr.val, "emissiveTexture") {
+                if gv_mark(mut mut_ms, 64u32) { m.err = BS_ERR_FORMAT; return }
+                let mut_tout: [f32; 2] = [0.0, -1.0]
+                mut_nx = gv_tex_ref(src, vp, end, mut m, mut mut_tout)
+                if mut_nx == JSON_ERR || mut_nx > end { if m.err == 0 { m.err = BS_ERR_FORMAT }; return }
+                if mut_tout[0] < 0.5 { m.err = BS_ERR_FORMAT; return }
+                m.spec[20] = mut_tout[0]
+                m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_MAP_EMISSIVE).to_f32()
+            } else if key_is(mut_kb, kr.val, "alphaMode") {
+                if gv_mark(mut mut_ms, 128u32) { m.err = BS_ERR_FORMAT; return }
+                let mb: [u8; 16] = [0u8; 16]
+                let r = gv_str(src, vp, mut mb)
+                if r.pos == JSON_ERR || r.pos > end { m.err = BS_ERR_FORMAT; return }
+                if key_is(mb, r.val, "OPAQUE") {
+                    mut_nx = r.pos
+                } else if key_is(mb, r.val, "MASK") {
+                    m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_ALPHA_MASK).to_f32()
+                    mut_nx = r.pos
+                } else if key_is(mb, r.val, "BLEND") {
+                    m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_ALPHA_BLEND).to_f32()
+                    mut_nx = r.pos
+                } else {
+                    m.err = BS_ERR_FORMAT
+                    return
+                }
+            } else if key_is(mut_kb, kr.val, "alphaCutoff") {
+                if gv_mark(mut mut_ms, 256u32) { m.err = BS_ERR_FORMAT; return }
+                let tmp: [f32; 1] = [0.0]
+                mut_nx = json_read_number(src, vp, mut tmp)
+                if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return }
+                if !std.f32.is_finite(tmp[0]) { m.err = BS_ERR_RANGE; return }
+                m.spec[21] = tmp[0]
+            } else if key_is(mut_kb, kr.val, "doubleSided") {
+                if gv_mark(mut mut_ms, 512u32) { m.err = BS_ERR_FORMAT; return }
+                let mut_bv: [u8; 1] = [0u8]
+                mut_nx = json_read_bool(src, vp, mut mut_bv)
+                if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return }
+                if mut_bv[0] != 0u8 {
+                    let mut_fl = m.spec[15].to_u32()
+                    if (mut_fl & MAT_FLAG_CULL_BACK) != 0u32 { mut_fl -= MAT_FLAG_CULL_BACK }
+                    m.spec[15] = mut_fl.to_f32()
+                }
             } else if key_is(mut_kb, kr.val, "extensions") {
                 if gv_mark(mut mut_ms, 8u32) { m.err = BS_ERR_FORMAT; return }
                 mut_nx = gv_mat_ext(src, vp, end, mut m)
@@ -1154,6 +1503,20 @@ priv fn gv_parse_prim(src: [u8], p: u64, end: u64, mut out: GvPrim) -> u64 {
                             if mut_anx == JSON_ERR || mut_anx > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
                             if mut_iv[0] < 0i64 || mut_iv[0] > 1000000i64 { out.err = BS_ERR_FORMAT; return JSON_ERR }
                             out.uv_acc = mut_iv[0].to_i32()
+                        } else if key_is(mut_kb, akr.val, "TANGENT") {
+                            if gv_mark(mut mut_aseen, 8u32) { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            let mut_iv: [i64; 1] = [0i64]
+                            mut_anx = gv_int(src, avp, mut mut_iv)
+                            if mut_anx == JSON_ERR || mut_anx > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            if mut_iv[0] < 0i64 || mut_iv[0] > 1000000i64 { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            out.tan_acc = mut_iv[0].to_i32()
+                        } else if key_is(mut_kb, akr.val, "COLOR_0") {
+                            if gv_mark(mut mut_aseen, 16u32) { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            let mut_iv: [i64; 1] = [0i64]
+                            mut_anx = gv_int(src, avp, mut mut_iv)
+                            if mut_anx == JSON_ERR || mut_anx > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            if mut_iv[0] < 0i64 || mut_iv[0] > 1000000i64 { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            out.col_acc = mut_iv[0].to_i32()
                         } else {
                             mut_anx = json_skip_value(src, avp, 5u64, GV_JSON_DEPTH)
                         }
@@ -1244,6 +1607,18 @@ priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, depth: u64
                     if ua >= g.acc_count { c.err = BS_ERR_FORMAT; return }
                     if g.acc_type[ua] != GV_T_VEC2 { c.err = BS_ERR_FORMAT; return }
                 }
+                if mut_pr.tan_acc >= 0 {
+                    let ta = mut_pr.tan_acc.to_u32().to_u64()
+                    if ta >= g.acc_count { c.err = BS_ERR_FORMAT; return }
+                    if g.acc_type[ta] != GV_T_VEC4 { c.err = BS_ERR_FORMAT; return }
+                    if g.acc_comp[ta] != GV_CT_FLOAT { c.err = BS_ERR_FORMAT; return }
+                }
+                if mut_pr.col_acc >= 0 {
+                    let ca = mut_pr.col_acc.to_u32().to_u64()
+                    if ca >= g.acc_count { c.err = BS_ERR_FORMAT; return }
+                    if g.acc_type[ca] != GV_T_VEC3 && g.acc_type[ca] != GV_T_VEC4 { c.err = BS_ERR_FORMAT; return }
+                    if g.acc_comp[ca] != GV_CT_FLOAT && g.acc_comp[ca] != GV_CT_BYTE && g.acc_comp[ca] != GV_CT_SHORT { c.err = BS_ERR_FORMAT; return }
+                }
                 let nv = g.acc_num[pa]
                 if nv == 0u64 { c.err = BS_ERR_FORMAT; return }
                 if nv > MAX_VERTICES { c.err = BS_ERR_CAPACITY; return }
@@ -1278,13 +1653,18 @@ priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, depth: u64
                     if !mut_found {
                         if c.mat_n >= MAX_MATERIALS { c.err = BS_ERR_CAPACITY; return }
                         c.mat_ids[c.mat_n] = mid.to_u32()
+                        c.mat_vcol[c.mat_n] = 0u8
+                        if mut_pr.col_acc >= 0 { c.mat_vcol[c.mat_n] = 1u8 }
                         c.mat_n += 1u64
                         let mm = GvMat {}
                         gv_parse_material(src, end, g, mid, mut mm)
                         if mm.err != 0 { c.err = mm.err; return }
+                    } else {
+                        if mut_pr.col_acc >= 0 { c.mat_vcol[mut_k2] = 1u8 }
                     }
                 } else {
                     c.needs_default = 1u8
+                    if mut_pr.col_acc >= 0 { c.default_vcol = 1u8 }
                 }
                 if c.meshes + 1u64 > MAX_MESHES { c.err = BS_ERR_CAPACITY; return }
                 if c.verts + nv > MAX_VERTICES { c.err = BS_ERR_CAPACITY; return }
@@ -1335,6 +1715,14 @@ priv fn gv_node_name(src: [u8], g: GvTables, node_idx: u64, mut buf: [u8]) -> i6
         return gv_trunc_len(buf, mut_n, MAX_NAME_BYTES).to_i64()
     }
     default_name_into(mut buf, "Node ", node_idx).to_i64()
+}
+
+priv fn gv_read_color(src: [u8], g: GvTables, acc: u64, k: u64, comp: u64) -> f32 {
+    let v = gv_read_comp(src, g, acc, k, comp)
+    let ct = g.acc_comp[acc]
+    if ct == GV_CT_BYTE { return v / 255.0 }
+    if ct == GV_CT_SHORT { return v / 65535.0 }
+    v
 }
 
 priv fn gv_decode_prim(src: [u8], g: GvTables, mut w: World, vo: u64, io: u64, prim: GvPrim, nv: u64, ni: u64) -> i32 {
@@ -1440,7 +1828,103 @@ priv fn gv_decode_prim(src: [u8], g: GvTables, mut w: World, vo: u64, io: u64, p
         w.verts[vo + mut_k] = mut_vv
         mut_k += 1u64
     }
+    // 頂点色
+    if prim.col_acc >= 0 {
+        let ca = prim.col_acc.to_u32().to_u64()
+        let ncomp = gv_type_comps(g.acc_type[ca])
+        mut_k = 0u64
+        while mut_k < nv {
+            let r = gv_read_color(src, g, ca, mut_k, 0u64)
+            let gg = gv_read_color(src, g, ca, mut_k, 1u64)
+            let bb = gv_read_color(src, g, ca, mut_k, 2u64)
+            let mut_al: f32 = 1.0
+            if ncomp > 3u64 { mut_al = gv_read_color(src, g, ca, mut_k, 3u64) }
+            if !std.f32.is_finite(r) || !std.f32.is_finite(gg) || !std.f32.is_finite(bb) || !std.f32.is_finite(mut_al) { return BS_ERR_RANGE }
+            let mut_vv = w.verts[vo + mut_k]
+            mut_vv.cr = r
+            mut_vv.cg = gg
+            mut_vv.cb = bb
+            mut_vv.ca = mut_al
+            w.verts[vo + mut_k] = mut_vv
+            mut_k += 1u64
+        }
+    }
+    // 接線: 属性があれば使い、無ければ UV から生成する
+    let mut_gen = prim.tan_acc < 0
+    if prim.tan_acc >= 0 {
+        let ta = prim.tan_acc.to_u32().to_u64()
+        mut_k = 0u64
+        while mut_k < nv {
+            let tx = gv_read_comp(src, g, ta, mut_k, 0u64)
+            let ty = gv_read_comp(src, g, ta, mut_k, 1u64)
+            let tz = gv_read_comp(src, g, ta, mut_k, 2u64)
+            let tw = gv_read_comp(src, g, ta, mut_k, 3u64)
+            let l2 = tx * tx + ty * ty + tz * tz
+            if !std.f32.is_finite(tx) || !std.f32.is_finite(ty) || !std.f32.is_finite(tz) || !std.f32.is_finite(tw) || l2 <= 1.0e-20 {
+                mut_gen = true
+                break
+            }
+            let inv = 1.0 / std.f32.sqrt(l2)
+            let mut_vv = w.verts[vo + mut_k]
+            mut_vv.tx = tx * inv
+            mut_vv.ty = ty * inv
+            mut_vv.tz = tz * inv
+            if tw < 0.0 { mut_vv.tw = -1.0 } else { mut_vv.tw = 1.0 }
+            w.verts[vo + mut_k] = mut_vv
+            mut_k += 1u64
+        }
+    }
+    if mut_gen {
+        mesh_gen_tangents(mut w, vo, io, nv, ni)
+    }
     BS_OK
+}
+
+/// 生の glTF テクスチャ番号（1 = index 0）をエンジンのテクスチャ ID へ変換し、
+/// 対応しない参照とフラグを整理する。
+priv fn gv_finalize_spec(g: GvTables, mut spec: [f32], tex_ids: [u32], vcol: u8) {
+    let mut_word: u64 = 0
+    while mut_word < 5u64 {
+        let raw = spec[16u64 + mut_word]
+        let mut_fl = spec[15].to_u32()
+        let bit = 16u32 << mut_word.to_u32()
+        if raw >= 1.0 {
+            let ti = (raw - 1.0).to_u32().to_u64()
+            let mut_img: u64 = 0
+            let mut_has = false
+            if ti < g.tex_n && ti < GV_MAX_TEX {
+                if g.tex_has_src[ti] != 0u8 {
+                    mut_img = g.tex_src[ti].to_u64()
+                    mut_has = true
+                }
+            }
+            let mut_tid: u32 = 0u32
+            if mut_has && mut_img < tex_ids.len() {
+                mut_tid = tex_ids[mut_img]
+            }
+            if mut_tid >= 1u32 && mut_tid < MAX_TEXTURES.to_u32() {
+                spec[16u64 + mut_word] = mut_tid.to_f32()
+            } else {
+                spec[16u64 + mut_word] = 0.0
+                if (mut_fl & bit) != 0u32 { mut_fl -= bit }
+            }
+        } else {
+            spec[16u64 + mut_word] = 0.0
+            if (mut_fl & bit) != 0u32 { mut_fl -= bit }
+        }
+        spec[15] = mut_fl.to_f32()
+        mut_word += 1u64
+    }
+    if vcol != 0u8 {
+        let mut_fl = spec[15].to_u32()
+        if (mut_fl & MAT_FLAG_VERTEX_COLORS) == 0u32 { spec[15] = (mut_fl + MAT_FLAG_VERTEX_COLORS).to_f32() }
+    }
+    // 発光テクスチャのみで発光色が 0 のときは (1,1,1) とみなす
+    if spec[20] >= 1.0 && spec[7] == 0.0 && spec[8] == 0.0 && spec[9] == 0.0 {
+        spec[7] = 1.0
+        spec[8] = 1.0
+        spec[9] = 1.0
+    }
 }
 
 priv fn gv_add_prim_entity(src: [u8], end: u64, mut w: World, g: GvTables, mut pr: GvPrim, nv: u64, ni: u64, trs: [f32; 10], name: [u8], mname: [u8], parent_ent: i32, mut a: GvApply) -> i32 {
@@ -1472,8 +1956,11 @@ priv fn gv_add_prim_entity(src: [u8], end: u64, mut w: World, g: GvTables, mut p
             let mm = GvMat {}
             gv_parse_material(src, end, g, mid, mut mm)
             if mm.err != 0 { return mm.err }
+            let mut_spec: [f32; 32] = mm.spec
+            let mut_tids: [u32; 256] = a.tex_ids
+            gv_finalize_spec(g, mut mut_spec, mut_tids, a.mat_vcol[a.mat_used])
             let cut = gv_trunc_len(mm.name_buf, mm.name_len, MAX_NAME_BYTES)
-            let rcM = w.material_add(mm.spec, mm.name_buf[0..cut])
+            let rcM = w.material_add(mut_spec, mm.name_buf[0..cut])
             if rcM < 0 { return rcM }
             mut_mslot = rcM
             a.mat_ids[a.mat_used] = mid.to_u32()
@@ -1484,8 +1971,20 @@ priv fn gv_add_prim_entity(src: [u8], end: u64, mut w: World, g: GvTables, mut p
         if a.default_slot < 0 {
             let mut_fd = w.material_find("glTF Default")
             if mut_fd < 0 {
-                let dspec: [f32; 16] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-                mut_fd = w.material_add(dspec, "glTF Default")
+                let mut_dspec: [f32; 32] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+                if a.default_vcol != 0u8 { mut_dspec[15] = 12.0 }
+                mut_fd = w.material_add(mut_dspec, "glTF Default")
+            } else if a.default_vcol != 0u8 {
+                let mut_ds: [f32; 32] = [0.0; 32]
+                let rcr = w.material_read(mut_fd, mut mut_ds)
+                if rcr == BS_OK {
+                    let mut_dfl = mut_ds[15].to_u32()
+                    if (mut_dfl & MAT_FLAG_VERTEX_COLORS) == 0u32 {
+                        mut_ds[15] = (mut_dfl + MAT_FLAG_VERTEX_COLORS).to_f32()
+                        let rcs = w.material_set(mut_fd, mut_ds)
+                        if rcs != BS_OK { return rcs }
+                    }
+                }
             }
             if mut_fd < 0 { return mut_fd }
             a.default_slot = mut_fd
@@ -1640,114 +2139,18 @@ priv fn gv_rollback(mut w: World, snap_mesh: u64, snap_vt: u64, snap_it: u64, sn
 }
 
 pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
-    let mut_kb: [u8; 48] = [0u8; 48]
+    let zero: [u32; 256] = [0u32; 256]
+    w.gltf_import_tex(bytes, zero)
+}
+
+/// glTF を取り込む。tex_ids[image_index] はエンジンのテクスチャ ID（0 は無し）。
+pub fn World.gltf_import_tex(mut w: World, bytes: [u8], tex_ids: [u32]) -> i32 {
     let gi = gv_scan_glb(bytes)
     if gi.err != 0 { return gi.err }
     let end = gi.json_end
-    let mut_q = json_skip_ws(bytes, gi.json_off)
-    if mut_q >= end || bytes[mut_q] != 123u8 { return BS_ERR_FORMAT }
-    mut_q = json_skip_ws(bytes, mut_q + 1u64)
     let mut_g = GvTables {}
-    mut_g.bin_off = gi.bin_off
-    mut_g.bin_len = gi.bin_len
-    let mut_seen: [u32; 1] = [0u32]
-    let mut_has_scenes = false
-    let mut_scenes_pos: u64 = 0u64
-    let mut_scenes_n: u64 = 0u64
-    let mut_scene_i: [i64; 1] = [0i64]
-    let mut_has_scene = false
-    if mut_q < end && bytes[mut_q] == 125u8 {
-        mut_q += 1u64
-    } else {
-        loop {
-            let kr = gv_key(bytes, mut_q, mut mut_kb)
-            if kr.pos == JSON_ERR || kr.pos > end { return BS_ERR_FORMAT }
-            let vp = json_skip_ws(bytes, kr.pos)
-            if vp >= end { return BS_ERR_FORMAT }
-            let mut_nx: u64 = JSON_ERR
-            if key_is(mut_kb, kr.val, "buffers") {
-                if gv_mark(mut mut_seen, 1u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.sec_pos[0] = mut_arr[0]
-                mut_g.sec_n[0] = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "bufferViews") {
-                if gv_mark(mut mut_seen, 2u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.sec_pos[1] = mut_arr[0]
-                mut_g.sec_n[1] = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "accessors") {
-                if gv_mark(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.sec_pos[2] = mut_arr[0]
-                mut_g.sec_n[2] = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "meshes") {
-                if gv_mark(mut mut_seen, 8u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.sec_pos[3] = mut_arr[0]
-                mut_g.sec_n[3] = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "materials") {
-                if gv_mark(mut mut_seen, 16u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.mat_arr_pos = mut_arr[0]
-                mut_g.mat_count = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "nodes") {
-                if gv_mark(mut mut_seen, 32u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_g.sec_pos[4] = mut_arr[0]
-                mut_g.sec_n[4] = mut_arr[1]
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "scenes") {
-                if gv_mark(mut mut_seen, 64u32) { return BS_ERR_FORMAT }
-                let mut_arr: [u64; 2] = [0u64, 0u64]
-                let ar = gv_array_scan(bytes, vp, end, 1u64, mut mut_arr)
-                if ar == JSON_ERR { return BS_ERR_FORMAT }
-                mut_scenes_pos = mut_arr[0]
-                mut_scenes_n = mut_arr[1]
-                mut_has_scenes = true
-                mut_nx = ar
-            } else if key_is(mut_kb, kr.val, "scene") {
-                if gv_mark(mut mut_seen, 128u32) { return BS_ERR_FORMAT }
-                mut_nx = gv_int(bytes, vp, mut mut_scene_i)
-                if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
-                if mut_scene_i[0] < 0i64 { return BS_ERR_FORMAT }
-                mut_has_scene = true
-            } else {
-                mut_nx = json_skip_value(bytes, vp, 1u64, GV_JSON_DEPTH)
-            }
-            if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
-            mut_q = json_skip_ws(bytes, mut_nx)
-            if mut_q >= end { return BS_ERR_FORMAT }
-            if bytes[mut_q] == 44u8 {
-                mut_q = json_skip_ws(bytes, mut_q + 1u64)
-                continue
-            }
-            if bytes[mut_q] == 125u8 {
-                mut_q += 1u64
-                break
-            }
-            return BS_ERR_FORMAT
-        }
-    }
-    let tail = json_skip_ws(bytes, mut_q)
-    if tail != end { return BS_ERR_FORMAT }
-    if !mut_has_scenes { return BS_ERR_FORMAT }
+    let rc_sc = gv_scan_sections(bytes, gi, mut mut_g)
+    if rc_sc != BS_OK { return rc_sc }
     let mut_p1 = gv_parse_buffers(bytes, mut_g.sec_pos[0], mut_g.sec_n[0], end, mut mut_g)
     if mut_p1 != BS_OK { return mut_p1 }
     let mut_p2 = gv_parse_buffer_views(bytes, mut_g.sec_pos[1], mut_g.sec_n[1], end, mut mut_g)
@@ -1758,9 +2161,11 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
     if mut_p4 != BS_OK { return mut_p4 }
     let mut_p5 = gv_parse_nodes(bytes, mut_g.sec_pos[4], mut_g.sec_n[4], end, mut mut_g)
     if mut_p5 != BS_OK { return mut_p5 }
+    let mut_p6 = gv_parse_textures(bytes, mut_g.tex_arr_pos, mut_g.tex_arr_n, end, mut mut_g)
+    if mut_p6 != BS_OK { return mut_p6 }
     let mut_scene_idx: i64 = 0i64
-    if mut_has_scene { mut_scene_idx = mut_scene_i[0] }
-    let rcS = gv_parse_scenes(bytes, mut_scenes_pos, mut_scenes_n, mut_scene_idx, end, mut mut_g)
+    if mut_g.has_scene != 0u8 { mut_scene_idx = mut_g.scene_index }
+    let rcS = gv_parse_scenes(bytes, mut_g.scenes_pos, mut_g.scenes_n, mut_scene_idx, end, mut mut_g)
     if rcS != BS_OK { return rcS }
     if mut_g.root_count == 0u64 { return BS_OK }
 
@@ -1811,6 +2216,11 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
     // パス C: 適用
     let visited_c: [u8; 256] = [0u8; 256]
     let mut_a = GvApply {}
+    for k in 0..256u64 {
+        mut_a.mat_vcol[k] = mut_c.mat_vcol[k]
+        if k < tex_ids.len() { mut_a.tex_ids[k] = tex_ids[k] }
+    }
+    mut_a.default_vcol = mut_c.default_vcol
     let mut_rq2 = json_skip_ws(bytes, mut_g.root_pos + 1u64)
     let mut_ri2: u64 = 0
     while mut_ri2 < mut_g.root_count {
@@ -1832,4 +2242,220 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
         return mut_a.err
     }
     mut_a.added
+}
+
+// ---- 画像（埋込 bufferView / data URI） ----
+
+priv fn gv_load_light(src: [u8], mut g: GvTables, mut end_out: [u64; 1]) -> i32 {
+    let gi = gv_scan_glb(src)
+    if gi.err != 0 { return gi.err }
+    end_out[0] = gi.json_end
+    let rc_sc = gv_scan_sections(src, gi, mut g)
+    if rc_sc != BS_OK { return rc_sc }
+    let rc1 = gv_parse_buffers(src, g.sec_pos[0], g.sec_n[0], gi.json_end, mut g)
+    if rc1 != BS_OK { return rc1 }
+    let rc2 = gv_parse_buffer_views(src, g.sec_pos[1], g.sec_n[1], gi.json_end, mut g)
+    if rc2 != BS_OK { return rc2 }
+    let rc3 = gv_parse_textures(src, g.tex_arr_pos, g.tex_arr_n, gi.json_end, mut g)
+    if rc3 != BS_OK { return rc3 }
+    BS_OK
+}
+
+priv fn gv_raw_tex_points_to(g: GvTables, raw: f32, image_idx: u64) -> bool {
+    if raw < 1.0 { return false }
+    let ti = (raw - 1.0).to_u32().to_u64()
+    if ti >= g.tex_n { return false }
+    if g.tex_has_src[ti] == 0u8 { return false }
+    g.tex_src[ti].to_u64() == image_idx
+}
+
+/// 色テクスチャ（baseColor / emissive）として参照される画像を sRGB とみなす。
+priv fn gv_image_is_srgb(src: [u8], end: u64, g: GvTables, image_idx: u64) -> bool {
+    let mut_i: u64 = 0
+    while mut_i < g.mat_count {
+        let mut_m = GvMat {}
+        gv_parse_material(src, end, g, mut_i, mut mut_m)
+        if mut_m.err == 0 {
+            if gv_raw_tex_points_to(g, mut_m.spec[16], image_idx) { return true }
+            if gv_raw_tex_points_to(g, mut_m.spec[20], image_idx) { return true }
+        }
+        mut_i += 1u64
+    }
+    false
+}
+
+/// loc[0]=kind(0 bufferView, 1 dataURI), loc[1]=offset, loc[2]=length, loc[3]=mime(0 png/1 jpeg)
+/// info[0]=画像数, info[1]=バイト長, info[2]=mime, info[3]=sRGB ヒント
+priv fn gv_image_locate(src: [u8], g: GvTables, end: u64, idx: u64, mut loc: [u64; 4], mut info: [f32; 4]) -> i32 {
+    if g.has_images == 0u8 || idx >= g.img_n { return BS_ERR_RANGE }
+    let mut_q = json_skip_ws(src, g.img_arr_pos + 1u64)
+    let mut_i: u64 = 0
+    while mut_i < idx {
+        let nx = json_skip_value(src, mut_q, 2u64, GV_JSON_DEPTH)
+        if nx == JSON_ERR || nx > end { return BS_ERR_FORMAT }
+        let q2 = json_skip_ws(src, nx)
+        if q2 >= end || src[q2] != 44u8 { return BS_ERR_FORMAT }
+        mut_q = json_skip_ws(src, q2 + 1u64)
+        mut_i += 1u64
+    }
+    if mut_q >= end || src[mut_q] != 123u8 { return BS_ERR_FORMAT }
+    mut_q = json_skip_ws(src, mut_q + 1u64)
+    let mut_kb: [u8; 48] = [0u8; 48]
+    let mut_ise: [u32; 1] = [0u32]
+    let mut_has_bv = false
+    let mut_bv_i: i64 = -1i64
+    let mut_has_uri = false
+    let mut_uri_pos: u64 = 0u64
+    let mut_mime: i64 = -1i64
+    if mut_q < end && src[mut_q] == 125u8 {
+        mut_q += 1u64
+    } else {
+        loop {
+            let kr = gv_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR || kr.pos > end { return BS_ERR_FORMAT }
+            let vp = json_skip_ws(src, kr.pos)
+            if vp >= end { return BS_ERR_FORMAT }
+            let mut_nx: u64 = JSON_ERR
+            if key_is(mut_kb, kr.val, "mimeType") {
+                if gv_mark(mut mut_ise, 1u32) { return BS_ERR_FORMAT }
+                let mb: [u8; 24] = [0u8; 24]
+                let r = gv_str(src, vp, mut mb)
+                if r.pos == JSON_ERR || r.pos > end { return BS_ERR_FORMAT }
+                if key_is(mb, r.val, "image/png") {
+                    mut_mime = 0i64
+                } else if key_is(mb, r.val, "image/jpeg") {
+                    mut_mime = 1i64
+                } else {
+                    return BS_ERR_UNSUPPORTED
+                }
+                mut_nx = r.pos
+            } else if key_is(mut_kb, kr.val, "bufferView") {
+                if gv_mark(mut mut_ise, 2u32) { return BS_ERR_FORMAT }
+                let mut_iv: [i64; 1] = [0i64]
+                mut_nx = gv_int(src, vp, mut mut_iv)
+                if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+                if mut_iv[0] < 0i64 { return BS_ERR_FORMAT }
+                mut_has_bv = true
+                mut_bv_i = mut_iv[0]
+            } else if key_is(mut_kb, kr.val, "uri") {
+                if gv_mark(mut mut_ise, 4u32) { return BS_ERR_FORMAT }
+                mut_has_uri = true
+                mut_uri_pos = vp
+                let nx = json_skip_value(src, vp, 5u64, GV_JSON_DEPTH)
+                if nx == JSON_ERR || nx > end { return BS_ERR_FORMAT }
+                mut_nx = nx
+            } else {
+                mut_nx = json_skip_value(src, vp, 5u64, GV_JSON_DEPTH)
+            }
+            if mut_nx == JSON_ERR || mut_nx > end { return BS_ERR_FORMAT }
+            mut_q = json_skip_ws(src, mut_nx)
+            if mut_q >= end { return BS_ERR_FORMAT }
+            if src[mut_q] == 44u8 { mut_q = json_skip_ws(src, mut_q + 1u64); continue }
+            if src[mut_q] == 125u8 { break }
+            return BS_ERR_FORMAT
+        }
+    }
+    let mut_byte_len: u64 = 0u64
+    let mut_mime_code: u64 = 0u64
+    if mut_has_uri {
+        if mut_has_bv { return BS_ERR_FORMAT }
+        if mut_uri_pos >= end || src[mut_uri_pos] != 34u8 { return BS_ERR_FORMAT }
+        let mut_p = mut_uri_pos + 1u64
+        let mut_comma: u64 = mut_p
+        while mut_comma < end && src[mut_comma] != 44u8 && src[mut_comma] != 34u8 && mut_comma - mut_p < 64u64 { mut_comma += 1u64 }
+        if mut_comma >= end || src[mut_comma] != 44u8 { return BS_ERR_UNSUPPORTED }
+        let hl = mut_comma - mut_p
+        if hl > 40u64 { return BS_ERR_UNSUPPORTED }
+        let hb: [u8; 40] = [0u8; 40]
+        for k in 0..hl { hb[k] = src[mut_p + k] }
+        if key_is(hb, hl.to_i64(), "data:image/png;base64") {
+            mut_mime_code = 0u64
+        } else if key_is(hb, hl.to_i64(), "data:image/jpeg;base64") {
+            mut_mime_code = 1u64
+        } else {
+            return BS_ERR_UNSUPPORTED
+        }
+        if mut_mime >= 0i64 && mut_mime.to_u64() != mut_mime_code { return BS_ERR_FORMAT }
+        let b0 = mut_comma + 1u64
+        let mut_e = b0
+        let mut_n: u64 = 0
+        while mut_e < end && src[mut_e] != 34u8 {
+            let c = src[mut_e]
+            if c == 61u8 {
+                if mut_e + 1u64 < end && src[mut_e + 1u64] != 34u8 && src[mut_e + 1u64] != 61u8 { return BS_ERR_FORMAT }
+            } else if b64_val(c) < 0 && c != 32u8 && c != 10u8 && c != 13u8 {
+                return BS_ERR_FORMAT
+            }
+            mut_n += 1u64
+            mut_e += 1u64
+        }
+        if mut_e >= end || src[mut_e] != 34u8 { return BS_ERR_FORMAT }
+        if mut_n == 0u64 || (mut_n % 4u64) != 0u64 { return BS_ERR_FORMAT }
+        let mut_pad: u64 = 0
+        if src[mut_e - 1u64] == 61u8 { mut_pad += 1u64 }
+        if src[mut_e - 2u64] == 61u8 { mut_pad += 1u64 }
+        mut_byte_len = (mut_n / 4u64) * 3u64 - mut_pad
+        loc[0] = 1u64
+        loc[1] = b0
+        loc[2] = mut_n
+        loc[3] = mut_mime_code
+    } else if mut_has_bv {
+        if mut_mime < 0i64 { return BS_ERR_FORMAT }
+        if mut_bv_i < 0i64 || mut_bv_i.to_u64() >= g.bv_count { return BS_ERR_FORMAT }
+        let vi = mut_bv_i.to_u64()
+        let mut_off = g.bin_off + g.bv_off[vi]
+        let mut_len = g.bv_len[vi]
+        if mut_off + mut_len > src.len() { return BS_ERR_FORMAT }
+        loc[0] = 0u64
+        loc[1] = mut_off
+        loc[2] = mut_len
+        loc[3] = mut_mime.to_u64()
+        mut_byte_len = mut_len
+        mut_mime_code = mut_mime.to_u64()
+    } else {
+        return BS_ERR_FORMAT
+    }
+    info[0] = g.img_n.to_f32()
+    info[1] = mut_byte_len.to_f32()
+    info[2] = mut_mime_code.to_f32()
+    info[3] = 0.0
+    if gv_image_is_srgb(src, end, g, idx) { info[3] = 1.0 }
+    BS_OK
+}
+
+pub fn World.gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32 {
+    if out.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let mut_g = GvTables {}
+    let mut_e: [u64; 1] = [0u64]
+    let rc = gv_load_light(bytes, mut mut_g, mut mut_e)
+    if rc != BS_OK { return rc }
+    let mut_loc: [u64; 4] = [0u64; 4]
+    let mut_info: [f32; 4] = [0.0; 4]
+    let rl = gv_image_locate(bytes, mut_g, mut_e[0], idx.to_u64(), mut mut_loc, mut mut_info)
+    if rl != BS_OK { return rl }
+    for k in 0..4u64 { out[k] = mut_info[k] }
+    BS_OK
+}
+
+pub fn World.gltf_image_read(w: World, bytes: [u8], idx: u32, mut out: [u8]) -> i32 {
+    let mut_g = GvTables {}
+    let mut_e: [u64; 1] = [0u64]
+    let rc = gv_load_light(bytes, mut mut_g, mut mut_e)
+    if rc != BS_OK { return rc }
+    let mut_loc: [u64; 4] = [0u64; 4]
+    let mut_info: [f32; 4] = [0.0; 4]
+    let rl = gv_image_locate(bytes, mut_g, mut_e[0], idx.to_u64(), mut mut_loc, mut mut_info)
+    if rl != BS_OK { return rl }
+    let need = mut_loc[2]
+    if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL }
+    if mut_loc[0] == 0u64 {
+        for k in 0..need { out[k] = bytes[mut_loc[1] + k] }
+        return BS_OK
+    }
+    let b0 = mut_loc[1]
+    let bn = mut_loc[2]
+    let dec = b64_decode(bytes[b0..b0 + bn], mut out[0..need])
+    if dec < 0i64 { return dec.to_i32() }
+    if dec.to_u64() != need { return BS_ERR_FORMAT }
+    BS_OK
 }

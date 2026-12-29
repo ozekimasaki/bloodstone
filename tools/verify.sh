@@ -42,13 +42,14 @@ step "6/10 blood test (debug + release)"
 blood test
 blood test --release
 
-step "7/10 Node ABI tests"
-node --test tests/abi.test.mjs
+step "7/10 Node ABI / M2 / decoder tests"
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/image_decode.test.mjs
 
 step "8/10 parity (WebGL2 vs Metal)"
 python3 tests/parity.py
 
-step "9/10 browser e2e"
+step "9/10 browser perf + e2e"
+node tests/perf.mjs
 node tools/e2e.mjs
 
 step "10/10 native verification"

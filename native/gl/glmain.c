@@ -1,4 +1,5 @@
 #include "bsapi.h"
+#include "../image_decode/gltf_images.h"
 #include "bsg_frame.h"
 #include "glfuncs.h"
 #include "glhud.h"
@@ -201,7 +202,7 @@ static int bs_setup_world(struct bloodstone_World *world, const CLOptions *opt) 
             fprintf(stderr, "Could not read glTF file: %s\n", opt->gltfPath);
             return 7;
         }
-        int32_t rc = bs_api.gltf_import(world, data, len);
+        int32_t rc = bs_gltf_import_images(world, data, len);
         free(data);
         if (rc < 0) {
             fprintf(stderr, "Failed to import glTF (%s): %s\n", bs_error_message(rc), opt->gltfPath);

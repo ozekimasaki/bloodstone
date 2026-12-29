@@ -107,6 +107,20 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(camera_set_ortho, bs_camera_set_ortho);
     BSG_DLL_LOAD(camera_info, bs_camera_info);
     BSG_DLL_LOAD(camera_reset, bs_camera_reset);
+    BSG_DLL_LOAD(texture_revision, bs_texture_revision);
+    BSG_DLL_LOAD(texture_count, bs_texture_count);
+    BSG_DLL_LOAD(texture_info, bs_texture_info);
+    BSG_DLL_LOAD(texture_read, bs_texture_read);
+    BSG_DLL_LOAD(env_revision, bs_env_revision);
+    BSG_DLL_LOAD(env_info, bs_env_info);
+    BSG_DLL_LOAD(env_read, bs_env_read);
+    BSG_DLL_LOAD(brdf_lut, bs_brdf_lut);
+    BSG_DLL_LOAD(texture_create, bs_texture_create);
+    BSG_DLL_LOAD(texture_upload, bs_texture_upload);
+    BSG_DLL_LOAD(texture_remove, bs_texture_remove);
+    BSG_DLL_LOAD(gltf_image_info, bs_gltf_image_info);
+    BSG_DLL_LOAD(gltf_image_read, bs_gltf_image_read);
+    BSG_DLL_LOAD(gltf_import_tex, bs_gltf_import_tex);
 #undef BSG_DLL_LOAD
     return 0;
 }

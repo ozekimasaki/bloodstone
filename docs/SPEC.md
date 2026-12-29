@@ -288,7 +288,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 定数 | 値 | 内容 |
 | --- | --- | --- |
-| `MAX_VERTICES` | 65536 | 頂点ストアの総数。1 頂点 32 バイト。 |
+| `MAX_VERTICES` | 65536 | 頂点ストアの総数。1 頂点 64 バイト。 |
 | `MAX_INDICES` | 262144 | インデックスストアの総数。1 要素 32 ビット。 |
 | `MAX_MESHES` | 128 | メッシュ数。 |
 | `MAX_MATERIALS` | 256 | マテリアル数。 |
@@ -303,9 +303,16 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `LAYER_ALL` | 0xFFFF | 全 16 ビットが立ったレイヤーマスク。ライトとカメラの既定値。 |
 | `LAYER_DEFAULT` | 1 | エンティティの既定レイヤー。 |
 | `SHADOW_SIZE` | 2048 | 影の深度テクスチャの一辺（ピクセル）。 |
+| `MAX_TEXTURES` | 64 | テクスチャスロット数（id 1〜63。0 は「マップなし」）。 |
+| `TEXTURE_ARENA_BYTES` | 16777216 | テクスチャ画素アリーナ（16 MiB）。ミップ全段を含む。 |
+| `MAX_TEXTURE_DIM` | 1024 | テクスチャの一辺の上限（ピクセル）。 |
+| `ENV_SLOTS` | 2 | 環境キューブのスロット数。 |
+| `ENV_SIZE` | 64 | 環境キューブベース面の一辺（ピクセル）。 |
+| `ENV_LEVELS` | 7 | 環境キューブのミップ段数（64〜1）。 |
+| `BRDF_LUT_SIZE` | 64 | GGX スプリットサム BRDF LUT の一辺（ピクセル）。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 3.3MB（3473224 バイト）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 21.6MiB（22644224 バイト、M2 でテクスチャアリーナと環境キューブを追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -382,7 +389,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_abi_version() -> u32` | 2 | ABI バージョン。 |
+| `bs_abi_version() -> u32` | 3 | ABI バージョン（M2）。 |
 | `bs_abi_info(mut out: [f32]) -> i32` | 0 | 32 語の ABI 情報を書く（下の表）。out 長 32 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 | `bs_world_size() -> u32` | バイト数 | `World` のサイズ。 |
 | `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
@@ -557,28 +564,49 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
 | `bs_material_count(w: World) -> u32` | 件数 | マテリアル数。 |
-| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | 番号 | 16 語の spec で追加。 |
+| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | 番号 | 32 語の spec で追加（16 語以上 32 語未満は 0 埋め、v1 互換）。 |
 | `bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | パラメータを置き換える。名前は維持。 |
-| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 16 語の spec を書く。 |
+| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 32 語の spec を書く。 |
 | `bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | 名前を書く。out 長不足はエラー。 |
 | `bs_material_find(w: World, name: [u8]) -> i32` | 番号または -1 | 名前が一致する最初のマテリアル。 |
 | `bs_material_import(mut w: World, json: [u8]) -> i32` | 番号 | `.bmat` を取り込む。同名があれば更新、なければ追加。 |
 | `bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | `.bmat` JSON を書く。不足は `BS_ERR_BUFFER_TOO_SMALL`。 |
 
-マテリアル spec の 16 語:
+マテリアル spec の 32 語（v2）:
 
 | 語 | 内容 |
 | --- | --- |
-| 0 | kind: 0 PBR、1 グリッド、2 プラズマ |
+| 0 | kind: 0 PBR、1 グリッド、2 プラズマ、3 Basic（アンリット） |
 | 1..4 | base_color r, g, b, a（リニア） |
 | 5 | metallic |
 | 6 | roughness |
 | 7..9 | emissive r, g, b（リニア） |
 | 10 | emissiveStrength |
 | 11..14 | params[0..3] |
-| 15 | 予約（0） |
+| 15 | flags（下表） |
+| 16..20 | マップのテクスチャ id: albedo, metalRough, normal, occlusion, emissive（0 = なし） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform: offset u, v / scale u, v |
+| 28..31 | 予約（0） |
 
-正規化: metallic と roughness は [0,1]、base_color は [0,1]、emissive は [0,8]、emissiveStrength は [0,32]、params は [-64,64] にクランプ。kind が 0〜2 以外なら `BS_ERR_RANGE`。
+flags のビット:
+
+| ビット | 値 | 意味 |
+| --- | --- | --- |
+| 0 | 1 | ALPHA_MASK（アルファテスト） |
+| 1 | 2 | ALPHA_BLEND（アルファブレンド） |
+| 2 | 4 | CULL_BACK（背面カリング。既定 0 = 両面） |
+| 3 | 8 | VERTEX_COLORS（頂点カラーを乗算） |
+| 4 | 16 | MAP_ALBEDO |
+| 5 | 32 | MAP_METAL_ROUGH |
+| 6 | 64 | MAP_NORMAL |
+| 7 | 128 | MAP_OCCLUSION |
+| 8 | 256 | MAP_EMISSIVE |
+| 9 | 512 | UNLIT（kind 3 で自動設定） |
+
+正規化: metallic と roughness は [0,1]、base_color は [0,1]、emissive は [0,8]、emissiveStrength は [0,32]、params は [-64,64]、alphaCutoff と occlusionStrength は [0,1]、normalScale は [-16,16]、uvTransform は [-1024,1024] にクランプ。kind が 0〜3 以外なら `BS_ERR_RANGE`。マップ id は 0〜63 以外なら `BS_ERR_RANGE`。MASK と BLEND が同時に立った場合は MASK を優先する（BLEND ビットを落とす）。NaN を含む spec は `BS_ERR_RANGE`。
 
 #### 6.4.6 エンティティ
 
@@ -706,10 +734,13 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 2）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1 と 2 を受け付ける。 |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 3）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1・2・3 を受け付ける。 |
 | `bs_scene_max_bytes() -> u32` | 8388608 | 保存バッファの最大バイト数。読み込み入力の上限も同じ（超えると `BS_ERR_CAPACITY`）。 |
-| `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加エンティティ数 | GLB を取り込む。失敗時は元のシーンを保つ。 |
+| `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加エンティティ数 | GLB を取り込む（画像はデコードしない）。失敗時は元のシーンを保つ。 |
+| `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 語: 画像数、idx のエンコード済みバイト数、mime（0 PNG / 1 JPEG）、srgb（0/1）。 |
+| `bs_gltf_image_read(w: World, bytes: [u8], idx: u32, mut out: [u8]) -> i32` | 0 | idx のエンコード済み画像バイトを書く。 |
+| `bs_gltf_import_tex(mut w: World, bytes: [u8], tex_ids: [u32]) -> i32` | 追加エンティティ数 | 画像ごとに登録済みテクスチャ id を割り当てて GLB を取り込む。 |
 | `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | エンティティ番号 | プリミティブ用メッシュを探すか作って、エンティティを追加。位置はカメラ注視点（平面は y=0）。 |
 | `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | バイト数 | 既存名と重複しない `base`, `base 2`, `base 3` ... を返す。 |
 
@@ -725,6 +756,36 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | --- | --- | --- |
 | `bs_frame_max_words() -> u32` | 131072 | フレームパケットの最大語数（`f32` 単位、`FRAME_MAX_WORDS`）。 |
 | `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 6.5 のパケットを書く。`width` と `height` が 0 なら `BS_ERR_RANGE`。`out` が 131072 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` は WebGL2 で 0、Metal と OpenGL 3.3 ホストで 1。戻り値は `9088 + 32 * instance_count`。 |
+
+#### 6.4.10 テクスチャ
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_texture_revision(w: World) -> u32` | 改訂番号 | テクスチャの登録・アップロード・削除で増える。ホストの GPU 同期と影キャッシュキーに使う。 |
+| `bs_texture_count(w: World) -> u32` | 件数 | 使用中スロット数。 |
+| `bs_texture_create(mut w: World, width: u32, height: u32, srgb: u32) -> i32` | id | 空きスロット（1〜63）にミップ全段を確保する。容量不足は `BS_ERR_CAPACITY`、寸法不正は `BS_ERR_RANGE`。 |
+| `bs_texture_upload(mut w: World, idx: i32, level: u32, pixels: [u8]) -> i32` | 0 | level 0 の書き込みは全ミップを再生成する。level > 0 はその段のみ。 |
+| `bs_texture_remove(mut w: World, idx: i32) -> i32` | 0 | スロットを解放する。 |
+| `bs_texture_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 語: used, width, height, mips, srgb, arena offset, base bytes, total bytes。 |
+| `bs_texture_read(w: World, idx: i32, level: u32, mut out: [u8]) -> i32` | 0 | 指定ミップの RGBA8 を書く。 |
+
+- ミップは engine が決定的に生成する（ボックスフィルタ。sRGB マップはリニアで平均して sRGB に戻す）。ホストは GPU 側でミップを生成せず、全段をアップロードする。
+- sRGB マップ（albedo / emissive）は GPU で `SRGB8_ALPHA8`（Metal は `RGBA8Unorm_sRGB`）、データマップ（metalRough / normal / occlusion）と環境キューブ・BRDF LUT は `RGBA8` リニアとしてアップロードする。
+
+#### 6.4.11 環境・フォグ・BRDF
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_env_revision(w: World) -> u32` | 改訂番号 | 環境キューブ・アクティブ・背景・フォグの変更で増える。 |
+| `bs_env_set_cube(mut w: World, slot: u32, faces: [u8], srgb: u32) -> i32` | 0 | 6 面（+X,-X,+Y,-Y,+Z,-Z の順、各 64×64 RGBA8）を設定し、プリフィルタ済みミップ 1..6 を生成する。 |
+| `bs_env_set_equirect(mut w: World, slot: u32, width: u32, height: u32, pixels: [u8], srgb: u32) -> i32` | 0 | エクイレクト画像をキューブ 6 面へ変換して設定する。 |
+| `bs_env_clear(mut w: World, slot: u32) -> i32` | 0 | スロットを解放する。アクティブなら解除する。 |
+| `bs_env_set_active(mut w: World, idx: i32) -> i32` | 0 | -1（なし）〜1。使用済みスロットのみ指定できる。 |
+| `bs_env_set_background(mut w: World, mode: u32, r: f32, g: f32, b: f32) -> i32` | 0 | 0 手続き的空、1 単色（リニア）、2 環境キューブ。 |
+| `bs_env_info(w: World, slot: u32, mut out: [f32]) -> i32` | 0 | 8 語: used, size, levels, active, bg_mode, bg r, g, b。 |
+| `bs_env_read(w: World, slot: u32, face: u32, level: u32, mut out: [u8]) -> i32` | 0 | 指定面・ミップの RGBA8（リニア）を書く。 |
+| `bs_brdf_lut(mut w: World, mut out: [u8]) -> i32` | 0 | 64×64 RGBA8 の GGX スプリットサム LUT（R=scale, G=bias）を決定的に生成して書く。 |
+| `bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32` | 0 | 0 なし、1 線形、2 exp2。色はリニア、density [0,64]、near/far [0,100000]。 |
 
 ### 6.5 フレームパケット
 
@@ -758,16 +819,24 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 11..13 | ambient_sky r, g, b |
 | 14..16 | ambient_ground r, g, b |
 | 17 | ambient_intensity |
-| 18..31 | 予約。0 |
+| 18..20 | fog_color r, g, b（リニア） |
+| 21 | fog_density |
+| 22 | fog_near |
+| 23 | fog_far |
+| 24 | 予約。0 |
+| 25 | bg_mode（0 手続き的、1 単色、2 環境キューブ） |
+| 26..28 | bg_color r, g, b（リニア） |
+| 29..31 | 予約。0 |
 | 32..47 | view_proj（16 語、列優先。アクティブなカメラのビュー射影行列） |
 | 48..79 | 予約。0 |
-| 80 | instance_count（ミラー） |
-| 81 | 0 |
+| 80 | opaque_count（不透明インスタンス数） |
+| 81 | transparent_count（半透明インスタンス数） |
 | 82 | shadow_count（ミラー） |
-| 83 | 1 |
-| 84 | -1 |
-| 85 | 0 |
-| 86..95 | 予約。0 |
+| 83 | exposure（1） |
+| 84 | env_map: アクティブな環境スロット + 1（0 = なし） |
+| 85 | fog_mode（0〜2） |
+| 86 | bg_mode（ミラー） |
+| 87..95 | 予約。0 |
 | 96..127 | セクションテーブル（16 組の offset, count。下表） |
 
 セクションテーブル:
@@ -803,16 +872,22 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 #### 6.5.3 マテリアル（各 32 語、896 語目から）
 
-`mat_count`（最大 256）件をマテリアル番号順に書く。
+`mat_count`（最大 256）件をマテリアル番号順に書く。内容は 6.4.5 の 32 語 spec と同じ（正規化済み）。
 
 | 相対語 | 内容 |
 | --- | --- |
-| 0..15 | マテリアル spec（6.4.5 の 16 語） |
-| 16..31 | 予約。0 |
+| 0..14 | kind / base_color / metallic / roughness / emissive / emissiveStrength / params |
+| 15 | flags |
+| 16..20 | マップのテクスチャ id（albedo, metalRough, normal, occlusion, emissive） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform |
+| 28..31 | 予約。0 |
 
 #### 6.5.4 インスタンス（各 32 語、9088 語目から）
 
-アクティブかつ `visible != 0` かつ `has_mesh != 0` で `(entity_layer & カメラのレイヤーマスク) != 0` のエンティティをインデックス昇順に最大 1024 件書く。Group は含まれない。
+アクティブかつ `visible != 0` かつ `has_mesh != 0` で `(entity_layer & カメラのレイヤーマスク) != 0` のエンティティを最大 1024 件書く。Group は含まれない。順序は不透明（BLEND フラグなし）をエンティティ昇順の元順で先に、半透明（BLEND フラグあり）を視線深度 `dot(pos - eye, forward)` の降順（同値はエンティティ昇順）で後に並べる。ヘッダ 80/81 がそれぞれの件数。
 
 | 相対語 | 内容 |
 | --- | --- |
@@ -848,15 +923,17 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 ### 6.6 頂点レイアウト
 
-`bs_mesh_read` の `vout` に書かれる 1 頂点は 32 バイトで、リトルエンディアンの `f32` 8 個。
+`bs_mesh_read` の `vout` に書かれる 1 頂点は 64 バイトで、リトルエンディアンの `f32` 16 個。
 
 | バイト | 内容 |
 | --- | --- |
 | 0..11 | position x, y, z |
 | 12..23 | normal x, y, z（正規化済み） |
 | 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w はミラー符号 ±1。UV から決定的に生成） |
+| 48..63 | color r, g, b, a（リニア。既定 1,1,1,1） |
 
-インデックスはリトルエンディアンの `u32`。
+インデックスはリトルエンディアンの `u32`。プリミティブ生成メッシュは tangent と color を常に埋める。glTF 取り込みは TANGENT / COLOR_0 があればそれを使い、なければ生成する。
 
 ## 7. ショーケース
 
@@ -1036,9 +1113,14 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
    - キャスターはフレームのインスタンス順（インスタンスをスキップしても順序は保たれる）で比較する。キャスター数が前回と異なればキャッシュミス。
    - `shadow_count == 0` のフレームは影パスを実行せず、キャッシュの判定も更新もしない。コンテキスト復元、リサイズによる再初期化、メッシュの再同期でもキャッシュを無効にする。
    - ホストは影パス回数とキャッシュヒット回数を数値として持つ（WebGL2 は `shadowPasses` / `shadowSkips` と `lastDraws`、Metal は `_shadowPasses` / `_shadowSkips`、OpenGL 3.3 は `shadow_passes` / `shadow_skips`）。
-3. **メインパス**: インスタンスを 1 件ずつ描く。深度テスト有効（less）、深度書き込み有効、カリングなし（両面描画）。フラグメントシェーダーは両面で法線を視線方向に応じて反転する。マテリアルはフレームのマテリアル表から引く。
-4. **選択パス**（エディタとネイティブビューアのみ）: 選択エンティティのワールド AABB を 0.04m 広げた線分 12 本を描く。色は (0.30, 0.90, 1.00)。深度テスト有効、深度書き込みなし。選択状態は `World` に含めず、ホストが保持する。
+3. **メインパス（不透明）**: ヘッダ 80 の `opaque_count` 件を元順で描く。深度テスト有効（less）、深度書き込み有効、ブレンドなし。カリングはマテリアル flags の CULL_BACK ビットに従う（既定は両面）。
+4. **メインパス（半透明）**: 残りの `transparent_count` 件を奥→手前順で描く。深度テスト有効、深度書き込みなし、ブレンドは `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`、アルファチャンネルは `ZERO / ONE`（出力アルファは常に 1 を保ち、PNG のアルファ 255 契約を維持する）。
+5. **選択パス**（エディタとネイティブビューアのみ）: 選択エンティティのワールド AABB を 0.04m 広げた線分 12 本を描く。色は (0.30, 0.90, 1.00)。深度テスト有効、深度書き込みなし。選択状態は `World` に含めず、ホストが保持する。
 
+- マテリアルはフレームのマテリアル表（32 語）から引く。フラグメントシェーダーは両面で法線を視線方向に応じて反転する。
+- テクスチャユニットは 9 個: 0 影 0、1 影 1、2 環境キューブ（シャドウパスでは 2D の albedo または白）、3 BRDF LUT、4 albedo、5 metalRough、6 normal、7 occlusion、8 emissive。マップが無いユニットは 1×1 白をバインドする。
+- シャドウパスは MASK マテリアルのキャスターについて albedo のアルファでディスクカードする（`u_mask_enabled` / `u_base_alpha` / `u_mat_cutoff` / `u_uv_transform`）。OPAQUE は従来どおり深度のみ。
+- 影キャッシュのキーには `texture_revision` を加える（M2）。
 - 選択パスはパリティ検証の対象外（検証時は選択なし）。
 - 両面描画のため、面の裏表で法線を反転する。GLSL は `gl_FrontFacing`、MSL は `front_facing` 属性を使う。
 - 解像度はフレームの width・height。ビューポートは全面。
@@ -1182,17 +1264,18 @@ output = color
 - Metal は `--offscreen` と `--scene` で同じファイルを描画する。
 - 比較は `tests/parity.py` で行い、4 つの表示モードすべてについて平均絶対誤差と 99 パーセンタイルを計算する。
 - 許容値: 平均絶対誤差 4/255 以下、差の 99 パーセンタイル 24/255 以下。差の大きな画素は全体の 1% 未満であること。
+- M2 用に `parity_m2.bscene`（テクスチャ 5 種、PBR マップ、BLEND、MASK、Basic、環境キューブ + スカイボックス、exp2 フォグ）を追加する。WebGL2 / Metal は厳密一致（MAE 0.000〜0.001）、OpenGL 3.3 はフィルタ誤差として同じ閾値で比較する（`parity_m2gl`、macOS Apple GL で lit MAE 0.138 / p99 1、shadow MAE 0.250 / 差 > 24 0.33%）。
 
 ### 11.10 OpenGL 3.3 実装（`native/gl/`）
 
 - GL の定数と関数ポインタは `glfuncs.h` に自前で定義し、起動時に `glXGetProcAddressARB`（Linux）、`wglGetProcAddress`（Windows）、`dlsym`（macOS）で読み込む。OpenGL のヘッダファイルには依存しない。
 - コンテキストは OpenGL 3.3 core を要求する。Linux は GLX の `GLX_ARB_create_context`、Windows は WGL の `WGL_ARB_create_context`、macOS は CGL の 3.2 core（Apple GL は 4.1 までの core プロファイルのみ）。
-- シェーダーは `shaders/glsl/*.glsl` を読み、先頭に `#version 330 core` を付け、元の `#version` 行と `precision` 行を取り除いてコンパイルする。リンク前に `glBindAttribLocation` で `a_position=0`、`a_normal=1`、`a_uv=2` をバインドし、`glBindFragDataLocation(prog, 0, "frag_color")` を設定する。
+- シェーダーは `shaders/glsl/*.glsl` を読み、先頭に `#version 330 core` を付け、元の `#version` 行と `precision` 行を取り除いてコンパイルする。リンク前に `glBindAttribLocation` で `a_position=0`、`a_normal=1`、`a_uv=2`、`a_tangent=3`、`a_color=4` をバインドし（シャドウは 0 と 2 のみ）、`glBindFragDataLocation(prog, 0, "frag_color")` を設定する。
 - 影の深度テクスチャはスロット 0 と 1 の 2 枚（`shadow_tex[2]`、`shadow_fbo[2]`）。各スロットは 2048×2048 の `GL_DEPTH_COMPONENT24`、フィルタ NEAREST、ラップ CLAMP_TO_EDGE、比較モードなしで、専用の FBO の `GL_DEPTH_ATTACHMENT` に付ける。シャドウパスはスロットごとに `shadow_fbo[s]` をバインドし、`shadow_vp` の 16 語を `u_light_view_proj` に渡して、`glEnable(GL_POLYGON_OFFSET_FILL)` と `glPolygonOffset(1.5, 2.0)`（WebGL2 と同じ）でキャスターを描く。キャスターはフレームのインスタンスのうち `castShadow`（`instance[19] >= 0.5`）のもの。
 - 影キャッシュは §11.1 のキー（`bs_scene_revision`・`bs_mesh_revision`・`bs_material_revision`、スロットごとの `VP`（16 語）と texel/bias（4 語）、キャスターの `mesh`・`material`・フラグ・モデル 16 語、キャスター数）を保持し、ヒット時は `shadow_skips++`、ミス時は全スロットを描き直して `shadow_passes++`。`sync_meshes` は `bs_mesh_revision` が変わったときだけメッシュバッファを作り直し、作り直したときに影キャッシュを無効化する。
 - メインパスのターゲットは RGBA8 テクスチャ + `GL_DEPTH_COMPONENT24` の FBO。オフスクリーンでは読み戻して上下を反転し、stb_image_write で PNG を書く。メインパスでは `shadow_tex[0]` をテクスチャユニット 0（`u_shadow_map0`）、`shadow_tex[1]` をユニット 1（`u_shadow_map1`）にバインドし、`u_shadow_count`、`u_shadow_vp`、`u_shadow_texel`、指向性（`u_dir_*`、影スロットは配列）、点光源（`u_point_*`）、スポット（`u_spot_*`）、半球（`u_hemi_*`）、`u_view_mode`、`u_time`、`u_view_proj`（フレームヘッダ `[32..47]`）をフレームごとに設定する。
-- 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列と、フレームのマテリアル表から読んだマテリアルのユニフォームを設定する。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）の `BSG_FRAME_*`・`BSG_HDR_*`・`BSG_SEC_*` 列挙子（§6.5 と同値）を使う。選択枠線は VAO の頂点バッファを初期化時に確保し、毎フレームは `glBufferSubData` で内容だけ更新する。
-- 空、シャドウ、メイン、線分（選択 AABB）、トーンマップ、ディザは WebGL2 と同じ GLSL 式を使う。
+- 頂点は VAO に position / normal / uv / tangent / color の 5 属性（ロケーション 0〜4、ストライド 64 バイト）。インスタンスごとにモデル行列・法線行列と、フレームのマテリアル表から読んだマテリアルのユニフォーム（flags / maps / cutoff / normalScale / occlusionStrength / uvTransform を含む）を設定する。不透明→半透明の 2 パスで、ブレンド・深度書き込み・カリングをマテリアルごとに切り替える。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）の `BSG_FRAME_*`・`BSG_HDR_*`・`BSG_SEC_*` 列挙子（§6.5 と同値）を使う。選択枠線は VAO の頂点バッファを初期化時に確保し、毎フレームは `glBufferSubData` で内容だけ更新する。
+- 空、シャドウ、メイン、線分（選択 AABB）、トーンマップ、ディザ、IBL、フォグ、スカイボックスは WebGL2 と同じ GLSL 式を使う。テクスチャ・環境キューブ・BRDF LUT は `texture_revision` / `env_revision` が変わったときだけ再アップロードする。
 - HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。グリフの検索は 8192 スロットのオープンアドレッシング表を使い、アトラスを初期化したときに表もクリアする。表示モードはポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
 - 入力とフレームループは §15.2 と §15.3 と同じ。キーリピートは X11 では Xkb の detectable autorepeat、Win32 では `lParam` のビット 30 で判定し、Ctrl / Alt / Meta 付きのキーは無視する。swap interval は 1。
 - パリティの実測（`tests/fixtures/out/parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
@@ -1218,9 +1301,18 @@ output = color
 - ディザの `pixel_coord` は左下原点のピクセル中心。GLSL と MSL で同じ値になる。
 - `N·L`、`N·V`、`V·H` は `clamp(..., 0, 1)` してから使う。分母の 0 割りを防ぐため鏡面項の分母には `+ 1e-4` を入れる。
 - 両面補正: GLSL は `if (!gl_FrontFacing) N = -N;`、MSL は `if (!in.front_facing) N = -N;`。法線の補正はワールド法線に対して行う。
+- M2 のフラグメント処理順: 表示モード 1〜3 は M1 と同じ式で早期 return（マップ・flags を見ない）。次に flags から MASK / BLEND / UNLIT を判定し、UV transform（`uv * scale + offset`）、頂点カラー、albedo マップを乗算してアルファを [0,1] にクランプ。MASK は `alpha < alphaCutoff` で discard。出力アルファは BLEND かつ非 MASK のとき alpha、それ以外 1。
+- アンリット（flags UNLIT または kind 3）はライティングを行わず、`apply_fog(base_color)` をトーンマップして返す。
+- PBR: metalRough マップは B=metallic、G=roughness を係数として乗算。occlusion マップは R を `occlusionStrength` で 1 と補間し、環境光（IBL または半球アンビエント）にのみ乗算する（半球ライトには掛けない）。normal マップは kind 0 のみ適用し、接線は法線行列で変換した `a_tangent.xyz` を N に対して直交化、`a_tangent.w` でビットangent の符号を決める。`normalScale` は nt.xy に乗算。
+- emissive は `emissiveColor * emissiveStrength`。kind 0 かつ MAP_EMISSIVE のときはマップの rgb を追加で乗算する。
+- IBL: `env_active > 0` のとき、拡散は環境キューブを N で lod 5、鏡面は反射ベクトル R で lod `rough * 5`、BRDF LUT を `(ndv, rough)` で引いて GGX スプリットサム近似する。env が無いときは M1 の半球アンビエントにフォールバックする。
+- フォグ: リニア空間でトーンマップ前に適用。線形は `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`、exp2 は `exp(-(density * dist)^2)` で fog 色と補間。空は線形フォグで fog 色そのもの、exp2 は `density * fog_far` で補間する。
+- スカイボックス: bg_mode 2 のときカメラ前方・fov・アスペクトからレイを生成して環境キューブを lod 0 でサンプルする（正射カメラは前方一定）。bg_mode 1 は単色（リニア）、0 は M1 の手続き的空。
 - 法線行列: モデル行列の左上 3×3 の逆転置を、Web とネイティブの両ホストが CPU 側で計算してシェーダーへ渡す（GLSL は `uniform mat3`、MSL は `float3x3`）。頂点シェーダーでは `normal_world = normalize(normal_matrix * normal)` とする。負のスケールや非一様スケールでも正しい法線を得るため、`mat3(model)` を直接使わない。
 - 頂点シェーダーは `world = model * vec4(position, 1)`、`gl_Position = view_proj * world` を計算し、ワールド位置・ワールド法線・UV をフラグメントへ渡す。ビュー射影はフレームヘッダの `[32..47]`（§6.5.1）をそのまま使う。
 - 空シェーダーは頂点シェーダーでフルスクリーン 3 頂点を生成し、ジオメトリバッファなしで描く。
+- 頂点シェーダーはワールド接線（`normal_matrix * a_tangent.xyz`、正規化しない）と接線符号、頂点カラーをフラグメントへ渡す。
+- Metal の `MainInstanceUniforms` は 64 バイトのまま（`u_material_t.z` にマテリアル表索引）。マテリアル表は別のバッファ（index 2）で渡し、フラグメント側で 32 語を読む。`MainFrameUniforms` は 1456 バイト（fog / fog_color / env を追加）。
 
 ## 13. アセット形式
 
@@ -1229,7 +1321,7 @@ output = color
 ```json
 {
   "format": "bloodstone.material",
-  "version": 1,
+  "version": 2,
   "name": "brass",
   "kind": "pbr",
   "baseColor": [0.72, 0.45, 0.12, 1.0],
@@ -1237,13 +1329,22 @@ output = color
   "roughness": 0.28,
   "emissive": [0.0, 0.0, 0.0],
   "emissiveStrength": 0.0,
-  "params": [0.0, 0.0, 0.0, 0.0]
+  "params": [0.0, 0.0, 0.0, 0.0],
+  "maps": { "albedo": 0, "metalRough": 0, "normal": 0, "occlusion": 0, "emissive": 0 },
+  "alphaMode": "OPAQUE",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "vertexColors": false,
+  "normalScale": 1.0,
+  "occlusionStrength": 1.0,
+  "uvTransform": [0.0, 0.0, 1.0, 1.0]
 }
 ```
 
-- `format` が `"bloodstone.material"` でない、または `version` が 1 でない場合はエラー（`BS_ERR_FORMAT` または `BS_ERR_VERSION`）。
-- 必須: `name`、`kind`。省略時の既定: `baseColor` [1,1,1,1]、`metallic` 0、`roughness` 0.5、`emissive` [0,0,0]、`emissiveStrength` 0、`params` [0,0,0,0]。
-- `kind` は `"pbr"`、`"grid"`、`"plasma"` のいずれか。それ以外は `BS_ERR_UNSUPPORTED`。
+- `format` が `"bloodstone.material"` でない場合は `BS_ERR_FORMAT`。`version` は 1 と 2 を受け付け、保存は常に 2。
+- 必須: `name`、`kind`。省略時の既定: `baseColor` [1,1,1,1]、`metallic` 0、`roughness` 0.5、`emissive` [0,0,0]、`emissiveStrength` 0、`params` [0,0,0,0]、`maps` 全 0、`alphaMode` "OPAQUE"、`alphaCutoff` 0.5、`doubleSided` true、`vertexColors` false、`normalScale` 1、`occlusionStrength` 1、`uvTransform` [0,0,1,1]。
+- `kind` は `"pbr"`、`"grid"`、`"plasma"`、`"basic"` のいずれか。それ以外は `BS_ERR_UNSUPPORTED`。
+- `alphaMode` は `"OPAQUE"` / `"MASK"` / `"BLEND"`。`maps` の値はテクスチャ id（0 = なし）。v1 の読み込み時はこれらを既定値で補う。
 - `baseColor` は 4 要素、`emissive` は 3 要素、`params` は 4 要素。長さが違う場合は `BS_ERR_FORMAT`。
 - 未知のキーは無視する。入れ子の深さは 8 まで。
 - エクスポート時は上記の全キーを常に出力し、数値は f32 を往復できる精度で書く。
@@ -1255,15 +1356,16 @@ output = color
 | pbr | 未使用 | 未使用 | 未使用 | 未使用 |
 | grid | セル寸法 (m) | 線の強度 | 主線の強さ | フェード距離 (m) |
 | plasma | 速度 | 空間スケール | リム指数 | パルス深さ |
+| basic | 未使用 | 未使用 | 未使用 | 未使用 |
 
 ### 13.2 `.bscene`
 
-トップレベルの例（v2）:
+トップレベルの例（v3。v1/v2 も読み込み可能）:
 
 ```json
 {
   "format": "bloodstone.scene",
-  "version": 2,
+  "version": 3,
   "time": 0.0,
   "gravity": [0.0, -12.0, 0.0],
   "restitutionScale": 1.0,
@@ -1443,7 +1545,9 @@ output = color
 }
 ```
 
-- `format` は `"bloodstone.scene"`。`version` は 1 と 2（および未記載）を受け付け、保存は常に 2。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。format の不一致は `BS_ERR_FORMAT`、1・2 以外のバージョンは `BS_ERR_VERSION`。
+- `format` は `"bloodstone.scene"`。`version` は 1・2・3（および未記載）を受け付け、保存は常に 3。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。v3 は `textures` と `environment` を追加する。format の不一致は `BS_ERR_FORMAT`、1・2・3 以外のバージョンは `BS_ERR_VERSION`。
+- `textures` は `{ id, width, height, srgb, pixels }` の配列。`pixels` はレベル 0 の RGBA8 を base64 で書いたもの（`null` なら画素なし）。id は昇順・重複なし。読み込み時は `texture_create_slot` で確保し、画素を復号してミップを再生成する。アリーナ容量（16 MiB）超は `BS_ERR_CAPACITY`。
+- `environment` は `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`。`faces` は 6 面 × 64×64 のリニア RGBA8 を base64 で連結したもの（`null` ならそのキューブは復元しない）。読み込み後は `env_set_active` / `env_set_background` / `fog_set` を適用する。
 - 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。範囲外は `BS_ERR_RANGE`。
 - 省略時の既定: `time` 0、`gravity` [0,-9.81,0]、`restitutionScale` 1（[0,2] に clamp）、`camera` と `cameras` なし（既定の orbit カメラ 1 台）、`pulse` は無効、`materials`、`meshes`、`lights`、`entities` は空配列。
 - カメラ:
@@ -1574,8 +1678,8 @@ output = color
 
 - 起動時にまず `bs_demo_build` を呼び、その後 `materials/index.json` に列挙された `.bmat` を `bs_material_import` で登録する。名前が一致するものは上書きされ、組み込み値と同じ値になる。`index.json` に追加のマテリアルがあればエディタの選択肢に加わる。`index.json` の形式は `{"materials": ["名前", ...]}` とし、各名前は `materials/<名前>.bmat` に対応する。
 - 新規シーンは `bs_scene_default` を呼び、選択を解除し、パネルを更新する。
-- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 2 で、カメラプール、ライト種別、階層（`parent`）、レイヤーを含む（§13.2）。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
-- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュを再同期して一覧とインスペクタを更新する。version 1 と version 2 の `.bscene` は同じパーサーで読み込む（§13.2）。
+- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 3 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ、環境・フォグ・背景を含む（§13.2）。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
+- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1・2・3 の `.bscene` は同じパーサーで読み込む（§13.2）。
 - マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
 - ファイル読み込みは 4MiB を超えるファイル（`size > 4 * 1024 * 1024`）を UI 側で拒否する。これはブラウザのエディタ側の上限で、コアの `MAX_SCENE_BYTES`（8MiB、§13.2）より小さい。4MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
 - すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタン（`aria-label` は `Close notification`、`title` は `Close`）を付ける。通知は `role="status"`、エラーは `role="alert"`。
@@ -1630,7 +1734,7 @@ output = color
 - 300 フレームを計測した時点で、`perf: frames=300 avg_ms=<値> p95_ms=<値> max_ms=<値> fps=<値> substeps=<値>` を標準出力へ 1 回書いてフラッシュする。
 - 同じタイミングで `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> gpu_avg_ms=<値> shadow_passes=<値> shadow_skips=<値>` も 1 回書く。CPU 時間は描画開始からコマンドバッファ提出までの `drawInRect:` 内の処理から、描画可能テクスチャ取得（`currentDrawable` と `currentRenderPassDescriptor`）の待ち時間を除いたもの、GPU 時間は `MTLCommandBuffer` の `addCompletedHandler:` で集計した `GPUEndTime - GPUStartTime` の平均、影の回数はレンダラーの累計。
 - `drawInRect:` の本体は `@autoreleasepool` で囲む。フレームパケットは再利用可能な 1 個の `BS_FRAME_MAX_WORDS` 語バッファに書く。
-- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、1408 バイト）はパスごとに `fragment` のバッファ 0 へ 1 回だけ書き、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く（§11.8）。影パスは `shadow_count` 個のスロットごとに別のレンダーエンコーダで描き、入力が変わらないフレームはスキップする（§11.1、§11.8）。
+- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、1456 バイト）はパスごとに `fragment` のバッファ 0 へ 1 回だけ書き、マテリアル表をバッファ 2 へ、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く（§11.8）。不透明→半透明の 2 パスで、ブレンドはパイプライン、深度書き込みは深度ステンシル状態、カリングはエンコーダ状態でマテリアルごとに切り替える。影パスは `shadow_count` 個のスロットごとに別のレンダーエンコーダで描き、入力が変わらないフレームはスキップする（§11.1、§11.8）。
 
 ### 15.4 コマンドラインとオフスクリーン
 
@@ -1703,7 +1807,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 ### 17.2 Node ABI テスト（`tests/abi.test.mjs`）
 
 1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
-2. `bs_abi_version() == 2`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
+2. `bs_abi_version() == 3`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
 3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
 4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレーム v2 のヘッダ、セクション表、ライト（24 語）、マテリアル表、インスタンス（32 語）の行列とマテリアル値を検証する。
 5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。
@@ -1715,6 +1819,20 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 11. 無効インデックス、短いバッファ、NaN、巨大な名前、切り詰めたファイルで、エラーコードが返り状態が壊れないことを確認する。
 12. `scene_revision` と `mesh_revision`、`material_revision` が分離して増えること（フラグ・メッシュ割り当て・名前・ライト・カメラ操作は scene、メッシュ追加・消去は mesh、マテリアル変更は material）と、影/マテリアルのキャッシュが各改訂番号で無効化されること、フレームパケットの予約語が 0 であることを確認する。
 13. M1 の ABI 2 機能: 階層（親子、グループ、循環・深さ・ボディ付き子の拒否、ワールド行列）、レイヤー、カメラプール（追加・削除・アクティブ・正射・レイヤー）、三角形レイキャストとピック、ライト 4 種と種類ごとの上限、影 2 スロットとフレーム v2 のセクション表を確認する。
+
+### 17.2.1 M2 テスト（`tests/m2.test.mjs`）
+
+1. テクスチャ登録・上限・改訂番号: 63 スロット、64 件目は `BS_ERR_CAPACITY`、削除で枠が空く、寸法 0 / 1025 は `BS_ERR_RANGE`、1024×1024 は確保できる。
+2. ミップ: 4×4 で 3 段、ボックスフィルタの値、1×1 は 1 段、範囲外 level は null。
+3. マテリアル v2 の export / import 往復（32 語一致）と v1 `.bmat` の読み込み。
+4. `.bscene` v3 往復: テクスチャ画素、環境キューブ、フォグ、背景、ヘッダの fog / bg / env 語が一致。
+5. legacy `scene_v2.bscene` の読み込み。
+6. フレームの不透明元順・半透明遠→近ソート・予約語 0。
+7. マテリアル 256 / テクスチャ 256×256（9 ミップ）の容量境界。
+
+### 17.2.2 デコーダテスト（`tests/image_decode.test.mjs`）
+
+- `dist/image_decode.wasm` はインポート 0・エクスポート 4。PNG / JPEG の RGBA8 復号が Pillow と一致、1024 超は拒否、壊れた入力はエラー。
 
 ### 17.3 ブラウザ E2E（`tools/e2e.mjs`）
 
@@ -1753,18 +1871,18 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 
 1. Node で `bs_demo_build` 後に 180 ステップ実行したシーンを保存し、`tests/fixtures/out/parity.bscene` を作る。続けて M1 用のシーン `tests/fixtures/out/parity_m1.bscene` も作る（既定シーンを消去し、回転した Group の下の Box とその子の Cube、同じ Group の下の Sphere、影を落とすスポットライト、半球ライトを含む）。
 2. Web の plain モードで両方の `.bscene` を読み込み、4 表示モードを 800×600 で描画してスクリーンショットを保存する。plain モードは `scene=<URL>` クエリで `.bscene` を読み込めるようにする。Web 側の画像は描画済みキャンバスの `toDataURL("image/png")` から保存する（`preserveDrawingBuffer: true` で初期化する）。
-3. ネイティブ（Metal）で同じ `.bscene` を 4 表示モードでオフスクリーン描画する。
+3. ネイティブ（Metal）で同じ `.bscene` を 4 表示モードでオフスクリーン描画する。M2 シーンは OpenGL 3.3 ホストでも描画し、フィルタ誤差の許容比較を行う。
 4. Pillow で各シーン・各モードの平均絶対誤差と 99 パーセンタイルを計算し、閾値（平均 4/255 以下、99 パーセンタイル 24/255 以下、差が 24/255 を超える画素が 1% 未満）内であることを確認する。閾値を超えた場合は差分画像を `tests/fixtures/out/parity_diff_<シーン>_<mode>.png` に保存する。
 
 ### 17.6 静的検査と性能測定
 
-- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh` と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`（デバッグと `--release`）、`node --test tests/abi.test.mjs`、`python3 tests/parity.py`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
+- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh`（共有画像デコーダを含む）と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`（デバッグと `--release`）、`node --test tests/abi.test.mjs tests/m2.test.mjs tests/image_decode.test.mjs`、`python3 tests/parity.py`、`node tests/perf.mjs`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
 - 静的検査として、`engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認する。あわせて `blood lint` を 0 件で通す。
 - 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
 - Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測し、`window.__bloodstone.stats` とステータスバーの表示を検証する。128 ボディの物理ステップとフレーム生成・メッシュ同期の時間を plain モードのページ内で計測する）。スクリーンショットは `tests/fixtures/out/perf-web-*.png` に保存する。
 - `tests/perf.mjs` はストレス条件も計測する: 256 エンティティ（床 + 255 のプリミティブ）、128 ボディ、9 ライトを構築し、6 サブステップの物理、`buildFrame`、描画提出の時間を測る。動くシーンでは変化したフレームだけ影を再描画し（90 フレームで再描画と省略の合計が 90）、一時停止した静止シーンでは 60 フレームすべてで影を省略すること、描画コール数が影 255（床は `cast_shadow = 0`）・シーン 256・空 1 であることを検証する。
-- `tests/perf.mjs` の M1 検証は、方向ライトとスポットライトの 2 スロット影があるシーン（キャスター 1 件）で、フレーム v2 のセクション表に影 2 件が入り、2 スロットの VP が異なり有限であること、最初のフレームで影パス 1 回・影ドロー 2・シーンドロー 2、続く静止フレームで影を省略することを確認する。さらにライト容量（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、超過は `BS_ERR_CAPACITY`、削除で枠が空く）を確認する。チェック総数は 19（1a〜1e、2a、3a〜3e、4a〜4f、5a〜5b）で、`summary` に `web1440`、`web1440Dpr2`、`stress`、`m1` の計測値を出力する。
-- `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは影パス実行回数 `shadowPasses`、省略回数 `shadowSkips` と、直近フレームの描画コール数 `lastDraws = { shadowPass, shadowDraws, sceneDraws, lineDraws, skyDraws }` を公開する。
+- `tests/perf.mjs` の M1 検証は、方向ライトとスポットライトの 2 スロット影があるシーン（キャスター 1 件）で、フレーム v2 のセクション表に影 2 件が入り、2 スロットの VP が異なり有限であること、最初のフレームで影パス 1 回・影ドロー 2・シーンドロー 2、続く静止フレームで影を省略することを確認する。さらにライト容量（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、超過は `BS_ERR_CAPACITY`、削除で枠が空く）を確認する。M2 検証（6a〜6b）はテクスチャ付き 64 エンティティで描画提出が平均 1ms / p95 2ms 未満、テクスチャキャッシュが再アップロードしないこと、半透明が opaque の後に遠→近でソートされ MASK は不透明側・BLEND のみ透明側であることを確認する。チェック総数は 21（1a〜1e、2a、3a〜3e、4a〜4f、5a〜5b、6a〜6b）で、`summary` に `web1440`、`web1440Dpr2`、`stress`、`m1`、`m2` の計測値を出力する。
+- `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは影パス実行回数 `shadowPasses`、省略回数 `shadowSkips` と、直近フレームの描画コール数 `lastDraws = { shadowPass, shadowDraws, opaqueDraws, transparentDraws, sceneDraws, lineDraws, skyDraws }` を公開する。
 - ポータブル OpenGL ホストも `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> shadow_passes=<値> shadow_skips=<値>` を `perf:` の直後に出す。CPU 時間はカメラ更新からスワップまでの 1 フレームの処理時間。
 - ポータブル OpenGL ホストの検証は `tools/verify-gl.sh` を Linux または macOS で個別に実行する（`tools/verify.sh` には含めない）。
 
@@ -1797,6 +1915,7 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - フレーム生成とメッシュ同期: 通常フレームで 0.5ms 未満。メッシュ同期は `mesh_revision` が変わったときだけ行う。シーンのメタデータ再走査は `scene_revision` が変わったときだけ行う。
 - 影: 静止シーンでは影パスを省略する。動くシーンでも影の入力（シャドウライト、影行列、インスタンスのメッシュとモデル行列、シーン・メッシュ改訂番号）が変わらないフレームでは省略する。
 - 描画提出と物理: ストレス条件（256 エンティティ、128 ボディ、9 ライト）でも、6 サブステップの物理が平均 1ms 未満、`buildFrame` が平均 0.5ms 未満、Web の描画提出が平均 0.5ms 未満であること。
+- テクスチャ付きシーン（64 エンティティ、4 テクスチャ、BLEND / MASK 混在）: Web の描画提出が平均 1ms / p95 2ms 未満。テクスチャと環境は改訂番号が変わったときだけ再アップロードする。
 - ビルド: 配布物と性能計測は `--release` ビルドを使う。
 - 計測方法:
   - Web: `node tests/perf.mjs`。ego-browser で `?mode=showcase` を 1440×900・DPR 1 で開き、`window.__bloodstone.stats.frames` が 300 に達してから `fps`、`frameMsAvg`、`frameMsP95`、`substeps` とステータスバーの表示を読む。DPR 2 は `deviceScaleFactor: 2` で同じ手順を繰り返し、参考値として記録する。
@@ -1817,7 +1936,9 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - ライト容量: 方向 3 追加で 4 目が `BS_ERR_CAPACITY`（-3）、点 8 追加で 9 目が -3、スポット 8 追加で 9 目が -3、半球 2 追加で 3 目が -3。合計 22、削除で枠が空き再追加できる。
 - Metal ネイティブビューア（1280×800、Retina、ショーケース、2 回の実行）: 1 回目 300 フレームで平均 16.94 ms、p95 17.63 ms、最大 103.18 ms、59.0 fps、CPU 平均 0.360 ms / p95 0.694 ms、GPU 平均 1.222 ms、影パス 304・省略 0。2 回目は平均 16.92 ms、p95 18.75 ms、最大 92.19 ms、59.1 fps、CPU 平均 0.316 ms / p95 0.718 ms、GPU 平均 1.354 ms、影パス 303・省略 0。M1 前の計測（平均 16.67 ms、p95 17.52 ms、60.0 fps）と比べて CPU 時間は増えておらず、起動直後のスパイクと 60Hz ディスプレイの vsync 揺らぎで平均が 16.9 ms になった。p95 は 17.6〜18.8 ms で、目標の 17.7 ms を 2 回目の実行ではわずかに超える。
 - ポータブル OpenGL ホスト（macOS Apple GL、CGL）: オフスクリーン 4 表示モード成功、決定性 2 回ともバイト一致（487036 バイト）。パリティは §11.10 のとおり。
-- パリティ（WebGL2 vs Metal、800×600）: `parity.bscene` と `parity_m1.bscene` の両方で 4 表示モードとも MAE 0.000/255、p99 0/255、差 > 24 0.00%。
+- パリティ（WebGL2 vs Metal、800×600）: `parity.bscene`・`parity_m1.bscene`・`parity_m2.bscene` のすべてで 4 表示モードとも MAE 0.000〜0.001/255、p99 0/255、差 > 24 0.00%。
+- M2 テクスチャ付き提出（64 エンティティ、4 テクスチャ）: 平均 0.037 ms / p95 0.1 ms。不透明 49 / 半透明 16、遠→近ソート一致、テクスチャ改訂番号は 60 フレームで不変。
+- M2 の OpenGL 3.3（macOS Apple GL）: lit MAE 0.138 / p99 1、albedo 0.001 / 0、normal 0.001 / 0、shadow 0.250 / 0（差 > 24 は 0.33%）。すべて §11.9 の閾値内。
 
 ## 19. 実装ウェーブと完了条件
 
@@ -1874,10 +1995,20 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - `.bscene` v2（カメラプール、ライト 4 種、階層、Group、レイヤー、影）の保存・読み込みと version 1 互換、glTF の階層保持を実装する。
 - `tests/abi.test.mjs`、`tests/parity.py`（M1 シーン追加）、`tests/perf.mjs`（M1 チェック追加）、`tools/e2e.mjs`（16 と 17 を追加）を更新し、`tools/verify.sh` と `tools/verify-gl.sh` を通す。
 
+### Wave 8: M2 テクスチャ / PBR / 透過 / IBL / フォグ（ABI 3 / FRAME 2 / SCENE 3）
+
+- 頂点 64 バイト（tangent / color）、マテリアル 32 語（flags / maps / alpha / normalScale / occlusionStrength / uvTransform）、kind 3 Basic を実装する。
+- 共有 PNG/JPEG デコーダ（`native/image_decode/`、stb_image）を native と wasm の両方へビルドし、glTF 埋め込み画像（bufferView / data URI）をテクスチャとして取り込む。
+- テクスチャ API（63 スロット、16 MiB アリーナ、1024 上限、決定的ミップ）と環境キューブ 2 スロット（7 ミップ）、BRDF LUT、フォグ、背景モードを実装する。
+- フレームは不透明元順 + 半透明遠→近の 2 パス、ヘッダに opaque / transparent / env / fog / bg を書く。
+- 3 ホストで TBN 法線マップ、metalRough / AO / emissive マップ、頂点カラー、UV transform、MASK シャドウ、IBL、スカイボックス、フォグ、ブレンド（出力アルファ 1）を実装する。Metal はマテリアル表を別バッファで渡し、ブレンドはパイプラインキャッシュで切り替える。
+- `.bmat` v2 / `.bscene` v3（textures / environment）の保存・読み込みと v1 / v2 互換を実装する。
+- `tests/m2.test.mjs`、`tests/image_decode.test.mjs`、`tests/perf.mjs`（6a〜6b）、`tests/parity.py`（parity_m2 / parity_m2gl）、`tools/e2e.mjs`（18a〜18d）を追加し、`tools/verify.sh` と `tools/verify-gl.sh` を通す。
+
 ## 20. 既知の制約と将来拡張
 
-- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 2 時点で 3473224 バイト）。
-- テクスチャ画像、スキニング、アニメーション、環境マップ、フォグは未実装（M2 以降）。UV は現状グリッドやプラズマの手続き生成にのみ使う。
+- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 3 時点で 22644224 バイト）。
+- テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2 で実装済み。スキニング、アニメーション、インスタンシング、パーティクル、ポストプロセスは未実装（M3 以降）。
 - 影は最大 2 スロット（指向性とスポット）。ポイントライトに影はなく、半球ライトは影を落とさない。カスケードシャドウマップは扱わない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。
 - レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
 - 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
@@ -1891,4 +2022,4 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
 - OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- 将来の拡張: テクスチャと PBR マップ、透過、IBL、フォグ（M2）、インスタンシング、LOD、スプライト、パーティクル、ポストプロセス（M3）、アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割、追加のマテリアル種別。
+- 将来の拡張: インスタンシング、LOD、スプライト、パーティクル、ポストプロセス（M3）、アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割。

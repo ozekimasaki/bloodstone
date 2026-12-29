@@ -21,6 +21,17 @@ constant float DITHER_SCALE = 52.9829189;
 constant float DITHER_DOT_X = 0.06711056;
 constant float DITHER_DOT_Y = 0.00583715;
 
+constant int FLAG_ALPHA_MASK = 1;
+constant int FLAG_ALPHA_BLEND = 2;
+constant int FLAG_CULL_BACK = 4;
+constant int FLAG_VERTEX_COLORS = 8;
+constant int FLAG_MAP_ALBEDO = 16;
+constant int FLAG_MAP_METAL_ROUGH = 32;
+constant int FLAG_MAP_NORMAL = 64;
+constant int FLAG_MAP_OCCLUSION = 128;
+constant int FLAG_MAP_EMISSIVE = 256;
+constant int FLAG_UNLIT = 512;
+
 // ---- ユニフォーム構造（native/frame.h の同一名 C 構造体とバイト配置を一致させる） ----
 
 struct MainVertexUniforms {
@@ -33,8 +44,14 @@ static_assert(sizeof(MainVertexUniforms) == 176, "MainVertexUniforms size mismat
 struct ShadowVertexUniforms {
     float4x4 u_model;
     float4x4 u_light_view_proj;
+    float4 u_uv_transform;
 };
-static_assert(sizeof(ShadowVertexUniforms) == 128, "ShadowVertexUniforms size mismatch");
+static_assert(sizeof(ShadowVertexUniforms) == 144, "ShadowVertexUniforms size mismatch");
+
+struct ShadowFragmentUniforms {
+    float4 u_mask_t;                 // x: mask 有効, y: ベースアルファ, z: カットオフ
+};
+static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms size mismatch");
 
 struct LineVertexUniforms {
     float4x4 u_view_proj;
@@ -47,12 +64,14 @@ struct LineFragmentUniforms {
 static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 
 struct SkyFragmentUniforms {
-    float u_viewport_height;
-    float _pad0;
-    float _pad1;
-    float _pad2;
+    float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    float4 u_bg_t;                   // x: bg モード, y: カメラ種別, z: fov, w: アスペクト
+    float4 u_bg_color_t;             // xyz: 単色背景（リニア）
+    float4 u_cam_forward_t;          // xyz: カメラ前方向
+    float4 u_fog_t;                  // x: fog モード, y: 密度, z: far
+    float4 u_fog_color_t;            // xyz: fog 色（リニア）
 };
-static_assert(sizeof(SkyFragmentUniforms) == 16, "SkyFragmentUniforms size mismatch");
+static_assert(sizeof(SkyFragmentUniforms) == 96, "SkyFragmentUniforms size mismatch");
 
 struct MainFrameUniforms {
     float4 u_camera_pos_t;           // xyz: カメラ位置
@@ -78,13 +97,16 @@ struct MainFrameUniforms {
     float4 u_hemi_sky_t[2];          // xyz: スカイ色
     float4 u_hemi_ground_t[2];       // xyz: グラウンド色, w: 強度
     float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
+    float4 u_fog_color_t;            // xyz: fog 色（リニア）
+    float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
 };
-static_assert(sizeof(MainFrameUniforms) == 1408, "MainFrameUniforms size mismatch");
+static_assert(sizeof(MainFrameUniforms) == 1456, "MainFrameUniforms size mismatch");
 
 struct MainInstanceUniforms {
     float4 u_base_color_t;
     float4 u_emissive_t;             // xyz: 自己発光色, w: 強度
-    float4 u_material_t;             // x: metallic, y: roughness, z: マテリアル種別, w: 時間
+    float4 u_material_t;             // x: metallic, y: roughness, z: マテリアル表索引, w: 時間
     float4 u_params_t;
 };
 static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
@@ -95,6 +117,8 @@ struct MainVertexIn {
     float3 a_position [[attribute(0)]];
     float3 a_normal [[attribute(1)]];
     float2 a_uv [[attribute(2)]];
+    float4 a_tangent [[attribute(3)]];
+    float4 a_color [[attribute(4)]];
 };
 
 struct LineVertexIn {
@@ -106,11 +130,19 @@ struct SkyVertexOut {
     float2 v_ndc;
 };
 
+struct ShadowVertexOut {
+    float4 position [[position]];
+    float2 v_uv;
+};
+
 struct MainVertexOut {
     float4 position [[position]];
     float3 v_world_pos;
     float3 v_normal_world;
     float2 v_uv;
+    float3 v_tangent_world;
+    float v_tangent_sign;
+    float4 v_color;
 };
 
 struct MainFragmentIn {
@@ -118,6 +150,9 @@ struct MainFragmentIn {
     float3 v_world_pos;
     float3 v_normal_world;
     float2 v_uv;
+    float3 v_tangent_world;
+    float v_tangent_sign;
+    float4 v_color;
     bool front_facing [[front_facing]];
 };
 
@@ -150,7 +185,22 @@ static inline float3 finalize_lit(float3 linear_color, float2 pixel_coord) {
     return color;
 }
 
-static inline float3 sky_linear(float2 ndc) {
+static inline float3 apply_fog(constant MainFrameUniforms &U, float3 color, float3 world_pos) {
+    int u_fog_mode = int(U.u_fog_t.x);
+    if (u_fog_mode == 1) {
+        float dist = length(world_pos - U.u_camera_pos_t.xyz);
+        float f = clamp((U.u_fog_t.w - dist) / max(U.u_fog_t.w - U.u_fog_t.z, 1e-5), 0.0, 1.0);
+        return mix(U.u_fog_color_t.xyz, color, float3(f));
+    }
+    if (u_fog_mode == 2) {
+        float dist = length(world_pos - U.u_camera_pos_t.xyz);
+        float d = U.u_fog_t.y * dist;
+        return mix(U.u_fog_color_t.xyz, color, float3(exp(-(d * d))));
+    }
+    return color;
+}
+
+static inline float3 sky_procedural(float2 ndc) {
     float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     float t = clamp(uv.y, 0.0, 1.0);
     float3 grad = mix(float3(0.020, 0.028, 0.055), float3(0.004, 0.006, 0.012), float3(t));
@@ -160,18 +210,69 @@ static inline float3 sky_linear(float2 ndc) {
     return grad + glow;
 }
 
+static inline float3 sky_direction(constant SkyFragmentUniforms &F, float2 ndc) {
+    float3 forward = normalize(F.u_cam_forward_t.xyz);
+    if (int(F.u_bg_t.y) == 2) {
+        return forward;
+    }
+    float3 up_ref = abs(forward.y) > 0.999 ? float3(0.0, 0.0, -1.0) : float3(0.0, 1.0, 0.0);
+    float3 right = normalize(cross(forward, up_ref));
+    float3 up = cross(right, forward);
+    float t = tan(F.u_bg_t.z * 0.5);
+    return normalize(forward + right * (ndc.x * t * F.u_bg_t.w) + up * (ndc.y * t));
+}
+
+static inline float3 apply_sky_fog(constant SkyFragmentUniforms &F, float3 color) {
+    int u_fog_mode = int(F.u_fog_t.x);
+    if (u_fog_mode == 1) {
+        return F.u_fog_color_t.xyz;
+    }
+    if (u_fog_mode == 2) {
+        float d = F.u_fog_t.y * F.u_fog_t.z;
+        return mix(F.u_fog_color_t.xyz, color, float3(exp(-(d * d))));
+    }
+    return color;
+}
+
 fragment float4 sky_fragment(SkyVertexOut in [[stage_in]],
-                             constant SkyFragmentUniforms &F [[buffer(0)]]) {
-    float3 linear_color = sky_linear(in.v_ndc);
-    float2 pixel_coord = float2(in.position.x, F.u_viewport_height - in.position.y);
+                             constant SkyFragmentUniforms &F [[buffer(0)]],
+                             texturecube<float> u_env_map [[texture(2)]]) {
+    constexpr sampler env_sampler(coord::normalized, filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float3 linear_color;
+    int bg_mode = int(F.u_bg_t.x);
+    if (bg_mode == 1) {
+        linear_color = F.u_bg_color_t.xyz;
+    } else if (bg_mode == 2) {
+        linear_color = u_env_map.sample(env_sampler, sky_direction(F, in.v_ndc), level(0.0)).rgb;
+    } else {
+        linear_color = sky_procedural(in.v_ndc);
+    }
+    linear_color = apply_sky_fog(F, linear_color);
+    float2 pixel_coord = float2(in.position.x, F.u_viewport_t.y - in.position.y);
     return float4(finalize_lit(linear_color, pixel_coord), 1.0);
 }
 
 // ---- シャドウ（深度のみ） ----
 
-vertex float4 shadow_vertex(MainVertexIn in [[stage_in]],
-                            constant ShadowVertexUniforms &V [[buffer(1)]]) {
-    return V.u_light_view_proj * V.u_model * float4(in.a_position, 1.0);
+vertex ShadowVertexOut shadow_vertex(MainVertexIn in [[stage_in]],
+                                     constant ShadowVertexUniforms &V [[buffer(1)]]) {
+    ShadowVertexOut out;
+    out.v_uv = in.a_uv * V.u_uv_transform.zw + V.u_uv_transform.xy;
+    out.position = V.u_light_view_proj * V.u_model * float4(in.a_position, 1.0);
+    return out;
+}
+
+fragment float4 shadow_fragment(ShadowVertexOut in [[stage_in]],
+                                constant ShadowFragmentUniforms &F [[buffer(0)]],
+                                texture2d<float> u_albedo_map [[texture(2)]]) {
+    constexpr sampler s(coord::normalized, filter::linear, address::repeat);
+    if (int(F.u_mask_t.x) != 0) {
+        float a = F.u_mask_t.y * u_albedo_map.sample(s, in.v_uv).a;
+        if (a < F.u_mask_t.z) {
+            discard_fragment();
+        }
+    }
+    return float4(0.0);
 }
 
 // ---- メイン ----
@@ -183,6 +284,9 @@ vertex MainVertexOut main_vertex(MainVertexIn in [[stage_in]],
     out.v_world_pos = world.xyz;
     out.v_normal_world = normalize(V.u_normal_matrix * in.a_normal);
     out.v_uv = in.a_uv;
+    out.v_tangent_world = V.u_normal_matrix * in.a_tangent.xyz;
+    out.v_tangent_sign = in.a_tangent.w;
+    out.v_color = in.a_color;
     out.position = V.u_view_proj * world;
     return out;
 }
@@ -329,6 +433,22 @@ static inline float3 eval_ambient(constant MainFrameUniforms &U, float3 N, float
     return ambient_diff + ambient_spec;
 }
 
+static inline float3 eval_ibl(constant MainFrameUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough,
+                              texturecube<float> u_env_map, texture2d<float> u_brdf_lut) {
+    constexpr sampler env_sampler(coord::normalized, filter::linear, mip_filter::linear, address::clamp_to_edge);
+    constexpr sampler brdf_sampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float3 irr = u_env_map.sample(env_sampler, N, level(5.0)).rgb;
+    float3 R = reflect(-V, N);
+    float3 pref = u_env_map.sample(env_sampler, R, level(rough * 5.0)).rgb;
+    float3 kS = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    float3 kD = (float3(1.0) - kS) * (1.0 - metallic);
+    float2 brdf = u_brdf_lut.sample(brdf_sampler, float2(ndv, rough)).rg;
+    float3 ambient_diff = kD * base_color * irr;
+    float3 ambient_spec = pref * (kS * brdf.x + brdf.y);
+    return ambient_diff + ambient_spec;
+}
+
 static inline float3 eval_hemi_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float3 sum = float3(0.0);
@@ -391,8 +511,17 @@ static inline void eval_material_kind(constant MainFrameUniforms &U, constant Ma
 fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
                               constant MainFrameUniforms &U [[buffer(0)]],
                               constant MainInstanceUniforms &I [[buffer(1)]],
+                              constant float *material_table [[buffer(2)]],
                               depth2d<float> u_shadow_map0 [[texture(0)]],
-                              depth2d<float> u_shadow_map1 [[texture(1)]]) {
+                              depth2d<float> u_shadow_map1 [[texture(1)]],
+                              texturecube<float> u_env_map [[texture(2)]],
+                              texture2d<float> u_brdf_lut [[texture(3)]],
+                              texture2d<float> u_albedo_map [[texture(4)]],
+                              texture2d<float> u_metal_rough_map [[texture(5)]],
+                              texture2d<float> u_normal_map [[texture(6)]],
+                              texture2d<float> u_occlusion_map [[texture(7)]],
+                              texture2d<float> u_emissive_map [[texture(8)]]) {
+    constexpr sampler map_sampler(coord::normalized, filter::linear, mip_filter::linear, address::repeat);
     int u_view_mode = int(U.u_shadow_info_t.y);
     float3 N = normalize(in.v_normal_world);
     if (!in.front_facing) {
@@ -415,12 +544,70 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         return float4(float3(s0), 1.0);
     }
 
+    constant float *M = material_table + uint(I.u_material_t.z) * 32;
+    int u_mat_kind = int(M[0]);
+    int flags = int(M[15]);
+    bool mask = (flags & FLAG_ALPHA_MASK) != 0;
+    bool blend = (flags & FLAG_ALPHA_BLEND) != 0;
+    bool is_unlit = (flags & FLAG_UNLIT) != 0 || u_mat_kind == 3;
+
+    float4 u_uv_transform = float4(M[24], M[25], M[26], M[27]);
+    float2 uv = in.v_uv * u_uv_transform.zw + u_uv_transform.xy;
+    float3 base_color = I.u_base_color_t.rgb;
+    float alpha = I.u_base_color_t.a;
+    if ((flags & FLAG_VERTEX_COLORS) != 0) {
+        base_color *= in.v_color.rgb;
+        alpha *= in.v_color.a;
+    }
+    if ((flags & FLAG_MAP_ALBEDO) != 0) {
+        float4 alb = u_albedo_map.sample(map_sampler, uv);
+        base_color *= alb.rgb;
+        alpha *= alb.a;
+    }
+    alpha = clamp(alpha, 0.0, 1.0);
+    if (mask && alpha < M[21]) {
+        discard_fragment();
+    }
+    float out_alpha = (blend && !mask) ? alpha : 1.0;
+
+    float2 pixel_coord = float2(in.position.x, U.u_viewport_t.y - in.position.y);
+    if (is_unlit) {
+        float3 linear_color = apply_fog(U, base_color, world_pos);
+        return float4(finalize_lit(linear_color, pixel_coord), out_alpha);
+    }
+
     float metallic = clamp(I.u_material_t.x, 0.0, 1.0);
     float rough = clamp(I.u_material_t.y, ROUGH_MIN, 1.0);
-    float alpha = rough * rough;
-    float3 base_color = I.u_base_color_t.rgb;
+    if ((flags & FLAG_MAP_METAL_ROUGH) != 0) {
+        float4 mr = u_metal_rough_map.sample(map_sampler, uv);
+        metallic = clamp(I.u_material_t.x * mr.b, 0.0, 1.0);
+        rough = clamp(I.u_material_t.y * mr.g, ROUGH_MIN, 1.0);
+    }
+    float ao = 1.0;
+    if ((flags & FLAG_MAP_OCCLUSION) != 0) {
+        ao = mix(1.0, u_occlusion_map.sample(map_sampler, uv).r, M[23]);
+    }
+    if ((flags & FLAG_MAP_NORMAL) != 0 && u_mat_kind == 0) {
+        float3 nt = u_normal_map.sample(map_sampler, uv).xyz * 2.0 - 1.0;
+        nt.xy *= M[22];
+        float3 traw = in.v_tangent_world;
+        float3 T = traw - N * dot(N, traw);
+        float tl = length(T);
+        if (tl > 1e-6) {
+            T = T / tl;
+        } else {
+            T = normalize(cross(N, abs(N.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
+        }
+        float3 B = cross(N, T) * in.v_tangent_sign;
+        N = normalize(T * nt.x + B * nt.y + N * nt.z);
+    }
+
+    float alpha_ggx = rough * rough;
     float3 emissive_term = float3(0.0);
-    eval_material_kind(U, I, int(I.u_material_t.z), world_pos, N, V, base_color, emissive_term);
+    eval_material_kind(U, I, u_mat_kind, world_pos, N, V, base_color, emissive_term);
+    if (u_mat_kind == 0 && (flags & FLAG_MAP_EMISSIVE) != 0) {
+        emissive_term = I.u_emissive_t.xyz * I.u_emissive_t.w * u_emissive_map.sample(map_sampler, uv).rgb;
+    }
     float3 f0 = mix(float3(F0_DIELECTRIC), base_color, float3(metallic));
 
     float3 direct = float3(0.0);
@@ -436,16 +623,21 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
             int slot = int(U.u_dir_direction_t[i].w) - 1;
             float shadow = eval_shadow(U, slot, world_pos, N, u_shadow_map0, u_shadow_map1);
             float3 radiance = U.u_dir_color_t[i].xyz * U.u_dir_color_t[i].w * shadow;
-            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx) * radiance;
         }
     }
-    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha);
-    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha, u_shadow_map0, u_shadow_map1);
-    float3 ambient = eval_ambient(U, N, V, f0, base_color, metallic, rough);
+    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx);
+    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, u_shadow_map0, u_shadow_map1);
+    float3 ambient;
+    if (int(U.u_env_t.x) > 0) {
+        ambient = eval_ibl(U, N, V, f0, base_color, metallic, rough, u_env_map, u_brdf_lut);
+    } else {
+        ambient = eval_ambient(U, N, V, f0, base_color, metallic, rough);
+    }
+    ambient *= ao;
     ambient += eval_hemi_lights(U, N, V, f0, base_color, metallic, rough);
-    float3 linear_color = direct + ambient + emissive_term;
-    float2 pixel_coord = float2(in.position.x, U.u_viewport_t.y - in.position.y);
-    return float4(finalize_lit(linear_color, pixel_coord), 1.0);
+    float3 linear_color = apply_fog(U, direct + ambient + emissive_term, world_pos);
+    return float4(finalize_lit(linear_color, pixel_coord), out_alpha);
 }
 
 // ---- 選択枠線 ----

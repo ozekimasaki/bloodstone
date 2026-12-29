@@ -667,6 +667,10 @@ body[data-mode="editor"] .hint {
   gap: 6px;
 }
 
+.uv-row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .vec-cell {
   display: flex;
   align-items: center;

@@ -83,6 +83,7 @@ pub fn bs_abi_info(mut out: [f32]) -> i32 {
     out[28] = FRAME_MAX_SHADOWS.to_f32()
     out[29] = FRAME_SECTION_COUNT.to_f32()
     out[30] = SHADOW_SIZE
+    out[31] = MAX_TEXTURES.to_f32()
     BS_OK
 }
 
@@ -461,6 +462,110 @@ pub fn bs_scene_max_bytes() -> u32 {
 @export("bs_gltf_import")
 pub fn bs_gltf_import(mut w: World, bytes: [u8]) -> i32 {
     w.gltf_import(bytes)
+}
+
+@export("bs_gltf_import_tex")
+pub fn bs_gltf_import_tex(mut w: World, bytes: [u8], tex_ids: [u32]) -> i32 {
+    w.gltf_import_tex(bytes, tex_ids)
+}
+
+@export("bs_gltf_image_info")
+pub fn bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32 {
+    w.gltf_image_info(bytes, idx, mut out)
+}
+
+@export("bs_gltf_image_read")
+pub fn bs_gltf_image_read(w: World, bytes: [u8], idx: u32, mut out: [u8]) -> i32 {
+    w.gltf_image_read(bytes, idx, mut out)
+}
+
+// ---- テクスチャ ----
+
+@export("bs_texture_create")
+pub fn bs_texture_create(mut w: World, width: u32, height: u32, srgb: u32) -> i32 {
+    w.texture_create(width, height, srgb != 0u32)
+}
+
+@export("bs_texture_upload")
+pub fn bs_texture_upload(mut w: World, idx: i32, level: u32, pixels: [u8]) -> i32 {
+    w.texture_upload(idx, level, pixels)
+}
+
+@export("bs_texture_remove")
+pub fn bs_texture_remove(mut w: World, idx: i32) -> i32 {
+    w.texture_remove(idx)
+}
+
+@export("bs_texture_info")
+pub fn bs_texture_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.texture_info(idx, mut out)
+}
+
+@export("bs_texture_count")
+pub fn bs_texture_count(w: World) -> u32 {
+    w.tex_count
+}
+
+@export("bs_texture_revision")
+pub fn bs_texture_revision(w: World) -> u32 {
+    w.texture_revision
+}
+
+@export("bs_texture_read")
+pub fn bs_texture_read(w: World, idx: i32, level: u32, mut out: [u8]) -> i32 {
+    w.texture_read(idx, level, mut out)
+}
+
+// ---- 環境・フォグ ----
+
+@export("bs_env_set_cube")
+pub fn bs_env_set_cube(mut w: World, slot: u32, faces: [u8], srgb: u32) -> i32 {
+    w.env_set_cube(slot, faces, srgb != 0u32)
+}
+
+@export("bs_env_set_equirect")
+pub fn bs_env_set_equirect(mut w: World, slot: u32, width: u32, height: u32, pixels: [u8], srgb: u32) -> i32 {
+    w.env_set_equirect(slot, width, height, pixels, srgb != 0u32)
+}
+
+@export("bs_env_clear")
+pub fn bs_env_clear(mut w: World, slot: u32) -> i32 {
+    w.env_clear(slot)
+}
+
+@export("bs_env_set_active")
+pub fn bs_env_set_active(mut w: World, idx: i32) -> i32 {
+    w.env_set_active(idx)
+}
+
+@export("bs_env_set_background")
+pub fn bs_env_set_background(mut w: World, mode: u32, r: f32, g: f32, b: f32) -> i32 {
+    w.env_set_background(mode, r, g, b)
+}
+
+@export("bs_env_info")
+pub fn bs_env_info(w: World, slot: u32, mut out: [f32]) -> i32 {
+    w.env_info(slot, mut out)
+}
+
+@export("bs_env_read")
+pub fn bs_env_read(w: World, slot: u32, face: u32, level: u32, mut out: [u8]) -> i32 {
+    w.env_read(slot, face, level, mut out)
+}
+
+@export("bs_env_revision")
+pub fn bs_env_revision(w: World) -> u32 {
+    w.env_revision
+}
+
+@export("bs_brdf_lut")
+pub fn bs_brdf_lut(mut w: World, mut out: [u8]) -> i32 {
+    w.env_brdf_read(mut out)
+}
+
+@export("bs_fog_set")
+pub fn bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32 {
+    w.fog_set(mode, r, g, b, density, near, far)
 }
 
 // ---- フレーム ----

@@ -16,7 +16,7 @@ const PRIMITIVES = [
   { kind: 0, id: 'btn-add-plane', label: 'Plane' },
   { kind: 3, id: 'btn-add-torus', label: 'Torus' },
 ];
-const MATERIAL_KIND_LABELS = ['PBR', 'Grid', 'Plasma'];
+const MATERIAL_KIND_LABELS = ['PBR', 'Grid', 'Plasma', 'Basic'];
 const CAMERA_KIND_LABELS = ['Orbit', 'Perspective', 'Orthographic'];
 const LIGHT_KIND_LABELS = ['Directional', 'Point', 'Spot', 'Hemisphere'];
 const MAX_CAMERA_SLOTS = 8;
@@ -388,6 +388,24 @@ export function initEditor(app) {
         elem('span', { class: 'field-unit' }, 'sRGB'),
       ),
       elem('div', { class: 'color-row' }, picker, text),
+    );
+  }
+
+  function selectField(opts) {
+    const select = elem('select', { id: opts.id, class: 'input' });
+    for (const o of opts.options) {
+      select.append(elem('option', { value: String(o.value) }, o.label));
+    }
+    select.value = String(opts.value);
+    select.addEventListener('change', () => {
+      opts.onChange(Number(select.value));
+      flushNow();
+    });
+    return elem(
+      'div',
+      { class: 'field' },
+      elem('div', { class: 'field-head' }, elem('label', { for: opts.id, class: 'field-label' }, opts.label)),
+      select,
     );
   }
 
@@ -891,20 +909,24 @@ export function initEditor(app) {
     const children = [
       elem('h3', { class: 'insp-title' }, `Material (${MATERIAL_KIND_LABELS[kind] || 'PBR'})`),
       baseColor,
-      sliderField({
-        id: 'insp-metallic', label: 'Metallic', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[5],
-        onInput: (v) => { draft[5] = v; push(); },
-      }),
-      sliderField({
-        id: 'insp-roughness', label: 'Roughness', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[6],
-        onInput: (v) => { draft[6] = v; push(); },
-      }),
-      emissiveColor,
-      sliderField({
-        id: 'insp-emissive-strength', label: 'Emissive strength', unit: '0–16', min: 0, max: 16, step: 0.1, value: draft[10],
-        onInput: (v) => { draft[10] = v; push(); },
-      }),
     ];
+    if (kind !== 3) {
+      children.push(
+        sliderField({
+          id: 'insp-metallic', label: 'Metallic', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[5],
+          onInput: (v) => { draft[5] = v; push(); },
+        }),
+        sliderField({
+          id: 'insp-roughness', label: 'Roughness', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[6],
+          onInput: (v) => { draft[6] = v; push(); },
+        }),
+        emissiveColor,
+        sliderField({
+          id: 'insp-emissive-strength', label: 'Emissive strength', unit: '0–16', min: 0, max: 16, step: 0.1, value: draft[10],
+          onInput: (v) => { draft[10] = v; push(); },
+        }),
+      );
+    }
     if (kind === 1) {
       children.push(
         sliderField({
@@ -944,6 +966,101 @@ export function initEditor(app) {
         }),
       );
     }
+
+    const flags = draft[15] | 0;
+    const alphaMode = (flags & 1) !== 0 ? 1 : (flags & 2) !== 0 ? 2 : 0;
+    children.push(selectField({
+      id: 'insp-alpha-mode', label: 'Alpha mode', value: alphaMode,
+      options: [
+        { value: 0, label: 'Opaque' },
+        { value: 1, label: 'Mask' },
+        { value: 2, label: 'Blend' },
+      ],
+      onChange: (v) => {
+        draft[15] = (draft[15] & ~3) | (v === 1 ? 1 : v === 2 ? 2 : 0);
+        push();
+        flushNow();
+        buildInspector();
+      },
+    }));
+    if (alphaMode === 1) {
+      children.push(sliderField({
+        id: 'insp-alpha-cutoff', label: 'Alpha cutoff', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[21],
+        onInput: (v) => { draft[21] = v; push(); },
+      }));
+    }
+    children.push(
+      checkField({
+        id: 'insp-double-sided', label: 'Double-sided', checked: (flags & 4) === 0,
+        onChange: (on) => { draft[15] = on ? (draft[15] & ~4) : (draft[15] | 4); push(); },
+      }),
+      checkField({
+        id: 'insp-vertex-colors', label: 'Vertex colors', checked: (flags & 8) !== 0,
+        onChange: (on) => { draft[15] = on ? (draft[15] | 8) : (draft[15] & ~8); push(); },
+      }),
+    );
+
+    const texOptions = [{ value: 0, label: 'None' }];
+    for (let t = 1; t <= 63; t++) {
+      const info = engine.textureInfo(t);
+      if (info && info.used) {
+        texOptions.push({ value: t, label: `#${t} · ${info.width}×${info.height}${info.srgb ? ' · sRGB' : ''}` });
+      }
+    }
+    const mapDefs = [
+      { id: 'insp-map-albedo', label: 'Albedo map', word: 16, bit: 16 },
+      { id: 'insp-map-metal-rough', label: 'Metal/rough map', word: 17, bit: 32 },
+      { id: 'insp-map-normal', label: 'Normal map', word: 18, bit: 64 },
+      { id: 'insp-map-occlusion', label: 'Occlusion map', word: 19, bit: 128 },
+      { id: 'insp-map-emissive', label: 'Emissive map', word: 20, bit: 256 },
+    ];
+    for (const m of mapDefs) {
+      children.push(selectField({
+        id: m.id, label: m.label, value: draft[m.word] | 0, options: texOptions,
+        onChange: (v) => {
+          draft[m.word] = v;
+          draft[15] = v > 0 ? (draft[15] | m.bit) : (draft[15] & ~m.bit);
+          push();
+        },
+      }));
+    }
+    children.push(
+      sliderField({
+        id: 'insp-normal-scale', label: 'Normal scale', unit: '0–4', min: 0, max: 4, step: 0.05, value: draft[22],
+        onInput: (v) => { draft[22] = v; push(); },
+      }),
+      sliderField({
+        id: 'insp-occlusion-strength', label: 'Occlusion strength', unit: '0–1', min: 0, max: 1, step: 0.01, value: draft[23],
+        onInput: (v) => { draft[23] = v; push(); },
+      }),
+    );
+    const uvAxes = [
+      { key: 'ox', label: 'OX', word: 24 },
+      { key: 'oy', label: 'OY', word: 25 },
+      { key: 'sx', label: 'SX', word: 26 },
+      { key: 'sy', label: 'SY', word: 27 },
+    ];
+    const uvCells = uvAxes.map((a) => {
+      const input = elem('input', {
+        type: 'number', id: `insp-uv-${a.key}`, step: '0.01', value: fmt(draft[a.word]),
+        'aria-label': `UV ${a.label}`,
+      });
+      input.addEventListener('input', () => {
+        if (input.value === '') return;
+        const raw = Number(input.value);
+        if (!Number.isFinite(raw)) return;
+        draft[a.word] = raw;
+        push();
+      });
+      input.addEventListener('change', flushNow);
+      return elem('label', { class: 'vec-cell' }, elem('span', { class: 'axis', 'aria-hidden': 'true' }, a.label), input);
+    });
+    children.push(elem(
+      'div', { class: 'field' },
+      elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'UV transform')),
+      elem('div', { class: 'vec-row uv-row' }, ...uvCells),
+    ));
+
     return elem('section', { class: 'insp-section' }, children);
   }
 

@@ -13,6 +13,8 @@
 
 #import "app.h"
 #import "renderer.h"
+#include "bsapi.h"
+#include "image_decode/gltf_images.h"
 
 enum {
     BS_ERR_FORMAT_C = -1,
@@ -171,6 +173,11 @@ static bloodstone_World *bs_world_create(void) {
 
 // シーン・glTF またはデモを構築し、--steps があれば固定ステップを実行する。
 static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
+    char api_err[256];
+    if (bs_api_load(api_err, sizeof(api_err)) != 0) {
+        fprintf(stderr, "Failed to bind engine API: %s\n", api_err);
+        return 5;
+    }
     if (opt->scenePath) {
         NSString *path = [NSString stringWithUTF8String:opt->scenePath];
         NSData *data = [NSData dataWithContentsOfFile:path];
@@ -199,7 +206,7 @@ static int bs_setup_world(bloodstone_World *world, const CLOptions *opt) {
             fprintf(stderr, "Could not read glTF file: %s\n", opt->gltfPath);
             return 7;
         }
-        int32_t rc = bs_gltf_import(world, (const uint8_t *)data.bytes, data.length);
+        int32_t rc = bs_gltf_import_images(world, (const uint8_t *)data.bytes, data.length);
         if (rc < 0) {
             fprintf(stderr, "Failed to import glTF (%s): %s\n", bs_error_message(rc), opt->gltfPath);
             return 7;
@@ -264,6 +271,8 @@ static int bs_run_offscreen(bloodstone_World *world, BSRenderer *renderer, const
         return 5;
     }
     [renderer syncMeshesWithWorld:world];
+    [renderer syncTexturesWithWorld:world];
+    [renderer syncEnvironmentWithWorld:world];
 
     id<MTLDevice> device = renderer.device;
     MTLTextureDescriptor *colorDesc =

@@ -10,6 +10,12 @@ NSString *const BSRendererErrorDomain = @"BSRendererErrorDomain";
 static const int BS_MAX_MESHES = 32;
 static const int BS_MAX_VERTICES = 32768;
 static const int BS_MAX_INDICES = 131072;
+#define BS_MAX_TEXTURES 64
+#define BS_ENV_SLOTS 2
+#define BS_ENV_SIZE 64
+#define BS_ENV_LEVELS 7
+#define BS_BRDF_SIZE 64
+static const size_t BS_TEX_STAGE_BYTES = 1024 * 1024 * 4;
 static const float BS_SELECTION_COLOR[3] = { 0.30f, 0.90f, 1.00f };
 static const float BS_SELECTION_MARGIN = 0.04f;
 
@@ -76,7 +82,13 @@ static MTLVertexDescriptor *bs_main_vertex_descriptor(void) {
     vd.attributes[2].format = MTLVertexFormatFloat2;
     vd.attributes[2].offset = 24;
     vd.attributes[2].bufferIndex = 0;
-    vd.layouts[0].stride = 32;
+    vd.attributes[3].format = MTLVertexFormatFloat4;
+    vd.attributes[3].offset = 32;
+    vd.attributes[3].bufferIndex = 0;
+    vd.attributes[4].format = MTLVertexFormatFloat4;
+    vd.attributes[4].offset = 48;
+    vd.attributes[4].bufferIndex = 0;
+    vd.layouts[0].stride = 64;
     vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
     vd.layouts[0].stepRate = 1;
     return vd;
@@ -100,6 +112,7 @@ static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
                                               MTLPixelFormat colorFormat,
                                               MTLVertexDescriptor *vertexDescriptor,
                                               NSUInteger sampleCount,
+                                              BOOL blend,
                                               NSError **error) {
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.label = vertexName;
@@ -115,6 +128,15 @@ static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
     }
     if (colorFormat != MTLPixelFormatInvalid) {
         d.colorAttachments[0].pixelFormat = colorFormat;
+        if (blend) {
+            d.colorAttachments[0].blendingEnabled = YES;
+            d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            d.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+            d.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorZero;
+            d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOne;
+            d.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+        }
     }
     d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     d.vertexDescriptor = vertexDescriptor;
@@ -127,6 +149,41 @@ static id<MTLRenderPipelineState> bs_pipeline(id<MTLDevice> device,
                                                      vertexName, pipelineError.localizedDescription ?: @"unknown"]);
     }
     return state;
+}
+
+static id<MTLTexture> bs_white_texture(id<MTLDevice> device) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                 width:1 height:1 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [device newTextureWithDescriptor:d];
+    const uint8_t px[4] = { 255, 255, 255, 255 };
+    [t replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:px bytesPerRow:4];
+    return t;
+}
+
+static id<MTLTexture> bs_dummy_cube(id<MTLDevice> device) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                    size:1 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [device newTextureWithDescriptor:d];
+    const uint8_t px[4] = { 0, 0, 0, 255 };
+    for (NSUInteger f = 0; f < 6; f++) {
+        [t replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 slice:f withBytes:px bytesPerRow:4 bytesPerImage:4];
+    }
+    return t;
+}
+
+static id<MTLTexture> bs_brdf_texture(id<MTLDevice> device, bloodstone_World *world) {
+    uint8_t lut[BS_BRDF_SIZE * BS_BRDF_SIZE * 4];
+    if (bs_brdf_lut(world, lut, sizeof(lut)) != 0) {
+        return nil;
+    }
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                 width:BS_BRDF_SIZE height:BS_BRDF_SIZE mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [device newTextureWithDescriptor:d];
+    [t replaceRegion:MTLRegionMake2D(0, 0, BS_BRDF_SIZE, BS_BRDF_SIZE) mipmapLevel:0 withBytes:lut bytesPerRow:BS_BRDF_SIZE * 4];
+    return t;
 }
 
 // web/gl.js の _buildSelectionLines と同じ AABB 線分（24 頂点）を作る。
@@ -188,11 +245,13 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLLibrary> _library;
     id<MTLRenderPipelineState> _skyPipeline;
     id<MTLRenderPipelineState> _shadowPipeline;
-    id<MTLRenderPipelineState> _mainPipeline;
+    id<MTLRenderPipelineState> _mainOpaquePipeline;
+    id<MTLRenderPipelineState> _mainBlendPipeline;
     id<MTLRenderPipelineState> _linePipeline;
     id<MTLDepthStencilState> _depthSky;
     id<MTLDepthStencilState> _depthShadow;
     id<MTLDepthStencilState> _depthMain;
+    id<MTLDepthStencilState> _depthBlend;
     id<MTLDepthStencilState> _depthLine;
     id<MTLTexture> _shadowTexture[BS_FRAME_MAX_SHADOWS];
     MTLPixelFormat _colorPixelFormat;
@@ -204,12 +263,25 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t _meshCount;
     uint32_t _meshRevision;
     BOOL _meshesValid;
+
+    id<MTLTexture> _tex[BS_MAX_TEXTURES];
+    uint32_t _texRevision;
+    BOOL _texValid;
+    id<MTLTexture> _envCube[BS_ENV_SLOTS];
+    uint32_t _envRevision;
+    BOOL _envValid;
+    id<MTLTexture> _whiteTex;
+    id<MTLTexture> _dummyCube;
+    id<MTLTexture> _brdfTex;
+    uint8_t *_texStage;
+
     MTLRenderPassDescriptor *_shadowPass[BS_FRAME_MAX_SHADOWS];
     BOOL _shadowCacheValid;
     int _shadowCacheCount;
     uint32_t _shadowCacheSceneRevision;
     uint32_t _shadowCacheMeshRevision;
     uint32_t _shadowCacheMaterialRevision;
+    uint32_t _shadowCacheTextureRevision;
     float _shadowCacheVP[BS_FRAME_MAX_SHADOWS * 16];
     float _shadowCacheTexel[BS_FRAME_MAX_SHADOWS * 4];
     int _shadowCacheCasterCount;
@@ -248,9 +320,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
         return nil;
     }
-    _vertexStage = malloc((size_t)BS_MAX_VERTICES * 32);
+    _vertexStage = malloc((size_t)BS_MAX_VERTICES * 64);
     _indexStage = malloc((size_t)BS_MAX_INDICES * sizeof(uint32_t));
-    if (!_vertexStage || !_indexStage) {
+    _texStage = malloc(BS_TEX_STAGE_BYTES);
+    if (!_vertexStage || !_indexStage || !_texStage) {
         if (outError) {
             *outError = bs_error(BSRendererErrorMetal, @"Could not allocate the staging buffers.");
         }
@@ -276,22 +349,27 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     MTLVertexDescriptor *lineVD = bs_line_vertex_descriptor();
 
     _skyPipeline = bs_pipeline(device, _library, @"sky_vertex", @"sky_fragment",
-                               colorFormat, nil, sampleCount, outError);
+                               colorFormat, nil, sampleCount, NO, outError);
     if (!_skyPipeline) {
         return nil;
     }
-    _shadowPipeline = bs_pipeline(device, _library, @"shadow_vertex", nil,
-                                  MTLPixelFormatInvalid, mainVD, 1, outError);
+    _shadowPipeline = bs_pipeline(device, _library, @"shadow_vertex", @"shadow_fragment",
+                                  MTLPixelFormatInvalid, mainVD, 1, NO, outError);
     if (!_shadowPipeline) {
         return nil;
     }
-    _mainPipeline = bs_pipeline(device, _library, @"main_vertex", @"main_fragment",
-                                colorFormat, mainVD, sampleCount, outError);
-    if (!_mainPipeline) {
+    _mainOpaquePipeline = bs_pipeline(device, _library, @"main_vertex", @"main_fragment",
+                                      colorFormat, mainVD, sampleCount, NO, outError);
+    if (!_mainOpaquePipeline) {
+        return nil;
+    }
+    _mainBlendPipeline = bs_pipeline(device, _library, @"main_vertex", @"main_fragment",
+                                     colorFormat, mainVD, sampleCount, YES, outError);
+    if (!_mainBlendPipeline) {
         return nil;
     }
     _linePipeline = bs_pipeline(device, _library, @"line_vertex", @"line_fragment",
-                                colorFormat, lineVD, sampleCount, outError);
+                                colorFormat, lineVD, sampleCount, NO, outError);
     if (!_linePipeline) {
         return nil;
     }
@@ -299,10 +377,20 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _depthSky = bs_depth_state(device, MTLCompareFunctionAlways, NO);
     _depthShadow = bs_depth_state(device, MTLCompareFunctionLess, YES);
     _depthMain = bs_depth_state(device, MTLCompareFunctionLess, YES);
+    _depthBlend = bs_depth_state(device, MTLCompareFunctionLess, NO);
     _depthLine = bs_depth_state(device, MTLCompareFunctionLessEqual, NO);
-    if (!_depthSky || !_depthShadow || !_depthMain || !_depthLine) {
+    if (!_depthSky || !_depthShadow || !_depthMain || !_depthBlend || !_depthLine) {
         if (outError) {
             *outError = bs_error(BSRendererErrorMetal, @"Could not create the depth/stencil state.");
+        }
+        return nil;
+    }
+
+    _whiteTex = bs_white_texture(device);
+    _dummyCube = bs_dummy_cube(device);
+    if (!_whiteTex || !_dummyCube) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"Could not create the fallback textures.");
         }
         return nil;
     }
@@ -334,12 +422,17 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _meshesValid = NO;
     _meshRevision = 0;
     _meshCount = 0;
+    _texValid = NO;
+    _texRevision = 0;
+    _envValid = NO;
+    _envRevision = 0;
     return self;
 }
 
 - (void)dealloc {
     free(_vertexStage);
     free(_indexStage);
+    free(_texStage);
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -377,11 +470,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             indexCount == 0 || indexCount > (uint32_t)BS_MAX_INDICES) {
             continue;
         }
-        if (bs_mesh_read(world, (int32_t)i, _vertexStage, (size_t)vertexCount * 32, _indexStage, indexCount) != 0) {
+        if (bs_mesh_read(world, (int32_t)i, _vertexStage, (size_t)vertexCount * 64, _indexStage, indexCount) != 0) {
             continue;
         }
         _meshVB[i] = [_device newBufferWithBytes:_vertexStage
-                                          length:(size_t)vertexCount * 32
+                                          length:(size_t)vertexCount * 64
                                          options:MTLResourceStorageModeShared];
         _meshIB[i] = [_device newBufferWithBytes:_indexStage
                                           length:(size_t)indexCount * sizeof(uint32_t)
@@ -397,6 +490,116 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _meshCount = count;
 }
 
+- (void)syncTexturesWithWorld:(bloodstone_World *)world {
+    uint32_t revision = bs_texture_revision(world);
+    if (_texValid && revision == _texRevision) {
+        return;
+    }
+    for (int i = 0; i < BS_MAX_TEXTURES; i++) {
+        _tex[i] = nil;
+    }
+    _texRevision = revision;
+    _texValid = YES;
+    for (int idx = 1; idx < BS_MAX_TEXTURES; idx++) {
+        float info[8];
+        if (bs_texture_info(world, idx, info, 8) != 0 || info[0] < 0.5f) {
+            continue;
+        }
+        uint32_t w = (uint32_t)info[1];
+        uint32_t h = (uint32_t)info[2];
+        uint32_t mips = (uint32_t)info[3];
+        BOOL srgb = info[4] > 0.5f;
+        if (w == 0 || h == 0 || mips == 0) {
+            continue;
+        }
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm)
+                                                                                     width:w height:h mipmapped:YES];
+        d.mipmapLevelCount = mips;
+        d.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> t = [_device newTextureWithDescriptor:d];
+        if (!t) {
+            continue;
+        }
+        uint32_t lw = w, lh = h;
+        BOOL ok = YES;
+        for (uint32_t level = 0; level < mips; level++) {
+            size_t need = (size_t)lw * lh * 4;
+            if (need > BS_TEX_STAGE_BYTES || bs_texture_read(world, idx, level, _texStage, need) != 0) {
+                ok = NO;
+                break;
+            }
+            [t replaceRegion:MTLRegionMake2D(0, 0, lw, lh) mipmapLevel:level withBytes:_texStage bytesPerRow:lw * 4];
+            if (lw > 1) lw >>= 1;
+            if (lh > 1) lh >>= 1;
+        }
+        _tex[idx] = ok ? t : nil;
+    }
+    _shadowCacheValid = NO;
+}
+
+- (void)syncEnvironmentWithWorld:(bloodstone_World *)world {
+    if (!_brdfTex) {
+        _brdfTex = bs_brdf_texture(_device, world);
+    }
+    uint32_t revision = bs_env_revision(world);
+    if (_envValid && revision == _envRevision) {
+        return;
+    }
+    for (int s = 0; s < BS_ENV_SLOTS; s++) {
+        _envCube[s] = nil;
+    }
+    _envRevision = revision;
+    _envValid = YES;
+    for (int s = 0; s < BS_ENV_SLOTS; s++) {
+        float info[8];
+        if (bs_env_info(world, (uint32_t)s, info, 8) != 0 || info[0] < 0.5f) {
+            continue;
+        }
+        MTLTextureDescriptor *d = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                        size:BS_ENV_SIZE mipmapped:YES];
+        d.mipmapLevelCount = BS_ENV_LEVELS;
+        d.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> t = [_device newTextureWithDescriptor:d];
+        if (!t) {
+            continue;
+        }
+        BOOL ok = YES;
+        for (int level = 0; level < BS_ENV_LEVELS && ok; level++) {
+            uint32_t dim = (uint32_t)(BS_ENV_SIZE >> level);
+            if (dim == 0) dim = 1;
+            size_t need = (size_t)dim * dim * 4;
+            for (int face = 0; face < 6; face++) {
+                if (bs_env_read(world, (uint32_t)s, (uint32_t)face, (uint32_t)level, _texStage, need) != 0) {
+                    ok = NO;
+                    break;
+                }
+                [t replaceRegion:MTLRegionMake2D(0, 0, dim, dim) mipmapLevel:level slice:face withBytes:_texStage bytesPerRow:dim * 4 bytesPerImage:need];
+            }
+        }
+        _envCube[s] = ok ? t : nil;
+    }
+}
+
+- (id<MTLTexture>)envCubeForFrame:(const float *)frame {
+    int active = (int)frame[BS_HDR_ENV_MAP];
+    if (active >= 1 && active <= BS_ENV_SLOTS && _envCube[active - 1]) {
+        return _envCube[active - 1];
+    }
+    for (int s = 0; s < BS_ENV_SLOTS; s++) {
+        if (_envCube[s]) {
+            return _envCube[s];
+        }
+    }
+    return _dummyCube;
+}
+
+- (id<MTLTexture>)mapTexture:(int)id {
+    if (id >= 1 && id < BS_MAX_TEXTURES && _tex[id]) {
+        return _tex[id];
+    }
+    return _whiteTex;
+}
+
 - (BOOL)shadowCacheMatchesFrame:(const float *)frame
                      shadowBase:(int)shadowBase
                     shadowCount:(int)shadowCount
@@ -404,10 +607,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                       instTotal:(int)instTotal
                        sceneRev:(uint32_t)sceneRev
                         meshRev:(uint32_t)meshRev
-                         matRev:(uint32_t)matRev {
+                         matRev:(uint32_t)matRev
+                         texRev:(uint32_t)texRev {
     if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
         _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
-        _shadowCacheMaterialRevision != matRev) {
+        _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev) {
         return NO;
     }
     for (int s = 0; s < shadowCount; s++) {
@@ -455,12 +659,14 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                        instTotal:(int)instTotal
                         sceneRev:(uint32_t)sceneRev
                          meshRev:(uint32_t)meshRev
-                          matRev:(uint32_t)matRev {
+                          matRev:(uint32_t)matRev
+                          texRev:(uint32_t)texRev {
     _shadowCacheValid = YES;
     _shadowCacheCount = shadowCount;
     _shadowCacheSceneRevision = sceneRev;
     _shadowCacheMeshRevision = meshRev;
     _shadowCacheMaterialRevision = matRev;
+    _shadowCacheTextureRevision = texRev;
     for (int s = 0; s < shadowCount; s++) {
         const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
         for (int k = 0; k < 16; k++) {
@@ -505,13 +711,18 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     }
     int instBase = (int)sec[BS_SEC_INSTANCE_OFFSET];
     int instTotal = (int)sec[BS_SEC_INSTANCE_COUNT];
+    int matBase = (int)sec[BS_SEC_MATERIAL_OFFSET];
+    int matTotal = (int)sec[BS_SEC_MATERIAL_COUNT];
     if (instTotal < 0) instTotal = 0;
     if (instTotal > BS_FRAME_MAX_INSTANCES) instTotal = BS_FRAME_MAX_INSTANCES;
+    if (matTotal < 0) matTotal = 0;
+    if (matTotal > BS_FRAME_MAX_MATERIALS) matTotal = BS_FRAME_MAX_MATERIALS;
 
     uint32_t sceneRev = bs_scene_revision(world);
     uint32_t meshRev = bs_mesh_revision(world);
     uint32_t matRev = bs_material_revision(world);
-    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev]) {
+    uint32_t texRev = bs_texture_revision(world);
+    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev]) {
         _shadowSkips++;
         return YES;
     }
@@ -532,8 +743,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         [enc setDepthStencilState:_depthShadow];
         [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
         [enc setCullMode:MTLCullModeNone];
+        [enc setFragmentTexture:_whiteTex atIndex:2];
 
         simd_float4x4 lightViewProj = bs_mat4_from_cols(sh + BS_SHADOW_VIEW_PROJ);
+        int boundMat = -1;
         for (int i = 0; i < instTotal; i++) {
             const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
             if (inst[BS_INST_CAST_SHADOW] < 0.5f) {
@@ -546,9 +759,29 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             if (!_meshVB[mesh] || !_meshIB[mesh]) {
                 continue;
             }
+            int matIdx = (int)inst[BS_INST_MATERIAL];
+            if (matIdx < 0 || matIdx >= matTotal) {
+                matIdx = 0;
+            }
+            const float *M = frame + matBase + matIdx * BS_FRAME_MATERIAL_STRIDE;
+            if (matIdx != boundMat) {
+                boundMat = matIdx;
+                int flags = (int)M[BS_MAT_FLAGS];
+                BOOL mask = (flags & BS_MAT_FLAG_ALPHA_MASK) != 0;
+                ShadowFragmentUniforms sf;
+                sf.u_mask_t = simd_make_float4(mask ? 1.0f : 0.0f, M[BS_MAT_BASE_COLOR + 3], M[BS_MAT_ALPHA_CUTOFF], 0.0f);
+                [enc setFragmentBytes:&sf length:sizeof(sf) atIndex:0];
+                id<MTLTexture> albedo = _whiteTex;
+                if (mask && (flags & BS_MAT_FLAG_MAP_ALBEDO) != 0) {
+                    albedo = [self mapTexture:(int)M[BS_MAT_MAP_ALBEDO]];
+                }
+                [enc setFragmentTexture:albedo atIndex:2];
+            }
             ShadowVertexUniforms u;
             u.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
             u.u_light_view_proj = lightViewProj;
+            u.u_uv_transform = simd_make_float4(M[BS_MAT_UV_TRANSFORM], M[BS_MAT_UV_TRANSFORM + 1],
+                                                M[BS_MAT_UV_TRANSFORM + 2], M[BS_MAT_UV_TRANSFORM + 3]);
             [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
             [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
             [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
@@ -559,7 +792,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
         [enc endEncoding];
     }
-    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev];
+    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev];
     return YES;
 }
 
@@ -582,12 +815,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     float width = frame[BS_HDR_WIDTH];
     float height = frame[BS_HDR_HEIGHT];
     float time = frame[BS_HDR_TIME];
+    int opaqueCount = (int)frame[BS_HDR_OPAQUE_COUNT];
     if (lightCount < 0) lightCount = 0;
     if (lightCount > BS_FRAME_MAX_LIGHTS) lightCount = BS_FRAME_MAX_LIGHTS;
     if (matTotal < 0) matTotal = 0;
     if (matTotal > BS_FRAME_MAX_MATERIALS) matTotal = BS_FRAME_MAX_MATERIALS;
     if (instanceCount < 0) instanceCount = 0;
     if (instanceCount > BS_FRAME_MAX_INSTANCES) instanceCount = BS_FRAME_MAX_INSTANCES;
+    if (opaqueCount < 0) opaqueCount = 0;
+    if (opaqueCount > instanceCount) opaqueCount = instanceCount;
     if (shadowCount < 0) shadowCount = 0;
     if (shadowCount > BS_FRAME_MAX_SHADOWS) shadowCount = BS_FRAME_MAX_SHADOWS;
 
@@ -643,6 +879,17 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     u.u_spot_count_t = simd_make_float4((float)spotCount, 0.0f, 0.0f, 0.0f);
     u.u_hemi_count_t = simd_make_float4((float)hemiCount, 0.0f, 0.0f, 0.0f);
     u.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
+    u.u_fog_t = simd_make_float4(frame[BS_HDR_FOG], frame[BS_HDR_FOG_DENSITY], frame[BS_HDR_FOG_NEAR], frame[BS_HDR_FOG_FAR]);
+    u.u_fog_color_t = simd_make_float4(frame[BS_HDR_FOG_COLOR], frame[BS_HDR_FOG_COLOR + 1], frame[BS_HDR_FOG_COLOR + 2], 0.0f);
+    u.u_env_t = simd_make_float4(frame[BS_HDR_ENV_MAP], 0.0f, 0.0f, 0.0f);
+
+    id<MTLTexture> envCube = [self envCubeForFrame:frame];
+    id<MTLBuffer> matBuf = nil;
+    if (matTotal > 0) {
+        matBuf = [_device newBufferWithBytes:frame + matBase
+                                      length:(size_t)matTotal * BS_FRAME_MATERIAL_STRIDE * sizeof(float)
+                                     options:MTLResourceStorageModeShared];
+    }
 
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
@@ -659,50 +906,79 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setRenderPipelineState:_skyPipeline];
     [enc setDepthStencilState:_depthSky];
     [enc setCullMode:MTLCullModeNone];
-    SkyFragmentUniforms skyU = { height, 0.0f, 0.0f, 0.0f };
+    float camInfo[20];
+    memset(camInfo, 0, sizeof(camInfo));
+    bs_camera_info(world, (int32_t)bs_camera_active(world), camInfo, 20);
+    SkyFragmentUniforms skyU;
+    skyU.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
+    skyU.u_bg_t = simd_make_float4(frame[BS_HDR_BG_MODE], camInfo[0], camInfo[10], height > 0.0f ? width / height : 1.0f);
+    skyU.u_bg_color_t = simd_make_float4(frame[BS_HDR_BG_COLOR], frame[BS_HDR_BG_COLOR + 1], frame[BS_HDR_BG_COLOR + 2], 0.0f);
+    skyU.u_cam_forward_t = simd_make_float4(camInfo[14], camInfo[15], camInfo[16], 0.0f);
+    skyU.u_fog_t = simd_make_float4(frame[BS_HDR_FOG], frame[BS_HDR_FOG_DENSITY], frame[BS_HDR_FOG_FAR], 0.0f);
+    skyU.u_fog_color_t = simd_make_float4(frame[BS_HDR_FOG_COLOR], frame[BS_HDR_FOG_COLOR + 1], frame[BS_HDR_FOG_COLOR + 2], 0.0f);
     [enc setFragmentBytes:&skyU length:sizeof(skyU) atIndex:0];
+    [enc setFragmentTexture:envCube atIndex:2];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
-    // 2. メイン（深度テスト Less、深度書き込み有効、カリングなし）
-    // GLSL の gl_FrontFacing と同じ判定にする（エンコーダ既定の Clockwise では逆になる）。
+    // 2. メイン（不透明 → 透明の順。GLSL の gl_FrontFacing と同じ判定にする）。
     [enc setFrontFacingWinding:MTLWindingCounterClockwise];
-    [enc setRenderPipelineState:_mainPipeline];
-    [enc setDepthStencilState:_depthMain];
-    [enc setCullMode:MTLCullModeNone];
     [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
     [enc setFragmentTexture:_shadowTexture[1] atIndex:1];
+    [enc setFragmentTexture:envCube atIndex:2];
+    [enc setFragmentTexture:_brdfTex atIndex:3];
     [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
-    for (int i = 0; i < instanceCount; i++) {
-        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
-        int mesh = (int)inst[BS_INST_MESH];
-        if (mesh < 0 || (uint32_t)mesh >= _meshCount || !_meshVB[mesh] || !_meshIB[mesh]) {
-            continue;
+    if (matBuf) {
+        [enc setFragmentBuffer:matBuf offset:0 atIndex:2];
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        int from = pass == 0 ? 0 : opaqueCount;
+        int to = pass == 0 ? opaqueCount : instanceCount;
+        int boundMat = -1;
+        for (int i = from; i < to; i++) {
+            const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
+            int mesh = (int)inst[BS_INST_MESH];
+            if (mesh < 0 || (uint32_t)mesh >= _meshCount || !_meshVB[mesh] || !_meshIB[mesh]) {
+                continue;
+            }
+            int matIdx = (int)inst[BS_INST_MATERIAL];
+            if (matIdx < 0 || matIdx >= matTotal) {
+                matIdx = 0;
+            }
+            const float *M = frame + matBase + matIdx * BS_FRAME_MATERIAL_STRIDE;
+            int flags = (int)M[BS_MAT_FLAGS];
+            BOOL blend = (flags & BS_MAT_FLAG_ALPHA_BLEND) != 0 && (flags & BS_MAT_FLAG_ALPHA_MASK) == 0;
+            if (matIdx != boundMat) {
+                boundMat = matIdx;
+                [enc setRenderPipelineState:(blend ? _mainBlendPipeline : _mainOpaquePipeline)];
+                [enc setDepthStencilState:(blend ? _depthBlend : _depthMain)];
+                [enc setCullMode:((flags & BS_MAT_FLAG_CULL_BACK) != 0 ? MTLCullModeBack : MTLCullModeNone)];
+                [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_ALBEDO) != 0 ? (int)M[BS_MAT_MAP_ALBEDO] : 0)] atIndex:4];
+                [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_METAL_ROUGH) != 0 ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0)] atIndex:5];
+                [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:6];
+                [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_OCCLUSION) != 0 ? (int)M[BS_MAT_MAP_OCCLUSION] : 0)] atIndex:7];
+                [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_EMISSIVE) != 0 ? (int)M[BS_MAT_MAP_EMISSIVE] : 0)] atIndex:8];
+            }
+            MainVertexUniforms vu;
+            vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
+            vu.u_view_proj = viewProj;
+            vu.u_normal_matrix = bs_normal_from_model(inst + BS_INST_MODEL);
+            MainInstanceUniforms iu;
+            iu.u_base_color_t = simd_make_float4(M[BS_MAT_BASE_COLOR], M[BS_MAT_BASE_COLOR + 1],
+                                                 M[BS_MAT_BASE_COLOR + 2], M[BS_MAT_BASE_COLOR + 3]);
+            iu.u_emissive_t = simd_make_float4(M[BS_MAT_EMISSIVE], M[BS_MAT_EMISSIVE + 1], M[BS_MAT_EMISSIVE + 2],
+                                               M[BS_MAT_EMISSIVE_STRENGTH]);
+            iu.u_material_t = simd_make_float4(M[BS_MAT_METALLIC], M[BS_MAT_ROUGHNESS], (float)matIdx, time);
+            iu.u_params_t = simd_make_float4(M[BS_MAT_PARAMS], M[BS_MAT_PARAMS + 1],
+                                             M[BS_MAT_PARAMS + 2], M[BS_MAT_PARAMS + 3]);
+            [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
+            [enc setVertexBytes:&vu length:sizeof(vu) atIndex:1];
+            [enc setFragmentBytes:&iu length:sizeof(iu) atIndex:1];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                            indexCount:_meshIndexCount[mesh]
+                             indexType:MTLIndexTypeUInt32
+                           indexBuffer:_meshIB[mesh]
+                     indexBufferOffset:0];
         }
-        int matIdx = (int)inst[BS_INST_MATERIAL];
-        if (matIdx < 0 || matIdx >= matTotal) {
-            matIdx = 0;
-        }
-        const float *M = frame + matBase + matIdx * BS_FRAME_MATERIAL_STRIDE;
-        MainVertexUniforms vu;
-        vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
-        vu.u_view_proj = viewProj;
-        vu.u_normal_matrix = bs_normal_from_model(inst + BS_INST_MODEL);
-        MainInstanceUniforms iu;
-        iu.u_base_color_t = simd_make_float4(M[BS_MAT_BASE_COLOR], M[BS_MAT_BASE_COLOR + 1],
-                                             M[BS_MAT_BASE_COLOR + 2], M[BS_MAT_BASE_COLOR + 3]);
-        iu.u_emissive_t = simd_make_float4(M[BS_MAT_EMISSIVE], M[BS_MAT_EMISSIVE + 1], M[BS_MAT_EMISSIVE + 2],
-                                           M[BS_MAT_EMISSIVE_STRENGTH]);
-        iu.u_material_t = simd_make_float4(M[BS_MAT_METALLIC], M[BS_MAT_ROUGHNESS], M[BS_MAT_KIND], time);
-        iu.u_params_t = simd_make_float4(M[BS_MAT_PARAMS], M[BS_MAT_PARAMS + 1],
-                                         M[BS_MAT_PARAMS + 2], M[BS_MAT_PARAMS + 3]);
-        [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
-        [enc setVertexBytes:&vu length:sizeof(vu) atIndex:1];
-        [enc setFragmentBytes:&iu length:sizeof(iu) atIndex:1];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                        indexCount:_meshIndexCount[mesh]
-                         indexType:MTLIndexTypeUInt32
-                       indexBuffer:_meshIB[mesh]
-                 indexBufferOffset:0];
     }
 
     // 3. 選択枠線（深度テスト LessEqual、深度書き込みなし）

@@ -34,10 +34,10 @@ pub fn mesh_vert_counts(kind: u32, mut out: [u32]) -> i32 {
 priv fn gen_plane(mut w: World, vo: u64, io: u64) {
     let ny = 1.0
     let z = 0.0
-    w.verts[vo] = Vtx { px: -0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 0.0 }
-    w.verts[vo + 1] = Vtx { px: 0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 0.0 }
-    w.verts[vo + 2] = Vtx { px: -0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 1.0 }
-    w.verts[vo + 3] = Vtx { px: 0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 1.0 }
+    w.verts[vo] = Vtx { px: -0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 0.0, tx: 1.0, ty: 0.0, tz: 0.0, tw: -1.0, cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0 }
+    w.verts[vo + 1] = Vtx { px: 0.5, py: 0.0, pz: -0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 0.0, tx: 1.0, ty: 0.0, tz: 0.0, tw: -1.0, cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0 }
+    w.verts[vo + 2] = Vtx { px: -0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 0.0, v: 1.0, tx: 1.0, ty: 0.0, tz: 0.0, tw: -1.0, cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0 }
+    w.verts[vo + 3] = Vtx { px: 0.5, py: 0.0, pz: 0.5, nx: 0.0, ny: ny, nz: z, u: 1.0, v: 1.0, tx: 1.0, ty: 0.0, tz: 0.0, tw: -1.0, cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0 }
     w.indices[io] = 0
     w.indices[io + 1] = 2
     w.indices[io + 2] = 1
@@ -107,6 +107,14 @@ priv fn gen_box(mut w: World, vo: u64, io: u64) {
                 nz: mut_nz,
                 u: mut_u,
                 v: mut_v,
+                tx: 0.0,
+                ty: 0.0,
+                tz: 0.0,
+                tw: 1.0,
+                cr: 1.0,
+                cg: 1.0,
+                cb: 1.0,
+                ca: 1.0,
             }
             mut_c += 1
         }
@@ -145,6 +153,14 @@ priv fn gen_sphere(mut w: World, vo: u64, io: u64) {
                 nz: nz,
                 u: mut_j.to_f32() / 32.0,
                 v: mut_i.to_f32() / 20.0,
+                tx: 0.0,
+                ty: 0.0,
+                tz: 0.0,
+                tw: 1.0,
+                cr: 1.0,
+                cg: 1.0,
+                cb: 1.0,
+                ca: 1.0,
             }
             mut_j += 1
         }
@@ -193,6 +209,14 @@ priv fn gen_torus(mut w: World, vo: u64, io: u64, r0: f32, r1: f32) {
                 nz: cp * st,
                 u: mut_i.to_f32() / 48.0,
                 v: mut_j.to_f32() / 20.0,
+                tx: 0.0,
+                ty: 0.0,
+                tz: 0.0,
+                tw: 1.0,
+                cr: 1.0,
+                cg: 1.0,
+                cb: 1.0,
+                ca: 1.0,
             }
             mut_j += 1
         }
@@ -217,6 +241,127 @@ priv fn gen_torus(mut w: World, vo: u64, io: u64, r0: f32, r1: f32) {
             mut_c += 1
         }
         mut_r += 1
+    }
+}
+
+
+/// [vo, vo+nv) の頂点へ UV から接線を生成する。ミラー UV は w の符号で表す。
+/// 加算は頂点の tx..tw を一時領域に使い、最後に正規化して上書きする。
+pub fn mesh_gen_tangents(mut w: World, vo: u64, io: u64, nv: u64, ni: u64) {
+    for k in 0..nv {
+        let vi = vo + k
+        w.verts[vi].tx = 0.0
+        w.verts[vi].ty = 0.0
+        w.verts[vi].tz = 0.0
+        w.verts[vi].tw = 0.0
+    }
+    let mut_t: u64 = 0
+    while mut_t + 2u64 < ni {
+        let i0 = w.indices[io + mut_t].to_u64()
+        let i1 = w.indices[io + mut_t + 1u64].to_u64()
+        let i2 = w.indices[io + mut_t + 2u64].to_u64()
+        if i0 < nv && i1 < nv && i2 < nv {
+            let p0 = w.verts[vo + i0]
+            let p1 = w.verts[vo + i1]
+            let p2 = w.verts[vo + i2]
+            let e1x = p1.px - p0.px
+            let e1y = p1.py - p0.py
+            let e1z = p1.pz - p0.pz
+            let e2x = p2.px - p0.px
+            let e2y = p2.py - p0.py
+            let e2z = p2.pz - p0.pz
+            let d1s = p1.u - p0.u
+            let d1t = p1.v - p0.v
+            let d2s = p2.u - p0.u
+            let d2t = p2.v - p0.v
+            let det = d1s * d2t - d2s * d1t
+            if std.f32.abs(det) > 1e-12 {
+                let r = 1.0 / det
+                let tx = (e1x * d2t - e2x * d1t) * r
+                let ty = (e1y * d2t - e2y * d1t) * r
+                let tz = (e1z * d2t - e2z * d1t) * r
+                let bx = (e2x * d1s - e1x * d2s) * r
+                let by = (e2y * d1s - e1y * d2s) * r
+                let bz = (e2z * d1s - e1z * d2s) * r
+                let cx = p0.ny * tz - p0.nz * ty
+                let cy = p0.nz * tx - p0.nx * tz
+                let cz = p0.nx * ty - p0.ny * tx
+                let mut_sgn: f32 = 1.0
+                if cx * bx + cy * by + cz * bz < 0.0 { mut_sgn = -1.0 }
+                let mut_c: u64 = 0
+                while mut_c < 3u64 {
+                    let mut_idx = i0
+                    if mut_c == 1u64 { mut_idx = i1 }
+                    if mut_c == 2u64 { mut_idx = i2 }
+                    let vi = vo + mut_idx
+                    w.verts[vi].tx += tx
+                    w.verts[vi].ty += ty
+                    w.verts[vi].tz += tz
+                    w.verts[vi].tw += mut_sgn
+                    mut_c += 1
+                }
+            }
+        }
+        mut_t += 3u64
+    }
+    for k in 0..nv {
+        let vi = vo + k
+        let nx = w.verts[vi].nx
+        let ny = w.verts[vi].ny
+        let nz = w.verts[vi].nz
+        let mut_tx = w.verts[vi].tx
+        let mut_ty = w.verts[vi].ty
+        let mut_tz = w.verts[vi].tz
+        let mut_sgn: f32 = 1.0
+        if w.verts[vi].tw < 0.0 { mut_sgn = -1.0 }
+        let nlen2 = nx * nx + ny * ny + nz * nz
+        if nlen2 > 1e-24 {
+            // 法線と直交化
+            let nd = (mut_tx * nx + mut_ty * ny + mut_tz * nz) / nlen2
+            mut_tx = mut_tx - nx * nd
+            mut_ty = mut_ty - ny * nd
+            mut_tz = mut_tz - nz * nd
+        }
+        let tlen = std.f32.sqrt(mut_tx * mut_tx + mut_ty * mut_ty + mut_tz * mut_tz)
+        if tlen > 1e-8 {
+            w.verts[vi].tx = mut_tx / tlen
+            w.verts[vi].ty = mut_ty / tlen
+            w.verts[vi].tz = mut_tz / tlen
+            w.verts[vi].tw = mut_sgn
+        } else {
+            // UV 縮退のフォールバック: 法線に直交する決定論的な軸
+            let nlen = std.f32.sqrt(nlen2)
+            let mut_ux = nx
+            let mut_uy = ny
+            let mut_uz = nz
+            if nlen > 1e-12 {
+                mut_ux = nx / nlen
+                mut_uy = ny / nlen
+                mut_uz = nz / nlen
+            }
+            let mut_ax: f32 = 0.0
+            let mut_ay: f32 = 1.0
+            let mut_az: f32 = 0.0
+            if std.f32.abs(mut_uy) >= 0.9 {
+                mut_ax = 1.0
+                mut_ay = 0.0
+                mut_az = 0.0
+            }
+            let fx = mut_ay * mut_uz - mut_az * mut_uy
+            let fy = mut_az * mut_ux - mut_ax * mut_uz
+            let fz = mut_ax * mut_uy - mut_ay * mut_ux
+            let fl = std.f32.sqrt(fx * fx + fy * fy + fz * fz)
+            if fl > 1e-8 {
+                w.verts[vi].tx = fx / fl
+                w.verts[vi].ty = fy / fl
+                w.verts[vi].tz = fz / fl
+            } else {
+                w.verts[vi].tx = 1.0
+                w.verts[vi].ty = 0.0
+                w.verts[vi].tz = 0.0
+            }
+            w.verts[vi].tw = 1.0
+        }
     }
 }
 
@@ -253,6 +398,7 @@ pub fn World.mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name:
     } else {
         gen_torus(mut w, vo, io, mut_r0, mut_r1)
     }
+    mesh_gen_tangents(mut w, vo, io, nv, ni)
     let mut_min = math.Vec3.new(w.verts[vo].px, w.verts[vo].py, w.verts[vo].pz)
     let mut_max = math.Vec3.new(w.verts[vo].px, w.verts[vo].py, w.verts[vo].pz)
     let mut_k: u64 = 1
@@ -328,13 +474,13 @@ pub fn World.mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i
     let s = idx.to_u32().to_u64()
     let nv = w.mesh_v_count[s].to_u64()
     let ni = w.mesh_i_count[s].to_u64()
-    if vout.len() < nv * 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if vout.len() < nv * 64u64 { return BS_ERR_BUFFER_TOO_SMALL }
     if iout.len() < ni { return BS_ERR_BUFFER_TOO_SMALL }
     let vo = w.mesh_v_off[s].to_u64()
     let io = w.mesh_i_off[s].to_u64()
     for k in 0..nv {
         let vt = w.verts[vo + k]
-        let at = k * 32u64
+        let at = k * 64u64
         f32_to_le_bytes(vt.px, mut vout, at)
         f32_to_le_bytes(vt.py, mut vout, at + 4)
         f32_to_le_bytes(vt.pz, mut vout, at + 8)
@@ -343,6 +489,14 @@ pub fn World.mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i
         f32_to_le_bytes(vt.nz, mut vout, at + 20)
         f32_to_le_bytes(vt.u, mut vout, at + 24)
         f32_to_le_bytes(vt.v, mut vout, at + 28)
+        f32_to_le_bytes(vt.tx, mut vout, at + 32)
+        f32_to_le_bytes(vt.ty, mut vout, at + 36)
+        f32_to_le_bytes(vt.tz, mut vout, at + 40)
+        f32_to_le_bytes(vt.tw, mut vout, at + 44)
+        f32_to_le_bytes(vt.cr, mut vout, at + 48)
+        f32_to_le_bytes(vt.cg, mut vout, at + 52)
+        f32_to_le_bytes(vt.cb, mut vout, at + 56)
+        f32_to_le_bytes(vt.ca, mut vout, at + 60)
     }
     for k in 0..ni {
         iout[k] = w.indices[io + k]

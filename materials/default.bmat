@@ -1,6 +1,6 @@
 {
   "format": "bloodstone.material",
-  "version": 1,
+  "version": 2,
   "name": "default",
   "kind": "pbr",
   "baseColor": [
@@ -22,5 +22,24 @@
     0,
     0,
     0
-  ]
+  ],
+  "maps": {
+    "albedo": 0,
+    "metalRough": 0,
+    "normal": 0,
+    "occlusion": 0,
+    "emissive": 0
+  },
+  "alphaMode": "OPAQUE",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "normalScale": 1,
+  "occlusionStrength": 1,
+  "uvTransform": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "vertexColors": false
 }

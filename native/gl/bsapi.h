@@ -61,6 +61,25 @@ typedef struct BsApi {
     int32_t (*camera_set_ortho)(struct bloodstone_World *w, int32_t idx, float height, float near_v, float far_v);
     int32_t (*camera_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     int32_t (*camera_reset)(struct bloodstone_World *w);
+    uint32_t (*texture_revision)(const struct bloodstone_World *w);
+    uint32_t (*texture_count)(const struct bloodstone_World *w);
+    int32_t (*texture_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*texture_read)(const struct bloodstone_World *w, int32_t idx, uint32_t level, uint8_t *out_ptr, size_t out_len);
+    uint32_t (*env_revision)(const struct bloodstone_World *w);
+    int32_t (*env_info)(const struct bloodstone_World *w, uint32_t slot, float *out_ptr, size_t out_len);
+    int32_t (*env_read)(const struct bloodstone_World *w, uint32_t slot, uint32_t face, uint32_t level,
+                        uint8_t *out_ptr, size_t out_len);
+    int32_t (*brdf_lut)(struct bloodstone_World *w, uint8_t *out_ptr, size_t out_len);
+    int32_t (*texture_create)(struct bloodstone_World *w, uint32_t width, uint32_t height, uint32_t srgb);
+    int32_t (*texture_upload)(struct bloodstone_World *w, int32_t idx, uint32_t level,
+                              const uint8_t *pixels_ptr, size_t pixels_len);
+    int32_t (*texture_remove)(struct bloodstone_World *w, int32_t idx);
+    int32_t (*gltf_image_info)(const struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len,
+                               uint32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*gltf_image_read)(const struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len,
+                               uint32_t idx, uint8_t *out_ptr, size_t out_len);
+    int32_t (*gltf_import_tex)(struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len,
+                               const uint32_t *tex_ids_ptr, size_t tex_ids_len);
 } BsApi;
 
 extern BsApi bs_api;

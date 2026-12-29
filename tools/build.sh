@@ -22,4 +22,6 @@ for f in dist/bloodstone.wasm dist/libbloodstone.a dist/bloodstone.h; do
     fi
 done
 
+sh native/image_decode/build.sh
+
 echo "build.sh: ok"

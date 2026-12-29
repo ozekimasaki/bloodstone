@@ -1,4 +1,4 @@
-// SPEC 17.2 Node ABI テスト（ABI 2 / frame v2）。
+// SPEC 17.2 Node ABI テスト（ABI 3 / frame v2）。
 // dist/bloodstone.wasm を node --test で直接検証する。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -79,18 +79,46 @@ function materialKindId(kind) {
   if (kind === "pbr") return 0;
   if (kind === "grid") return 1;
   if (kind === "plasma") return 2;
+  if (kind === "basic") return 3;
   throw new Error(`unknown kind: ${kind}`);
 }
 
 function specFromBmat(json) {
-  const spec = new Array(16).fill(0);
-  spec[0] = materialKindId(json.kind);
-  for (let i = 0; i < 4; i++) spec[1 + i] = json.baseColor[i];
-  spec[5] = json.metallic;
-  spec[6] = json.roughness;
-  for (let i = 0; i < 3; i++) spec[7 + i] = json.emissive[i];
-  spec[10] = json.emissiveStrength;
-  for (let i = 0; i < 4; i++) spec[11 + i] = json.params[i];
+  const spec = new Array(32).fill(0);
+  spec[0] = materialKindId(json.kind ?? "pbr");
+  const baseColor = json.baseColor ?? [1, 1, 1, 1];
+  for (let i = 0; i < 4; i++) spec[1 + i] = baseColor[i];
+  spec[5] = json.metallic ?? 0;
+  spec[6] = json.roughness ?? 0.5;
+  const emissive = json.emissive ?? [0, 0, 0];
+  for (let i = 0; i < 3; i++) spec[7 + i] = emissive[i];
+  spec[10] = json.emissiveStrength ?? 0;
+  const params = json.params ?? [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) spec[11 + i] = params[i];
+  const maps = json.maps ?? {};
+  spec[16] = maps.albedo ?? 0;
+  spec[17] = maps.metalRough ?? 0;
+  spec[18] = maps.normal ?? 0;
+  spec[19] = maps.occlusion ?? 0;
+  spec[20] = maps.emissive ?? 0;
+  let flags = 0;
+  const alphaMode = json.alphaMode ?? "OPAQUE";
+  if (alphaMode === "MASK") flags |= 1;
+  if (alphaMode === "BLEND") flags |= 2;
+  if (json.doubleSided === false) flags |= 4;
+  if (json.vertexColors === true) flags |= 8;
+  if (spec[16] !== 0) flags |= 16;
+  if (spec[17] !== 0) flags |= 32;
+  if (spec[18] !== 0) flags |= 64;
+  if (spec[19] !== 0) flags |= 128;
+  if (spec[20] !== 0) flags |= 256;
+  if (spec[0] === 3) flags |= 512;
+  spec[15] = flags;
+  spec[21] = json.alphaCutoff ?? 0.5;
+  spec[22] = json.normalScale ?? 1;
+  spec[23] = json.occlusionStrength ?? 1;
+  const uv = json.uvTransform ?? [0, 0, 1, 1];
+  for (let i = 0; i < 4; i++) spec[24 + i] = uv[i];
   return spec;
 }
 
@@ -112,27 +140,33 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     "bs_camera_count", "bs_camera_set_layers", "bs_camera_set_transform",
     "bs_camera_set_ortho", "bs_camera_info",
     "bs_light_add", "bs_light_set", "bs_light_read", "bs_light_remove", "bs_light_count",
+    "bs_texture_create", "bs_texture_upload", "bs_texture_remove", "bs_texture_info",
+    "bs_texture_count", "bs_texture_revision", "bs_texture_read",
+    "bs_env_set_cube", "bs_env_set_equirect", "bs_env_clear", "bs_env_set_active",
+    "bs_env_set_background", "bs_env_info", "bs_env_read", "bs_env_revision",
+    "bs_brdf_lut", "bs_fog_set",
+    "bs_gltf_import_tex", "bs_gltf_image_info", "bs_gltf_image_read",
   ]) {
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 2);
+  assert.equal(instance.exports.bs_abi_version(), 3);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 2);
-  assert.equal(ex.bs_world_size(), 3473224, "world_size");
+  assert.equal(ex.bs_abi_version(), 3);
+  assert.equal(ex.bs_world_size(), 22644224, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    2, 2, 2, 1,
+    3, 2, 3, 2,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
-    9088, 32, 1024, 41856, 24, 2, 16, 2048, 0,
+    9088, 32, 1024, 41856, 24, 2, 16, 2048, 64,
   ], 0, "abi info");
 });
 
@@ -214,7 +248,11 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame[7], 0);
   arrayNearly(frame.slice(8, 11), [7.4599514, 7.1047659, 9.8130865], 1e-4, "eye");
   arrayNearly(frame.slice(11, 18), [0.055, 0.07, 0.1, 0.02, 0.018, 0.015, 1], 1e-5, "ambient");
-  for (let i = 18; i <= 31; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  arrayNearly(frame.slice(18, 24), [0.5, 0.55, 0.6, 0.02, 5, 40], 1e-5, "fog");
+  assert.equal(frame[24], 0, "header[24] reserved");
+  assert.equal(frame[25], 0, "background mode procedural");
+  arrayNearly(frame.slice(26, 29), [0.043, 0.051, 0.067], 1e-5, "background color");
+  for (let i = 29; i <= 31; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
   allFinite(frame.subarray(32, 48), "view_proj");
   assert.ok(frame.subarray(32, 48).some((v) => v !== 0), "view_proj nonzero");
   for (let i = 48; i < 80; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
@@ -222,9 +260,11 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame[81], 0, "transparent_count");
   assert.equal(frame[82], 1, "shadow_count dup");
   assert.equal(frame[83], 1, "exposure");
-  assert.equal(frame[84], -1, "env_map");
-  assert.equal(frame[85], 0, "fog");
-  for (let i = 86; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  assert.equal(frame[84], 0, "env slot + 1 (none active)");
+  assert.equal(frame[85], 0, "fog mode off");
+  assert.equal(frame[86], 0, "background mode dup");
+  assert.equal(frame[87], 0, "header[87] reserved");
+  for (let i = 88; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
 
   arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 9088, 34, 41856, 1], 0, "section table");
   for (let i = 8; i < 16; i++) {
@@ -271,7 +311,10 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame[99], 13, "material table count");
   for (let m = 0; m < 13; m++) {
     const entry = Array.from(frame.subarray(MATERIAL_OFFSET + m * MATERIAL_WORDS, MATERIAL_OFFSET + (m + 1) * MATERIAL_WORDS));
-    for (let k = 16; k < 32; k++) assert.equal(entry[k], 0, `material ${m} reserved[${k}]`);
+    arrayNearly(entry.slice(15, 28), [
+      0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1,
+    ], 0, `material ${m} v2 fields`);
+    for (let k = 28; k < 32; k++) assert.equal(entry[k], 0, `material ${m} reserved[${k}]`);
   }
   arrayNearly(frame.slice(MATERIAL_OFFSET, MATERIAL_OFFSET + 7), [0, 0.7, 0.7, 0.7, 1, 0, 0.6], 1e-5, "default material spec");
   arrayNearly(
@@ -380,41 +423,48 @@ test("6. メッシュの読み出しと法線", async () => {
     assert.equal(info.indexCount, expected[m][1], `mesh ${m} indexCount`);
     assert.ok(info.min[0] <= info.max[0] && info.min[1] <= info.max[1] && info.min[2] <= info.max[2]);
     const data = engine.meshRead(m);
-    assert.equal(data.vertices.length, expected[m][0] * 32);
+    assert.equal(data.vertices.length, expected[m][0] * 64);
     assert.equal(data.indices.length, expected[m][1]);
     for (let i = 0; i < data.indices.length; i++) {
       assert.ok(data.indices[i] < expected[m][0], `mesh ${m} index ${i} out of range`);
     }
     const dv = new DataView(data.vertices.buffer, data.vertices.byteOffset, data.vertices.byteLength);
     for (let v = 0; v < expected[m][0]; v++) {
-      const base = v * 32;
-      const pos = [dv.getFloat32(base, true), dv.getFloat32(base + 4, true), dv.getFloat32(base + 8, true)];
-      const nrm = [dv.getFloat32(base + 12, true), dv.getFloat32(base + 16, true), dv.getFloat32(base + 20, true)];
+      const base = v * 64;
+      const pos = [0, 1, 2].map((k) => dv.getFloat32(base + k * 4, true));
+      const nrm = [0, 1, 2].map((k) => dv.getFloat32(base + 12 + k * 4, true));
       const uv = [dv.getFloat32(base + 24, true), dv.getFloat32(base + 28, true)];
+      const tan = [0, 1, 2, 3].map((k) => dv.getFloat32(base + 32 + k * 4, true));
+      const col = [0, 1, 2, 3].map((k) => dv.getFloat32(base + 48 + k * 4, true));
       allFinite(pos, `mesh ${m} v${v} pos`);
       allFinite(nrm, `mesh ${m} v${v} normal`);
       allFinite(uv, `mesh ${m} v${v} uv`);
+      allFinite(tan, `mesh ${m} v${v} tangent`);
+      allFinite(col, `mesh ${m} v${v} color`);
       nearly(Math.hypot(...nrm), 1, 1e-4, `mesh ${m} v${v} normal length`);
+      nearly(Math.hypot(tan[0], tan[1], tan[2]), 1, 1e-4, `mesh ${m} v${v} tangent length`);
+      assert.ok(Math.abs(tan[3]) === 1, `mesh ${m} v${v} tangent w`);
+      arrayNearly(col, [1, 1, 1, 1], 0, `mesh ${m} v${v} default color`);
       assert.ok(uv[0] >= -1e-6 && uv[0] <= 1 + 1e-6);
       assert.ok(uv[1] >= -1e-6 && uv[1] <= 1 + 1e-6);
     }
     for (let k = 0; k < 3; k++) {
-      nearly(info.min[k], Math.min(...Array.from({ length: expected[m][0] }, (_, v) => dv.getFloat32(v * 32 + k * 4, true))), 1e-6, `mesh ${m} min[${k}]`);
+      nearly(info.min[k], Math.min(...Array.from({ length: expected[m][0] }, (_, v) => dv.getFloat32(v * 64 + k * 4, true))), 1e-6, `mesh ${m} min[${k}]`);
     }
   }
   const plane = engine.meshRead(0);
   const pdv = new DataView(plane.vertices.buffer, plane.vertices.byteOffset, plane.vertices.byteLength);
   for (let v = 0; v < 4; v++) {
     arrayNearly(
-      [pdv.getFloat32(v * 32 + 12, true), pdv.getFloat32(v * 32 + 16, true), pdv.getFloat32(v * 32 + 20, true)],
+      [0, 1, 2].map((k) => pdv.getFloat32(v * 64 + 12 + k * 4, true)),
       [0, 1, 0], 1e-6, `plane normal ${v}`,
     );
   }
   const sph = engine.meshRead(2);
   const sdv = new DataView(sph.vertices.buffer, sph.vertices.byteOffset, sph.vertices.byteLength);
   for (let v = 0; v < 693; v += 37) {
-    const pos = [0, 1, 2].map((k) => sdv.getFloat32(v * 32 + k * 4, true));
-    const nrm = [0, 1, 2].map((k) => sdv.getFloat32(v * 32 + 12 + k * 4, true));
+    const pos = [0, 1, 2].map((k) => sdv.getFloat32(v * 64 + k * 4, true));
+    const nrm = [0, 1, 2].map((k) => sdv.getFloat32(v * 64 + 12 + k * 4, true));
     const len = Math.hypot(...pos);
     if (len > 1e-5) arrayNearly(nrm, pos.map((x) => x / len), 1e-4, `sphere normal ${v}`);
   }
@@ -437,7 +487,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   assert.ok(saved.length <= SCENE_MAX_BYTES);
   const parsed = JSON.parse(new TextDecoder().decode(saved));
   assert.equal(parsed.format, "bloodstone.scene");
-  assert.equal(parsed.version, 2);
+  assert.equal(parsed.version, 3);
   assert.equal(parsed.entities.length, 34);
   assert.equal(parsed.meshes.length, 4);
   assert.equal(parsed.materials.length, 13);
@@ -498,7 +548,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   const again = dst.sceneSave();
   assert.ok(again.length > 1024);
   const parsedAgain = JSON.parse(new TextDecoder().decode(again));
-  assert.equal(parsedAgain.version, 2);
+  assert.equal(parsedAgain.version, 3);
   assert.equal(parsedAgain.entities.length, 34);
   assert.equal(parsedAgain.cameras.length, 1);
   assert.equal(parsedAgain.time, parsed.time);
@@ -541,7 +591,7 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
     ["empty", new Uint8Array(0), BS_ERR_FORMAT],
     ["truncated", saved.subarray(0, saved.length >> 1), BS_ERR_FORMAT],
     ["not json", enc.encode("not a scene"), BS_ERR_FORMAT],
-    ["wrong version", enc.encode(text.replace('"version":2', '"version":3')), BS_ERR_VERSION],
+    ["wrong version", enc.encode(text.replace('"version":3', '"version":4')), BS_ERR_VERSION],
     ["wrong format", enc.encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
     ["broken tail", enc.encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
     ["bad reference", enc.encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],
@@ -665,7 +715,7 @@ test("9. assets/sample.glb の取り込みと階層保持", async () => {
   const pdv = new DataView(panel.vertices.buffer, panel.vertices.byteOffset, panel.vertices.byteLength);
   for (let v = 0; v < 6; v++) {
     arrayNearly(
-      [pdv.getFloat32(v * 32 + 12, true), pdv.getFloat32(v * 32 + 16, true), pdv.getFloat32(v * 32 + 20, true)],
+      [0, 1, 2].map((k) => pdv.getFloat32(v * 64 + 12 + k * 4, true)),
       [0, 0, 1], 1e-5, `panel computed normal ${v}`,
     );
   }
@@ -673,7 +723,7 @@ test("9. assets/sample.glb の取り込みと階層保持", async () => {
   const tdv = new DataView(tri.vertices.buffer, tri.vertices.byteOffset, tri.vertices.byteLength);
   for (let v = 0; v < 3; v++) {
     arrayNearly(
-      [tdv.getFloat32(v * 32 + 12, true), tdv.getFloat32(v * 32 + 16, true), tdv.getFloat32(v * 32 + 20, true)],
+      [0, 1, 2].map((k) => tdv.getFloat32(v * 64 + 12 + k * 4, true)),
       [0, 0, 1], 1e-5, `tri computed normal ${v}`,
     );
   }
@@ -720,7 +770,8 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     const demoIdx = engine.materialFind(name);
     assert.equal(demoIdx, i, `demo material index of ${name}`);
     const demoSpec = engine.materialRead(i);
-    for (let k = 0; k < 16; k++) {
+    assert.equal(demoSpec.length, 32);
+    for (let k = 0; k < 32; k++) {
       nearly(demoSpec[k], expected[k], 1e-6, `demo ${name} spec[${k}]`);
     }
 
@@ -729,7 +780,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.equal(idx, 0, `import ${name} into empty world`);
     assert.equal(fresh.materialName(idx), parsed.name);
     const spec = fresh.materialRead(idx);
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < 32; k++) {
       nearly(spec[k], expected[k], 1e-6, `imported ${name} spec[${k}]`);
     }
 
@@ -737,14 +788,22 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.ok(exported && exported.length > 0, `export ${name}`);
     const outJson = JSON.parse(new TextDecoder().decode(exported));
     assert.equal(outJson.format, "bloodstone.material");
-    assert.equal(outJson.version, 1);
+    assert.equal(outJson.version, 2);
     assert.equal(outJson.name, parsed.name);
+    assert.deepEqual(outJson.maps, parsed.maps);
+    assert.equal(outJson.alphaMode, parsed.alphaMode);
+    nearly(outJson.alphaCutoff, parsed.alphaCutoff, 1e-6, `exported ${name} alphaCutoff`);
+    assert.equal(outJson.doubleSided, parsed.doubleSided);
+    nearly(outJson.normalScale, parsed.normalScale, 1e-6, `exported ${name} normalScale`);
+    nearly(outJson.occlusionStrength, parsed.occlusionStrength, 1e-6, `exported ${name} occlusionStrength`);
+    arrayNearly(outJson.uvTransform, parsed.uvTransform, 0, `exported ${name} uvTransform`);
+    assert.equal(outJson.vertexColors, parsed.vertexColors);
 
     const idx2 = roundtrip.materialImport(exported);
     assert.equal(idx2, i, `roundtrip index for ${name}`);
     assert.equal(roundtrip.materialName(idx2), parsed.name);
     const spec2 = roundtrip.materialRead(idx2);
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < 32; k++) {
       assert.ok(Object.is(spec2[k], spec[k]), `roundtrip ${name} spec[${k}]: ${spec2[k]} !== ${spec[k]}`);
     }
     sameBits(roundtrip.materialExport(idx2), exported);
@@ -753,12 +812,22 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
 
   const before = roundtrip.worldState();
   assert.equal(roundtrip.materialImport(new TextEncoder().encode("{}")), BS_ERR_FORMAT);
-  assert.equal(roundtrip.materialImport(new TextEncoder().encode('{"format":"bloodstone.material","version":1,"name":"x","kind":"unknown"}')), BS_ERR_UNSUPPORTED);
+  assert.equal(roundtrip.materialImport(new TextEncoder().encode('{"format":"bloodstone.material","version":2,"name":"x","kind":"unknown"}')), BS_ERR_UNSUPPORTED);
   sameBits(roundtrip.worldState(), before);
   assert.equal(roundtrip.materialCount(), files.length);
 
-  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":2,"name":"x","kind":"pbr"}');
+  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":3,"name":"x","kind":"pbr"}');
   assert.equal(roundtrip.materialImport(bad), BS_ERR_VERSION);
+
+  const legacy = await freshEngine();
+  const legacyRc = legacy.materialImport(new TextEncoder().encode(
+    '{"format":"bloodstone.material","version":1,"name":"legacy","kind":"pbr","baseColor":[0.2,0.3,0.4,1],"metallic":0.5,"roughness":0.25}',
+  ));
+  assert.equal(legacyRc, 0, "v1 .bmat still imports");
+  const legacySpec = legacy.materialRead(0);
+  arrayNearly(legacySpec.slice(0, 7), [0, 0.2, 0.3, 0.4, 1, 0.5, 0.25], 1e-6, "v1 material spec");
+  arrayNearly(legacySpec.slice(15, 28), [0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1], 0, "v1 material zero-extended fields");
+  for (let k = 28; k < 32; k++) assert.equal(legacySpec[k], 0, `v1 reserved[${k}]`);
 });
 
 test("11. 無効入力のエラーコードと状態の保全", async () => {
@@ -770,7 +839,7 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   const scratch = engine._alloc(8192, 16);
   const scratch2 = engine._alloc(4096, 16);
   const name65 = engine._alloc(80, 16);
-  const f32Buf = engine._alloc(64, 16);
+  const f32Buf = engine._alloc(128, 16);
   new Uint8Array(ex.memory.buffer, name65, 65).fill(0x41);
 
   const snapshot = () => ({
@@ -825,7 +894,7 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.equal(ex.bs_camera_read(w, scratch, 11), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_camera_info(w, 0, scratch, 19), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_mesh_info(w, 0, scratch, 7), BS_ERR_BUFFER_TOO_SMALL);
-  assert.equal(ex.bs_material_read(w, 0, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_material_read(w, 0, scratch, 31), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_entity_read(w, 0, scratch, 39), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_entity_world_matrix(w, 0, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_light_add(w, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
@@ -848,8 +917,8 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.equal(ex.bs_set_restitution_scale(w, NaN), BS_ERR_RANGE);
   new Float32Array(ex.memory.buffer, f32Buf, 10).set([NaN, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
   assert.equal(ex.bs_entity_set_transform(w, 0, f32Buf, 10), BS_ERR_RANGE);
-  new Float32Array(ex.memory.buffer, f32Buf, 16).set([0, NaN, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  assert.equal(ex.bs_material_set(w, 0, f32Buf, 16), BS_ERR_RANGE);
+  new Float32Array(ex.memory.buffer, f32Buf, 32).set([0, NaN, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
+  assert.equal(ex.bs_material_set(w, 0, f32Buf, 32), BS_ERR_RANGE);
   assert.equal(ex.bs_raycast(w, NaN, 0, 10, 0, 0, -1, 0, 0, 1, scratch, 32), BS_ERR_RANGE);
   assert.equal(ex.bs_raycast(w, 0, 0, 10, 0, 0, 0, 0, 0, 1, scratch, 32), BS_ERR_RANGE);
   assert.equal(ex.bs_camera_set_transform(w, 0, 0, 0, 5, 0, 0, 0, 0.8, 0.1, 10, 16), BS_ERR_STATE);
@@ -857,11 +926,11 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
 
   // 巨大な名前
   assert.equal(ex.bs_entity_set_name(w, 0, name65, 65), BS_ERR_RANGE);
-  new Float32Array(ex.memory.buffer, f32Buf, 16).set(specFromBmat({
+  new Float32Array(ex.memory.buffer, f32Buf, 32).set(specFromBmat({
     kind: "pbr", baseColor: [1, 1, 1, 1], metallic: 0, roughness: 0.5,
     emissive: [0, 0, 0], emissiveStrength: 0, params: [0, 0, 0, 0],
   }));
-  assert.equal(ex.bs_material_add(w, f32Buf, 16, name65, 65), BS_ERR_RANGE);
+  assert.equal(ex.bs_material_add(w, f32Buf, 32, name65, 65), BS_ERR_RANGE);
   assert.equal(ex.bs_scene_generate_material_name(w, name65, 65, scratch2, 128), BS_ERR_RANGE);
   checkIntact("huge name");
 
@@ -943,7 +1012,7 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   const sr12 = engine.sceneRevision();
   assert.ok(sr12 > sr11, "camera_remove bumps scene revision");
 
-  const extraSpec = new Float32Array([0, 0.2, 0.3, 0.4, 1, 0.5, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const extraSpec = new Float32Array([0, 0.2, 0.3, 0.4, 1, 0.5, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
   const m = engine.materialAdd(extraSpec, "extra");
   assert.equal(m, 13);
   const matr2 = engine.materialRevision();
@@ -951,7 +1020,7 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   assert.equal(engine.materialSet(m, extraSpec), BS_OK);
   const matr3 = engine.materialRevision();
   assert.ok(matr3 > matr2, "material_set bumps material revision");
-  const sameName = new TextEncoder().encode('{"format":"bloodstone.material","version":1,"name":"extra","kind":"pbr","roughness":0.9}');
+  const sameName = new TextEncoder().encode('{"format":"bloodstone.material","version":2,"name":"extra","kind":"pbr","roughness":0.9}');
   const imp = engine.materialImport(sameName);
   assert.equal(imp, m, "material_import updates the same-name material");
   const matr4 = engine.materialRevision();
@@ -970,9 +1039,11 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   assert.ok(engine.materialRevision() > matr4, "scene_clear bumps material revision");
 
   const frame = engine.buildFrame(800, 600, 0);
-  for (let i = 18; i <= 31; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  assert.equal(frame[24], 0, "header[24] reserved");
+  for (let i = 29; i <= 31; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
   for (let i = 48; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
-  for (let i = 86; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  assert.equal(frame[87], 0, "header[87] reserved");
+  for (let i = 88; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
   for (let i = 8; i < 16; i++) {
     assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
     assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
@@ -984,7 +1055,7 @@ test("13. ABI 2 階層・カメラプール・レイキャスト・ライト/影
   assert.equal(engine.sceneClear(), BS_OK);
   assert.equal(engine.setViewport(800, 600), BS_OK);
 
-  const matSpec = new Float32Array([0, 0.5, 0.5, 0.5, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const matSpec = new Float32Array([0, 0.5, 0.5, 0.5, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
   assert.equal(engine.materialAdd(matSpec, "a"), 0);
   assert.equal(engine.materialAdd(matSpec, "b"), 1);
   assert.equal(engine.meshAddPrimitive(1, 0, 0, "box"), 0);

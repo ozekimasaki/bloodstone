@@ -1,4 +1,5 @@
 import { loadEngine, EngineError, BS_OK } from './wasm.js';
+import { loadImageDecoder } from './image_decode.js';
 import { Renderer } from './gl.js';
 import { icon } from './icons.js';
 
@@ -30,6 +31,15 @@ function errorMessage(err) {
 
 function wasmUrl() {
   return new URL('../dist/bloodstone.wasm', import.meta.url).href;
+}
+
+async function attachImageDecoder(engine) {
+  try {
+    const decoder = await loadImageDecoder(new URL('../dist/image_decode.wasm', import.meta.url).href);
+    engine.setImageDecoder(decoder);
+  } catch (err) {
+    console.warn('Image decoder unavailable; glTF textures will be skipped.', err);
+  }
 }
 
 function clampIntParam(value, fallback, min, max) {
@@ -87,6 +97,7 @@ async function bootPlain() {
   canvas.height = h;
 
   const engine = await loadEngine(wasmUrl());
+  await attachImageDecoder(engine);
   if (sceneUrl) {
     const res = await fetch(sceneUrl);
     if (!res.ok) throw new Error(`Failed to load scene (HTTP ${res.status}).`);
@@ -187,6 +198,7 @@ async function bootInteractive() {
   $('btn-save').innerHTML = `${icon('save')}<span>Save</span>`;
 
   const engine = await loadEngine(wasmUrl());
+  await attachImageDecoder(engine);
   const rcDemo = engine.demoBuild();
   if (rcDemo !== BS_OK) throw new EngineError(rcDemo);
 

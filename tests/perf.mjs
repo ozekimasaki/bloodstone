@@ -692,6 +692,126 @@ check(
   m1,
 );
 
+// ---- 6. M2: テクスチャ付きシーンの submit 予算と透明ソート ----
+
+const m2 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    for (let i = 0; i < times.length; i++) sum += times[i];
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]) };
+  }
+  eng.sceneClear();
+  eng.sceneDefault();
+  function makeTex(size, fn, srgb) {
+    const tid = eng.textureCreate(size, size, srgb);
+    const px = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const c = fn(x, y);
+        const i = (y * size + x) * 4;
+        px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = c[3];
+      }
+    }
+    eng.textureUpload(tid, 0, px);
+    return tid;
+  }
+  const albedo = makeTex(256, (x, y) => (((x >> 4) + (y >> 4)) & 1) ? [220, 220, 220, 255] : [180, 60, 60, 255], true);
+  const normal = makeTex(256, () => [128, 128, 255, 255], false);
+  const mr = makeTex(256, () => [0, 140, 180, 255], false);
+  const maskAlbedo = makeTex(256, (x, y) => (((x >> 4) + (y >> 4)) & 1) ? [255, 255, 255, 255] : [255, 255, 255, 0], true);
+  function spec(over) {
+    const s = new Float32Array(32);
+    s.set([0, 1, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
+    Object.assign(s, over);
+    return s;
+  }
+  const matPbr = eng.materialAdd(spec({ 15: 16 | 64 | 32, 16: albedo, 17: mr, 18: normal }), "m2-perf-pbr");
+  const matBlend = eng.materialAdd(spec({ 15: 2 | 16, 16: albedo, 4: 0.5 }), "m2-perf-blend");
+  const matMask = eng.materialAdd(spec({ 15: 1 | 16, 16: maskAlbedo, 21: 0.5 }), "m2-perf-mask");
+  const mesh = eng.meshAddPrimitive(2, 0, 0, "m2-perf-sphere");
+  const box = eng.meshAddPrimitive(1, 0, 0, "m2-perf-box");
+  let added = 0;
+  for (let i = 0; i < 64; i++) {
+    const mat = i % 4 === 0 ? matBlend : (i % 4 === 1 ? matMask : matPbr);
+    const m = i % 4 === 1 ? box : mesh;
+    const e = eng.entityAdd(m, mat);
+    if (e < 0) continue;
+    const gx = (i % 8) - 3.5;
+    const gz = Math.floor(i / 8) - 3.5;
+    eng.entitySetTransform(e, new Float32Array([gx * 1.4, 0.8 + (i % 3) * 0.5, gz * 1.4, 0, 0, 0, 1, 0.8, 0.8, 0.8]));
+    eng.entitySetFlags(e, true, true);
+    added += 1;
+  }
+  eng.setPaused(true);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const texRevBefore = eng.textureRevision();
+  const N = 60;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw[i] = performance.now() - t;
+  }
+  // GC / スケジューラの外れ値（50ms 超）を除いた定常状態の提出時間を評価する
+  const steady = Array.from(raw).filter((v) => v <= 50);
+  const submit = Float64Array.from(steady.length ? steady : [0]);
+  const draws = { ...renderer.lastDraws };
+  const texRevAfter = eng.textureRevision();
+  const frame = eng.buildFrameView(1440, 900, false);
+  const instBase = frame[96 + 4] | 0;
+  const instTotal = frame[96 + 5] | 0;
+  const opaqueCount = frame[80] | 0;
+  const transparentCount = frame[81] | 0;
+  const eye = [frame[8], frame[9], frame[10]];
+  const camInfo = eng.cameraInfo(eng.cameraActive());
+  const fwd = [camInfo[14], camInfo[15], camInfo[16]];
+  let sortedDesc = true;
+  let prevDist = Infinity;
+  for (let i = opaqueCount; i < instTotal; i++) {
+    const off = instBase + i * 32;
+    const dx = frame[off + 12] - eye[0];
+    const dy = frame[off + 13] - eye[1];
+    const dz = frame[off + 14] - eye[2];
+    const d = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
+    if (d > prevDist + 1e-4) sortedDesc = false;
+    prevDist = d;
+  }
+  return {
+    added,
+    textures: eng.textureCount(),
+    submit: summarize(submit),
+    outliers: N - steady.length,
+    draws,
+    texRevStable: texRevBefore === texRevAfter,
+    opaqueCount,
+    transparentCount,
+    countsSum: opaqueCount + transparentCount === instTotal,
+    sortedDesc,
+  };
+});
+summary.m2 = m2;
+console.log(
+  `m2 textured: added=${m2.added} textures=${m2.textures} submit avg=${m2.submit.avg}ms p95=${m2.submit.p95}ms draws=${JSON.stringify(m2.draws)} opaque=${m2.opaqueCount} transparent=${m2.transparentCount} sortedDesc=${m2.sortedDesc} texRevStable=${m2.texRevStable}`,
+);
+check(
+  "6a. テクスチャ付き 64 entity の renderSubmit が平均 1ms / p95 2ms 未満、テクスチャキャッシュは再アップロードしない",
+  m2.added === 64 && m2.textures >= 4 && m2.submit.avg < 1.0 && m2.submit.p95 < 2.0 && m2.outliers <= 2 && m2.texRevStable,
+  m2,
+);
+check(
+  "6b. 透明は opaque の後に遠→近でソートされ、MASK は不透明側、blend のみ透明側",
+  m2.countsSum && m2.sortedDesc && m2.transparentCount > 0 && m2.opaqueCount > 0 &&
+    m2.draws.transparentDraws === m2.transparentCount && m2.draws.opaqueDraws === m2.opaqueCount,
+  m2,
+);
+
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

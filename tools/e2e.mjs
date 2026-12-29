@@ -212,7 +212,7 @@ check("3c. Shift + ドラッグでカメラ注視点が移動する", panDist > 
 // ---- 4. 再生制御・表示モード・自動周回 ----
 
 await page.click("#btn-play");
-await waitTime(180);
+await page.waitForFunction(() => document.getElementById("stat-run").textContent === "Paused", undefined, { timeout: 3000 });
 s = await state();
 let ui = await page.evaluate(() => ({
   run: document.getElementById("stat-run").textContent,
@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 2 &&
+    savedJson.version === 3 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -1029,6 +1029,161 @@ check(
 await page.screenshot({ path: `${OUT}/e2e-17-m1-ui.png` });
 const errs17 = (await state()).errors;
 check("17g. M1 エディタ操作後もコンソールエラー 0", errs17.length === 0, errs17);
+
+// ---- 18. M2: マテリアル v2 UI（アルファ / マップ / UV）とテクスチャ ----
+
+await page.waitForSelector(".entity-row");
+const clickRow = (i) =>
+  page.evaluate((idx) => {
+    const list = document.querySelector(".entity-list");
+    if (list) list.scrollTop = 0;
+    const row = document.querySelector(`.entity-row[data-index="${idx}"] .entity-name`);
+    if (!row) return false;
+    row.click();
+    return true;
+  }, i);
+const sel18 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const list = document.querySelector(".entity-list");
+  if (list) list.scrollTop = 0;
+  for (let i = 0; i < eng.entityCount(); i++) {
+    const e = eng.entityRead(i);
+    if (e && e[0] === 1 && e[1] >= 0 && e[2] >= 0) {
+      const row = document.querySelector(`.entity-row[data-index="${i}"] .entity-name`);
+      if (row) {
+        row.click();
+        return i;
+      }
+    }
+  }
+  return -1;
+});
+await page.waitForSelector("#insp-alpha-mode");
+const texId = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const tid = eng.textureCreate(32, 32, true);
+  const px = new Uint8Array(32 * 32 * 4);
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = 210;
+    px[i + 1] = 90;
+    px[i + 2] = 90;
+    px[i + 3] = 255;
+  }
+  eng.textureUpload(tid, 0, px);
+  return tid;
+});
+await page.evaluate((sel) => {
+  const list = document.querySelector(".entity-list");
+  if (list) list.scrollTop = 0;
+  const rows = document.querySelectorAll(".entity-row .entity-name");
+  for (const r of rows) {
+    const row = r.closest(".entity-row");
+    if (row && Number(row.dataset.index) !== sel) { r.click(); return; }
+  }
+}, sel18);
+await waitTime(150);
+await clickRow(sel18);
+await page.waitForSelector("#insp-map-albedo");
+const setSelect = async (id, value) => {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const res = await page.evaluate(([i, v]) => {
+      const el = document.getElementById(i);
+      if (!el) return false;
+      el.value = String(v);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }, [id.slice(1), value]);
+    if (res) return;
+    await clickRow(sel18);
+    await waitTime(200);
+  }
+  throw new Error(`select ${id} not found`);
+};
+const albedoOpts = await page.evaluate(() =>
+  Array.from(document.querySelectorAll("#insp-map-albedo option")).map((o) => Number(o.value)),
+);
+await setSelect("#insp-map-albedo", texId);
+await waitTime(250);
+const matOfSel = () =>
+  page.evaluate((sel) => {
+    const eng = window.__bloodstone.engine;
+    const e = eng.entityRead(sel);
+    const m = eng.materialRead(e[2] | 0);
+    return { flags: m[15] | 0, albedo: m[16] | 0, cutoff: m[21], normalScale: m[22], uv: [m[24], m[25], m[26], m[27]] };
+  }, sel18);
+const afterMap = await matOfSel();
+check(
+  "18a. テクスチャがアルベドマップ選択肢に現れ、割り当てるとフラグと ID が立つ",
+  albedoOpts.includes(texId) && afterMap.albedo === texId && (afterMap.flags & 16) !== 0,
+  { albedoOpts, texId, afterMap },
+);
+
+await setSelect("#insp-alpha-mode", 2);
+await waitTime(300);
+const blendState = await page.evaluate((sel) => ({
+  mat: (() => {
+    const eng = window.__bloodstone.engine;
+    return eng.materialRead(eng.entityRead(sel)[2] | 0)[15] | 0;
+  })(),
+  draws: { ...window.__bloodstone.renderer.lastDraws },
+}), sel18);
+await setSelect("#insp-alpha-mode", 1);
+await waitTime(250);
+await page.waitForSelector("#insp-alpha-cutoff");
+await page.focus("#insp-alpha-cutoff");
+await page.fill("#insp-alpha-cutoff", "0.3");
+await page.press("#insp-alpha-cutoff", "Tab");
+await waitTime(250);
+const maskState = await matOfSel();
+check(
+  "18b. Blend で透明パスに回り、Mask でカットオフ欄が出て編集できる",
+  (blendState.mat & 2) !== 0 && blendState.draws.transparentDraws > 0 &&
+    (maskState.flags & 1) !== 0 && (maskState.flags & 2) === 0 && Math.abs(maskState.cutoff - 0.3) < 1e-3,
+  { blendState, maskState },
+);
+
+const setCheck = async (id, on) => {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const res = await page.evaluate(([i, v]) => {
+      const el = document.getElementById(i);
+      if (!el) return false;
+      el.checked = v;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }, [id.slice(1), on]);
+    if (res) return;
+    await clickRow(sel18);
+    await waitTime(200);
+  }
+  throw new Error(`checkbox ${id} not found`);
+};
+await setCheck("#insp-double-sided", false);
+await setCheck("#insp-vertex-colors", true);
+await waitTime(250);
+await page.focus("#insp-normal-scale");
+await page.fill("#insp-normal-scale", "1.5");
+await page.press("#insp-normal-scale", "Tab");
+await waitTime(250);
+const toggles = await matOfSel();
+await setSelect("#insp-alpha-mode", 0);
+await waitTime(250);
+const opaqueAgain = await page.evaluate((sel) => ({
+  flags: (() => {
+    const eng = window.__bloodstone.engine;
+    return eng.materialRead(eng.entityRead(sel)[2] | 0)[15] | 0;
+  })(),
+  draws: { ...window.__bloodstone.renderer.lastDraws },
+}), sel18);
+check(
+  "18c. 両面 / 頂点カラー / 法線スケールを編集でき、Opaque に戻すと透明パスが消える",
+  (toggles.flags & 4) !== 0 && (toggles.flags & 8) !== 0 && Math.abs(toggles.normalScale - 1.5) < 1e-3 &&
+    (opaqueAgain.flags & 3) === 0 && opaqueAgain.draws.transparentDraws === 0,
+  { toggles, opaqueAgain },
+);
+
+await page.screenshot({ path: `${OUT}/e2e-18-m2-ui.png` });
+const errs18 = (await state()).errors;
+check("18d. M2 エディタ操作後もコンソールエラー 0", errs18.length === 0, errs18);
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

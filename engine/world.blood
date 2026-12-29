@@ -1,9 +1,9 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 2
+pub const ABI_VERSION: u32 = 3
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 2
-pub const MATERIAL_FORMAT_VERSION: u32 = 1
+pub const SCENE_FORMAT_VERSION: u32 = 3
+pub const MATERIAL_FORMAT_VERSION: u32 = 2
 
 pub const BS_OK: i32 = 0
 pub const BS_ERR_FORMAT: i32 = -1
@@ -28,6 +28,35 @@ pub const MAX_CAMERAS: u64 = 8
 pub const MAX_SHADOWS: u64 = 2
 pub const LAYER_ALL: u32 = 0xFFFF
 pub const LAYER_DEFAULT: u32 = 1
+pub const MAT_SPEC_WORDS: u64 = 32
+pub const MAX_TEXTURES: u64 = 64
+pub const MAX_TEXTURE_DIM: u64 = 1024
+pub const TEXTURE_ARENA_BYTES: u64 = 16777216
+pub const ENV_SLOTS: u64 = 2
+pub const ENV_SIZE: u64 = 64
+pub const ENV_LEVELS: u64 = 7
+pub const ENV_BASE_BYTES: u64 = 98304
+pub const ENV_PREF_BYTES: u64 = 32760
+pub const ENV_SLOT_BYTES: u64 = 131064
+pub const ENV_TOTAL_BYTES: u64 = 262128
+pub const BRDF_LUT_SIZE: u64 = 64
+pub const BRDF_LUT_BYTES: u64 = 16384
+pub const FOG_OFF: u32 = 0
+pub const FOG_LINEAR: u32 = 1
+pub const FOG_EXP2: u32 = 2
+pub const BG_PROCEDURAL: u32 = 0
+pub const BG_SOLID: u32 = 1
+pub const BG_ENV: u32 = 2
+pub const MAT_FLAG_ALPHA_MASK: u32 = 1
+pub const MAT_FLAG_ALPHA_BLEND: u32 = 2
+pub const MAT_FLAG_CULL_BACK: u32 = 4
+pub const MAT_FLAG_VERTEX_COLORS: u32 = 8
+pub const MAT_FLAG_MAP_ALBEDO: u32 = 16
+pub const MAT_FLAG_MAP_METAL_ROUGH: u32 = 32
+pub const MAT_FLAG_MAP_NORMAL: u32 = 64
+pub const MAT_FLAG_MAP_OCCLUSION: u32 = 128
+pub const MAT_FLAG_MAP_EMISSIVE: u32 = 256
+pub const MAT_FLAG_UNLIT: u32 = 512
 
 pub const FRAME_HEADER_WORDS: u64 = 128
 pub const FRAME_LIGHT_OFFSET: u64 = 128
@@ -70,7 +99,7 @@ pub const AMB_GROUND_Y: f32 = 0.018
 pub const AMB_GROUND_Z: f32 = 0.015
 pub const AMB_INTENSITY: f32 = 1.0
 
-/// 1 頂点 32 バイト。位置、法線、UV。
+/// 1 頂点 64 バイト。位置、法線、UV、接線 (xyz + 符号 w)、頂点色。
 @derive(Copy)
 @repr(C)
 pub struct Vtx {
@@ -82,6 +111,14 @@ pub struct Vtx {
     nz: f32 = 0.0
     u: f32 = 0.0
     v: f32 = 0.0
+    tx: f32 = 0.0
+    ty: f32 = 0.0
+    tz: f32 = 0.0
+    tw: f32 = 1.0
+    cr: f32 = 1.0
+    cg: f32 = 1.0
+    cb: f32 = 1.0
+    ca: f32 = 1.0
 }
 
 /// ホストが確保する固定容量のエンジン状態。動的確保は行わない。
@@ -101,11 +138,37 @@ pub struct World {
     mesh_count: u32 = 0u32
     vert_total: u32 = 0u32
     index_total: u32 = 0u32
-    // マテリアル表
-    mat_spec: [f32; 4096] = [0.0; 4096]
+    // マテリアル表（32 語 × 256）
+    mat_spec: [f32; 8192] = [0.0; 8192]
     mat_names: [u8; 16384] = [0u8; 16384]
     mat_name_len: [u8; 256] = [0u8; 256]
     mat_count: u32 = 0u32
+    // テクスチャ（スロット 0 は予約。1..63 が実体）
+    tex_used: [u8; 64] = [0u8; 64]
+    tex_w: [u32; 64] = [0u32; 64]
+    tex_h: [u32; 64] = [0u32; 64]
+    tex_mips: [u32; 64] = [0u32; 64]
+    tex_srgb: [u8; 64] = [0u8; 64]
+    tex_off: [u32; 64] = [0u32; 64]
+    tex_base_bytes: [u32; 64] = [0u32; 64]
+    tex_total_bytes: [u32; 64] = [0u32; 64]
+    tex_count: u32 = 0u32
+    tex_arena_used: u32 = 0u32
+    tex_arena: [u8; 16777216] = [0u8; 16777216]
+    // 環境マップ 2 スロット（ベース + ボックスフィルタ済みミップ）と BRDF LUT
+    env_used: [u8; 2] = [0u8; 2]
+    env_active: i32 = -1i32
+    env_bg_mode: u32 = 0u32
+    env_bg_color: math.Vec3 = math.Vec3 {}
+    env_cube: [u8; 262128] = [0u8; 262128]
+    env_brdf: [u8; 16384] = [0u8; 16384]
+    env_brdf_ready: u8 = 0u8
+    // フォグ
+    fog_mode: u32 = 0u32
+    fog_color: math.Vec3 = math.Vec3 {}
+    fog_density: f32 = 0.0
+    fog_near: f32 = 0.0
+    fog_far: f32 = 0.0
     // ECS 列
     ent_active: [u8; 1024] = [0u8; 1024]
     ent_visible: [u8; 1024] = [0u8; 1024]
@@ -213,6 +276,8 @@ pub struct World {
     scene_revision: u32 = 0u32
     mesh_revision: u32 = 0u32
     material_revision: u32 = 0u32
+    texture_revision: u32 = 0u32
+    env_revision: u32 = 0u32
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -235,8 +300,16 @@ pub fn bump_material_revision(mut w: World) {
     w.material_revision += 1
 }
 
+pub fn bump_texture_revision(mut w: World) {
+    w.texture_revision += 1
+}
+
+pub fn bump_env_revision(mut w: World) {
+    w.env_revision += 1
+}
+
 pub fn zero_vtx() -> Vtx {
-    Vtx { px: 0.0, py: 0.0, pz: 0.0, nx: 0.0, ny: 0.0, nz: 0.0, u: 0.0, v: 0.0 }
+    Vtx { px: 0.0, py: 0.0, pz: 0.0, nx: 0.0, ny: 0.0, nz: 0.0, u: 0.0, v: 0.0, tx: 0.0, ty: 0.0, tz: 0.0, tw: 1.0, cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0 }
 }
 
 pub fn World.cam_slot_defaults(mut w: World, slot: u64) {
@@ -280,6 +353,33 @@ pub fn World.env_defaults(mut w: World) {
     w.amb_sky = math.Vec3.new(AMB_SKY_X, AMB_SKY_Y, AMB_SKY_Z)
     w.amb_ground = math.Vec3.new(AMB_GROUND_X, AMB_GROUND_Y, AMB_GROUND_Z)
     w.amb_intensity = AMB_INTENSITY
+    for i in 0..2u64 { w.env_used[i] = 0 }
+    w.env_active = -1
+    w.env_bg_mode = BG_PROCEDURAL
+    w.env_bg_color = math.Vec3.new(0.043, 0.051, 0.067)
+    w.fog_mode = FOG_OFF
+    w.fog_color = math.Vec3.new(0.5, 0.55, 0.6)
+    w.fog_density = 0.02
+    w.fog_near = 5.0
+    w.fog_far = 40.0
+    w.env_revision += 1
+}
+
+/// テクスチャ表を空にする。アリーナは先頭から再利用する。
+pub fn World.texture_clear_all(mut w: World) {
+    for i in 0..64u64 {
+        w.tex_used[i] = 0
+        w.tex_w[i] = 0
+        w.tex_h[i] = 0
+        w.tex_mips[i] = 0
+        w.tex_srgb[i] = 0
+        w.tex_off[i] = 0
+        w.tex_base_bytes[i] = 0
+        w.tex_total_bytes[i] = 0
+    }
+    w.tex_count = 0
+    w.tex_arena_used = 0
+    bump_texture_revision(mut w)
 }
 
 pub fn World.sim_defaults(mut w: World) {
@@ -315,12 +415,30 @@ pub fn World.zero_and_default(mut w: World) {
     for i in 0..256 {
         w.mat_name_len[i] = 0
         for j in 0..64 { w.mat_names[i * 64 + j] = 0 }
-        for j in 0..16 { w.mat_spec[i * 16 + j] = 0.0 }
+        for j in 0..32 { w.mat_spec[i * 32 + j] = 0.0 }
     }
     w.mesh_count = 0
     w.vert_total = 0
     w.index_total = 0
     w.mat_count = 0
+    for i in 0..64 {
+        w.tex_used[i] = 0
+        w.tex_w[i] = 0
+        w.tex_h[i] = 0
+        w.tex_mips[i] = 0
+        w.tex_srgb[i] = 0
+        w.tex_off[i] = 0
+        w.tex_base_bytes[i] = 0
+        w.tex_total_bytes[i] = 0
+    }
+    w.tex_count = 0
+    w.tex_arena_used = 0
+    for i in 0..2 { w.env_used[i] = 0 }
+    w.env_active = -1
+    w.env_bg_mode = 0
+    w.env_bg_color = zv
+    w.env_brdf_ready = 0
+    for i in 0..16384 { w.env_brdf[i] = 0 }
     for i in 0..1024 {
         w.ent_active[i] = 0
         w.ent_visible[i] = 0
@@ -402,6 +520,8 @@ pub fn World.zero_and_default(mut w: World) {
     w.scene_revision = 0
     w.mesh_revision = 0
     w.material_revision = 0
+    w.texture_revision = 0
+    w.env_revision = 0
     w.env_defaults()
     w.sim_defaults()
 }

@@ -55,5 +55,19 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.camera_set_ortho = bs_camera_set_ortho;
     bs_api.camera_info = bs_camera_info;
     bs_api.camera_reset = bs_camera_reset;
+    bs_api.texture_revision = bs_texture_revision;
+    bs_api.texture_count = bs_texture_count;
+    bs_api.texture_info = bs_texture_info;
+    bs_api.texture_read = bs_texture_read;
+    bs_api.env_revision = bs_env_revision;
+    bs_api.env_info = bs_env_info;
+    bs_api.env_read = bs_env_read;
+    bs_api.brdf_lut = bs_brdf_lut;
+    bs_api.texture_create = bs_texture_create;
+    bs_api.texture_upload = bs_texture_upload;
+    bs_api.texture_remove = bs_texture_remove;
+    bs_api.gltf_image_info = bs_gltf_image_info;
+    bs_api.gltf_image_read = bs_gltf_image_read;
+    bs_api.gltf_import_tex = bs_gltf_import_tex;
     return 0;
 }

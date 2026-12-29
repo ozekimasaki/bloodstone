@@ -40,6 +40,12 @@ enum {
     BS_HDR_AMBIENT_SKY = 11,
     BS_HDR_AMBIENT_GROUND = 14,
     BS_HDR_AMBIENT_INTENSITY = 17,
+    BS_HDR_FOG_COLOR = 18,
+    BS_HDR_FOG_DENSITY = 21,
+    BS_HDR_FOG_NEAR = 22,
+    BS_HDR_FOG_FAR = 23,
+    BS_HDR_BG_MODE = 25,
+    BS_HDR_BG_COLOR = 26,
     BS_HDR_VIEW_PROJ = 32,
     BS_HDR_OPAQUE_COUNT = 80,
     BS_HDR_TRANSPARENT_COUNT = 81,
@@ -47,6 +53,7 @@ enum {
     BS_HDR_EXPOSURE = 83,
     BS_HDR_ENV_MAP = 84,
     BS_HDR_FOG = 85,
+    BS_HDR_BG_MODE_MIRROR = 86,
     BS_HDR_SECTION_TABLE = 96,
 };
 
@@ -94,6 +101,30 @@ enum {
     BS_MAT_EMISSIVE = 7,
     BS_MAT_EMISSIVE_STRENGTH = 10,
     BS_MAT_PARAMS = 11,
+    BS_MAT_FLAGS = 15,
+    BS_MAT_MAP_ALBEDO = 16,
+    BS_MAT_MAP_METAL_ROUGH = 17,
+    BS_MAT_MAP_NORMAL = 18,
+    BS_MAT_MAP_OCCLUSION = 19,
+    BS_MAT_MAP_EMISSIVE = 20,
+    BS_MAT_ALPHA_CUTOFF = 21,
+    BS_MAT_NORMAL_SCALE = 22,
+    BS_MAT_OCCLUSION_STRENGTH = 23,
+    BS_MAT_UV_TRANSFORM = 24,
+};
+
+// マテリアルフラグ（SPEC 6.5.3）
+enum {
+    BS_MAT_FLAG_ALPHA_MASK = 1,
+    BS_MAT_FLAG_ALPHA_BLEND = 2,
+    BS_MAT_FLAG_CULL_BACK = 4,
+    BS_MAT_FLAG_VERTEX_COLORS = 8,
+    BS_MAT_FLAG_MAP_ALBEDO = 16,
+    BS_MAT_FLAG_MAP_METAL_ROUGH = 32,
+    BS_MAT_FLAG_MAP_NORMAL = 64,
+    BS_MAT_FLAG_MAP_OCCLUSION = 128,
+    BS_MAT_FLAG_MAP_EMISSIVE = 256,
+    BS_MAT_FLAG_UNLIT = 512,
 };
 
 // インスタンスの相対語番号（SPEC 6.5.4）
@@ -127,7 +158,12 @@ typedef struct {
 typedef struct {
     simd_float4x4 u_model;
     simd_float4x4 u_light_view_proj;
+    simd_float4 u_uv_transform;
 } ShadowVertexUniforms;
+
+typedef struct {
+    simd_float4 u_mask_t;
+} ShadowFragmentUniforms;
 
 typedef struct {
     simd_float4x4 u_view_proj;
@@ -138,10 +174,12 @@ typedef struct {
 } LineFragmentUniforms;
 
 typedef struct {
-    float u_viewport_height;
-    float pad0;
-    float pad1;
-    float pad2;
+    simd_float4 u_viewport_t;
+    simd_float4 u_bg_t;
+    simd_float4 u_bg_color_t;
+    simd_float4 u_cam_forward_t;
+    simd_float4 u_fog_t;
+    simd_float4 u_fog_color_t;
 } SkyFragmentUniforms;
 
 typedef struct {
@@ -168,21 +206,25 @@ typedef struct {
     simd_float4 u_hemi_sky_t[2];          // xyz: スカイ色
     simd_float4 u_hemi_ground_t[2];       // xyz: グラウンド色, w: 強度
     simd_float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    simd_float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
+    simd_float4 u_fog_color_t;            // xyz: fog 色（リニア）
+    simd_float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
 } MainFrameUniforms;
 
 typedef struct {
     simd_float4 u_base_color_t;
     simd_float4 u_emissive_t;             // xyz: 自己発光色, w: 強度
-    simd_float4 u_material_t;             // x: metallic, y: roughness, z: マテリアル種別, w: 時間
+    simd_float4 u_material_t;             // x: metallic, y: roughness, z: マテリアル表索引, w: 時間
     simd_float4 u_params_t;
 } MainInstanceUniforms;
 
 _Static_assert(sizeof(MainVertexUniforms) == 176, "MainVertexUniforms size mismatch");
-_Static_assert(sizeof(ShadowVertexUniforms) == 128, "ShadowVertexUniforms size mismatch");
+_Static_assert(sizeof(ShadowVertexUniforms) == 144, "ShadowVertexUniforms size mismatch");
+_Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms size mismatch");
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
-_Static_assert(sizeof(SkyFragmentUniforms) == 16, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFrameUniforms) == 1408, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(SkyFragmentUniforms) == 96, "SkyFragmentUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 1456, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 
 static inline simd_float4x4 bs_mat4_from_cols(const float *m) {

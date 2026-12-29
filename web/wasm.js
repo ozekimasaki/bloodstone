@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 2) {
+    if (abi !== 3) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -64,9 +64,12 @@ export class Engine {
     }
     this.framePtr = this._alloc(this.frameMaxWords * 4, 16);
     this.scenePtr = this._alloc(this.sceneMaxBytes, 16);
-    this.vPtr = this._alloc(65536 * 32, 16);
+    this.vPtr = this._alloc(65536 * 64, 16);
     this.iPtr = this._alloc(262144 * 4, 16);
     this.scratch = this._alloc(8192, 16);
+    this.u32Scratch = this._alloc(1024, 16);
+    this.imgPtr = this._alloc(4 * 1024 * 1024, 16);
+    this.imageDecoder = null;
     this._frameView = null;
     this._frameViewBuf = null;
     this._stateView = null;
@@ -76,18 +79,21 @@ export class Engine {
       cam: 256,
       camInfo: 320,
       ray: 416,
-      mat: 672,
-      lightSpec: 736,
-      light: 832,
-      ent: 928,
-      info: 1088,
-      name: 1120,
-      matJson: 1248,
-      trs: 5344,
-      body: 5408,
-      worldMat: 5472,
-      rayOut: 5568,
-      abiInfo: 5696,
+      mat: 512,
+      lightSpec: 640,
+      light: 736,
+      ent: 832,
+      info: 992,
+      name: 1024,
+      matJson: 1152,
+      trs: 5248,
+      body: 5288,
+      worldMat: 5352,
+      rayOut: 5440,
+      abiInfo: 5568,
+      texInfo: 5696,
+      envInfo: 5728,
+      imgInfo: 5760,
     };
   }
 
@@ -366,7 +372,7 @@ export class Engine {
     const iCount = info.indexCount;
     const rc = this.ex.bs_mesh_read(
       this.world, idx,
-      this.vPtr, vCount * 32,
+      this.vPtr, vCount * 64,
       this.iPtr, iCount,
     );
     if (rc !== BS_OK) {
@@ -375,7 +381,7 @@ export class Engine {
     return {
       vertexCount: vCount,
       indexCount: iCount,
-      vertices: this._readU8(this.vPtr, vCount * 32),
+      vertices: this._readU8(this.vPtr, vCount * 64),
       indices: new Uint32Array(this.ex.memory.buffer, this.iPtr, iCount).slice(),
     };
   }
@@ -386,26 +392,34 @@ export class Engine {
     return this.ex.bs_material_count(this.world) >>> 0;
   }
 
+  _putMatSpec(spec) {
+    const src = spec.subarray ? spec.subarray(0, 32) : spec.slice(0, 32);
+    const tmp = new Float32Array(32);
+    tmp.set(src);
+    this._writeF32(this.scratch + this.off.mat, tmp);
+    return 32;
+  }
+
   materialAdd(spec, name) {
-    this._writeF32(this.scratch + this.off.mat, spec);
+    this._putMatSpec(spec);
     const n = this._putName(name);
     if (n < 0) {
       return BS_ERR_RANGE;
     }
-    return this.ex.bs_material_add(this.world, this.scratch + this.off.mat, 16, this.scratch + this.off.name, n);
+    return this.ex.bs_material_add(this.world, this.scratch + this.off.mat, 32, this.scratch + this.off.name, n);
   }
 
   materialSet(idx, spec) {
-    this._writeF32(this.scratch + this.off.mat, spec);
-    return this.ex.bs_material_set(this.world, idx, this.scratch + this.off.mat, 16);
+    this._putMatSpec(spec);
+    return this.ex.bs_material_set(this.world, idx, this.scratch + this.off.mat, 32);
   }
 
   materialRead(idx) {
-    const rc = this.ex.bs_material_read(this.world, idx, this.scratch + this.off.mat, 16);
+    const rc = this.ex.bs_material_read(this.world, idx, this.scratch + this.off.mat, 32);
     if (rc !== BS_OK) {
       return null;
     }
-    return this._readF32(this.scratch + this.off.mat, 16);
+    return this._readF32(this.scratch + this.off.mat, 32);
   }
 
   materialName(idx) {
@@ -610,8 +624,227 @@ export class Engine {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;
     }
+    if (this.imageDecoder) {
+      const first = this.gltfImageInfo(bytes, 0);
+      if (first && first.count > 0) {
+        const ids = new Array(first.count).fill(0);
+        for (let i = 0; i < first.count; i++) {
+          const info = this.gltfImageInfo(bytes, i);
+          if (!info || info.byteLength <= 0) {
+            continue;
+          }
+          const enc = this.gltfImageRead(bytes, i);
+          if (!enc) {
+            return BS_ERR_FORMAT;
+          }
+          let decoded;
+          try {
+            decoded = this.imageDecoder.decode(enc);
+          } catch {
+            return BS_ERR_UNSUPPORTED;
+          }
+          const tid = this.textureCreate(decoded.width, decoded.height, info.srgb);
+          if (tid < 0) {
+            return tid;
+          }
+          const up = this.textureUpload(tid, 0, decoded.data);
+          if (up !== BS_OK) {
+            this.textureRemove(tid);
+            return up;
+          }
+          ids[i] = tid;
+        }
+        return this.gltfImportTex(bytes, ids);
+      }
+    }
     this._putBytes(this.scenePtr, bytes);
     return this.ex.bs_gltf_import(this.world, this.scenePtr, bytes.length);
+  }
+
+  // ---- テクスチャ ----
+
+  textureRevision() {
+    return this.ex.bs_texture_revision(this.world) >>> 0;
+  }
+
+  textureCount() {
+    return this.ex.bs_texture_count(this.world) >>> 0;
+  }
+
+  textureCreate(width, height, srgb = false) {
+    return this.ex.bs_texture_create(this.world, width, height, srgb ? 1 : 0);
+  }
+
+  textureUpload(idx, level, pixels) {
+    if (pixels.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, pixels);
+    return this.ex.bs_texture_upload(this.world, idx, level, this.scenePtr, pixels.length);
+  }
+
+  textureRemove(idx) {
+    return this.ex.bs_texture_remove(this.world, idx);
+  }
+
+  textureInfo(idx) {
+    const rc = this.ex.bs_texture_info(this.world, idx, this.scratch + this.off.texInfo, 8);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    const f = this._readF32(this.scratch + this.off.texInfo, 8);
+    return {
+      used: f[0] !== 0,
+      width: f[1],
+      height: f[2],
+      mips: f[3],
+      srgb: f[4] !== 0,
+      offset: f[5],
+      baseBytes: f[6],
+      totalBytes: f[7],
+    };
+  }
+
+  textureRead(idx, level) {
+    const info = this.textureInfo(idx);
+    if (!info || level < 0 || level >= info.mips) {
+      return null;
+    }
+    let w = info.width;
+    let h = info.height;
+    for (let l = 0; l < level; l++) {
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+    }
+    const need = w * h * 4;
+    const rc = this.ex.bs_texture_read(this.world, idx, level, this.scenePtr, need);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readU8(this.scenePtr, need);
+  }
+
+  // ---- 環境・フォグ ----
+
+  envRevision() {
+    return this.ex.bs_env_revision(this.world) >>> 0;
+  }
+
+  envSetCube(slot, faces, srgb = false) {
+    if (faces.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, faces);
+    return this.ex.bs_env_set_cube(this.world, slot, this.scenePtr, faces.length, srgb ? 1 : 0);
+  }
+
+  envSetEquirect(slot, width, height, pixels, srgb = false) {
+    if (pixels.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, pixels);
+    return this.ex.bs_env_set_equirect(this.world, slot, width, height, this.scenePtr, pixels.length, srgb ? 1 : 0);
+  }
+
+  envClear(slot) {
+    return this.ex.bs_env_clear(this.world, slot);
+  }
+
+  envSetActive(idx) {
+    return this.ex.bs_env_set_active(this.world, idx);
+  }
+
+  envSetBackground(mode, r, g, b) {
+    return this.ex.bs_env_set_background(this.world, mode, r, g, b);
+  }
+
+  envInfo(slot) {
+    const rc = this.ex.bs_env_info(this.world, slot, this.scratch + this.off.envInfo, 8);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    const f = this._readF32(this.scratch + this.off.envInfo, 8);
+    return {
+      used: f[0] !== 0,
+      size: f[1],
+      levels: f[2],
+      active: f[3],
+      bgMode: f[4],
+      bgColor: [f[5], f[6], f[7]],
+    };
+  }
+
+  envRead(slot, face, level) {
+    const dim = Math.max(1, 64 >> level);
+    const need = dim * dim * 4;
+    const rc = this.ex.bs_env_read(this.world, slot, face, level, this.scenePtr, need);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readU8(this.scenePtr, need);
+  }
+
+  brdfLut() {
+    const rc = this.ex.bs_brdf_lut(this.world, this.scenePtr, 16384);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readU8(this.scenePtr, 16384);
+  }
+
+  fogSet(mode, r, g, b, density, near, far) {
+    return this.ex.bs_fog_set(this.world, mode, r, g, b, density, near, far);
+  }
+
+  // ---- glTF 画像 ----
+
+  setImageDecoder(decoder) {
+    this.imageDecoder = decoder;
+  }
+
+  gltfImageInfo(bytes, idx) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return null;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    const rc = this.ex.bs_gltf_image_info(
+      this.world, this.scenePtr, bytes.length, idx,
+      this.scratch + this.off.imgInfo, 4,
+    );
+    if (rc !== BS_OK) {
+      return null;
+    }
+    const f = this._readF32(this.scratch + this.off.imgInfo, 4);
+    return { count: f[0], byteLength: f[1], mime: f[2], srgb: f[3] !== 0 };
+  }
+
+  gltfImageRead(bytes, idx) {
+    const info = this.gltfImageInfo(bytes, idx);
+    if (!info) {
+      return null;
+    }
+    const need = info.byteLength;
+    if (need > 4 * 1024 * 1024) {
+      return null;
+    }
+    const rc = this.ex.bs_gltf_image_read(
+      this.world, this.scenePtr, bytes.length, idx, this.imgPtr, need,
+    );
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readU8(this.imgPtr, need);
+  }
+
+  gltfImportTex(bytes, texIds) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    new Uint32Array(this.ex.memory.buffer, this.u32Scratch, texIds.length).set(texIds);
+    return this.ex.bs_gltf_import_tex(
+      this.world, this.scenePtr, bytes.length, this.u32Scratch, texIds.length,
+    );
   }
 
   // ---- フレーム ----

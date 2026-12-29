@@ -1,9 +1,10 @@
 export const KIND_PBR = 0;
 export const KIND_GRID = 1;
 export const KIND_PLASMA = 2;
+export const KIND_BASIC = 3;
 
-export const KIND_NAMES = ['pbr', 'grid', 'plasma'];
-export const KIND_LABELS = ['PBR', 'Grid', 'Plasma'];
+export const KIND_NAMES = ['pbr', 'grid', 'plasma', 'basic'];
+export const KIND_LABELS = ['PBR', 'Grid', 'Plasma', 'Basic'];
 
 export const BODY_KIND_LABELS = ['Static', 'Dynamic', 'Kinematic'];
 export const BODY_SHAPE_LABELS = ['Sphere', 'Box', 'Plane'];
@@ -25,7 +26,10 @@ export function kindIndexFromName(name) {
 }
 
 export function defaultMaterialSpec() {
-  return new Float32Array([0, 1, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  return new Float32Array([
+    0, 1, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0,
+  ]);
 }
 
 export function clamp01(c) {

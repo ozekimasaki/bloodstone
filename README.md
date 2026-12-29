@@ -5,12 +5,13 @@
 ![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
-It includes rigid-body physics, PBR-style shaders, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import, an editor UI, and native viewers.
+It includes rigid-body physics, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI, and native viewers.
 
-- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 84 `bs_*` C ABI functions (ABI version 2, frame packet version 2, scene format version 2).
+- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 110 `bs_*` C ABI functions (ABI version 3, frame packet version 2, scene format version 3, material format version 2).
 - Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 2 shadow slots (directional and spot, 2048²), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
 - M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
-- WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255) for both the physics showcase scene and the M1 scene (hierarchy, spot light, hemisphere light, two shadow slots).
+- M2 rendering: PNG/JPEG textures with deterministic mipmaps and sRGB handling, albedo/metalRough/normal/occlusion/emissive maps, vertex colors, UV transforms, MASK/BLEND alpha modes with far-to-near sorting, an unlit Basic material, two environment cube slots with GGX split-sum IBL and a CPU BRDF LUT, solid/procedural/cube skyboxes, and linear/exp2 fog — identical across all three hosts.
+- WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255) for the physics showcase scene, the M1 scene (hierarchy, spot light, hemisphere light, two shadow slots), and the M2 scene (textures, blend, mask, IBL, fog, skybox). The OpenGL 3.3 host matches within the filtered-texture tolerance (MAE 0.138/255 on the M2 lit view).
 - A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux has been built and verified; Windows ships source and build scripts only and has not been run.
 
 ## Screenshots
@@ -41,6 +42,7 @@ shaders/msl/     MSL for Metal (all passes in one file)
 web/             WebGL2 host (wasm wrapper, GL renderer, showcase / editor UI, icons, CSS)
 native/          Objective-C Metal viewer (AppKit, HUD, offscreen CLI)
 native/gl/       Portable OpenGL 3.3 host (C, X11/GLX, Win32/WGL, CGL, HUD, offscreen CLI)
+native/image_decode/  Shared PNG/JPEG -> RGBA8 decoder (stb_image), built for native hosts and wasm
 materials/       13 .bmat material definitions and index.json
 assets/          sample.glb (import test), brand/ (logos, banner, social preview), screenshots/ (real renders used in the README)
 tests/           Blood unit tests, Node ABI tests, parity, image checks, performance tests, fixtures
@@ -334,11 +336,13 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Static scene skips shadow redraws | 0 passes in 60 frames (60 skips) | Met |
 | Two shadow slots (directional + spot) in one frame | 1 pass, 2 shadow draws, 2 scene draws; static frame skips | Met |
 | Light capacity limits | 4 / 8 / 8 / 2 per kind, 22 total, `BS_ERR_CAPACITY` on overflow | Met |
+| Textured scene (64 entities, 4 textures): Web draw submission under 1 ms avg / 2 ms p95 | avg 0.037 ms, p95 0.1 ms; texture cache stable across 60 frames | Met |
+| M2 parity (WebGL2 vs Metal, textures/blend/mask/IBL/fog/skybox) | MAE 0.000–0.001/255, p99 0, large diffs 0.00% | Met |
 
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
-- No texture images, skinning, or animation. UVs are used for the grid and procedural plasma.
+- No skinning or animation yet (M4). Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes are supported (M2); UVs also drive the grid and procedural plasma.
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.

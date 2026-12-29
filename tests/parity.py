@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "tests" / "fixtures" / "out"
 SCENE = OUT / "parity.bscene"
 VIEWER = ROOT / "dist" / "bloodstone-view"
+VIEWER_GL = ROOT / "dist" / "bloodstone-gl"
 MODES = ["lit", "albedo", "normal", "shadow"]
 WIDTH = 800
 HEIGHT = 600
@@ -144,9 +145,83 @@ console.log("parity_m1.bscene bytes=" + scene.length + " entities=" + engine.ent
 """ % repr(str(OUT / "parity_m1.bscene"))
 
 
+NODE_MAKE_M2 = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+function makeTex(w, h, fn, srgb) {
+  const tid = engine.textureCreate(w, h, srgb);
+  fail("textureCreate", tid);
+  const px = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = fn(x, y);
+    const i = (y * w + x) * 4;
+    px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = c[3];
+  }
+  fail("textureUpload", engine.textureUpload(tid, 0, px));
+  return tid;
+}
+const albedo = makeTex(64, 64, (x, y) => (((x >> 3) + (y >> 3)) & 1) ? [230, 230, 230, 255] : [200, 40, 40, 255], true);
+const maskAlbedo = makeTex(64, 64, (x, y) => (((x >> 3) + (y >> 3)) & 1) ? [255, 255, 255, 255] : [255, 255, 255, 0], true);
+const normal = makeTex(64, 64, () => [128, 128, 255, 255], false);
+const metalRough = makeTex(64, 64, () => [0, 120, 200, 255], false);
+const occlusion = makeTex(64, 64, (x, y) => [((x + y) & 63) * 4, 0, 0, 255], false);
+const emissive = makeTex(64, 64, (x, y) => [0, ((x * 4) & 255), ((y * 4) & 255), 255], true);
+function spec(over) {
+  const s = new Float32Array(32);
+  s.set([0, 1, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
+  Object.assign(s, over);
+  return s;
+}
+const matA = engine.materialAdd(spec({ 15: 16 | 32 | 64 | 128 | 256, 16: albedo, 17: metalRough, 18: normal, 19: occlusion, 20: emissive, 7: 1, 8: 1, 9: 1, 10: 0.6 }), "m2-pbr-maps");
+fail("matA", matA);
+const matB = engine.materialAdd(spec({ 15: 2 | 16, 16: albedo, 4: 0.45 }), "m2-blend");
+fail("matB", matB);
+const matC = engine.materialAdd(spec({ 15: 1 | 16, 16: maskAlbedo, 21: 0.5 }), "m2-mask");
+fail("matC", matC);
+const matD = engine.materialAdd(spec({ 0: 3, 15: 512 | 16, 16: albedo }), "m2-basic");
+fail("matD", matD);
+const sph = engine.meshAddPrimitive(2, 0, 0, "m2-sphere");
+const box = engine.meshAddPrimitive(1, 0, 0, "m2-box");
+function place(mesh, mat, trs, name) {
+  const e = engine.entityAdd(mesh, mat);
+  fail(name, e);
+  fail(name + "T", engine.entitySetTransform(e, new Float32Array(trs)));
+  fail(name + "F", engine.entitySetFlags(e, true, true));
+  return e;
+}
+place(sph, matA, [-1.4, 0.7, 0, 0, 0, 0, 1, 1, 1, 1], "entA");
+place(sph, matB, [0, 0.7, 0.8, 0, 0, 0, 1, 1, 1, 1], "entB");
+place(box, matC, [1.4, 0.7, 0, 0, 0, 0, 1, 1, 1, 1], "entC");
+place(sph, matD, [0, 1.9, -0.8, 0, 0, 0, 1, 0.8, 0.8, 0.8], "entD");
+const faces = new Uint8Array(6 * 64 * 64 * 4);
+const faceCols = [[200, 60, 60], [60, 200, 60], [60, 60, 200], [200, 200, 60], [200, 60, 200], [60, 200, 200]];
+for (let f = 0; f < 6; f++) for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+  const i = (f * 64 * 64 + y * 64 + x) * 4;
+  const t = y / 63;
+  faces[i] = Math.round(faceCols[f][0] * (0.3 + 0.7 * t));
+  faces[i + 1] = Math.round(faceCols[f][1] * (0.3 + 0.7 * t));
+  faces[i + 2] = Math.round(faceCols[f][2] * (0.3 + 0.7 * t));
+  faces[i + 3] = 255;
+}
+fail("envSetCube", engine.envSetCube(0, faces, false));
+fail("envSetActive", engine.envSetActive(0));
+fail("envSetBackground", engine.envSetBackground(2, 0, 0, 0));
+fail("fogSet", engine.fogSet(2, 0.5, 0.55, 0.6, 0.05, 5, 40));
+const scene = engine.sceneSave();
+fs.writeFileSync(%s, scene);
+console.log("parity_m2.bscene bytes=" + scene.length + " entities=" + engine.entityCount() + " textures=" + engine.textureCount());
+""" % repr(str(OUT / "parity_m2.bscene"))
+
+
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
@@ -264,6 +339,20 @@ def render_native(scene, prefix):
             raise RuntimeError(f"ネイティブ描画に失敗しました（{prefix}/{mode}、終了コード {res.returncode}）:\n{res.stderr}")
 
 
+def render_native_gl(scene, prefix):
+    if not VIEWER_GL.exists():
+        raise RuntimeError("dist/bloodstone-gl がありません。先に ./native/gl/build.sh を実行してください。")
+    for mode in MODES:
+        png = OUT / f"{prefix}_native_{mode}.png"
+        res = subprocess.run(
+            [str(VIEWER_GL), "--offscreen", str(png), "--scene", str(scene),
+             "--width", str(WIDTH), "--height", str(HEIGHT), "--view", mode],
+            cwd=str(ROOT), text=True, capture_output=True,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"GL ネイティブ描画に失敗しました（{prefix}/{mode}、終了コード {res.returncode}）:\n{res.stderr}")
+
+
 def compare(prefix, mode):
     web_path = OUT / f"{prefix}_web_{mode}.png"
     native_path = OUT / f"{prefix}_native_{mode}.png"
@@ -325,10 +414,14 @@ def main():
     try:
         make_files()
         results = []
-        for prefix in ("parity", "parity_m1"):
+        for prefix in ("parity", "parity_m1", "parity_m2"):
             capture_web(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
             render_native(OUT / f"{prefix}.bscene", prefix)
             results.extend(compare(prefix, mode) for mode in MODES)
+        # M2 はフィルタ付きテクスチャを含むため GL は許容誤差で比較する
+        capture_web(port, "/tests/fixtures/out/parity_m2.bscene", "parity_m2gl")
+        render_native_gl(OUT / "parity_m2.bscene", "parity_m2gl")
+        results.extend(compare("parity_m2gl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

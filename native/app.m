@@ -539,6 +539,8 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
         return;
     }
     [_renderer syncMeshesWithWorld:_world];
+    [_renderer syncTexturesWithWorld:_world];
+    [_renderer syncEnvironmentWithWorld:_world];
 
     CFTimeInterval waitStart = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = _mtkView.currentDrawable;

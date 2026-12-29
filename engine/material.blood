@@ -3,7 +3,9 @@ namespace bloodstone
 pub fn mat_kind_name(kind: u32) -> [u8] {
     if kind == 0u32 { return "pbr" }
     if kind == 1u32 { return "grid" }
-    "plasma"
+    if kind == 2u32 { return "plasma" }
+    if kind == 3u32 { return "basic" }
+    "pbr"
 }
 
 /// 種別名から種別番号を得る。未知は -1。
@@ -11,6 +13,7 @@ pub fn mat_kind_from_name(buf: [u8], n: u64) -> i32 {
     if n == 3u64 && buf[0] == 112u8 && buf[1] == 98u8 && buf[2] == 114u8 { return 0 }
     if n == 4u64 && buf[0] == 103u8 && buf[1] == 114u8 && buf[2] == 105u8 && buf[3] == 100u8 { return 1 }
     if n == 6u64 && buf[0] == 112u8 && buf[1] == 108u8 && buf[2] == 97u8 && buf[3] == 115u8 && buf[4] == 109u8 && buf[5] == 97u8 { return 2 }
+    if n == 5u64 && buf[0] == 98u8 && buf[1] == 97u8 && buf[2] == 115u8 && buf[3] == 105u8 && buf[4] == 99u8 { return 3 }
     -1
 }
 
@@ -21,16 +24,43 @@ pub fn mat_has_nan(spec: [f32], n: u64) -> bool {
     false
 }
 
-/// spec を検証して正規化し out[0..16) へ書く。
+/// テクスチャ id として有効なら非負、無効なら -1。
+pub fn mat_tex_id(v: f32) -> i32 {
+    if std.f32.is_nan(v) { return -1 }
+    if v < 0.0 || v >= 64.0 { return -1 }
+    let iv = v.to_i32()
+    if iv.to_f32() != v { return -1 }
+    iv
+}
+
+/// spec を検証して正規化し out[0..32) へ書く。
 pub fn mat_prepare(spec: [f32], mut out: [f32]) -> i32 {
-    if spec.len() < 16u64 || out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
-    let mut_kind = spec[0]
-    if std.f32.is_nan(mut_kind) { return BS_ERR_RANGE }
-    if mut_kind != 0.0 && mut_kind != 1.0 && mut_kind != 2.0 { return BS_ERR_RANGE }
-    for i in 1..16 {
-        if std.f32.is_nan(spec[i]) { return BS_ERR_RANGE }
-    }
-    out[0] = mut_kind
+    if spec.len() < 32u64 || out.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if mat_has_nan(spec, 32) { return BS_ERR_RANGE }
+    let kind = spec[0]
+    if kind != 0.0 && kind != 1.0 && kind != 2.0 && kind != 3.0 { return BS_ERR_RANGE }
+    let id_albedo = mat_tex_id(spec[16])
+    if id_albedo < 0 { return BS_ERR_RANGE }
+    let id_mr = mat_tex_id(spec[17])
+    if id_mr < 0 { return BS_ERR_RANGE }
+    let id_normal = mat_tex_id(spec[18])
+    if id_normal < 0 { return BS_ERR_RANGE }
+    let id_occlusion = mat_tex_id(spec[19])
+    if id_occlusion < 0 { return BS_ERR_RANGE }
+    let id_emissive = mat_tex_id(spec[20])
+    if id_emissive < 0 { return BS_ERR_RANGE }
+    let mut_flags = clampf(spec[15], 0.0, 1023.0).to_i32().to_u32()
+    // アルファは排他（MASK が優先）
+    if (mut_flags & 3u32) == 3u32 { mut_flags = mut_flags - MAT_FLAG_ALPHA_BLEND }
+    // マップ有無と unlit は導出値。入力を無視して再計算する。
+    mut_flags = mut_flags & 15u32
+    if id_albedo != 0 { mut_flags = mut_flags | MAT_FLAG_MAP_ALBEDO }
+    if id_mr != 0 { mut_flags = mut_flags | MAT_FLAG_MAP_METAL_ROUGH }
+    if id_normal != 0 { mut_flags = mut_flags | MAT_FLAG_MAP_NORMAL }
+    if id_occlusion != 0 { mut_flags = mut_flags | MAT_FLAG_MAP_OCCLUSION }
+    if id_emissive != 0 { mut_flags = mut_flags | MAT_FLAG_MAP_EMISSIVE }
+    if kind == 3.0 { mut_flags = mut_flags | MAT_FLAG_UNLIT }
+    out[0] = kind
     out[1] = saturate(spec[1])
     out[2] = saturate(spec[2])
     out[3] = saturate(spec[3])
@@ -45,13 +75,30 @@ pub fn mat_prepare(spec: [f32], mut out: [f32]) -> i32 {
     out[12] = clampf(spec[12], -64.0, 64.0)
     out[13] = clampf(spec[13], -64.0, 64.0)
     out[14] = clampf(spec[14], -64.0, 64.0)
-    out[15] = 0.0
+    out[15] = mut_flags.to_f32()
+    out[16] = id_albedo.to_f32()
+    out[17] = id_mr.to_f32()
+    out[18] = id_normal.to_f32()
+    out[19] = id_occlusion.to_f32()
+    out[20] = id_emissive.to_f32()
+    out[21] = saturate(spec[21])
+    out[22] = clampf(spec[22], -16.0, 16.0)
+    out[23] = saturate(spec[23])
+    out[24] = clampf(spec[24], -1024.0, 1024.0)
+    out[25] = clampf(spec[25], -1024.0, 1024.0)
+    out[26] = clampf(spec[26], -1024.0, 1024.0)
+    out[27] = clampf(spec[27], -1024.0, 1024.0)
+    out[28] = 0.0
+    out[29] = 0.0
+    out[30] = 0.0
+    out[31] = 0.0
     BS_OK
 }
 
 /// マテリアル本体のパース状態。
 pub struct MatParse {
-    spec: [f32; 16]
+    spec: [f32; 32]
+    flags: u32
     seen: u32
     kind: i32
     name_len: u64
@@ -63,12 +110,24 @@ pub struct MatParse {
 pub fn mat_new(strict_name: bool) -> MatParse {
     let mut_strict: u8 = 0
     if strict_name { mut_strict = 1 }
+    let mut_d: [f32; 32] = [0.0; 32]
+    mut_d[1] = 1.0
+    mut_d[2] = 1.0
+    mut_d[3] = 1.0
+    mut_d[4] = 1.0
+    mut_d[6] = 0.5
+    mut_d[21] = 0.5
+    mut_d[22] = 1.0
+    mut_d[23] = 1.0
+    mut_d[26] = 1.0
+    mut_d[27] = 1.0
     MatParse {
-        spec: [0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        spec: mut_d,
+        flags: 0u32,
         seen: 0,
         kind: -1,
         name_len: 0,
-        name_buf: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        name_buf: [0; 256],
         strict_name: mut_strict,
         err: 0,
     }
@@ -97,7 +156,7 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
     if key_is(keybuf, kn, "kind") {
         if (mp.seen & 2u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.seen |= 2u32
-        let mut_kb: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let mut_kb: [u8; 16] = [0; 16]
         let r = json_read_string(src, p, mut mut_kb)
         if r.pos == JSON_ERR {
             mp.err = BS_ERR_FORMAT
@@ -114,7 +173,7 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
     if key_is(keybuf, kn, "baseColor") {
         if (mp.seen & 4u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.seen |= 4u32
-        let tmp: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let tmp: [f32; 4] = [0.0; 4]
         let r = json_read_f32_array(src, p, mut tmp, 4)
         if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.spec[1] = tmp[0]
@@ -144,7 +203,7 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
     if key_is(keybuf, kn, "emissive") {
         if (mp.seen & 32u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.seen |= 32u32
-        let tmp: [f32; 3] = [0.0, 0.0, 0.0]
+        let tmp: [f32; 3] = [0.0; 3]
         let r = json_read_f32_array(src, p, mut tmp, 3)
         if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.spec[7] = tmp[0]
@@ -164,7 +223,7 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
     if key_is(keybuf, kn, "params") {
         if (mp.seen & 128u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.seen |= 128u32
-        let tmp: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let tmp: [f32; 4] = [0.0; 4]
         let r = json_read_f32_array(src, p, mut tmp, 4)
         if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
         mp.spec[11] = tmp[0]
@@ -173,16 +232,142 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
         mp.spec[14] = tmp[3]
         return r
     }
+    if key_is(keybuf, kn, "maps") {
+        if (mp.seen & 256u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 256u32
+        let mut_i = json_skip_ws(src, p)
+        if mut_i >= src.len() || src[mut_i] != 123u8 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        let mut_mk: [u8; 32] = [0; 32]
+        let mut_q = json_skip_ws(src, mut_i + 1)
+        if mut_q >= src.len() { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        if src[mut_q] == 125u8 { return mut_q + 1 }
+        let mut_ms: u32 = 0
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_mk)
+            if kr.pos == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_slot: i64 = -1
+            if key_is(mut_mk, kr.val, "albedo") { mut_slot = 16 }
+            if key_is(mut_mk, kr.val, "metalRough") { mut_slot = 17 }
+            if key_is(mut_mk, kr.val, "normal") { mut_slot = 18 }
+            if key_is(mut_mk, kr.val, "occlusion") { mut_slot = 19 }
+            if key_is(mut_mk, kr.val, "emissive") { mut_slot = 20 }
+            let mut_nq: u64 = 0
+            if mut_slot >= 0 {
+                let bit: u32 = 1u32 << mut_slot.to_u32()
+                if (mut_ms & bit) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+                mut_ms |= bit
+                let num: [f32; 1] = [0.0]
+                let rn = json_read_number(src, vp, mut num)
+                if rn == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+                mp.spec[mut_slot.to_u64()] = num[0]
+                mut_nq = rn
+            } else {
+                let sk = json_skip_value(src, vp, 1, 32)
+                if sk == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+                mut_nq = sk
+            }
+            let q3 = json_skip_ws(src, mut_nq)
+            if q3 >= src.len() { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+            if src[q3] == 44u8 {
+                mut_q = json_skip_ws(src, q3 + 1)
+                continue
+            }
+            if src[q3] == 125u8 {
+                return q3 + 1
+            }
+            mp.err = BS_ERR_FORMAT
+            return JSON_ERR
+        }
+    }
+    if key_is(keybuf, kn, "alphaMode") {
+        if (mp.seen & 512u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 512u32
+        let mut_ab: [u8; 16] = [0; 16]
+        let r = json_read_string(src, p, mut mut_ab)
+        if r.pos == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        let mode_bits = 3u32
+        mp.flags = mp.flags - (mp.flags & mode_bits)
+        if key_is(mut_ab, r.val, "MASK") {
+            mp.flags = mp.flags | MAT_FLAG_ALPHA_MASK
+        } else if key_is(mut_ab, r.val, "BLEND") {
+            mp.flags = mp.flags | MAT_FLAG_ALPHA_BLEND
+        } else if !key_is(mut_ab, r.val, "OPAQUE") {
+            mp.err = BS_ERR_UNSUPPORTED
+            return JSON_ERR
+        }
+        return r.pos
+    }
+    if key_is(keybuf, kn, "alphaCutoff") {
+        if (mp.seen & 1024u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 1024u32
+        let tmp: [f32; 1] = [0.0]
+        let r = json_read_number(src, json_skip_ws(src, p), mut tmp)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.spec[21] = tmp[0]
+        return r
+    }
+    if key_is(keybuf, kn, "doubleSided") {
+        if (mp.seen & 2048u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 2048u32
+        let tmp: [u8; 1] = [0]
+        let r = json_read_bool(src, json_skip_ws(src, p), mut tmp)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.flags = mp.flags - (mp.flags & MAT_FLAG_CULL_BACK)
+        if tmp[0] == 0u8 { mp.flags = mp.flags | MAT_FLAG_CULL_BACK }
+        return r
+    }
+    if key_is(keybuf, kn, "normalScale") {
+        if (mp.seen & 4096u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 4096u32
+        let tmp: [f32; 1] = [0.0]
+        let r = json_read_number(src, json_skip_ws(src, p), mut tmp)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.spec[22] = tmp[0]
+        return r
+    }
+    if key_is(keybuf, kn, "occlusionStrength") {
+        if (mp.seen & 8192u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 8192u32
+        let tmp: [f32; 1] = [0.0]
+        let r = json_read_number(src, json_skip_ws(src, p), mut tmp)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.spec[23] = tmp[0]
+        return r
+    }
+    if key_is(keybuf, kn, "uvTransform") {
+        if (mp.seen & 16384u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 16384u32
+        let tmp: [f32; 4] = [0.0; 4]
+        let r = json_read_f32_array(src, p, mut tmp, 4)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.spec[24] = tmp[0]
+        mp.spec[25] = tmp[1]
+        mp.spec[26] = tmp[2]
+        mp.spec[27] = tmp[3]
+        return r
+    }
+    if key_is(keybuf, kn, "vertexColors") {
+        if (mp.seen & 32768u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 32768u32
+        let tmp: [u8; 1] = [0]
+        let r = json_read_bool(src, json_skip_ws(src, p), mut tmp)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.flags = mp.flags - (mp.flags & MAT_FLAG_VERTEX_COLORS)
+        if tmp[0] != 0u8 { mp.flags = mp.flags | MAT_FLAG_VERTEX_COLORS }
+        return r
+    }
     0
 }
 
 /// パース状態を正規化済み spec へ確定する。
 pub fn mp_finalize(mp: MatParse, mut out: [f32]) -> i32 {
     if (mp.seen & 1u32) == 0u32 || mp.kind < 0 { return BS_ERR_FORMAT }
-    let s: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    for i in 1..16 { s[i] = mp.spec[i] }
+    let s: [f32; 32] = [0.0; 32]
+    for i in 1..32 { s[i] = mp.spec[i] }
     s[0] = mp.kind.to_f32()
-    if mat_has_nan(s, 16) { return BS_ERR_RANGE }
+    s[15] = mp.flags.to_f32()
+    if mat_has_nan(s, 32) { return BS_ERR_RANGE }
     mat_prepare(s, mut out)
 }
 
@@ -193,7 +378,7 @@ pub fn mat_parse_body(src: [u8], p: u64, mut name_out: [u8], mut name_len_out: [
     let mut_i = json_skip_ws(src, p)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
     let mp = mat_new(strict_name)
-    let mut_keybuf: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut_keybuf: [u8; 128] = [0; 128]
     let mut_q = json_skip_ws(src, mut_i + 1)
     if mut_q >= src.len() { return BS_ERR_FORMAT.to_i64() }
     if src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
@@ -222,10 +407,11 @@ pub fn mat_parse_body(src: [u8], p: u64, mut name_out: [u8], mut name_len_out: [
         }
         return BS_ERR_FORMAT.to_i64()
     }
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tmp: [f32; 32] = [0.0; 32]
     let rc = mp_finalize(mp, mut tmp)
     if rc != BS_OK { return rc.to_i64() }
-    for i in 0..16 { spec_out[i] = tmp[i] }
+    if spec_out.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL.to_i64() }
+    for i in 0..32 { spec_out[i] = tmp[i] }
     let n = mp.name_len
     let mut_copy = n
     if mut_copy > name_out.len() { mut_copy = name_out.len() }
@@ -238,24 +424,24 @@ pub fn World.material_clear_all(mut w: World) {
     for i in 0..MAX_MATERIALS {
         w.mat_name_len[i] = 0
         for j in 0..MAX_NAME_BYTES { w.mat_names[i * MAX_NAME_BYTES + j] = 0 }
-        for j in 0..16 { w.mat_spec[i * 16 + j] = 0.0 }
+        for j in 0..32 { w.mat_spec[i * 32 + j] = 0.0 }
     }
     w.mat_count = 0
     bump_material_revision(mut w)
 }
 
 pub fn World.material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
-    if spec.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if spec.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
     if name.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tmp: [f32; 32] = [0.0; 32]
     let rc = mat_prepare(spec, mut tmp)
     if rc != BS_OK { return rc }
     if w.mat_count.to_u64() >= MAX_MATERIALS { return BS_ERR_CAPACITY }
     let slot = w.mat_count.to_u64()
-    for i in 0..16 { w.mat_spec[slot * 16 + i] = tmp[i] }
+    for i in 0..32 { w.mat_spec[slot * 32 + i] = tmp[i] }
     let mut_nrc = 0
     if name.len() == 0 {
-        let nb: [u8; 64] = [0u8; 64]
+        let nb: [u8; 64] = [0; 64]
         let n = default_name_into(mut nb, "Material ", slot + 1u64)
         mut_nrc = name_slot_set_n(mut w.mat_names, slot, mut w.mat_name_len, nb, n)
     } else {
@@ -270,21 +456,21 @@ pub fn World.material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
 
 pub fn World.material_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
     if idx < 0 || idx.to_u32() >= w.mat_count { return BS_ERR_RANGE }
-    if spec.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if spec.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let tmp: [f32; 32] = [0.0; 32]
     let rc = mat_prepare(spec, mut tmp)
     if rc != BS_OK { return rc }
     let slot = idx.to_u32().to_u64()
-    for i in 0..16 { w.mat_spec[slot * 16 + i] = tmp[i] }
+    for i in 0..32 { w.mat_spec[slot * 32 + i] = tmp[i] }
     bump_material_revision(mut w)
     BS_OK
 }
 
 pub fn World.material_read(w: World, idx: i32, mut out: [f32]) -> i32 {
-    if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if out.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
     if idx < 0 || idx.to_u32() >= w.mat_count { return BS_ERR_RANGE }
     let slot = idx.to_u32().to_u64()
-    for i in 0..16 { out[i] = w.mat_spec[slot * 16 + i] }
+    for i in 0..32 { out[i] = w.mat_spec[slot * 32 + i] }
     BS_OK
 }
 
@@ -318,7 +504,7 @@ pub fn World.material_name_used(w: World, buf: [u8], n: u64) -> bool {
 /// 既存名と重複しない名前を out へ書く。成功時はバイト数。
 pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 {
     if base.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
-    let cand: [u8; 64] = [0u8; 64]
+    let cand: [u8; 64] = [0; 64]
     if base.len() > 0 {
         for i in 0..base.len() { cand[i] = base[i] }
         if !w.material_name_used(cand, base.len()) {
@@ -335,7 +521,7 @@ pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 
         let suf_len = digits_end
         let mut_plen = base.len()
         if base.len() == 0 {
-            let pfx: [u8; 64] = [0u8; 64]
+            let pfx: [u8; 64] = [0; 64]
             mut_plen = default_name_into(mut pfx, "Material", 0)
             // 空 base は "Material k" にする
             let pl = 8u64
@@ -346,9 +532,6 @@ pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 
         if mut_plen + suf_len > MAX_NAME_BYTES {
             mut_plen = utf8_truncate_len(base, MAX_NAME_BYTES - suf_len)
             for i in 0..mut_plen { cand[i] = base[i] }
-            if base.len() == 0 {
-                // "Material" の切り詰めは不要
-            }
         }
         for i in 0..suf_len { cand[mut_plen + i] = suf[i] }
         let cand_len = mut_plen + suf_len
@@ -363,51 +546,96 @@ pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 
 }
 
 pub fn mat_write_body(w: World, slot: u64, mut wr: Wr, mut out: [u8]) {
+    let base = slot * 32
     wr_put(mut wr, mut out, "\"name\":")
-    let nb: [u8; 64] = [0u8; 64]
+    let nb: [u8; 64] = [0; 64]
     let n = w.mat_name_len[slot].to_u64()
-    let base = slot * MAX_NAME_BYTES
-    for i in 0..n { nb[i] = w.mat_names[base + i] }
+    let nbase = slot * MAX_NAME_BYTES
+    for i in 0..n { nb[i] = w.mat_names[nbase + i] }
     wr_str_n(mut wr, mut out, nb, n)
     wr_put(mut wr, mut out, ",\"kind\":\"")
-    let k = w.mat_spec[slot * 16].to_i32().to_u32()
+    let k = w.mat_spec[base].to_i32().to_u32()
     wr_put(mut wr, mut out, mat_kind_name(k))
     wr_put(mut wr, mut out, "\",\"baseColor\":[")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 1])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 1])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 2])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 2])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 3])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 3])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 4])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 4])
     wr_put(mut wr, mut out, "],\"metallic\":")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 5])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 5])
     wr_put(mut wr, mut out, ",\"roughness\":")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 6])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 6])
     wr_put(mut wr, mut out, ",\"emissive\":[")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 7])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 7])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 8])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 8])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 9])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 9])
     wr_put(mut wr, mut out, "],\"emissiveStrength\":")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 10])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 10])
     wr_put(mut wr, mut out, ",\"params\":[")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 11])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 11])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 12])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 12])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 13])
+    wr_f32(mut wr, mut out, w.mat_spec[base + 13])
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.mat_spec[slot * 16 + 14])
-    wr_put(mut wr, mut out, "]")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 14])
+    wr_put(mut wr, mut out, "],\"maps\":{\"albedo\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 16])
+    wr_put(mut wr, mut out, ",\"metalRough\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 17])
+    wr_put(mut wr, mut out, ",\"normal\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 18])
+    wr_put(mut wr, mut out, ",\"occlusion\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 19])
+    wr_put(mut wr, mut out, ",\"emissive\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 20])
+    wr_put(mut wr, mut out, "},\"alphaMode\":\"")
+    let flags = w.mat_spec[base + 15].to_i32().to_u32()
+    if (flags & MAT_FLAG_ALPHA_MASK) != 0u32 {
+        wr_put(mut wr, mut out, "MASK")
+    } else if (flags & MAT_FLAG_ALPHA_BLEND) != 0u32 {
+        wr_put(mut wr, mut out, "BLEND")
+    } else {
+        wr_put(mut wr, mut out, "OPAQUE")
+    }
+    wr_put(mut wr, mut out, "\",\"alphaCutoff\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 21])
+    wr_put(mut wr, mut out, ",\"doubleSided\":")
+    if (flags & MAT_FLAG_CULL_BACK) != 0u32 {
+        wr_put(mut wr, mut out, "false")
+    } else {
+        wr_put(mut wr, mut out, "true")
+    }
+    wr_put(mut wr, mut out, ",\"normalScale\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 22])
+    wr_put(mut wr, mut out, ",\"occlusionStrength\":")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 23])
+    wr_put(mut wr, mut out, ",\"uvTransform\":[")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 24])
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 25])
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 26])
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.mat_spec[base + 27])
+    wr_put(mut wr, mut out, "],\"vertexColors\":")
+    if (flags & MAT_FLAG_VERTEX_COLORS) != 0u32 {
+        wr_put(mut wr, mut out, "true")
+    } else {
+        wr_put(mut wr, mut out, "false")
+    }
 }
 
 pub fn World.material_export(w: World, idx: i32, mut out: [u8]) -> i32 {
     if idx < 0 || idx.to_u32() >= w.mat_count { return BS_ERR_RANGE }
     let slot = idx.to_u32().to_u64()
     let wr = wr_new(out.len())
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.material\",\"version\":1,")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.material\",\"version\":2,")
     mat_write_body(w, slot, mut wr, mut out)
     wr_put(mut wr, mut out, "}")
     wr_result(wr)
@@ -418,7 +646,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
     let mut_i = json_skip_ws(json, 0)
     if mut_i >= json.len() || json[mut_i] != 123u8 { return BS_ERR_FORMAT }
     let mp = mat_new(true)
-    let mut_keybuf: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut_keybuf: [u8; 128] = [0; 128]
     let mut_meta: u32 = 0
     let mut_q = json_skip_ws(json, mut_i + 1)
     if mut_q >= json.len() { return BS_ERR_FORMAT }
@@ -430,7 +658,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
         if key_is(mut_keybuf, kr.val, "format") {
             if (mut_meta & 1u32) != 0u32 { return BS_ERR_FORMAT }
             mut_meta |= 1u32
-            let fb: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            let fb: [u8; 32] = [0; 32]
             let r = json_read_string(json, vp, mut fb)
             if r.pos == JSON_ERR { return BS_ERR_FORMAT }
             if !key_is(fb, r.val, "bloodstone.material") { return BS_ERR_FORMAT }
@@ -441,7 +669,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
             let v: [f32; 1] = [0.0]
             let r = json_read_number(json, vp, mut v)
             if r == JSON_ERR { return BS_ERR_FORMAT }
-            if v[0] != 1.0 { return BS_ERR_VERSION }
+            if v[0] != 1.0 && v[0] != 2.0 { return BS_ERR_VERSION }
             mut_q = r
         } else {
             let r = mp_key(mut mp, json, vp, mut_keybuf, kr.val)
@@ -469,20 +697,20 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
     let tail = json_skip_ws(json, mut_q)
     if tail != json.len() { return BS_ERR_FORMAT }
     if mut_meta != 3u32 { return BS_ERR_FORMAT }
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tmp: [f32; 32] = [0.0; 32]
     let rc = mp_finalize(mp, mut tmp)
     if rc != BS_OK { return rc }
     let n = mp.name_len
     // 同名があれば更新
     for i in 0..w.mat_count.to_u64() {
         if w.mat_name_len[i].to_u64() == n {
-            let base = i * MAX_NAME_BYTES
+            let nbase = i * MAX_NAME_BYTES
             let mut_same = true
             for j in 0..n {
-                if w.mat_names[base + j] != mp.name_buf[j] { mut_same = false }
+                if w.mat_names[nbase + j] != mp.name_buf[j] { mut_same = false }
             }
             if mut_same {
-                for k in 0..16 { w.mat_spec[i * 16 + k] = tmp[k] }
+                for k in 0..32 { w.mat_spec[i * 32 + k] = tmp[k] }
                 bump_revision(mut w)
                 bump_material_revision(mut w)
                 return i.to_i32()
@@ -491,7 +719,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
     }
     if w.mat_count.to_u64() >= MAX_MATERIALS { return BS_ERR_CAPACITY }
     let slot = w.mat_count.to_u64()
-    for k in 0..16 { w.mat_spec[slot * 16 + k] = tmp[k] }
+    for k in 0..32 { w.mat_spec[slot * 32 + k] = tmp[k] }
     let rc2 = name_slot_set_n(mut w.mat_names, slot, mut w.mat_name_len, mp.name_buf, n)
     if rc2 != BS_OK { return rc2 }
     w.mat_count += 1

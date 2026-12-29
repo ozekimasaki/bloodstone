@@ -44,32 +44,36 @@ struct B64ScanState {
 
 priv fn b64s_byte(mut st: B64ScanState, b: u8) {
     if st.err != 0 { return }
+    st.nbytes += 1i64
+    if st.mode == 3u8 { return }
     let sh = ((st.bpos % 4u64) * 8u64).to_u32()
     st.word = st.word | (b.to_u32() << sh)
     st.bpos += 1u64
-    st.nbytes += 1i64
-    if st.mode == 0u8 {
-        if st.bpos % 4u64 == 0u64 {
-            let exp = (st.word >> 23u32) & 255u32
-            if exp == 255u32 { st.err = BS_ERR_RANGE }
-            st.word = 0u32
-        }
-        if st.bpos == 32u64 {
-            st.bpos = 0u64
-            st.count += 1u64
-        }
-    } else {
+    if st.mode == 1u8 {
         if st.bpos == 4u64 {
             if st.word.to_u64() >= st.limit { st.err = BS_ERR_FORMAT }
             st.word = 0u32
             st.bpos = 0u64
             st.count += 1u64
         }
+        return
+    }
+    let mut_rec = 32u64
+    if st.mode == 2u8 { mut_rec = 64u64 }
+    if st.bpos % 4u64 == 0u64 {
+        let exp = (st.word >> 23u32) & 255u32
+        if exp == 255u32 { st.err = BS_ERR_RANGE }
+        st.word = 0u32
+    }
+    if st.bpos == mut_rec {
+        st.bpos = 0u64
+        st.count += 1u64
     }
 }
 
-/// JSON 文字列（base64）を走査する。mode 0: 32 バイト頂点（f32 有限性を検査）、
-/// mode 1: 4 バイトインデックス（limit 未満を検査）。改行・空白は無視する。
+/// JSON 文字列（base64）を走査する。mode 0: 32 バイト頂点、mode 2: 64 バイト頂点
+/// （いずれも f32 有限性を検査）、mode 1: 4 バイトインデックス（limit 未満を検査）、
+/// mode 3: 生バイト列（nbytes を数える）。改行・空白は無視する。
 pub fn b64_json_scan(src: [u8], p: u64, mode: u8, limit: u64) -> B64Scan {
     let mut_st = B64ScanState { mode: mode, limit: limit, bpos: 0u64, word: 0u32, count: 0u64, nbytes: 0i64, err: 0 }
     if p >= src.len() || src[p] != 34u8 {
@@ -132,12 +136,12 @@ pub fn b64_json_scan(src: [u8], p: u64, mode: u8, limit: u64) -> B64Scan {
 struct VDec {
     bpos: u64
     word: u32
-    words: [u32; 8]
+    words: [u32; 16]
     ci: u64
     err: i32
 }
 
-priv fn vdec_byte(mut d: VDec, mut w: World, vo: u64, b: u8) {
+priv fn vdec_byte(mut d: VDec, mut w: World, vo: u64, b: u8, rec_bytes: u64) {
     if d.err != 0 { return }
     let sh = ((d.bpos % 4u64) * 8u64).to_u32()
     d.word = d.word | (b.to_u32() << sh)
@@ -151,16 +155,37 @@ priv fn vdec_byte(mut d: VDec, mut w: World, vo: u64, b: u8) {
         d.words[wi] = d.word
         d.word = 0u32
     }
-    if d.bpos == 32u64 {
-        w.verts[vo + d.ci] = Vtx {
-            px: std.f32.from_bits(d.words[0]),
-            py: std.f32.from_bits(d.words[1]),
-            pz: std.f32.from_bits(d.words[2]),
-            nx: std.f32.from_bits(d.words[3]),
-            ny: std.f32.from_bits(d.words[4]),
-            nz: std.f32.from_bits(d.words[5]),
-            u: std.f32.from_bits(d.words[6]),
-            v: std.f32.from_bits(d.words[7]),
+    if d.bpos == rec_bytes {
+        if rec_bytes == 64u64 {
+            w.verts[vo + d.ci] = Vtx {
+                px: std.f32.from_bits(d.words[0]),
+                py: std.f32.from_bits(d.words[1]),
+                pz: std.f32.from_bits(d.words[2]),
+                nx: std.f32.from_bits(d.words[3]),
+                ny: std.f32.from_bits(d.words[4]),
+                nz: std.f32.from_bits(d.words[5]),
+                u: std.f32.from_bits(d.words[6]),
+                v: std.f32.from_bits(d.words[7]),
+                tx: std.f32.from_bits(d.words[8]),
+                ty: std.f32.from_bits(d.words[9]),
+                tz: std.f32.from_bits(d.words[10]),
+                tw: std.f32.from_bits(d.words[11]),
+                cr: std.f32.from_bits(d.words[12]),
+                cg: std.f32.from_bits(d.words[13]),
+                cb: std.f32.from_bits(d.words[14]),
+                ca: std.f32.from_bits(d.words[15]),
+            }
+        } else {
+            w.verts[vo + d.ci] = Vtx {
+                px: std.f32.from_bits(d.words[0]),
+                py: std.f32.from_bits(d.words[1]),
+                pz: std.f32.from_bits(d.words[2]),
+                nx: std.f32.from_bits(d.words[3]),
+                ny: std.f32.from_bits(d.words[4]),
+                nz: std.f32.from_bits(d.words[5]),
+                u: std.f32.from_bits(d.words[6]),
+                v: std.f32.from_bits(d.words[7]),
+            }
         }
         d.ci += 1u64
         d.bpos = 0u64
@@ -193,15 +218,17 @@ priv fn idec_byte(mut d: IDec, mut w: World, io: u64, limit: u64, b: u8) {
 }
 
 /// 検証済みの頂点・インデックス base64 文字列を World のメッシュ領域へ復号して確定する。
-priv fn scene_mesh_decode(mut w: World, src: [u8], vp: u64, ip: u64, nv: u64, ni: u64, name: [u8]) -> i32 {
+priv fn scene_mesh_decode(mut w: World, src: [u8], vp: u64, ip: u64, nv: u64, ni: u64, name: [u8], ver: u32) -> i32 {
     let mut_r: [u32; 3] = [0, 0, 0]
     let rc = w.mesh_reserve(nv, ni, mut mut_r)
     if rc != BS_OK { return rc }
     let slot = mut_r[0].to_u64()
     let vo = mut_r[1].to_u64()
     let io = mut_r[2].to_u64()
+    let mut_rec: u64 = 32u64
+    if ver >= 3u32 { mut_rec = 64u64 }
 
-    let mut_vd = VDec { bpos: 0u64, word: 0u32, words: [0u32; 8], ci: 0u64, err: 0 }
+    let mut_vd = VDec { bpos: 0u64, word: 0u32, words: [0u32; 16], ci: 0u64, err: 0 }
     let mut_gn = 0u64
     let mut_g: [i32; 4] = [0, 0, 0, 0]
     let mut_i = vp + 1u64
@@ -222,9 +249,9 @@ priv fn scene_mesh_decode(mut w: World, src: [u8], vp: u64, ip: u64, nv: u64, ni
             let g1 = mut_g[1]
             let g2 = mut_g[2]
             let g3 = mut_g[3]
-            vdec_byte(mut mut_vd, mut w, vo, ((g0 << 2) | (g1 >> 4)).to_u8())
-            if g2 >= 0 { vdec_byte(mut mut_vd, mut w, vo, (((g1 & 15) << 4) | (g2 >> 2)).to_u8()) }
-            if g3 >= 0 { vdec_byte(mut mut_vd, mut w, vo, (((g2 & 3) << 6) | g3).to_u8()) }
+            vdec_byte(mut mut_vd, mut w, vo, ((g0 << 2) | (g1 >> 4)).to_u8(), mut_rec)
+            if g2 >= 0 { vdec_byte(mut mut_vd, mut w, vo, (((g1 & 15) << 4) | (g2 >> 2)).to_u8(), mut_rec) }
+            if g3 >= 0 { vdec_byte(mut mut_vd, mut w, vo, (((g2 & 3) << 6) | g3).to_u8(), mut_rec) }
         }
     }
     if mut_vd.err != 0 { return mut_vd.err }
@@ -262,6 +289,10 @@ priv fn scene_mesh_decode(mut w: World, src: [u8], vp: u64, ip: u64, nv: u64, ni
     if mut_id.err != 0 { return mut_id.err }
     if mut_id.ci != ni { return BS_ERR_FORMAT }
 
+    // v1/v2 には接線・頂点色が無いので、接線を UV から生成し色は既定値 (1) のままにする。
+    if ver < 3u32 {
+        mesh_gen_tangents(mut w, vo, io, nv, ni)
+    }
     let rc2 = w.mesh_commit(slot, vo, io, nv, ni, name)
     if rc2 < 0 { return rc2 }
     BS_OK
@@ -1053,7 +1084,7 @@ pub fn scene_parse_entity(src: [u8], p: u64, counts: [u32; 10], mut rec: EntRec)
 }
 
 /// メッシュオブジェクトを検証し、頂点・インデックス数を見積もる。
-priv fn scene_validate_mesh(src: [u8], p: u64, mut counts: [u32; 10]) -> i64 {
+priv fn scene_validate_mesh(src: [u8], p: u64, mut counts: [u32; 10], ver: u32) -> i64 {
     let mut_i = json_skip_ws(src, p)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
     let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -1108,7 +1139,9 @@ priv fn scene_validate_mesh(src: [u8], p: u64, mut counts: [u32; 10]) -> i64 {
         if nr.val == BS_ERR_BUFFER_TOO_SMALL.to_i64() { return BS_ERR_RANGE.to_i64() }
         return BS_ERR_FORMAT.to_i64()
     }
-    let sv = b64_json_scan(src, mut_v_p, 0u8, 0u64)
+    let mut_vmode: u8 = 0u8
+    if ver >= 3u32 { mut_vmode = 2u8 }
+    let sv = b64_json_scan(src, mut_v_p, mut_vmode, 0u64)
     if sv.err != 0 { return sv.err.to_i64() }
     let nv = sv.count
     let si = b64_json_scan(src, mut_i_p, 1u8, nv)
@@ -1201,12 +1234,157 @@ pub fn scene_count_arrays(src: [u8], mut counts: [u32; 10]) -> i32 {
     BS_OK
 }
 
+/// トップレベルの version を読む（1/2/3 のみ有効）。
+priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
+    let mut_i = json_skip_ws(src, 0)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() { return BS_ERR_FORMAT }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_found = false
+    if src[mut_q] != 125u8 {
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            if key_is(mut_kb, kr.val, "version") {
+                if mut_found { return BS_ERR_FORMAT }
+                let mut_t1: [f32; 1] = [0.0]
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
+                if mut_t1[0] == 1.0 {
+                    out[0] = 1u32
+                } else if mut_t1[0] == 2.0 {
+                    out[0] = 2u32
+                } else if mut_t1[0] == 3.0 {
+                    out[0] = 3u32
+                } else {
+                    return BS_ERR_VERSION
+                }
+                mut_found = true
+            } else {
+                mut_nx = json_skip_value(src, vp, 1, 32)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
+            }
+            let q3 = json_skip_ws(src, mut_nx)
+            if q3 >= src.len() { return BS_ERR_FORMAT }
+            if src[q3] == 44u8 {
+                mut_q = json_skip_ws(src, q3 + 1u64)
+                if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT }
+                continue
+            }
+            if src[q3] == 125u8 { break }
+            return BS_ERR_FORMAT
+        }
+    }
+    if !mut_found { return BS_ERR_FORMAT }
+    BS_OK
+}
+
+@derive(Copy)
+struct TexRec {
+    id: i32
+    width: u32
+    height: u32
+    srgb: u8
+    has_pixels: u8
+    pixels_p: u64
+    px_bytes: u64
+    err: i32
+}
+
+/// `textures` 配列の 1 要素を検証する。成功時は次の位置。
+priv fn scene_validate_texture(src: [u8], p: u64, mut rec: TexRec, mut used: [u64; 1]) -> i64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_seen: [u32; 1] = [0u32; 1]
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        if key_is(mut_kb, kr.val, "id") {
+            if seen_dup(mut mut_seen, 1u32) { return BS_ERR_FORMAT.to_i64() }
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 1 || mut_iv[0] >= 64 { return BS_ERR_RANGE.to_i64() }
+            rec.id = mut_iv[0]
+        } else if key_is(mut_kb, kr.val, "width") {
+            if seen_dup(mut mut_seen, 2u32) { return BS_ERR_FORMAT.to_i64() }
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 1 || mut_iv[0] > 1024 { return BS_ERR_RANGE.to_i64() }
+            rec.width = mut_iv[0].to_u32()
+        } else if key_is(mut_kb, kr.val, "height") {
+            if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT.to_i64() }
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 1 || mut_iv[0] > 1024 { return BS_ERR_RANGE.to_i64() }
+            rec.height = mut_iv[0].to_u32()
+        } else if key_is(mut_kb, kr.val, "srgb") {
+            if seen_dup(mut mut_seen, 8u32) { return BS_ERR_FORMAT.to_i64() }
+            let mut_b: [u8; 1] = [0u8]
+            mut_nx = json_read_bool(src, vp, mut mut_b)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            rec.srgb = mut_b[0]
+        } else if key_is(mut_kb, kr.val, "pixels") {
+            if seen_dup(mut mut_seen, 16u32) { return BS_ERR_FORMAT.to_i64() }
+            if src[vp] == 110u8 {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                rec.has_pixels = 0
+            } else {
+                let sv = b64_json_scan(src, vp, 3u8, 0u64)
+                if sv.err != 0 { return sv.err.to_i64() }
+                if sv.nbytes < 0 { return BS_ERR_FORMAT.to_i64() }
+                rec.has_pixels = 1
+                rec.pixels_p = vp
+                rec.px_bytes = sv.nbytes.to_u64()
+                mut_nx = sv.pos
+            }
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        }
+        let q3 = json_skip_ws(src, mut_nx)
+        if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+        if src[q3] == 44u8 {
+            mut_q = json_skip_ws(src, q3 + 1u64)
+            if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+            continue
+        }
+        if src[q3] == 125u8 {
+            mut_q = q3 + 1u64
+            break
+        }
+        return BS_ERR_FORMAT.to_i64()
+    }
+    if rec.id <= 0 || rec.width == 0u32 || rec.height == 0u32 { return BS_ERR_FORMAT.to_i64() }
+    if rec.has_pixels != 0 {
+        let need = rec.width.to_u64() * rec.height.to_u64() * 4u64
+        if rec.px_bytes != need { return BS_ERR_FORMAT.to_i64() }
+    }
+    used[0] += texture_chain_bytes(rec.width, rec.height)
+    if used[0] > TEXTURE_ARENA_BYTES { return BS_ERR_CAPACITY.to_i64() }
+    mut_q.to_i64()
+}
+
 /// 第 1 パス: 構文・バージョン・容量・参照・base64 長を完全に検証する。
 pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
     if counts[0] > MAX_MATERIALS { return BS_ERR_CAPACITY }
     if counts[1] > MAX_MESHES { return BS_ERR_CAPACITY }
     if counts[2] > MAX_LIGHTS { return BS_ERR_CAPACITY }
     if counts[3] > MAX_ENTITIES { return BS_ERR_CAPACITY }
+    let mut_ver: [u32; 1] = [0u32; 1]
+    let rc_v = scene_read_version(src, mut mut_ver)
+    if rc_v != BS_OK { return rc_v }
     let mut_i = json_skip_ws(src, 0)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
     let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -1242,6 +1420,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
                 if mut_t1[0] == 1.0 {
                 } else if mut_t1[0] == 2.0 {
+                } else if mut_t1[0] == 3.0 {
                 } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
@@ -1312,9 +1491,40 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                     loop {
                         let mut_mnb: [u8; 256] = [0u8; 256]
                         let mut_mnl: [u64; 1] = [0u64; 1]
-                        let mut_msp: [f32; 16] = [0.0; 16]
+                        let mut_msp: [f32; 32] = [0.0; 32]
                         let r = mat_parse_body(src, mut_q2, mut mut_mnb, mut mut_mnl, mut mut_msp, 3, 32, false)
                         if r < 0 { return r.to_i32() }
+                        mut_q2 = json_skip_ws(src, r.to_u64())
+                        if mut_q2 >= src.len() { return BS_ERR_FORMAT }
+                        if src[mut_q2] == 44u8 {
+                            mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                            if mut_q2 >= src.len() || src[mut_q2] == 93u8 { return BS_ERR_FORMAT }
+                            continue
+                        }
+                        if src[mut_q2] == 93u8 {
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                        return BS_ERR_FORMAT
+                    }
+                }
+            } else if key_is(mut_kb, kr.val, "textures") {
+                if seen_dup(mut mut_seen, 2048u32) { return BS_ERR_FORMAT }
+                let vi = json_skip_ws(src, vp)
+                if vi >= src.len() || src[vi] != 91u8 { return BS_ERR_FORMAT }
+                let mut_q2 = json_skip_ws(src, vi + 1u64)
+                if mut_q2 >= src.len() { return BS_ERR_FORMAT }
+                if src[mut_q2] == 93u8 {
+                    mut_nx = mut_q2 + 1u64
+                } else {
+                    let mut_used: [u64; 1] = [0u64]
+                    let mut_prev: i32 = 0
+                    loop {
+                        let mut_rec = TexRec { id: 0, width: 0, height: 0, srgb: 0, has_pixels: 0, pixels_p: JSON_ERR, px_bytes: 0, err: 0 }
+                        let r = scene_validate_texture(src, mut_q2, mut mut_rec, mut mut_used)
+                        if r < 0 { return r.to_i32() }
+                        if mut_rec.id <= mut_prev { return BS_ERR_FORMAT }
+                        mut_prev = mut_rec.id
                         mut_q2 = json_skip_ws(src, r.to_u64())
                         if mut_q2 >= src.len() { return BS_ERR_FORMAT }
                         if src[mut_q2] == 44u8 {
@@ -1339,7 +1549,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                     mut_nx = mut_q2 + 1u64
                 } else {
                     loop {
-                        let r = scene_validate_mesh(src, mut_q2, mut mut_acc)
+                        let r = scene_validate_mesh(src, mut_q2, mut mut_acc, mut_ver[0])
                         if r < 0 { return r.to_i32() }
                         mut_q2 = json_skip_ws(src, r.to_u64())
                         if mut_q2 >= src.len() { return BS_ERR_FORMAT }
@@ -1469,8 +1679,11 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
 
 /// 検証済みシーンを空の World へ適用する。
 pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
+    let mut_ver: [u32; 1] = [0u32; 1]
+    let rc_v = scene_read_version(src, mut mut_ver)
+    if rc_v != BS_OK { return rc_v }
     let mut_kb: [u8; 128] = [0u8; 128]
-    for mut_pass in 0..7u64 {
+    for mut_pass in 0..8u64 {
         let mut_i = json_skip_ws(src, 0)
         if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
         let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -1585,7 +1798,7 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                         loop {
                             let mut_mnb: [u8; 256] = [0u8; 256]
                             let mut_mnl: [u64; 1] = [0u64; 1]
-                            let mut_msp: [f32; 16] = [0.0; 16]
+                            let mut_msp: [f32; 32] = [0.0; 32]
                             let r = mat_parse_body(src, mut_q2, mut mut_mnb, mut mut_mnl, mut mut_msp, 3, 32, false)
                             if r < 0 { return r.to_i32() }
                             let nl = mut_mnl[0]
@@ -1611,7 +1824,7 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                         mut_nx = mut_q2 + 1u64
                     } else {
                         loop {
-                            let r = scene_apply_mesh(mut w, src, mut_q2)
+                            let r = scene_apply_mesh(mut w, src, mut_q2, mut_ver[0])
                             if r < 0 { return r.to_i32() }
                             mut_q2 = json_skip_ws(src, r.to_u64())
                             if src[mut_q2] == 44u8 {
@@ -1723,7 +1936,7 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                 } else {
                     mut_nx = json_skip_value(src, vp, 1, 32)
                 }
-            } else {
+            } else if mut_pass == 6u64 {
                 if key_is(mut_kb, kr.val, "entities") {
                     let vi = json_skip_ws(src, vp)
                     let mut_q2 = json_skip_ws(src, vi + 1u64)
@@ -1752,6 +1965,32 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                 } else {
                     mut_nx = json_skip_value(src, vp, 1, 32)
                 }
+            } else {
+                if key_is(mut_kb, kr.val, "textures") {
+                    let vi = json_skip_ws(src, vp)
+                    let mut_q2 = json_skip_ws(src, vi + 1u64)
+                    if src[mut_q2] == 93u8 {
+                        mut_nx = mut_q2 + 1u64
+                    } else {
+                        loop {
+                            let r = scene_apply_texture(mut w, src, mut_q2)
+                            if r < 0 { return r.to_i32() }
+                            mut_q2 = json_skip_ws(src, r.to_u64())
+                            if src[mut_q2] == 44u8 {
+                                mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                                continue
+                            }
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                    }
+                } else if key_is(mut_kb, kr.val, "environment") {
+                    let r = scene_apply_environment(mut w, src, vp)
+                    if r < 0 { return r.to_i32() }
+                    mut_nx = r.to_u64()
+                } else {
+                    mut_nx = json_skip_value(src, vp, 1, 32)
+                }
             }
             if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
             let q3 = json_skip_ws(src, mut_nx)
@@ -1777,7 +2016,321 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
     BS_OK
 }
 
-priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64) -> i64 {
+priv fn scene_tex_decode_pixels(mut w: World, slot: u64, src: [u8], p: u64) -> i32 {
+    let dst = w.texture_level_offset(slot, 0u32)
+    let count = w.tex_base_bytes[slot].to_u64()
+    let mut_g: [i32; 4] = [0, 0, 0, 0]
+    let mut_gn = 0u64
+    let mut_pos = 0u64
+    let mut_i = p + 1u64
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        mut_i += 1u64
+        if c == 34u8 { break }
+        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { continue }
+        if c == 61u8 {
+            mut_g[mut_gn] = -2
+        } else {
+            mut_g[mut_gn] = b64_val(c)
+        }
+        mut_gn += 1u64
+        if mut_gn == 4u64 {
+            mut_gn = 0u64
+            let g0 = mut_g[0]
+            let g1 = mut_g[1]
+            let g2 = mut_g[2]
+            let g3 = mut_g[3]
+            w.tex_arena[dst + mut_pos] = ((g0 << 2) | (g1 >> 4)).to_u8()
+            mut_pos += 1u64
+            if g2 >= 0 {
+                w.tex_arena[dst + mut_pos] = (((g1 & 15) << 4) | (g2 >> 2)).to_u8()
+                mut_pos += 1u64
+                if g3 >= 0 {
+                    w.tex_arena[dst + mut_pos] = (((g2 & 3) << 6) | g3).to_u8()
+                    mut_pos += 1u64
+                }
+            }
+        }
+    }
+    if mut_pos != count { return BS_ERR_FORMAT }
+    BS_OK
+}
+
+priv fn scene_b64_into(mut dst: [u8], src: [u8], p: u64, need: u64) -> i32 {
+    if p >= src.len() || src[p] != 34u8 { return BS_ERR_FORMAT }
+    let mut_g: [i32; 4] = [0, 0, 0, 0]
+    let mut_gn = 0u64
+    let mut_pos = 0u64
+    let mut_closed = false
+    let mut_i = p + 1u64
+    while mut_i < src.len() {
+        let c = src[mut_i]
+        mut_i += 1u64
+        if c == 34u8 { mut_closed = true; break }
+        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { continue }
+        if c == 61u8 { mut_g[mut_gn] = -2 } else { mut_g[mut_gn] = b64_val(c) }
+        mut_gn += 1u64
+        if mut_gn == 4u64 {
+            mut_gn = 0u64
+            let g0 = mut_g[0]
+            let g1 = mut_g[1]
+            let g2 = mut_g[2]
+            let g3 = mut_g[3]
+            if g0 < 0 || g1 < 0 { return BS_ERR_FORMAT }
+            if mut_pos >= need { return BS_ERR_FORMAT }
+            dst[mut_pos] = ((g0 << 2) | (g1 >> 4)).to_u8()
+            mut_pos += 1u64
+            if g2 >= 0 {
+                if mut_pos >= need { return BS_ERR_FORMAT }
+                dst[mut_pos] = (((g1 & 15) << 4) | (g2 >> 2)).to_u8()
+                mut_pos += 1u64
+                if g3 >= 0 {
+                    if mut_pos >= need { return BS_ERR_FORMAT }
+                    dst[mut_pos] = (((g2 & 3) << 6) | g3).to_u8()
+                    mut_pos += 1u64
+                }
+            }
+        }
+    }
+    if !mut_closed || mut_pos != need { return BS_ERR_FORMAT }
+    BS_OK
+}
+
+priv fn scene_json_obj_end(src: [u8], mut_nx: u64, mut q: [u64; 1]) -> i64 {
+    let q3 = json_skip_ws(src, mut_nx)
+    if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+    if src[q3] == 44u8 {
+        let nq = json_skip_ws(src, q3 + 1u64)
+        if nq >= src.len() || src[nq] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+        q[0] = nq
+        return 0i64
+    }
+    if src[q3] == 125u8 {
+        q[0] = q3 + 1u64
+        return 1i64
+    }
+    BS_ERR_FORMAT.to_i64()
+}
+
+priv fn scene_parse_bg(src: [u8], p: u64, mut mode: [u32; 1], mut col: [f32; 3]) -> i64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        if key_is(mut_kb, kr.val, "mode") {
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 0 || mut_iv[0] > 2 { return BS_ERR_RANGE.to_i64() }
+            mode[0] = mut_iv[0].to_u32()
+        } else if key_is(mut_kb, kr.val, "color") {
+            mut_nx = json_read_f32_array(src, vp, mut col, 3)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        }
+        let mut_nq: [u64; 1] = [0u64]
+        let st = scene_json_obj_end(src, mut_nx, mut mut_nq)
+        if st < 0 { return st }
+        mut_q = mut_nq[0]
+        if st == 1i64 { break }
+    }
+    mut_q.to_i64()
+}
+
+priv fn scene_parse_fog(src: [u8], p: u64, mut mode: [u32; 1], mut col: [f32; 3], mut density: [f32; 1], mut near: [f32; 1], mut far: [f32; 1]) -> i64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        if key_is(mut_kb, kr.val, "mode") {
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 0 || mut_iv[0] > 2 { return BS_ERR_RANGE.to_i64() }
+            mode[0] = mut_iv[0].to_u32()
+        } else if key_is(mut_kb, kr.val, "color") {
+            mut_nx = json_read_f32_array(src, vp, mut col, 3)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else if key_is(mut_kb, kr.val, "density") {
+            mut_nx = json_read_number(src, vp, mut density)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else if key_is(mut_kb, kr.val, "near") {
+            mut_nx = json_read_number(src, vp, mut near)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else if key_is(mut_kb, kr.val, "far") {
+            mut_nx = json_read_number(src, vp, mut far)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        }
+        let mut_nq: [u64; 1] = [0u64]
+        let st = scene_json_obj_end(src, mut_nx, mut mut_nq)
+        if st < 0 { return st }
+        mut_q = mut_nq[0]
+        if st == 1i64 { break }
+    }
+    mut_q.to_i64()
+}
+
+priv fn scene_apply_env_cube(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_slot: i32 = -1
+    let mut_faces_p: u64 = JSON_ERR
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        if key_is(mut_kb, kr.val, "slot") {
+            let mut_iv: [i32; 1] = [0]
+            mut_nx = json_int_at(src, vp, mut mut_iv)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_iv[0] < 0 || mut_iv[0] > 1 { return BS_ERR_RANGE.to_i64() }
+            mut_slot = mut_iv[0]
+        } else if key_is(mut_kb, kr.val, "faces") {
+            if src[vp] == 110u8 {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            } else {
+                let sv = b64_json_scan(src, vp, 3u8, 0u64)
+                if sv.err != 0 { return sv.err.to_i64() }
+                if sv.nbytes != 98304i64 { return BS_ERR_FORMAT.to_i64() }
+                mut_faces_p = vp
+                mut_nx = sv.pos
+            }
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        }
+        let mut_nq: [u64; 1] = [0u64]
+        let st = scene_json_obj_end(src, mut_nx, mut mut_nq)
+        if st < 0 { return st }
+        mut_q = mut_nq[0]
+        if st == 1i64 { break }
+    }
+    if mut_slot < 0 { return BS_ERR_FORMAT.to_i64() }
+    if mut_faces_p != JSON_ERR {
+        let mut_faces: [u8; 98304] = [0u8; 98304]
+        let rc = scene_b64_into(mut mut_faces, src, mut_faces_p, 98304u64)
+        if rc < 0 { return rc.to_i64() }
+        let rc2 = w.env_set_cube(mut_slot.to_u32(), mut_faces, false)
+        if rc2 < 0 { return rc2.to_i64() }
+    }
+    mut_q.to_i64()
+}
+
+priv fn scene_apply_environment(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_active: i32 = -1
+    let mut_bg_mode: [u32; 1] = [0u32]
+    let mut_bg: [f32; 3] = [0.043, 0.051, 0.067]
+    let mut_fog_mode: [u32; 1] = [0u32]
+    let mut_fogc: [f32; 3] = [0.5, 0.55, 0.6]
+    let mut_density: [f32; 1] = [0.02]
+    let mut_near: [f32; 1] = [5.0]
+    let mut_far: [f32; 1] = [40.0]
+    if src[mut_q] != 125u8 {
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            if key_is(mut_kb, kr.val, "active") {
+                let mut_iv: [i32; 1] = [0]
+                mut_nx = json_int_at(src, vp, mut mut_iv)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_active = mut_iv[0]
+            } else if key_is(mut_kb, kr.val, "background") {
+                let r = scene_parse_bg(src, vp, mut mut_bg_mode, mut mut_bg)
+                if r < 0 { return r }
+                mut_nx = r.to_u64()
+            } else if key_is(mut_kb, kr.val, "fog") {
+                let r = scene_parse_fog(src, vp, mut mut_fog_mode, mut mut_fogc, mut mut_density, mut mut_near, mut mut_far)
+                if r < 0 { return r }
+                mut_nx = r.to_u64()
+            } else if key_is(mut_kb, kr.val, "cubes") {
+                let vi = json_skip_ws(src, vp)
+                if vi >= src.len() || src[vi] != 91u8 { return BS_ERR_FORMAT.to_i64() }
+                let mut_q2 = json_skip_ws(src, vi + 1u64)
+                if src[mut_q2] == 93u8 {
+                    mut_nx = mut_q2 + 1u64
+                } else {
+                    loop {
+                        let r = scene_apply_env_cube(mut w, src, mut_q2)
+                        if r < 0 { return r }
+                        mut_q2 = json_skip_ws(src, r.to_u64())
+                        if src[mut_q2] == 44u8 {
+                            mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                            continue
+                        }
+                        mut_nx = mut_q2 + 1u64
+                        break
+                    }
+                }
+            } else {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            }
+            let mut_nq: [u64; 1] = [0u64]
+            let st = scene_json_obj_end(src, mut_nx, mut mut_nq)
+            if st < 0 { return st }
+            mut_q = mut_nq[0]
+            if st == 1i64 { break }
+        }
+    } else {
+        mut_q += 1u64
+    }
+    let rc_b = w.env_set_background(mut_bg_mode[0], mut_bg[0], mut_bg[1], mut_bg[2])
+    if rc_b < 0 { return rc_b.to_i64() }
+    let rc_f = w.fog_set(mut_fog_mode[0], mut_fogc[0], mut_fogc[1], mut_fogc[2], mut_density[0], mut_near[0], mut_far[0])
+    if rc_f < 0 { return rc_f.to_i64() }
+    if mut_active >= 0 && w.env_used[mut_active.to_u32().to_u64()] == 0u8 { mut_active = -1 }
+    let rc_a = w.env_set_active(mut_active)
+    if rc_a < 0 { return rc_a.to_i64() }
+    mut_q.to_i64()
+}
+
+priv fn scene_apply_texture(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_rec = TexRec { id: 0, width: 0, height: 0, srgb: 0, has_pixels: 0, pixels_p: JSON_ERR, px_bytes: 0, err: 0 }
+    let mut_dummy: [u64; 1] = [0u64]
+    let r = scene_validate_texture(src, p, mut mut_rec, mut mut_dummy)
+    if r < 0 { return r }
+    let slot = mut_rec.id.to_u32()
+    let rc = w.texture_create_slot(slot, mut_rec.width, mut_rec.height, mut_rec.srgb != 0u8)
+    if rc < 0 { return rc.to_i64() }
+    if mut_rec.has_pixels != 0 {
+        let rc2 = scene_tex_decode_pixels(mut w, slot.to_u64(), src, mut_rec.pixels_p)
+        if rc2 < 0 { return rc2.to_i64() }
+        w.texture_make_mips(slot.to_u64())
+        bump_texture_revision(mut w)
+    }
+    r
+}
+
+priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64, ver: u32) -> i64 {
     let mut_i = json_skip_ws(src, p)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
     let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -1821,13 +2374,15 @@ priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64) -> i64 {
     let nr = json_read_string(src, mut_name_p, mut mut_nb)
     if nr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
     let nl = nr.val.to_u64()
-    let sv = b64_json_scan(src, mut_v_p, 0u8, 0u64)
+    let mut_vmode: u8 = 0u8
+    if ver >= 3u32 { mut_vmode = 2u8 }
+    let sv = b64_json_scan(src, mut_v_p, mut_vmode, 0u64)
     if sv.err != 0 { return sv.err.to_i64() }
     let nv = sv.count
     let si = b64_json_scan(src, mut_i_p, 1u8, nv)
     if si.err != 0 { return si.err.to_i64() }
     let ni = si.count
-    let rc = scene_mesh_decode(mut w, src, mut_v_p, mut_i_p, nv, ni, mut_nb[0..nl])
+    let rc = scene_mesh_decode(mut w, src, mut_v_p, mut_i_p, nv, ni, mut_nb[0..nl], ver)
     if rc < 0 { return rc.to_i64() }
     mut_q.to_i64()
 }
@@ -1847,7 +2402,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             mut_saved += 1u64
         }
     }
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":2")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":3")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")
@@ -1977,6 +2532,14 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             b64e_f32(mut mut_enc, mut wr, mut out, vt.nz)
             b64e_f32(mut mut_enc, mut wr, mut out, vt.u)
             b64e_f32(mut mut_enc, mut wr, mut out, vt.v)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.tx)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.ty)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.tz)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.tw)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.cr)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.cg)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.cb)
+            b64e_f32(mut mut_enc, mut wr, mut out, vt.ca)
         }
         b64e_flush(mut mut_enc, mut wr, mut out)
         wr_put(mut wr, mut out, "\",\"indices\":\"")
@@ -2164,7 +2727,79 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         }
         wr_put(mut wr, mut out, "}")
     }
-    wr_put(mut wr, mut out, "]}")
+    wr_put(mut wr, mut out, "],\"textures\":[")
+    let mut_tfirst = true
+    for i in 1..MAX_TEXTURES {
+        if w.tex_used[i] == 0u8 { continue }
+        if !mut_tfirst { wr_put(mut wr, mut out, ",") }
+        mut_tfirst = false
+        wr_put(mut wr, mut out, "{\"id\":")
+        wr_u64(mut wr, mut out, i)
+        wr_put(mut wr, mut out, ",\"width\":")
+        wr_u64(mut wr, mut out, w.tex_w[i].to_u64())
+        wr_put(mut wr, mut out, ",\"height\":")
+        wr_u64(mut wr, mut out, w.tex_h[i].to_u64())
+        wr_put(mut wr, mut out, ",\"srgb\":")
+        wr_bool(mut wr, mut out, w.tex_srgb[i] != 0u8)
+        let base_bytes = w.tex_base_bytes[i].to_u64()
+        let b64_len = ((base_bytes + 2u64) / 3u64) * 4u64
+        if wr.overflow == 0 && wr.pos + b64_len + 200u64 <= mut_cap {
+            wr_put(mut wr, mut out, ",\"pixels\":\"")
+            let mut_enc = b64e_new()
+            let off = w.tex_off[i].to_u64()
+            for k in 0..base_bytes {
+                b64e_byte(mut mut_enc, mut wr, mut out, w.tex_arena[off + k])
+            }
+            b64e_flush(mut mut_enc, mut wr, mut out)
+            wr_put(mut wr, mut out, "\"")
+        }
+        wr_put(mut wr, mut out, "}")
+    }
+    wr_put(mut wr, mut out, "],\"environment\":{\"active\":")
+    wr_i64(mut wr, mut out, w.env_active.to_i64())
+    wr_put(mut wr, mut out, ",\"background\":{\"mode\":")
+    wr_u64(mut wr, mut out, w.env_bg_mode.to_u64())
+    wr_put(mut wr, mut out, ",\"color\":[")
+    wr_f32(mut wr, mut out, w.env_bg_color.x)
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.env_bg_color.y)
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.env_bg_color.z)
+    wr_put(mut wr, mut out, "]},\"fog\":{\"mode\":")
+    wr_u64(mut wr, mut out, w.fog_mode.to_u64())
+    wr_put(mut wr, mut out, ",\"color\":[")
+    wr_f32(mut wr, mut out, w.fog_color.x)
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.fog_color.y)
+    wr_put(mut wr, mut out, ",")
+    wr_f32(mut wr, mut out, w.fog_color.z)
+    wr_put(mut wr, mut out, "],\"density\":")
+    wr_f32(mut wr, mut out, w.fog_density)
+    wr_put(mut wr, mut out, ",\"near\":")
+    wr_f32(mut wr, mut out, w.fog_near)
+    wr_put(mut wr, mut out, ",\"far\":")
+    wr_f32(mut wr, mut out, w.fog_far)
+    wr_put(mut wr, mut out, "},\"cubes\":[")
+    let mut_efirst = true
+    for sl in 0..2u64 {
+        if w.env_used[sl] == 0u8 { continue }
+        if !mut_efirst { wr_put(mut wr, mut out, ",") }
+        mut_efirst = false
+        wr_put(mut wr, mut out, "{\"slot\":")
+        wr_u64(mut wr, mut out, sl)
+        if wr.overflow == 0 && wr.pos + 131072u64 + 200u64 <= mut_cap {
+            wr_put(mut wr, mut out, ",\"faces\":\"")
+            let mut_enc = b64e_new()
+            let off = sl * ENV_SLOT_BYTES
+            for k in 0..98304u64 {
+                b64e_byte(mut mut_enc, mut wr, mut out, w.env_cube[off + k])
+            }
+            b64e_flush(mut mut_enc, mut wr, mut out)
+            wr_put(mut wr, mut out, "\"")
+        }
+        wr_put(mut wr, mut out, "}")
+    }
+    wr_put(mut wr, mut out, "]}}")
     if wr.overflow != 0 {
         if out.len() >= MAX_SCENE_BYTES { return BS_ERR_CAPACITY }
         return BS_ERR_BUFFER_TOO_SMALL
