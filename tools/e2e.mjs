@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 5 &&
+    savedJson.version === 6 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -1329,6 +1329,77 @@ check(
 await page.screenshot({ path: `${OUT}/e2e-20-m4.png` });
 const errs20 = (await state()).errors;
 check("20c. M4 描画後もコンソールエラー / GL エラー 0", errs20.length === 0 && m4ui.glError === 0, { errs20, glError: m4ui.glError });
+
+
+// ---- 21. M5: ポインターロック / WASD フライ ----
+
+await page.goto(`${BASE}/web/?mode=showcase&w=800&h=600`);
+await waitReady();
+await page.keyboard.press("f");
+await page.waitForFunction(() => window.__bloodstone.fly && window.__bloodstone.fly.enabled, undefined, { timeout: 5000 });
+const fly0 = await page.evaluate(() => ({ ...window.__bloodstone.fly, pos: [...window.__bloodstone.fly.pos] }));
+await page.keyboard.down("w");
+await new Promise((r) => setTimeout(r, 400));
+await page.keyboard.up("w");
+const fly1 = await page.evaluate(() => ({ ...window.__bloodstone.fly, pos: [...window.__bloodstone.fly.pos] }));
+await page.keyboard.press("Escape");
+await page.waitForFunction(() => !window.__bloodstone.fly.enabled, undefined, { timeout: 5000 });
+const moved = Math.hypot(fly1.pos[0] - fly0.pos[0], fly1.pos[1] - fly0.pos[1], fly1.pos[2] - fly0.pos[2]);
+check(
+  "21a. F でフライ有効・W で移動・Esc で復帰",
+  fly0.enabled === true && moved > 0.05 && fly1.camera >= 0,
+  { fly0, fly1, moved },
+);
+const errs21 = (await state()).errors;
+check("21b. フライ操作後もコンソールエラー 0", errs21.length === 0, errs21);
+
+// ---- 22. M5: .gltf 外部バッファ / サンプラー / UV transform ----
+
+const m5ui = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  eng.sceneClear();
+  eng.sceneDefault();
+  const tex = eng.textureCreate(8, 8, true);
+  eng.textureUpload(tex, 0, new Uint8Array(8 * 8 * 4).fill(210));
+  const pos = new Float32Array([-1, 0.02, -1, 1, 0.02, -1, -1, 0.02, 1, 1, 0.02, 1]);
+  const idx = new Uint16Array([0, 1, 2, 1, 3, 2]);
+  const bin = new Uint8Array(64);
+  bin.set(new Uint8Array(pos.buffer), 0);
+  bin.set(new Uint8Array(idx.buffer), 48);
+  const json = {
+    asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { offset: [0.25, 0.5], scale: [2, 3] } } } } }],
+    textures: [{ source: 0, sampler: 0 }],
+    samplers: [{ wrapS: 33071, wrapT: 33648, magFilter: 9728, minFilter: 9728 }],
+    images: [{ uri: "data:image/png;base64," }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 48 },
+      { buffer: 0, byteOffset: 48, byteLength: 12 },
+    ],
+    buffers: [{ byteLength: 64, uri: "data:application/octet-stream;base64," + btoa(String.fromCharCode(...bin)) }],
+  };
+  const rc = eng.gltfImportExt(new TextEncoder().encode(JSON.stringify(json)), new Uint8Array(0), [], [], [tex]);
+  renderer.render(-1);
+  const spec = eng.materialRead(eng.materialCount() - 1);
+  const sp = eng.textureSamplerInfo(tex);
+  return { rc, off: spec ? spec[24] : null, scale: spec ? spec[26] : null, sp, glError: renderer.gl.getError() };
+});
+check(
+  "22a. .gltf data URI 取込・UV transform・サンプラーがエンジンへ反映",
+  m5ui.rc > 0 && Math.abs(m5ui.off - 0.25) < 1e-6 && Math.abs(m5ui.scale - 2) < 1e-6 &&
+    m5ui.sp && m5ui.sp[0] === 1 && m5ui.sp[1] === 2 && m5ui.sp[2] === 0 && m5ui.glError === 0,
+  m5ui,
+);
+await page.screenshot({ path: `${OUT}/e2e-22-m5.png` });
+const errs22 = (await state()).errors;
+check("22b. M5 取込後もコンソールエラー 0", errs22.length === 0, errs22);
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

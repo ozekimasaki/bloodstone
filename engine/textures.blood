@@ -204,7 +204,39 @@ pub fn World.texture_create(mut w: World, width: u32, height: u32, srgb: bool) -
 /// スロット id を指定して登録する（シーン復元用）。
 pub fn World.texture_create_slot(mut w: World, slot: u32, width: u32, height: u32, srgb: bool) -> i32 {
     if slot == 0u32 || slot >= MAX_TEXTURES.to_u32() { return BS_ERR_RANGE }
+    w.tex_wrap_s[slot.to_u64()] = 0
+    w.tex_wrap_t[slot.to_u64()] = 0
+    w.tex_mag[slot.to_u64()] = 1
+    w.tex_min[slot.to_u64()] = 5
     w.texture_alloc(slot.to_u64(), width, height, srgb)
+}
+
+/// wrap 0=repeat 1=clamp 2=mirror, mag 0=nearest 1=linear,
+/// min 0=nearest 1=linear 2=nearest_mip_nearest 3=linear_mip_nearest 4=nearest_mip_linear 5=linear_mip_linear
+pub fn World.texture_set_sampler(mut w: World, idx: i32, wrap_s: u32, wrap_t: u32, mag: u32, min_f: u32) -> i32 {
+    if idx <= 0 || idx.to_u32().to_u64() >= MAX_TEXTURES { return BS_ERR_RANGE }
+    let slot = idx.to_u32().to_u64()
+    if w.tex_used[slot] == 0u8 { return BS_ERR_RANGE }
+    if wrap_s > 2u32 || wrap_t > 2u32 || mag > 1u32 || min_f > 5u32 { return BS_ERR_RANGE }
+    w.tex_wrap_s[slot] = wrap_s.to_u8()
+    w.tex_wrap_t[slot] = wrap_t.to_u8()
+    w.tex_mag[slot] = mag.to_u8()
+    w.tex_min[slot] = min_f.to_u8()
+    bump_texture_revision(mut w)
+    BS_OK
+}
+
+/// out 4 語: wrap_s, wrap_t, mag, min
+pub fn World.texture_sampler_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx <= 0 || idx.to_u32().to_u64() >= MAX_TEXTURES { return BS_ERR_RANGE }
+    let slot = idx.to_u32().to_u64()
+    if w.tex_used[slot] == 0u8 { return BS_ERR_RANGE }
+    out[0] = w.tex_wrap_s[slot].to_f32()
+    out[1] = w.tex_wrap_t[slot].to_f32()
+    out[2] = w.tex_mag[slot].to_f32()
+    out[3] = w.tex_min[slot].to_f32()
+    BS_OK
 }
 
 /// ミップ level の画素を書く。level 0 なら全ミップを生成する。
@@ -231,6 +263,10 @@ pub fn World.texture_remove(mut w: World, idx: i32) -> i32 {
     w.tex_h[slot] = 0
     w.tex_mips[slot] = 0
     w.tex_srgb[slot] = 0
+    w.tex_wrap_s[slot] = 0
+    w.tex_wrap_t[slot] = 0
+    w.tex_mag[slot] = 1
+    w.tex_min[slot] = 5
     w.tex_off[slot] = 0
     w.tex_base_bytes[slot] = 0
     w.tex_total_bytes[slot] = 0

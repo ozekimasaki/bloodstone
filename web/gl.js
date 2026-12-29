@@ -568,10 +568,14 @@ export class Renderer {
         w = Math.max(1, w >> 1);
         h = Math.max(1, h >> 1);
       }
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      const sp = engine.textureSamplerInfo(idx) || [0, 0, 1, 5];
+      const wraps = [gl.REPEAT, gl.CLAMP_TO_EDGE, gl.MIRRORED_REPEAT];
+      const mags = [gl.NEAREST, gl.LINEAR];
+      const mins = [gl.NEAREST, gl.LINEAR, gl.NEAREST_MIPMAP_NEAREST, gl.LINEAR_MIPMAP_NEAREST, gl.NEAREST_MIPMAP_LINEAR, gl.LINEAR_MIPMAP_LINEAR];
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mins[sp[3] | 0]);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, mags[sp[2] | 0]);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wraps[sp[0] | 0]);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wraps[sp[1] | 0]);
       this.texCache.set(idx, { tex, srgb: info.srgb });
     }
     gl.bindTexture(gl.TEXTURE_2D, null);

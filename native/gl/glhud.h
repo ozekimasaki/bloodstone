@@ -9,6 +9,7 @@ typedef struct {
     int visible;
     int paused;
     int auto_orbit;
+    int fly_enabled;
     int view_mode;
     int entities;
     int bodies;
@@ -28,7 +29,8 @@ enum {
     BSG_HUD_BTN_RESET = 2,
     BSG_HUD_BTN_AUTO = 3,
     BSG_HUD_BTN_VIEW = 4,
-    BSG_HUD_BTN_COUNT = 5,
+    BSG_HUD_BTN_FLY = 5,
+    BSG_HUD_BTN_COUNT = 6,
 };
 
 // フォントを読み込んでテキストアトラスと HUD 用シェーダーを用意する。

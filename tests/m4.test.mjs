@@ -140,7 +140,7 @@ test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
   e.entitySetMorphWeights(ent, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 5);
+  assert.equal(json.version, 6);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.animClipCount(), 1);

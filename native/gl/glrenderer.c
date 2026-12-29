@@ -1347,10 +1347,15 @@ static void sync_textures(BsGlRenderer *r, const struct bloodstone_World *world)
             if (lw > 1) lw >>= 1;
             if (lh > 1) lh >>= 1;
         }
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        float sp[4] = { 0.0f, 0.0f, 1.0f, 5.0f };
+        bs_api.texture_sampler_info(world, idx, sp, 4);
+        const GLint wraps[3] = { GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT };
+        const GLint mags[2] = { GL_NEAREST, GL_LINEAR };
+        const GLint mins[6] = { GL_NEAREST, GL_LINEAR, GL_NEAREST_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR_MIPMAP_LINEAR };
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mins[(int)sp[3]]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mags[(int)sp[2]]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wraps[(int)sp[0]]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wraps[(int)sp[1]]);
         r->tex[idx] = tex;
     }
     glBindTexture(GL_TEXTURE_2D, 0);

@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 5
+pub const ABI_VERSION: u32 = 6
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 5
+pub const SCENE_FORMAT_VERSION: u32 = 6
 pub const MATERIAL_FORMAT_VERSION: u32 = 2
 
 pub const BS_OK: i32 = 0
@@ -195,6 +195,10 @@ pub struct World {
     tex_h: [u32; 64] = [0u32; 64]
     tex_mips: [u32; 64] = [0u32; 64]
     tex_srgb: [u8; 64] = [0u8; 64]
+    tex_wrap_s: [u8; 64] = [0u8; 64]
+    tex_wrap_t: [u8; 64] = [0u8; 64]
+    tex_mag: [u8; 64] = [1u8; 64]
+    tex_min: [u8; 64] = [5u8; 64]
     tex_off: [u32; 64] = [0u32; 64]
     tex_base_bytes: [u32; 64] = [0u32; 64]
     tex_total_bytes: [u32; 64] = [0u32; 64]
@@ -695,6 +699,10 @@ pub fn World.texture_clear_all(mut w: World) {
         w.tex_h[i] = 0
         w.tex_mips[i] = 0
         w.tex_srgb[i] = 0
+        w.tex_wrap_s[i] = 0
+        w.tex_wrap_t[i] = 0
+        w.tex_mag[i] = 1
+        w.tex_min[i] = 5
         w.tex_off[i] = 0
         w.tex_base_bytes[i] = 0
         w.tex_total_bytes[i] = 0
@@ -749,6 +757,10 @@ pub fn World.zero_and_default(mut w: World) {
         w.tex_h[i] = 0
         w.tex_mips[i] = 0
         w.tex_srgb[i] = 0
+        w.tex_wrap_s[i] = 0
+        w.tex_wrap_t[i] = 0
+        w.tex_mag[i] = 1
+        w.tex_min[i] = 5
         w.tex_off[i] = 0
         w.tex_base_bytes[i] = 0
         w.tex_total_bytes[i] = 0

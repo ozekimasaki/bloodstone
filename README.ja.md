@@ -169,6 +169,11 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 | Esc | 選択解除 |
 | Delete / Backspace | 選択中のエンティティを削除（エディタのみ） |
 | H | HUD の表示切り替え（ネイティブのみ） |
+| F | フライカメラ切替（透視）。Web はポインターロック + マウス視点、ネイティブはドラッグ視点 |
+| W / A / S / D | フライ前後左右（フライ時） |
+| Q / E | フライ下降 / 上昇（フライ時） |
+| Shift | フライ 3 倍速（フライ時） |
+| Esc | フライ解除（非フライ時は選択解除） |
 
 ### Web 固有
 
@@ -207,7 +212,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テスト 39 件を実際に実行
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node スイート
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node スイート
 python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 の画素比較
 node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
 ./tools/verify-native.sh              # ネイティブ検証
@@ -337,10 +342,38 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | 1 フレームに影 2 スロット（方向 + スポット） | 影パス 1 回、影ドロー 2、シーンドロー 2、静止フレームは省略 | 達成 |
 | ライト容量の上限 | 種類別 4 / 8 / 8 / 2、合計 22、超過は `BS_ERR_CAPACITY` | 達成 |
 
+## Three.js との機能対比
+
+ここでの「Three.js 級」は API 互換ではなく、コア 3D 機能のカバレッジと 3 ホストでの同一結果を指す。
+
+| 機能 | Bloodstone | Three.js |
+| --- | --- | --- |
+| シーングラフ / グループ / レイヤー | 対応 | 対応 |
+| 複数カメラ / 透視・正射 | 対応 | 対応 |
+| PBR 5 マップ / 接線 / 頂点色 | 対応 | 対応（MeshStandardMaterial） |
+| アルファマスク / ブレンドと深度ソート | 対応 | 対応 |
+| IBL / スカイボックス / フォグ | 対応 | 対応（IBL は PMREMGenerator） |
+| インスタンシング（1024 = 1 ドロー、影含む） | 対応 | 対応（InstancedMesh） |
+| カメラ距離 LOD | 対応 | 対応（LOD） |
+| スプライト / ポイント / ライン | 対応 | 対応 |
+| 決定論的固定ステップ CPU パーティクル | 対応 | 本体なし（アドオン） |
+| ポスト（トーンマップ / Bloom / FXAA / ビネット）/ RT | 対応 | 対応（examples/jsm） |
+| アニメーションクリップ / ミキサー / crossfade | 対応 | 対応（AnimationMixer） |
+| GPU スキニング（ジョイントパレット、影含む） | 対応 | 対応 |
+| モーフターゲット（メッシュあたり 8） | 対応 | 対応 |
+| glTF 2.0 取込（KHR_lights_punctual / カメラ / texture transform 含む） | 対応 | 対応（GLTFLoader） |
+| Draco / meshopt / KTX2 / Basis 圧縮 | 未対応（M6+） | 対応（デコーダ） |
+| OBJ+MTL / STL / PLY 取込 | 対応 | 対応（examples ローダー） |
+| コア内蔵の決定論的剛体物理 | 対応 | 本体なし |
+| レイヤー付き三角形レイキャスト / ピック | 対応 | 対応（Raycaster） |
+| ポインターロック + WASD フライ / orbit / pan / zoom | 対応 | 対応（PointerLockControls / OrbitControls） |
+| 固定容量 / コアに GC なし | 対応 | 非対応 |
+| WebGL2 / Metal / OpenGL 3.3 で同一フレーム | 対応 | 非対応（WebGL / WebGPU のみ） |
+
 ## 既知の制約
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 2）。超過はエラーになる。
-- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF の rotation / CUBICSPLINE チャンネルと Draco / meshopt / KTX2 圧縮は未対応（M5 / M6+）。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF の rotation / CUBICSPLINE チャンネル、texture transform の rotation、Draco / meshopt / KTX2 / Basis 圧縮は未対応（M6+）。
 - 1 フレームに描く影マップは最大 2 枚（方向・スポットのうち決定的に選ばれた最大 2 灯）。点光源と半球ライトは影を落とさず、カスケードシャドウもない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。回転は XYZ オイラー角のみ。

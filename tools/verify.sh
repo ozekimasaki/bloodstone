@@ -43,7 +43,7 @@ blood test
 blood test --release
 
 step "7/10 Node ABI / M2 / decoder tests"
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs
 
 step "8/10 parity (WebGL2 vs Metal)"
 python3 tests/parity.py

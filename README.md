@@ -169,6 +169,11 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 | Esc | Clear selection |
 | Delete / Backspace | Delete the selected entity (editor only) |
 | H | Toggle the HUD (native only) |
+| F | Toggle fly camera (perspective). Pointer lock + mouse look on Web; drag look on native |
+| W / A / S / D | Fly forward / left / back / right (fly mode) |
+| Q / E | Fly down / up (fly mode) |
+| Shift | Fly 3x speed (fly mode) |
+| Esc | Exit fly mode (also clears selection when not flying) |
 
 ### Web-specific
 
@@ -207,7 +212,7 @@ Running checks individually:
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 39 Blood unit tests
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node suites
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node suites
 python3 tests/parity.py               # pixel comparison between WebGL2, Metal and OpenGL 3.3
 node tools/e2e.mjs                    # browser E2E (ego-browser)
 ./tools/verify-native.sh              # native verification
@@ -339,10 +344,38 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Textured scene (64 entities, 4 textures): Web draw submission under 1 ms avg / 2 ms p95 | avg 0.037 ms, p95 0.1 ms; texture cache stable across 60 frames | Met |
 | M2 parity (WebGL2 vs Metal, textures/blend/mask/IBL/fog/skybox) | MAE 0.000–0.001/255, p99 0, large diffs 0.00% | Met |
 
+## Feature comparison with Three.js
+
+"Three.js class" here means coverage of core 3D features and identical results across three hosts, not API compatibility.
+
+| Feature | Bloodstone | Three.js |
+| --- | --- | --- |
+| Scene graph, groups, layers | Yes | Yes |
+| Multiple cameras, perspective / orthographic | Yes | Yes |
+| PBR with 5 texture maps, tangents, vertex colors | Yes | Yes (MeshStandardMaterial) |
+| Alpha mask / blend with depth sorting | Yes | Yes |
+| IBL, skybox, fog | Yes | Yes (PMREMGenerator for IBL) |
+| Instancing (1024 instances = 1 draw, shadows included) | Yes | Yes (InstancedMesh) |
+| LOD by camera distance | Yes | Yes (LOD) |
+| Sprites / points / lines | Yes | Yes |
+| Deterministic fixed-step CPU particles | Yes | No built-in (addons) |
+| Post-processing (tonemap / bloom / FXAA / vignette), render targets | Yes | Yes (examples/jsm) |
+| Animation clips, mixer, crossfade | Yes | Yes (AnimationMixer) |
+| GPU skinning with joint palette, shadows included | Yes | Yes |
+| Morph targets (8 per mesh) | Yes | Yes |
+| glTF 2.0 import incl. KHR_lights_punctual, cameras, texture transform | Yes | Yes (GLTFLoader) |
+| Draco / meshopt / KTX2 / Basis compression | No (M6+) | Yes (decoders) |
+| OBJ + MTL / STL / PLY import | Yes | Yes (examples loaders) |
+| Deterministic rigid-body physics in the core | Yes | No built-in |
+| Triangle raycast / picking with layers | Yes | Yes (Raycaster) |
+| Pointer-lock + WASD fly, orbit / pan / zoom | Yes | Yes (PointerLockControls / OrbitControls) |
+| Fixed capacities, no GC in the engine core | Yes | No |
+| Identical frames on WebGL2, Metal and OpenGL 3.3 | Yes | No (WebGL / WebGPU only) |
+
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
-- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF rotation / CUBICSPLINE channels and Draco / meshopt / KTX2 compression are not supported yet (M5 / M6+).
+- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation / CUBICSPLINE channels, texture-transform rotation and Draco / meshopt / KTX2 / Basis compression are not supported yet (M6+).
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.

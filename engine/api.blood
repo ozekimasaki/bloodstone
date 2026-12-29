@@ -958,6 +958,21 @@ pub fn bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [
     w.mesh_set_skin_attrs(mesh, joints, weights)
 }
 
+@export("bs_gltf_import_ext")
+pub fn bs_gltf_import_ext(mut w: World, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32 {
+    w.gltf_import_ext(bytes, ext, ext_offs, ext_lens, ext_n, tex_ids)
+}
+
+@export("bs_texture_set_sampler")
+pub fn bs_texture_set_sampler(mut w: World, idx: i32, wrap_s: u32, wrap_t: u32, mag: u32, min_f: u32) -> i32 {
+    w.texture_set_sampler(idx, wrap_s, wrap_t, mag, min_f)
+}
+
+@export("bs_texture_sampler_info")
+pub fn bs_texture_sampler_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.texture_sampler_info(idx, mut out)
+}
+
 @export("bs_mesh_skin_read")
 pub fn bs_mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32 {
     w.mesh_skin_read(mesh, mut joints, mut weights)

@@ -5,6 +5,32 @@
 
 @class BSAppController;
 
+static const float kFlySpeed = 4.0f;
+static const float kFlyBoost = 3.0f;
+static const float kFlyLookSens = 0.0025f;
+static const float kFlyPitchLimit = 1.5533430f; // 89 度
+
+enum {
+    kFlyKeyW = 1u << 0,
+    kFlyKeyA = 1u << 1,
+    kFlyKeyS = 1u << 2,
+    kFlyKeyD = 1u << 3,
+    kFlyKeyQ = 1u << 4,
+    kFlyKeyE = 1u << 5,
+};
+
+static unsigned int fly_key_bit(unichar c) {
+    switch (c) {
+        case 'w': return kFlyKeyW;
+        case 'a': return kFlyKeyA;
+        case 's': return kFlyKeyS;
+        case 'd': return kFlyKeyD;
+        case 'q': return kFlyKeyQ;
+        case 'e': return kFlyKeyE;
+        default: return 0;
+    }
+}
+
 static NSColor *bs_color(uint32_t rgb) {
     return [NSColor colorWithSRGBRed:(CGFloat)((rgb >> 16) & 0xFF) / 255.0
                                green:(CGFloat)((rgb >> 8) & 0xFF) / 255.0
@@ -38,6 +64,8 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 
 @interface BSAppController (Input)
 - (void)handleKeyDown:(NSEvent *)event;
+- (void)handleKeyUp:(NSEvent *)event;
+- (void)handleFlagsChanged:(NSEvent *)event;
 - (void)pointerDownAt:(NSPoint)p secondary:(BOOL)secondary shift:(BOOL)shift;
 - (void)pointerDraggedTo:(NSPoint)p;
 - (void)pointerUpAt:(NSPoint)p;
@@ -64,7 +92,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 @end
 
-@interface BSAppController () {
+@interface BSAppController () <NSWindowDelegate> {
     bloodstone_World *_world;
     id<MTLDevice> _device;
     BSRenderer *_renderer;
@@ -79,16 +107,31 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     NSButton *_stepButton;
     NSButton *_resetButton;
     NSButton *_autoButton;
+    NSButton *_flyButton;
     NSPopUpButton *_viewPopup;
     NSTextField *_selectionLabel;
     NSTextField *_statsLabel;
     NSTextField *_fpsLabel;
+    NSTextField *_flyLabel;
 
     int _selection;
     BOOL _pointerHold;
     int _dragMode; // 0 なし、1 周回、2 パン
     NSPoint _lastPoint;
     CGFloat _dragDistance;
+
+    BOOL _flyEnabled;
+    int _flyCam;
+    int _flyPrevActive;
+    float _flyYaw;
+    float _flyPitch;
+    float _flyPos[3];
+    float _flyFov;
+    float _flyNear;
+    float _flyFar;
+    float _flyOrthoH;
+    unsigned int _flyKeys;
+    BOOL _flyShift;
 
     CFTimeInterval _lastFrameTime;
     CFTimeInterval _hudUpdateTime;
@@ -118,6 +161,12 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 - (void)keyDown:(NSEvent *)event {
     [self.controller handleKeyDown:event];
+}
+- (void)keyUp:(NSEvent *)event {
+    [self.controller handleKeyUp:event];
+}
+- (void)flagsChanged:(NSEvent *)event {
+    [self.controller handleFlagsChanged:event];
 }
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -165,6 +214,12 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _dragMode = 0;
     _lastFrameTime = 0;
     _hudUpdateTime = 0;
+    _flyCam = -1;
+    _flyPrevActive = -1;
+    _flyFov = 0.785398f;
+    _flyNear = 0.1f;
+    _flyFar = 120.0f;
+    _flyOrthoH = 16.0f;
     return self;
 }
 
@@ -220,6 +275,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _window.backgroundColor = bs_color(0x0b0d11);
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _window.releasedWhenClosed = NO;
+    _window.delegate = self;
     [_window center];
 
     NSView *container = [[NSView alloc] initWithFrame:contentRect];
@@ -249,6 +305,9 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _resetButton = [self makeButton:@"Reset" action:@selector(onReset:)];
     _autoButton = [self makeButton:@"Auto-orbit" action:@selector(onAuto:)];
     [_autoButton setButtonType:NSButtonTypePushOnPushOff];
+    _flyButton = [self makeButton:@"Fly" action:@selector(onFly:)];
+    [_flyButton setButtonType:NSButtonTypePushOnPushOff];
+    _flyButton.toolTip = @"Fly camera (F): WASD move, Q/E down/up, Shift boost, drag to look";
 
     _viewPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _viewPopup.controlSize = NSControlSizeSmall;
@@ -262,6 +321,8 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _selectionLabel = [self makeLabel:@"Selected: none" color:bs_color(0xe7e9ee)];
     _statsLabel = [self makeLabel:@"Entities 0 · Bodies 0 · Substeps 0" color:bs_color(0x9aa3b2)];
     _fpsLabel = [self makeLabel:@"-- fps" color:bs_color(0x9aa3b2)];
+    _flyLabel = [self makeLabel:@"FLY" color:bs_color(0x67e8f9)];
+    _flyLabel.hidden = YES;
     [_selectionLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
 
@@ -269,14 +330,14 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _hud.translatesAutoresizingMaskIntoConstraints = NO;
     [container addSubview:_hud];
 
-    NSStackView *left = [NSStackView stackViewWithViews:@[ _playButton, _stepButton, _resetButton, _autoButton, _viewPopup ]];
+    NSStackView *left = [NSStackView stackViewWithViews:@[ _playButton, _stepButton, _resetButton, _autoButton, _flyButton, _viewPopup ]];
     left.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     left.alignment = NSLayoutAttributeCenterY;
     left.spacing = 6.0;
     left.translatesAutoresizingMaskIntoConstraints = NO;
     [_hud addSubview:left];
 
-    NSStackView *right = [NSStackView stackViewWithViews:@[ _selectionLabel, _statsLabel, _fpsLabel ]];
+    NSStackView *right = [NSStackView stackViewWithViews:@[ _flyLabel, _selectionLabel, _statsLabel, _fpsLabel ]];
     right.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     right.alignment = NSLayoutAttributeCenterY;
     right.spacing = 14.0;
@@ -342,6 +403,8 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     }
     _playButton.title = st[0] > 0.5f ? @"Play" : @"Pause";
     _autoButton.state = st[10] > 0.5f ? NSControlStateValueOn : NSControlStateValueOff;
+    _flyButton.state = _flyEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    _flyLabel.hidden = !_flyEnabled;
     int view = (int)st[8];
     if (view < 0 || view > 3) {
         view = 0;
@@ -415,6 +478,10 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     (void)sender;
     [self setViewMode:(int)_viewPopup.indexOfSelectedItem];
 }
+- (void)onFly:(id)sender {
+    (void)sender;
+    [self toggleFly];
+}
 
 - (void)handleKeyDown:(NSEvent *)event {
     NSEventModifierFlags mods = event.modifierFlags &
@@ -429,6 +496,9 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
         return;
     }
     if (event.keyCode == 53) {
+        if (_flyEnabled) {
+            [self exitFly];
+        }
         _selection = -1;
         [self updateSelectionLabel];
         return;
@@ -438,6 +508,19 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
         return;
     }
     unichar c = [s characterAtIndex:0];
+    if (c == 'f') {
+        if (!event.isARepeat) {
+            [self toggleFly];
+        }
+        return;
+    }
+    if (_flyEnabled) {
+        unsigned int bit = fly_key_bit(c);
+        if (bit != 0) {
+            _flyKeys |= bit;
+            return;
+        }
+    }
     if (c == '.') {
         [self stepOnce];
     } else if (c == 'r') {
@@ -467,6 +550,10 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _dragDistance += hypot(dx, dy);
     _lastPoint = p;
     float webDy = (float)(-dy);
+    if (_flyEnabled) {
+        [self flyLookDx:(float)dx dy:webDy];
+        return;
+    }
     if (_dragMode == 1) {
         bs_camera_orbit(_world, (float)dx, webDy);
     } else {
@@ -475,7 +562,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 
 - (void)pointerUpAt:(NSPoint)p {
-    if (_dragMode == 1 && _dragDistance < 4.0) {
+    if (!_flyEnabled && _dragMode == 1 && _dragDistance < 4.0) {
         NSRect b = _mtkView.bounds;
         if (b.size.width > 0 && b.size.height > 0) {
             float ndcX = (float)(p.x / b.size.width) * 2.0f - 1.0f;
@@ -490,8 +577,163 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 
 - (void)handleScrollWheel:(NSEvent *)event {
+    if (_flyEnabled) {
+        return;
+    }
     double delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 33.0;
     bs_camera_zoom(_world, (float)(-delta));
+}
+
+- (void)handleKeyUp:(NSEvent *)event {
+    NSString *s = event.charactersIgnoringModifiers.lowercaseString;
+    if (s.length == 0) {
+        return;
+    }
+    unsigned int bit = fly_key_bit([s characterAtIndex:0]);
+    if (bit != 0) {
+        _flyKeys &= ~bit;
+    }
+}
+
+- (void)handleFlagsChanged:(NSEvent *)event {
+    _flyShift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    _flyKeys = 0;
+    _flyShift = NO;
+}
+
+// ---- フライカメラ（透視投影専用） ----
+
+- (void)flyForward:(float *)f {
+    float cp = cosf(_flyPitch);
+    f[0] = sinf(_flyYaw) * cp;
+    f[1] = sinf(_flyPitch);
+    f[2] = -cosf(_flyYaw) * cp;
+}
+
+- (void)applyFlyTransform {
+    float f[3];
+    [self flyForward:f];
+    bs_camera_set_transform(_world, _flyCam,
+                            _flyPos[0], _flyPos[1], _flyPos[2],
+                            _flyPos[0] + f[0], _flyPos[1] + f[1], _flyPos[2] + f[2],
+                            _flyFov, _flyNear, _flyFar, _flyOrthoH);
+}
+
+- (void)flySeedFromInfo:(const float *)info {
+    _flyPos[0] = info[4];
+    _flyPos[1] = info[5];
+    _flyPos[2] = info[6];
+    float fy = info[15];
+    if (fy > 1.0f) fy = 1.0f;
+    if (fy < -1.0f) fy = -1.0f;
+    _flyPitch = asinf(fy);
+    _flyYaw = atan2f(info[14], -info[16]);
+    _flyFov = info[10];
+    _flyNear = info[11];
+    _flyFar = info[12];
+    _flyOrthoH = info[13];
+}
+
+- (void)enterFly {
+    if (_flyEnabled) {
+        return;
+    }
+    int active = (int)bs_camera_active(_world);
+    float info[20];
+    BOOL hasInfo = bs_camera_info(_world, active, info, 20) == 0;
+    int slot = active;
+    if (hasInfo && (int)info[0] == 1) {
+        // アクティブが透視投影ならそれをそのままフライカメラにする
+        [self flySeedFromInfo:info];
+    } else {
+        float probe[20];
+        if (_flyCam < 0 || bs_camera_info(_world, _flyCam, probe, 20) != 0) {
+            int32_t rc = bs_camera_add(_world, 1, 0xFFFF);
+            if (rc < 0) {
+                return;
+            }
+            _flyCam = (int)rc;
+        }
+        slot = _flyCam;
+        if (hasInfo) {
+            [self flySeedFromInfo:info];
+        } else {
+            _flyPos[0] = 0.0f;
+            _flyPos[1] = 2.0f;
+            _flyPos[2] = 10.0f;
+            _flyYaw = 0.0f;
+            _flyPitch = 0.0f;
+        }
+    }
+    _flyCam = slot;
+    _flyPrevActive = active;
+    _flyEnabled = YES;
+    _flyKeys = 0;
+    bs_camera_set_active(_world, slot);
+    [self applyFlyTransform];
+    [self updateHud];
+}
+
+- (void)exitFly {
+    if (!_flyEnabled) {
+        return;
+    }
+    _flyEnabled = NO;
+    _flyKeys = 0;
+    _flyShift = NO;
+    float info[20];
+    if (_flyPrevActive >= 0 && bs_camera_info(_world, _flyPrevActive, info, 20) == 0) {
+        bs_camera_set_active(_world, _flyPrevActive);
+    }
+    [self updateHud];
+}
+
+- (void)toggleFly {
+    if (_flyEnabled) {
+        [self exitFly];
+    } else {
+        [self enterFly];
+    }
+}
+
+- (void)flyLookDx:(float)dx dy:(float)dy {
+    _flyYaw += dx * kFlyLookSens;
+    _flyPitch -= dy * kFlyLookSens;
+    if (_flyPitch > kFlyPitchLimit) _flyPitch = kFlyPitchLimit;
+    if (_flyPitch < -kFlyPitchLimit) _flyPitch = -kFlyPitchLimit;
+    [self applyFlyTransform];
+}
+
+- (void)flyTick:(float)dt {
+    float fwd = 0.0f;
+    float strafe = 0.0f;
+    float lift = 0.0f;
+    if (_flyKeys & kFlyKeyW) fwd += 1.0f;
+    if (_flyKeys & kFlyKeyS) fwd -= 1.0f;
+    if (_flyKeys & kFlyKeyD) strafe += 1.0f;
+    if (_flyKeys & kFlyKeyA) strafe -= 1.0f;
+    if (_flyKeys & kFlyKeyE) lift += 1.0f;
+    if (_flyKeys & kFlyKeyQ) lift -= 1.0f;
+    if (fwd != 0.0f || strafe != 0.0f || lift != 0.0f) {
+        float speed = kFlySpeed * (_flyShift ? kFlyBoost : 1.0f) * dt;
+        float sy = sinf(_flyYaw);
+        float cy = cosf(_flyYaw);
+        float mx = sy * fwd + cy * strafe;
+        float mz = -cy * fwd + sy * strafe;
+        float len = hypotf(mx, mz);
+        if (len > 1.0f) {
+            mx /= len;
+            mz /= len;
+        }
+        _flyPos[0] += mx * speed;
+        _flyPos[2] += mz * speed;
+        _flyPos[1] += lift * speed;
+    }
+    [self applyFlyTransform];
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
@@ -521,7 +763,11 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     _lastFrameTime = now;
     float dt = (float)(raw > 0.05 ? 0.05 : raw);
 
-    bs_camera_tick(_world, dt, _pointerHold ? 1u : 0u);
+    if (_flyEnabled) {
+        [self flyTick:dt];
+    } else {
+        bs_camera_tick(_world, dt, _pointerHold ? 1u : 0u);
+    }
     int32_t substeps = bs_physics_step(_world, dt);
     if (substeps >= 0) {
         _lastSubsteps = (int)substeps;

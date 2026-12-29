@@ -351,6 +351,16 @@ typedef struct {
     int mouse_y;
     int last_substeps;
     int render_error_shown;
+    int fly_enabled;
+    int fly_cam;
+    int fly_prev_active;
+    float fly_yaw;
+    float fly_pitch;
+    float fly_pos[3];
+    float fly_fov;
+    float fly_near;
+    float fly_far;
+    float fly_ortho_h;
 } AppState;
 
 static void app_toggle_play(AppState *a) {
@@ -396,6 +406,131 @@ static void app_cycle_view(AppState *a) {
     bs_api.set_view_mode(a->world, (uint32_t)((view + 1) % 4));
 }
 
+// ---- フライカメラ（透視投影専用） ----
+// 制限: プラットフォーム層は Space/Esc/./R/A/H/1-4 と shift フラグしか転送せず、
+// F/W/S/D/Q/E の生キーコードや key-up は届かない（platform_*.c は編集不可）。
+// そのため代替バインドを使う: Shift+A でフライ切替（HUD の Fly ボタンでも可）、
+// ドラッグで視点、ホイールで前後移動、A/R で左右ストレイフ、Space/. で上下、
+// Shift で 3 倍ブースト。キーのオートリピートが押しっぱなし移動を近似する。
+
+#define FLY_BOOST 3.0f
+#define FLY_LOOK_SENS 0.0025f
+#define FLY_PITCH_LIMIT 1.5533430f /* 89 度 */
+#define FLY_IMPULSE 0.5f
+
+static void fly_forward(const AppState *a, float *f) {
+    float cp = cosf(a->fly_pitch);
+    f[0] = sinf(a->fly_yaw) * cp;
+    f[1] = sinf(a->fly_pitch);
+    f[2] = -cosf(a->fly_yaw) * cp;
+}
+
+static void fly_apply_transform(AppState *a) {
+    float f[3];
+    fly_forward(a, f);
+    bs_api.camera_set_transform(a->world, a->fly_cam,
+                                a->fly_pos[0], a->fly_pos[1], a->fly_pos[2],
+                                a->fly_pos[0] + f[0], a->fly_pos[1] + f[1], a->fly_pos[2] + f[2],
+                                a->fly_fov, a->fly_near, a->fly_far, a->fly_ortho_h);
+}
+
+static void fly_seed(AppState *a, const float *info) {
+    a->fly_pos[0] = info[4];
+    a->fly_pos[1] = info[5];
+    a->fly_pos[2] = info[6];
+    float fy = info[15];
+    if (fy > 1.0f) fy = 1.0f;
+    if (fy < -1.0f) fy = -1.0f;
+    a->fly_pitch = asinf(fy);
+    a->fly_yaw = atan2f(info[14], -info[16]);
+    a->fly_fov = info[10];
+    a->fly_near = info[11];
+    a->fly_far = info[12];
+    a->fly_ortho_h = info[13];
+}
+
+static void app_enter_fly(AppState *a) {
+    if (a->fly_enabled) {
+        return;
+    }
+    int active = (int)bs_api.camera_active(a->world);
+    float info[20];
+    int has_info = bs_api.camera_info(a->world, active, info, 20) == 0;
+    int slot = active;
+    if (has_info && (int)info[0] == 1) {
+        // アクティブが透視投影ならそれをそのままフライカメラにする
+        fly_seed(a, info);
+    } else {
+        float probe[20];
+        if (a->fly_cam < 0 || bs_api.camera_info(a->world, a->fly_cam, probe, 20) != 0) {
+            int32_t rc = bs_api.camera_add(a->world, 1, 0xFFFF);
+            if (rc < 0) {
+                return;
+            }
+            a->fly_cam = (int)rc;
+        }
+        slot = a->fly_cam;
+        if (has_info) {
+            fly_seed(a, info);
+        } else {
+            a->fly_pos[0] = 0.0f;
+            a->fly_pos[1] = 2.0f;
+            a->fly_pos[2] = 10.0f;
+            a->fly_yaw = 0.0f;
+            a->fly_pitch = 0.0f;
+        }
+    }
+    a->fly_cam = slot;
+    a->fly_prev_active = active;
+    a->fly_enabled = 1;
+    bs_api.camera_set_active(a->world, slot);
+    fly_apply_transform(a);
+}
+
+static void app_exit_fly(AppState *a) {
+    if (!a->fly_enabled) {
+        return;
+    }
+    a->fly_enabled = 0;
+    float info[20];
+    if (a->fly_prev_active >= 0 && bs_api.camera_info(a->world, a->fly_prev_active, info, 20) == 0) {
+        bs_api.camera_set_active(a->world, a->fly_prev_active);
+    }
+}
+
+static void app_toggle_fly(AppState *a) {
+    if (a->fly_enabled) {
+        app_exit_fly(a);
+    } else {
+        app_enter_fly(a);
+    }
+}
+
+static void fly_move(AppState *a, float fwd, float strafe, float lift, float boost) {
+    float sy = sinf(a->fly_yaw);
+    float cy = cosf(a->fly_yaw);
+    float mx = sy * fwd + cy * strafe;
+    float mz = -cy * fwd + sy * strafe;
+    float len = hypotf(mx, mz);
+    if (len > 1.0f) {
+        mx /= len;
+        mz /= len;
+    }
+    float step = FLY_IMPULSE * boost;
+    a->fly_pos[0] += mx * step;
+    a->fly_pos[2] += mz * step;
+    a->fly_pos[1] += lift * step;
+    fly_apply_transform(a);
+}
+
+static void fly_look(AppState *a, float dx, float dy) {
+    a->fly_yaw += dx * FLY_LOOK_SENS;
+    a->fly_pitch -= dy * FLY_LOOK_SENS;
+    if (a->fly_pitch > FLY_PITCH_LIMIT) a->fly_pitch = FLY_PITCH_LIMIT;
+    if (a->fly_pitch < -FLY_PITCH_LIMIT) a->fly_pitch = -FLY_PITCH_LIMIT;
+    fly_apply_transform(a);
+}
+
 static void app_button(AppState *a, int btn) {
     switch (btn) {
         case BSG_HUD_BTN_PLAY:
@@ -413,6 +548,9 @@ static void app_button(AppState *a, int btn) {
         case BSG_HUD_BTN_VIEW:
             app_cycle_view(a);
             break;
+        case BSG_HUD_BTN_FLY:
+            app_toggle_fly(a);
+            break;
         default:
             break;
     }
@@ -421,14 +559,53 @@ static void app_button(AppState *a, int btn) {
 static void app_handle_event(AppState *a, const BsgEvent *ev) {
     switch (ev->type) {
         case BSG_EV_KEY: {
+            if (ev->key == BSG_KEY_ESCAPE) {
+                if (a->fly_enabled) {
+                    app_exit_fly(a);
+                }
+                a->selection = -1;
+                break;
+            }
+            if (ev->key == BSG_KEY_A && ev->shift) {
+                if (!ev->repeat) {
+                    app_toggle_fly(a);
+                }
+                break;
+            }
+            if (a->fly_enabled) {
+                float boost = ev->shift ? FLY_BOOST : 1.0f;
+                switch (ev->key) {
+                    case BSG_KEY_A:
+                        fly_move(a, 0.0f, -1.0f, 0.0f, boost);
+                        break;
+                    case BSG_KEY_R:
+                        fly_move(a, 0.0f, 1.0f, 0.0f, boost);
+                        break;
+                    case BSG_KEY_SPACE:
+                        fly_move(a, 0.0f, 0.0f, 1.0f, boost);
+                        break;
+                    case BSG_KEY_DOT:
+                        fly_move(a, 0.0f, 0.0f, -1.0f, boost);
+                        break;
+                    case BSG_KEY_H:
+                        a->hud_visible = !a->hud_visible;
+                        break;
+                    case BSG_KEY_1:
+                    case BSG_KEY_2:
+                    case BSG_KEY_3:
+                    case BSG_KEY_4:
+                        app_set_view(a, ev->key - BSG_KEY_1);
+                        break;
+                    default:
+                        break;
+                }
+                break;
+            }
             switch (ev->key) {
                 case BSG_KEY_SPACE:
                     if (!ev->repeat) {
                         app_toggle_play(a);
                     }
-                    break;
-                case BSG_KEY_ESCAPE:
-                    a->selection = -1;
                     break;
                 case BSG_KEY_DOT:
                     app_step_once(a);
@@ -485,7 +662,7 @@ static void app_handle_event(AppState *a, const BsgEvent *ev) {
                 break;
             }
             if (a->drag_mode != 0 && ev->button == a->drag_button) {
-                if (a->drag_mode == 1 && a->drag_dist < 4.0) {
+                if (a->drag_mode == 1 && a->drag_dist < 4.0 && !a->fly_enabled) {
                     int w = a->width;
                     int h = a->height;
                     if (w > 0 && h > 0) {
@@ -509,7 +686,9 @@ static void app_handle_event(AppState *a, const BsgEvent *ev) {
                 a->drag_dist += hypot(dx, dy);
                 a->last_x = ev->x;
                 a->last_y = ev->y;
-                if (a->drag_mode == 1) {
+                if (a->fly_enabled) {
+                    fly_look(a, (float)dx, (float)dy);
+                } else if (a->drag_mode == 1) {
                     bs_api.camera_orbit(a->world, (float)dx, (float)dy);
                 } else {
                     bs_api.camera_pan(a->world, (float)dx, (float)dy);
@@ -521,6 +700,10 @@ static void app_handle_event(AppState *a, const BsgEvent *ev) {
             a->mouse_x = (int)ev->x;
             a->mouse_y = (int)ev->y;
             if (a->hud_visible && a->hud && ev->y < 44.0) {
+                break;
+            }
+            if (a->fly_enabled) {
+                fly_move(a, (float)ev->dy, 0.0f, 0.0f, ev->shift ? FLY_BOOST : 1.0f);
                 break;
             }
             bs_api.camera_zoom(a->world, (float)(-ev->dy * 100.0));
@@ -628,6 +811,12 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
     a.hud_visible = 1;
     a.width = start_width;
     a.height = start_height;
+    a.fly_cam = -1;
+    a.fly_prev_active = -1;
+    a.fly_fov = 0.785398f;
+    a.fly_near = 0.1f;
+    a.fly_far = 120.0f;
+    a.fly_ortho_h = 16.0f;
 
     double last_frame = 0.0;
     double hud_update = 0.0;
@@ -662,7 +851,9 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
         float dt = (float)(raw > 0.05 ? 0.05 : raw);
 
         double cpu_start = bsg_time_seconds();
-        bs_api.camera_tick(world, dt, a.pointer_hold ? 1u : 0u);
+        if (!a.fly_enabled) {
+            bs_api.camera_tick(world, dt, a.pointer_hold ? 1u : 0u);
+        }
         int32_t substeps = bs_api.physics_step(world, dt);
         bs_api.anim_update(world, dt);
         if (substeps >= 0) {
@@ -704,6 +895,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
                 }
                 hs.view_mode = view;
                 hs.auto_orbit = st[10] > 0.5f;
+                hs.fly_enabled = a.fly_enabled;
                 hs.entities = (int)st[13];
                 hs.bodies = (int)st[15];
             }

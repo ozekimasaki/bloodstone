@@ -238,6 +238,10 @@ body[data-mode="showcase"] #view-wrap {
   cursor: grabbing;
 }
 
+#view.flying {
+  cursor: crosshair;
+}
+
 /* ---- パネル ---- */
 
 .panel {

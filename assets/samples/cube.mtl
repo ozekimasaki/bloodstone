@@ -1,0 +1,19 @@
+# M5 sample: per-face cube colors. No map_Kd (text-only sample).
+newmtl red
+Kd 1 0 0
+Ns 50
+newmtl green
+Kd 0 1 0
+Ns 50
+newmtl blue
+Kd 0 0 1
+Ns 50
+newmtl yellow
+Kd 1 1 0
+Ns 50
+newmtl cyan
+Kd 0 1 1
+Ns 50
+newmtl magenta
+Kd 1 0 1
+Ns 50

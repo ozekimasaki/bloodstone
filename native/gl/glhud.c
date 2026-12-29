@@ -558,7 +558,7 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
     hex_rgb(0xd9f3fa, col_auto_text);
 
     const char *labels[BSG_HUD_BTN_COUNT] = {
-        st->paused ? "Play" : "Pause", "Step", "Reset", "Auto-orbit", view_label(st->view_mode),
+        st->paused ? "Play" : "Pause", "Step", "Reset", "Auto-orbit", view_label(st->view_mode), "Fly",
     };
 
     int x = PAD_X;
@@ -580,7 +580,7 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
         const BsgRect *r = &h->btn_rects[i];
         int hover = st->pointer_down && st->pointer_x >= r->x && st->pointer_x < r->x + r->w &&
                     st->pointer_y >= r->y && st->pointer_y < r->y + r->h;
-        int on = (i == BSG_HUD_BTN_AUTO) && st->auto_orbit;
+        int on = (i == BSG_HUD_BTN_AUTO && st->auto_orbit) || (i == BSG_HUD_BTN_FLY && st->fly_enabled);
         const float *bg = on ? col_auto_bg : (hover ? col_btn_down : col_btn);
         const float *bd = on ? col_auto_border : col_btn_border;
         add_rect(h, r->x, r->y, (float)r->w, (float)r->h, bd, 1.0f, fb_w, fb_h);
@@ -588,10 +588,22 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
     }
     for (int i = 0; i < BSG_HUD_BTN_COUNT; i++) {
         const BsgRect *r = &h->btn_rects[i];
-        int on = (i == BSG_HUD_BTN_AUTO) && st->auto_orbit;
+        int on = (i == BSG_HUD_BTN_AUTO && st->auto_orbit) || (i == BSG_HUD_BTN_FLY && st->fly_enabled);
         float tw = text_width(h, labels[i]);
         float tx0 = r->x + ((float)r->w - tw) * 0.5f;
         draw_text(h, labels[i], tx0, btn_baseline, on ? col_auto_text : col_primary, fb_w, fb_h);
+    }
+
+    float right_limit = (float)left_end + 12.0f;
+    if (st->fly_enabled) {
+        const char *fly_text = "FLY";
+        float tw = text_width(h, fly_text);
+        float bx = (float)left_end + 12.0f;
+        float bw = tw + 12.0f;
+        add_rect(h, bx, (float)BTN_Y, bw, (float)BTN_H, col_auto_border, 1.0f, fb_w, fb_h);
+        add_rect(h, bx + 1.0f, (float)BTN_Y + 1.0f, bw - 2.0f, (float)BTN_H - 2.0f, col_auto_bg, 1.0f, fb_w, fb_h);
+        draw_text(h, fly_text, bx + 6.0f, btn_baseline, col_auto_text, fb_w, fb_h);
+        right_limit = bx + bw + 12.0f;
     }
 
     char sel[160];
@@ -617,7 +629,7 @@ void bsg_hud_draw(BsGlHud *h, int fb_w, int fb_h, const BsHudState *st) {
     for (int i = 0; i < 3; i++) {
         float tw = text_width(h, right_texts[i]);
         float x0 = rx - tw;
-        if (x0 < (float)left_end + 12.0f) {
+        if (x0 < right_limit) {
             break;
         }
         draw_text(h, right_texts[i], x0, right_baseline, right_cols[i], fb_w, fb_h);

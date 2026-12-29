@@ -84,6 +84,7 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.entity_morph_weights = bs_entity_morph_weights;
     bs_api.anim_revision = bs_anim_revision;
     bs_api.anim_update = bs_anim_update;
+    bs_api.texture_sampler_info = bs_texture_sampler_info;
 
     return 0;
 }

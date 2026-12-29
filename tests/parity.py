@@ -343,14 +343,75 @@ console.log("parity_m4.bscene bytes=" + scene.length + " skins=" + engine.skinCo
 """.replace("__OUT__", repr(str(OUT / "parity_m4.bscene")))
 
 
+NODE_MAKE_M5GLTF = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const tex = engine.textureCreate(32, 32, true);
+const px = new Uint8Array(32 * 32 * 4);
+for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+  const o = (y * 32 + x) * 4;
+  px[o] = x * 8; px[o + 1] = y * 8; px[o + 2] = 128; px[o + 3] = 255;
+}
+engine.textureUpload(tex, 0, px);
+const pos = new Float32Array([-1.5, 0.02, -1.5, 1.5, 0.02, -1.5, -1.5, 0.02, 1.5, 1.5, 0.02, 1.5]);
+const nrm = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+const uv = new Uint16Array([0, 0, 65535, 0, 0, 65535, 65535, 65535]);
+const idx = new Uint16Array([0, 1, 2, 1, 3, 2]);
+const parts = [pos, nrm, uv, idx];
+const views = []; const accessors = []; let off = 0; const pad = (n) => (n + 3) & ~3;
+const comps = [5126, 5126, 5123, 5123];
+const types = ["VEC3", "VEC3", "VEC2", "SCALAR"];
+const counts = [4, 4, 4, 6];
+for (let i = 0; i < parts.length; i++) {
+  const b = new Uint8Array(parts[i].buffer);
+  views.push({ buffer: 0, byteOffset: off, byteLength: b.length });
+  accessors.push({ bufferView: i, componentType: comps[i], count: counts[i], type: types[i], normalized: i === 2 });
+  off = pad(off + b.length);
+}
+const bin = new Uint8Array(off);
+let at = 0;
+for (const p of parts) { bin.set(new Uint8Array(p.buffer), at); at = pad(at + p.byteLength); }
+const json = {
+  asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
+  nodes: [{ mesh: 0, name: "m5quad" }],
+  meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
+  materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { offset: [0.1, 0.2], scale: [0.5, 0.5] } } }, metallicFactor: 0.1, roughnessFactor: 0.6 } }],
+  textures: [{ source: 0, sampler: 0 }],
+  samplers: [{ wrapS: 33071, wrapT: 33071, magFilter: 9728, minFilter: 9728 }],
+  images: [{ uri: "data:image/png;base64," }],
+  accessors, bufferViews: views,
+  buffers: [{ byteLength: off, uri: "data:application/octet-stream;base64," + Buffer.from(bin).toString("base64") }],
+  extensions: { KHR_lights_punctual: { lights: [{ type: "point", color: [1, 0.8, 0.6], intensity: 6, range: 20 }] } },
+};
+json.nodes[0].extensions = { KHR_lights_punctual: { light: 0 } };
+const rc = engine.gltfImportExt(new TextEncoder().encode(JSON.stringify(json)), new Uint8Array(0), [], [], [tex]);
+fail("gltfImportExt", rc);
+engine.setPaused(true);
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m5gltf.bscene bytes=" + scene.length + " entities=" + engine.entityCount() + " lights=" + engine.lightCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m5gltf.bscene")))
+
+
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene"), (NODE_MAKE_M5GLTF, "parity_m5gltf.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
         if res.stdout.strip():
             print(res.stdout.strip())
+    res = run_node(["tools/make_m5_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m5.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -558,6 +619,18 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m4.bscene", "parity_m4gl")
         render_native_gl(OUT / "parity_m4.bscene", "parity_m4gl")
         results.extend(compare("parity_m4gl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m5gltf.bscene", "parity_m5gltf")
+        render_native(OUT / "parity_m5gltf.bscene", "parity_m5gltf")
+        results.extend(compare("parity_m5gltf", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m5gltf.bscene", "parity_m5gltfgl")
+        render_native_gl(OUT / "parity_m5gltf.bscene", "parity_m5gltfgl")
+        results.extend(compare("parity_m5gltfgl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m5.bscene", "parity_m5")
+        render_native(OUT / "parity_m5.bscene", "parity_m5")
+        results.extend(compare("parity_m5", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m5.bscene", "parity_m5gl")
+        render_native_gl(OUT / "parity_m5.bscene", "parity_m5gl")
+        results.extend(compare("parity_m5gl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

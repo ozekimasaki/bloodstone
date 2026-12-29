@@ -266,6 +266,7 @@ Linux / Windows 向けには、同じ操作系と HUD を持つ OpenGL 3.3 の�
 13. M2: テクスチャ（PNG / JPEG、決定的ミップ、sRGB）、PBR マップ（albedo / metalRough / normal / occlusion / emissive）、MASK / BLEND、Basic、環境キューブ IBL、スカイボックス、フォグがコアと 3 ホストで動作し、WebGL2 と Metal のパリティが M2 シーンでも閾値内に入る（OpenGL 3.3 はフィルタ誤差として同じ閾値）。`.bmat` v2 / `.bscene` v3 の往復と glTF 埋め込み画像の取り込みが動作する。
 14. M3: インスタンシング（1024 インスタンス = 1 ドロー / 影 1 ドロー）、LOD の距離選択、スプライト / ポイント / ライン、パーティクル（決定論的）、レンダーターゲット / ポストがコアと 3 ホストで動作し、パリティが閾値内に入る。`.bscene` v4 の往復が動作する。
 15. M4: クリップ / ミキサー（STEP / LINEAR / crossfade）、スキニング（RGBA32F パレット、影含む）、モーフターゲット（重み 8）がコアと 3 ホストで動作し、固定時刻パリティが閾値内に入る。glTF の animations / skins / morphs を取り込み、`.bscene` v5 の往復が動作する。
+16. M5: glTF 2.0 完全版（`.gltf` 外部バッファ / data URI / sparse / normalized / samplers / カメラ / `KHR_lights_punctual` / `KHR_texture_transform`）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライが 3 ホストで動作し、パリティが閾値内に入る。`.bscene` v6 の往復が動作する。
 
 ## 10. スコープ外
 
@@ -308,6 +309,7 @@ Linux / Windows 向けには、同じ操作系と HUD を持つ OpenGL 3.3 の�
 | Wave 8（M2） | テクスチャ・PBR マップ・透過・IBL・フォグ・スカイボックス、`.bmat` v2 / `.bscene` v3、glTF 埋め込み画像、3 ホストとエディタの対応 | 受け入れ条件 13 を満たす。ABI 3 / SCENE 3 / MATERIAL 2。 |
 | Wave 9（M3） | インスタンシング・LOD・スプライト・ポイント・ライン・パーティクル・RT・ポスト、`.bscene` v4、3 ホストの対応 | 受け入れ条件 14 を満たす。ABI 4 / SCENE 4。 |
 | Wave 10（M4） | アニメーションクリップ / ミキサー・スキニング・モーフ、glTF animations / skins / morphs、`.bscene` v5、3 ホストの対応 | 受け入れ条件 15 を満たす。ABI 5 / SCENE 5。 |
+| Wave 11（M5） | glTF 完全版・OBJ/STL/PLY・フライ操作・README 対比表・SPEC 確定、`.bscene` v6 | 受け入れ条件 16 を満たす。ABI 6 / SCENE 6。 |
 | M4〜M5（計画） | M4 アニメーションとスキニング、M5 追加ローダー | M4 で ABI 5 / SCENE 5、M5 で ABI 6 / SCENE 6。 |
 
 ## 13. リスクと対策

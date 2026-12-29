@@ -1,0 +1,1387 @@
+namespace bloodstone
+
+// M5: OBJ+MTL / STL / PLY importers. Fixed-capacity, allocation-free parsers
+// that build meshes through mesh_reserve / mesh_commit and entities through the
+// ECS helpers, mirroring the glTF importer. No heap containers are used.
+
+// ---- fixed capacities (stack-bounded; overflow returns BS_ERR_CAPACITY) ----
+pub const LD_MAX_V: u64 = 8192
+pub const LD_MAX_VT: u64 = 8192
+pub const LD_MAX_VN: u64 = 8192
+pub const LD_MAX_FACE_VERTS: u64 = 8192
+pub const LD_MAX_FACES: u64 = 4096
+pub const LD_MAX_MTL: u64 = 128
+pub const LD_MAX_MAPS: u64 = 64
+pub const LD_MAX_PROPS: u64 = 16
+pub const LD_NAME_CAP: u64 = 64
+
+// ---- little / big endian byte readers ----
+
+pub fn ld_le_u16(b: [u8], at: u64) -> u16 {
+    b[at].to_u16() | (b[at + 1u64].to_u16() << 8)
+}
+
+pub fn ld_be_u16(b: [u8], at: u64) -> u16 {
+    (b[at].to_u16() << 8) | b[at + 1u64].to_u16()
+}
+
+pub fn ld_le_u32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1u64].to_u32() << 8) | (b[at + 2u64].to_u32() << 16) | (b[at + 3u64].to_u32() << 24)
+}
+
+pub fn ld_be_u32(b: [u8], at: u64) -> u32 {
+    (b[at].to_u32() << 24) | (b[at + 1u64].to_u32() << 16) | (b[at + 2u64].to_u32() << 8) | b[at + 3u64].to_u32()
+}
+
+pub fn ld_le_f32(b: [u8], at: u64) -> f32 {
+    std.f32.from_bits(ld_le_u32(b, at))
+}
+
+pub fn ld_be_f32(b: [u8], at: u64) -> f32 {
+    std.f32.from_bits(ld_be_u32(b, at))
+}
+
+pub fn ld_le_f64(b: [u8], at: u64) -> f64 {
+    let lo = ld_le_u32(b, at).to_u64()
+    let hi = ld_le_u32(b, at + 4u64).to_u64()
+    std.f64.from_bits(lo | (hi << 32))
+}
+
+pub fn ld_be_f64(b: [u8], at: u64) -> f64 {
+    let hi = ld_be_u32(b, at).to_u64()
+    let lo = ld_be_u32(b, at + 4u64).to_u64()
+    std.f64.from_bits(lo | (hi << 32))
+}
+
+// ---- ASCII line / token helpers ----
+
+pub fn ld_is_inline_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 13u8
+}
+
+pub fn ld_skip_inline(src: [u8], p: u64, le: u64) -> u64 {
+    let mut_i = p
+    while mut_i < le && ld_is_inline_ws(src[mut_i]) {
+        mut_i += 1
+    }
+    mut_i
+}
+
+/// Index of the next '\n' at or after p, or src.len().
+pub fn ld_line_end(src: [u8], p: u64) -> u64 {
+    let mut_i = p
+    while mut_i < src.len() {
+        if src[mut_i] == 10u8 { return mut_i }
+        mut_i += 1
+    }
+    src.len()
+}
+
+/// Next whitespace-delimited token in [p, le). pos = start, val = end (exclusive).
+/// An empty token has pos == val.
+pub fn ld_token_span(src: [u8], p: u64, le: u64) -> PRes {
+    let mut_i = ld_skip_inline(src, p, le)
+    let start = mut_i
+    while mut_i < le && !ld_is_inline_ws(src[mut_i]) {
+        mut_i += 1
+    }
+    PRes { pos: start, val: mut_i.to_i64() }
+}
+
+pub fn ld_span_eq(src: [u8], s: u64, e: u64, lit: [u8]) -> bool {
+    if e - s != lit.len() { return false }
+    for i in 0..lit.len() {
+        if src[s + i] != lit[i] { return false }
+    }
+    true
+}
+
+/// Parse a single float token occupying exactly [s, e).
+pub fn ld_span_f32(src: [u8], s: u64, e: u64, mut out: [f32]) -> i32 {
+    let np = json_read_number(src, s, mut out)
+    if np == JSON_ERR || np != e { return BS_ERR_FORMAT }
+    if std.f32.is_nan(out[0]) { return BS_ERR_RANGE }
+    BS_OK
+}
+
+/// Parse a signed integer token occupying exactly [s, e).
+pub fn ld_span_int(src: [u8], s: u64, e: u64, mut out: [i64]) -> i32 {
+    let mut_i = s
+    let mut_neg = false
+    if mut_i < e && src[mut_i] == 45u8 {
+        mut_neg = true
+        mut_i += 1
+    }
+    if mut_i >= e { return BS_ERR_FORMAT }
+    let mut_v: i64 = 0
+    while mut_i < e {
+        let c = src[mut_i]
+        if c < 48u8 || c > 57u8 { return BS_ERR_FORMAT }
+        mut_v = mut_v * 10 + (c - 48u8).to_i64()
+        if mut_v > 2147483647i64 { return BS_ERR_RANGE }
+        mut_i += 1
+    }
+    if mut_neg { mut_v = -mut_v }
+    out[0] = mut_v
+    BS_OK
+}
+
+/// Copy src[s..e) into out, truncated to LD_NAME_CAP. Returns the copied length.
+pub fn ld_copy_name(src: [u8], s: u64, e: u64, mut out: [u8]) -> u64 {
+    let mut_n = e - s
+    if mut_n > LD_NAME_CAP { mut_n = LD_NAME_CAP }
+    for i in 0..mut_n { out[i] = src[s + i] }
+    mut_n
+}
+
+/// Resolve a 1-based (positive) or relative (negative) OBJ index to 0-based, or -1.
+pub fn ld_resolve(raw: i64, count: u64) -> i64 {
+    let c = count.to_i64()
+    let mut_a: i64 = -1
+    if raw > 0 { mut_a = raw - 1 } else if raw < 0 { mut_a = c + raw }
+    if mut_a < 0 || mut_a >= c { return -1 }
+    mut_a
+}
+
+// ---- shared materials ----
+
+priv fn ld_default_material(mut w: World) -> i32 {
+    let fd = w.material_find("default")
+    if fd >= 0 { return fd }
+    let spec: [f32; 32] = [0.0, 0.8, 0.8, 0.8, 1.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    w.material_add(spec, "default")
+}
+
+priv fn ld_vcol_material(mut w: World) -> i32 {
+    let fd = w.material_find("vertex_color")
+    if fd >= 0 { return fd }
+    let spec: [f32; 32] = [0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    w.material_add(spec, "vertex_color")
+}
+
+priv fn ld_add_entity(mut w: World, mesh: i32, mat: i32, name: [u8]) -> i32 {
+    let e = w.entity_add(mesh, mat)
+    if e < 0 { return e }
+    let trs: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    let rcT = w.entity_set_transform(e, trs)
+    if rcT != BS_OK { return rcT }
+    let rcF = w.entity_set_flags(e, 1u32, 1u32)
+    if rcF != BS_OK { return rcF }
+    let rcN = w.entity_set_name(e, name)
+    if rcN != BS_OK { return rcN }
+    e
+}
+
+// ---- MTL ----
+
+struct MtlState {
+    cur_spec: [f32; 32] = [0.0; 32]
+    cur_name: [u8; 64] = [0u8; 64]
+    cur_name_len: u64 = 0
+    has_cur: u8 = 0
+    mtl_names: [u8; 8192] = [0u8; 8192]
+    mtl_lens: [u64; 128] = [0u64; 128]
+    mtl_slots: [i32; 128] = [0i32; 128]
+    mtl_count: u64 = 0
+    map_names: [u8; 4096] = [0u8; 4096]
+    map_lens: [u64; 64] = [0u64; 64]
+    map_tids: [u32; 64] = [0u32; 64]
+    map_count: u64 = 0
+}
+
+priv fn mtl_spec_default(mut spec: [f32]) {
+    for i in 0..32u64 { spec[i] = 0.0 }
+    spec[1] = 0.8
+    spec[2] = 0.8
+    spec[3] = 0.8
+    spec[4] = 1.0
+    spec[6] = 0.5
+    spec[21] = 0.5
+    spec[22] = 1.0
+    spec[23] = 1.0
+    spec[26] = 1.0
+    spec[27] = 1.0
+}
+
+priv fn mtl_read1(src: [u8], p: u64, le: u64, mut out: [f32]) -> i32 {
+    let tk = ld_token_span(src, p, le)
+    if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+    ld_span_f32(src, tk.pos, tk.val.to_u64(), mut out)
+}
+
+priv fn mtl_read3(src: [u8], p: u64, le: u64, mut spec: [f32], base: u64) -> i32 {
+    let mut_pp = p
+    let mut_one: [f32; 1] = [0.0]
+    for k in 0..3u64 {
+        let tk = ld_token_span(src, mut_pp, le)
+        if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+        let rc = ld_span_f32(src, tk.pos, tk.val.to_u64(), mut mut_one)
+        if rc != BS_OK { return rc }
+        spec[base + k] = mut_one[0]
+        mut_pp = tk.val.to_u64()
+    }
+    BS_OK
+}
+
+priv fn mtl_flush(mut w: World, mut ms: MtlState) -> i32 {
+    if ms.mtl_count >= LD_MAX_MTL { return BS_ERR_CAPACITY }
+    let slot = w.material_add(ms.cur_spec, ms.cur_name[0..ms.cur_name_len])
+    if slot < 0 { return slot }
+    let idx = ms.mtl_count
+    let base = idx * LD_NAME_CAP
+    for i in 0..ms.cur_name_len { ms.mtl_names[base + i] = ms.cur_name[i] }
+    ms.mtl_lens[idx] = ms.cur_name_len
+    ms.mtl_slots[idx] = slot
+    ms.mtl_count += 1
+    ms.has_cur = 0
+    BS_OK
+}
+
+/// Assign a texture id to a map_Kd filename, deduplicated by first appearance.
+priv fn mtl_map_tid(mut ms: MtlState, src: [u8], s: u64, e: u64, tex_ids: [u32]) -> i32 {
+    let n = e - s
+    if n <= LD_NAME_CAP {
+        for j in 0..ms.map_count {
+            if ms.map_lens[j] == n {
+                let mut_same = true
+                let base = j * LD_NAME_CAP
+                for k in 0..n {
+                    if ms.map_names[base + k] != src[s + k] { mut_same = false }
+                }
+                if mut_same { return ms.map_tids[j].to_i32() }
+            }
+        }
+    }
+    if ms.map_count >= LD_MAX_MAPS { return BS_ERR_CAPACITY }
+    let idx = ms.map_count
+    let mut_tid: u32 = 0
+    if idx < tex_ids.len() { mut_tid = tex_ids[idx] }
+    let mut_cn = n
+    if mut_cn > LD_NAME_CAP { mut_cn = LD_NAME_CAP }
+    let base = idx * LD_NAME_CAP
+    for k in 0..mut_cn { ms.map_names[base + k] = src[s + k] }
+    ms.map_lens[idx] = n
+    ms.map_tids[idx] = mut_tid
+    ms.map_count += 1
+    mut_tid.to_i32()
+}
+
+priv fn mtl_find(ms: MtlState, src: [u8], s: u64, e: u64) -> i32 {
+    let mut_n = e - s
+    if mut_n > LD_NAME_CAP { mut_n = LD_NAME_CAP }
+    for j in 0..ms.mtl_count {
+        if ms.mtl_lens[j] == mut_n {
+            let mut_same = true
+            let base = j * LD_NAME_CAP
+            for k in 0..mut_n {
+                if ms.mtl_names[base + k] != src[s + k] { mut_same = false }
+            }
+            if mut_same { return ms.mtl_slots[j] }
+        }
+    }
+    -1
+}
+
+priv fn obj_parse_mtl(mut w: World, mtl: [u8], tex_ids: [u32], mut ms: MtlState) -> i32 {
+    let mut_ls: u64 = 0
+    let mut_one: [f32; 1] = [0.0]
+    while mut_ls < mtl.len() {
+        let le = ld_line_end(mtl, mut_ls)
+        let t0 = ld_token_span(mtl, mut_ls, le)
+        let ts = t0.pos
+        let te = t0.val.to_u64()
+        if ts == te {
+            mut_ls = le + 1
+            continue
+        }
+        if ld_span_eq(mtl, ts, te, "newmtl") {
+            if ms.has_cur != 0u8 {
+                let rc = mtl_flush(mut w, mut ms)
+                if rc < 0 { return rc }
+            }
+            let tk = ld_token_span(mtl, te, le)
+            if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+            ms.cur_name_len = ld_copy_name(mtl, tk.pos, tk.val.to_u64(), mut ms.cur_name)
+            mtl_spec_default(mut ms.cur_spec)
+            ms.has_cur = 1
+        } else if ms.has_cur != 0u8 {
+            if ld_span_eq(mtl, ts, te, "Kd") {
+                let rc = mtl_read3(mtl, te, le, mut ms.cur_spec, 1u64)
+                if rc != BS_OK { return rc }
+            } else if ld_span_eq(mtl, ts, te, "Ns") {
+                let rc = mtl_read1(mtl, te, le, mut mut_one)
+                if rc != BS_OK { return rc }
+                ms.cur_spec[6] = clampf(1.0 - mut_one[0] / 1000.0, 0.0, 1.0)
+            } else if ld_span_eq(mtl, ts, te, "d") {
+                let rc = mtl_read1(mtl, te, le, mut mut_one)
+                if rc != BS_OK { return rc }
+                ms.cur_spec[4] = clampf(mut_one[0], 0.0, 1.0)
+                if mut_one[0] < 1.0 {
+                    ms.cur_spec[15] = (ms.cur_spec[15].to_u32() | MAT_FLAG_ALPHA_BLEND).to_f32()
+                }
+            } else if ld_span_eq(mtl, ts, te, "map_Kd") {
+                let tk = ld_token_span(mtl, te, le)
+                if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+                let tid = mtl_map_tid(mut ms, mtl, tk.pos, tk.val.to_u64(), tex_ids)
+                if tid < 0 { return tid }
+                ms.cur_spec[16] = tid.to_f32()
+            }
+        }
+        mut_ls = le + 1
+    }
+    if ms.has_cur != 0u8 {
+        let rc = mtl_flush(mut w, mut ms)
+        if rc < 0 { return rc }
+    }
+    BS_OK
+}
+
+// ---- OBJ ----
+
+struct ObjState {
+    pos: [f32; 24576] = [0.0; 24576]
+    pos_count: u64 = 0
+    uv: [f32; 16384] = [0.0; 16384]
+    uv_count: u64 = 0
+    nrm: [f32; 24576] = [0.0; 24576]
+    nrm_count: u64 = 0
+    fv_keys: [u64; 8192] = [0u64; 8192]
+    fv_count: u64 = 0
+    face_off: [u32; 4096] = [0u32; 4096]
+    face_n: [u32; 4096] = [0u32; 4096]
+    face_count: u64 = 0
+    cur_mat: i32 = 0
+    group_name: [u8; 64] = [0u8; 64]
+    group_name_len: u64 = 0
+}
+
+/// Parse one `v/vt/vn` face reference. out[0]=v(0-based), out[1]=vt+1 or 0, out[2]=vn+1 or 0.
+priv fn ld_face_ref(src: [u8], ts: u64, te: u64, nv: u64, nt: u64, nn: u64, mut out: [i64]) -> i32 {
+    let mut_tmp: [i64; 1] = [0i64]
+    let mut_i = ts
+    let mut_sl = mut_i
+    while mut_sl < te && src[mut_sl] != 47u8 { mut_sl += 1 }
+    if ld_span_int(src, mut_i, mut_sl, mut mut_tmp) != BS_OK { return BS_ERR_FORMAT }
+    let va = ld_resolve(mut_tmp[0], nv)
+    if va < 0 { return BS_ERR_FORMAT }
+    out[0] = va
+    out[1] = 0
+    out[2] = 0
+    if mut_sl >= te { return BS_OK }
+    mut_i = mut_sl + 1
+    mut_sl = mut_i
+    while mut_sl < te && src[mut_sl] != 47u8 { mut_sl += 1 }
+    if mut_sl > mut_i {
+        if ld_span_int(src, mut_i, mut_sl, mut mut_tmp) != BS_OK { return BS_ERR_FORMAT }
+        let ta = ld_resolve(mut_tmp[0], nt)
+        if ta < 0 { return BS_ERR_FORMAT }
+        out[1] = ta + 1
+    }
+    if mut_sl >= te { return BS_OK }
+    mut_i = mut_sl + 1
+    if mut_i >= te { return BS_OK }
+    if ld_span_int(src, mut_i, te, mut mut_tmp) != BS_OK { return BS_ERR_FORMAT }
+    let na = ld_resolve(mut_tmp[0], nn)
+    if na < 0 { return BS_ERR_FORMAT }
+    out[2] = na + 1
+    BS_OK
+}
+
+priv fn ld_pack_key(v: i64, t: i64, n: i64) -> u64 {
+    v.to_u64() | (t.to_u64() << 14) | (n.to_u64() << 28)
+}
+
+/// Build one mesh + entity from the accumulated segment. Returns 1 if added, 0 if empty.
+priv fn obj_flush(mut w: World, mut st: ObjState) -> i32 {
+    if st.fv_count == 0u64 { return 0 }
+    let mut_ni: u64 = 0
+    for f in 0..st.face_count {
+        let fn_ = st.face_n[f].to_u64()
+        if fn_ < 3u64 { return BS_ERR_FORMAT }
+        mut_ni += (fn_ - 2u64) * 3u64
+    }
+    let mut_rsv: [u32; 3] = [0u32, 0u32, 0u32]
+    let rcR = w.mesh_reserve(st.fv_count, mut_ni, mut mut_rsv)
+    if rcR != BS_OK { return rcR }
+    let slot = mut_rsv[0].to_u64()
+    let vo = mut_rsv[1].to_u64()
+    let io = mut_rsv[2].to_u64()
+    let mut_keys: [u64; 8192] = [0u64; 8192]
+    let mut_nva: u64 = 0
+    let mut_ii: u64 = 0
+    for f in 0..st.face_count {
+        let off = st.face_off[f].to_u64()
+        let cnt = st.face_n[f].to_u64()
+        let mut_t: u64 = 0
+        while mut_t + 2u64 < cnt {
+            let mut_c: u64 = 0
+            while mut_c < 3u64 {
+                let mut_ri = off
+                if mut_c == 1u64 { mut_ri = off + 1u64 + mut_t }
+                if mut_c == 2u64 { mut_ri = off + 2u64 + mut_t }
+                let key = st.fv_keys[mut_ri]
+                let mut_found: i64 = -1
+                let mut_j: u64 = 0
+                while mut_j < mut_nva {
+                    if mut_keys[mut_j] == key {
+                        mut_found = mut_j.to_i64()
+                        break
+                    }
+                    mut_j += 1
+                }
+                let mut_idx: u64 = 0
+                if mut_found >= 0 {
+                    mut_idx = mut_found.to_u64()
+                } else {
+                    mut_idx = mut_nva
+                    mut_keys[mut_nva] = key
+                    let v = key & 16383u64
+                    let tt = (key >> 14) & 16383u64
+                    let nn = (key >> 28) & 16383u64
+                    let pb = v * 3u64
+                    let mut_u: f32 = 0.0
+                    let mut_vv: f32 = 0.0
+                    if tt > 0u64 {
+                        let tb = (tt - 1u64) * 2u64
+                        mut_u = st.uv[tb]
+                        mut_vv = st.uv[tb + 1u64]
+                    }
+                    let mut_nx: f32 = 0.0
+                    let mut_ny: f32 = 0.0
+                    let mut_nz: f32 = 0.0
+                    if nn > 0u64 {
+                        let nb = (nn - 1u64) * 3u64
+                        mut_nx = st.nrm[nb]
+                        mut_ny = st.nrm[nb + 1u64]
+                        mut_nz = st.nrm[nb + 2u64]
+                    }
+                    w.verts[vo + mut_nva] = Vtx {
+                        px: st.pos[pb], py: st.pos[pb + 1u64], pz: st.pos[pb + 2u64],
+                        nx: mut_nx, ny: mut_ny, nz: mut_nz,
+                        u: mut_u, v: mut_vv,
+                        tx: 0.0, ty: 0.0, tz: 0.0, tw: 1.0,
+                        cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0,
+                    }
+                    mut_nva += 1
+                }
+                w.indices[io + mut_ii] = mut_idx.to_u32()
+                mut_ii += 1
+                mut_c += 1
+            }
+            mut_t += 1
+        }
+    }
+    // Accumulate face normals into vertices that had no vn, then normalize all.
+    let mut_ia: u64 = 0
+    while mut_ia + 2u64 < mut_ii {
+        let i0 = w.indices[io + mut_ia].to_u64()
+        let i1 = w.indices[io + mut_ia + 1u64].to_u64()
+        let i2 = w.indices[io + mut_ia + 2u64].to_u64()
+        let p0 = w.verts[vo + i0]
+        let p1 = w.verts[vo + i1]
+        let p2 = w.verts[vo + i2]
+        let e1x = p1.px - p0.px
+        let e1y = p1.py - p0.py
+        let e1z = p1.pz - p0.pz
+        let e2x = p2.px - p0.px
+        let e2y = p2.py - p0.py
+        let e2z = p2.pz - p0.pz
+        let cx = e1y * e2z - e1z * e2y
+        let cy = e1z * e2x - e1x * e2z
+        let cz = e1x * e2y - e1y * e2x
+        let mut_c: u64 = 0
+        while mut_c < 3u64 {
+            let mut_vi = i0
+            if mut_c == 1u64 { mut_vi = i1 }
+            if mut_c == 2u64 { mut_vi = i2 }
+            if ((mut_keys[mut_vi] >> 28) & 16383u64) == 0u64 {
+                w.verts[vo + mut_vi].nx += cx
+                w.verts[vo + mut_vi].ny += cy
+                w.verts[vo + mut_vi].nz += cz
+            }
+            mut_c += 1
+        }
+        mut_ia += 3
+    }
+    for k in 0..mut_nva {
+        let nx = w.verts[vo + k].nx
+        let ny = w.verts[vo + k].ny
+        let nz = w.verts[vo + k].nz
+        let len = std.f32.sqrt(nx * nx + ny * ny + nz * nz)
+        if len > 1e-12 {
+            w.verts[vo + k].nx = nx / len
+            w.verts[vo + k].ny = ny / len
+            w.verts[vo + k].nz = nz / len
+        } else {
+            w.verts[vo + k].nx = 0.0
+            w.verts[vo + k].ny = 1.0
+            w.verts[vo + k].nz = 0.0
+        }
+    }
+    mesh_gen_tangents(mut w, vo, io, mut_nva, mut_ii)
+    let mut_mn: [u8; 64] = [0u8; 64]
+    let mut_mnl = st.group_name_len
+    if mut_mnl == 0u64 {
+        mut_mnl = ld_copy_name("obj", 0u64, 3u64, mut mut_mn)
+    } else {
+        for i in 0..mut_mnl { mut_mn[i] = st.group_name[i] }
+    }
+    let rcC = w.mesh_commit(slot, vo, io, mut_nva, mut_ii, mut_mn[0..mut_mnl])
+    if rcC < 0 { return rcC }
+    let e = ld_add_entity(mut w, slot.to_i32(), st.cur_mat, mut_mn[0..mut_mnl])
+    if e < 0 { return e }
+    1
+}
+
+/// Import OBJ geometry with an optional MTL sidecar. tex_ids maps map_Kd files
+/// (in first-appearance order) to engine texture ids; 0 means no texture.
+/// Returns the number of entities added, or a negative BS_ERR_* code.
+pub fn World.obj_import(mut w: World, obj: [u8], mtl: [u8], tex_ids: [u32]) -> i32 {
+    let mut_ms = MtlState {}
+    let rcM = obj_parse_mtl(mut w, mtl, tex_ids, mut mut_ms)
+    if rcM != BS_OK { return rcM }
+    let def = ld_default_material(mut w)
+    if def < 0 { return def }
+    let mut_st = ObjState {}
+    mut_st.cur_mat = def
+    mut_st.group_name_len = ld_copy_name("obj", 0u64, 3u64, mut mut_st.group_name)
+    let mut_added: i32 = 0
+    let mut_ls: u64 = 0
+    let mut_one: [f32; 1] = [0.0]
+    let mut_ref: [i64; 3] = [0i64, 0i64, 0i64]
+    while mut_ls < obj.len() {
+        let le = ld_line_end(obj, mut_ls)
+        let t0 = ld_token_span(obj, mut_ls, le)
+        let ts = t0.pos
+        let te = t0.val.to_u64()
+        if ts == te {
+            mut_ls = le + 1
+            continue
+        }
+        if ld_span_eq(obj, ts, te, "v") {
+            if mut_st.pos_count >= LD_MAX_V { return BS_ERR_CAPACITY }
+            let mut_p = te
+            let mut_vals: [f32; 3] = [0.0, 0.0, 0.0]
+            for k in 0..3u64 {
+                let tk = ld_token_span(obj, mut_p, le)
+                if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+                let rc = ld_span_f32(obj, tk.pos, tk.val.to_u64(), mut mut_one)
+                if rc != BS_OK { return rc }
+                mut_vals[k] = mut_one[0]
+                mut_p = tk.val.to_u64()
+            }
+            let b = mut_st.pos_count * 3u64
+            mut_st.pos[b] = mut_vals[0]
+            mut_st.pos[b + 1u64] = mut_vals[1]
+            mut_st.pos[b + 2u64] = mut_vals[2]
+            mut_st.pos_count += 1
+        } else if ld_span_eq(obj, ts, te, "vt") {
+            if mut_st.uv_count >= LD_MAX_VT { return BS_ERR_CAPACITY }
+            let tk = ld_token_span(obj, te, le)
+            if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+            let rc = ld_span_f32(obj, tk.pos, tk.val.to_u64(), mut mut_one)
+            if rc != BS_OK { return rc }
+            let b = mut_st.uv_count * 2u64
+            mut_st.uv[b] = mut_one[0]
+            mut_st.uv[b + 1u64] = 0.0
+            let tk2 = ld_token_span(obj, tk.val.to_u64(), le)
+            if tk2.pos != tk2.val.to_u64() {
+                let rc2 = ld_span_f32(obj, tk2.pos, tk2.val.to_u64(), mut mut_one)
+                if rc2 != BS_OK { return rc2 }
+                mut_st.uv[b + 1u64] = mut_one[0]
+            }
+            mut_st.uv_count += 1
+        } else if ld_span_eq(obj, ts, te, "vn") {
+            if mut_st.nrm_count >= LD_MAX_VN { return BS_ERR_CAPACITY }
+            let mut_p = te
+            let mut_vals: [f32; 3] = [0.0, 0.0, 0.0]
+            for k in 0..3u64 {
+                let tk = ld_token_span(obj, mut_p, le)
+                if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+                let rc = ld_span_f32(obj, tk.pos, tk.val.to_u64(), mut mut_one)
+                if rc != BS_OK { return rc }
+                mut_vals[k] = mut_one[0]
+                mut_p = tk.val.to_u64()
+            }
+            let b = mut_st.nrm_count * 3u64
+            mut_st.nrm[b] = mut_vals[0]
+            mut_st.nrm[b + 1u64] = mut_vals[1]
+            mut_st.nrm[b + 2u64] = mut_vals[2]
+            mut_st.nrm_count += 1
+        } else if ld_span_eq(obj, ts, te, "f") {
+            let mut_p = te
+            let fstart = mut_st.fv_count
+            let mut_fnref: u64 = 0
+            loop {
+                let tk = ld_token_span(obj, mut_p, le)
+                if tk.pos == tk.val.to_u64() { break }
+                let rc = ld_face_ref(obj, tk.pos, tk.val.to_u64(), mut_st.pos_count, mut_st.uv_count, mut_st.nrm_count, mut mut_ref)
+                if rc != BS_OK { return rc }
+                if mut_st.fv_count >= LD_MAX_FACE_VERTS { return BS_ERR_CAPACITY }
+                mut_st.fv_keys[mut_st.fv_count] = ld_pack_key(mut_ref[0], mut_ref[1], mut_ref[2])
+                mut_st.fv_count += 1
+                mut_fnref += 1
+                mut_p = tk.val.to_u64()
+            }
+            if mut_fnref < 3u64 { return BS_ERR_FORMAT }
+            if mut_st.face_count >= LD_MAX_FACES { return BS_ERR_CAPACITY }
+            mut_st.face_off[mut_st.face_count] = fstart.to_u32()
+            mut_st.face_n[mut_st.face_count] = mut_fnref.to_u32()
+            mut_st.face_count += 1
+        } else if ld_span_eq(obj, ts, te, "g") || ld_span_eq(obj, ts, te, "o") {
+            let rc = obj_flush(mut w, mut mut_st)
+            if rc < 0 { return rc }
+            mut_added += rc
+            mut_st.fv_count = 0
+            mut_st.face_count = 0
+            let tk = ld_token_span(obj, te, le)
+            if tk.pos != tk.val.to_u64() {
+                mut_st.group_name_len = ld_copy_name(obj, tk.pos, tk.val.to_u64(), mut mut_st.group_name)
+            }
+        } else if ld_span_eq(obj, ts, te, "usemtl") {
+            let rc = obj_flush(mut w, mut mut_st)
+            if rc < 0 { return rc }
+            mut_added += rc
+            mut_st.fv_count = 0
+            mut_st.face_count = 0
+            let tk = ld_token_span(obj, te, le)
+            if tk.pos != tk.val.to_u64() {
+                let slot = mtl_find(mut_ms, obj, tk.pos, tk.val.to_u64())
+                if slot >= 0 { mut_st.cur_mat = slot } else { mut_st.cur_mat = def }
+            }
+        }
+        mut_ls = le + 1
+    }
+    let rcF = obj_flush(mut w, mut mut_st)
+    if rcF < 0 { return rcF }
+    mut_added += rcF
+    if mut_st.pos_count == 0u64 { return BS_ERR_FORMAT }
+    mut_added
+}
+
+// ---- STL ----
+
+priv fn stl_has_facet(src: [u8]) -> bool {
+    if src.len() < 5u64 { return false }
+    let mut_i: u64 = 0
+    while mut_i + 5u64 <= src.len() {
+        if src[mut_i] == 102u8 && src[mut_i + 1u64] == 97u8 && src[mut_i + 2u64] == 99u8 && src[mut_i + 3u64] == 101u8 && src[mut_i + 4u64] == 116u8 {
+            return true
+        }
+        mut_i += 1
+    }
+    false
+}
+
+priv fn stl_finish(mut w: World, slot: u64, vo: u64, io: u64, nv: u64, ni: u64) -> i32 {
+    for k in 0..ni { w.indices[io + k] = k.to_u32() }
+    mesh_gen_tangents(mut w, vo, io, nv, ni)
+    let rcC = w.mesh_commit(slot, vo, io, nv, ni, "stl")
+    if rcC < 0 { return rcC }
+    let mat = ld_default_material(mut w)
+    if mat < 0 { return mat }
+    let e = ld_add_entity(mut w, slot.to_i32(), mat, "stl")
+    if e < 0 { return e }
+    1
+}
+
+priv fn stl_binary(mut w: World, bytes: [u8]) -> i32 {
+    if bytes.len() < 84u64 { return BS_ERR_FORMAT }
+    let count = ld_le_u32(bytes, 80u64).to_u64()
+    if count == 0u64 { return BS_ERR_FORMAT }
+    if count > MAX_VERTICES / 3u64 { return BS_ERR_CAPACITY }
+    let need = 84u64 + count * 50u64
+    if bytes.len() < need { return BS_ERR_FORMAT }
+    let nv = count * 3u64
+    let mut_rsv: [u32; 3] = [0u32, 0u32, 0u32]
+    let rcR = w.mesh_reserve(nv, nv, mut mut_rsv)
+    if rcR != BS_OK { return rcR }
+    let slot = mut_rsv[0].to_u64()
+    let vo = mut_rsv[1].to_u64()
+    let io = mut_rsv[2].to_u64()
+    let mut_f: u64 = 0
+    while mut_f < count {
+        let base = 84u64 + mut_f * 50u64
+        let nx = ld_le_f32(bytes, base)
+        let ny = ld_le_f32(bytes, base + 4u64)
+        let nz = ld_le_f32(bytes, base + 8u64)
+        if std.f32.is_nan(nx) || std.f32.is_nan(ny) || std.f32.is_nan(nz) { return BS_ERR_RANGE }
+        let nlen = std.f32.sqrt(nx * nx + ny * ny + nz * nz)
+        let mut_nnx: f32 = 0.0
+        let mut_nny: f32 = 1.0
+        let mut_nnz: f32 = 0.0
+        if nlen > 1e-12 {
+            mut_nnx = nx / nlen
+            mut_nny = ny / nlen
+            mut_nnz = nz / nlen
+        }
+        let mut_c: u64 = 0
+        while mut_c < 3u64 {
+            let vb = base + 12u64 + mut_c * 12u64
+            let px = ld_le_f32(bytes, vb)
+            let py = ld_le_f32(bytes, vb + 4u64)
+            let pz = ld_le_f32(bytes, vb + 8u64)
+            if std.f32.is_nan(px) || std.f32.is_nan(py) || std.f32.is_nan(pz) { return BS_ERR_RANGE }
+            w.verts[vo + mut_f * 3u64 + mut_c] = Vtx {
+                px: px, py: py, pz: pz,
+                nx: mut_nnx, ny: mut_nny, nz: mut_nnz,
+                u: 0.0, v: 0.0, tx: 0.0, ty: 0.0, tz: 0.0, tw: 1.0,
+                cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0,
+            }
+            mut_c += 1
+        }
+        mut_f += 1
+    }
+    stl_finish(mut w, slot, vo, io, nv, nv)
+}
+
+/// Parse one ASCII facet starting at its `facet` line; returns the line position
+/// after `endfacet`, or a negative error.
+priv fn stl_ascii_facet(mut w: World, bytes: [u8], ls: u64, vo: u64, f: u64) -> i64 {
+    let le = ld_line_end(bytes, ls)
+    let t0 = ld_token_span(bytes, ls, le)
+    let mut_p = t0.val.to_u64()
+    let tk = ld_token_span(bytes, mut_p, le)
+    if tk.pos == tk.val.to_u64() || !ld_span_eq(bytes, tk.pos, tk.val.to_u64(), "normal") {
+        return BS_ERR_FORMAT.to_i64()
+    }
+    mut_p = tk.val.to_u64()
+    let mut_nrm: [f32; 3] = [0.0, 0.0, 0.0]
+    let mut_one: [f32; 1] = [0.0]
+    for k in 0..3u64 {
+        let t = ld_token_span(bytes, mut_p, le)
+        if t.pos == t.val.to_u64() { return BS_ERR_FORMAT.to_i64() }
+        let rc = ld_span_f32(bytes, t.pos, t.val.to_u64(), mut mut_one)
+        if rc != BS_OK { return rc.to_i64() }
+        mut_nrm[k] = mut_one[0]
+        mut_p = t.val.to_u64()
+    }
+    let nlen = std.f32.sqrt(mut_nrm[0] * mut_nrm[0] + mut_nrm[1] * mut_nrm[1] + mut_nrm[2] * mut_nrm[2])
+    let mut_nnx: f32 = 0.0
+    let mut_nny: f32 = 1.0
+    let mut_nnz: f32 = 0.0
+    if nlen > 1e-12 {
+        mut_nnx = mut_nrm[0] / nlen
+        mut_nny = mut_nrm[1] / nlen
+        mut_nnz = mut_nrm[2] / nlen
+    }
+    let mut_ls2 = le + 1u64
+    let mut_got: u64 = 0
+    while mut_ls2 < bytes.len() {
+        let le2 = ld_line_end(bytes, mut_ls2)
+        let v0 = ld_token_span(bytes, mut_ls2, le2)
+        if v0.pos != v0.val.to_u64() {
+            if ld_span_eq(bytes, v0.pos, v0.val.to_u64(), "vertex") {
+                if mut_got >= 3u64 { return BS_ERR_FORMAT.to_i64() }
+                let mut_vp = v0.val.to_u64()
+                let mut_pos: [f32; 3] = [0.0, 0.0, 0.0]
+                for k in 0..3u64 {
+                    let t = ld_token_span(bytes, mut_vp, le2)
+                    if t.pos == t.val.to_u64() { return BS_ERR_FORMAT.to_i64() }
+                    let rc = ld_span_f32(bytes, t.pos, t.val.to_u64(), mut mut_one)
+                    if rc != BS_OK { return rc.to_i64() }
+                    mut_pos[k] = mut_one[0]
+                    mut_vp = t.val.to_u64()
+                }
+                w.verts[vo + f * 3u64 + mut_got] = Vtx {
+                    px: mut_pos[0], py: mut_pos[1], pz: mut_pos[2],
+                    nx: mut_nnx, ny: mut_nny, nz: mut_nnz,
+                    u: 0.0, v: 0.0, tx: 0.0, ty: 0.0, tz: 0.0, tw: 1.0,
+                    cr: 1.0, cg: 1.0, cb: 1.0, ca: 1.0,
+                }
+                mut_got += 1
+            } else if ld_span_eq(bytes, v0.pos, v0.val.to_u64(), "endfacet") {
+                if mut_got != 3u64 { return BS_ERR_FORMAT.to_i64() }
+                return (le2 + 1u64).to_i64()
+            }
+        }
+        mut_ls2 = le2 + 1u64
+    }
+    BS_ERR_FORMAT.to_i64()
+}
+
+priv fn stl_ascii(mut w: World, bytes: [u8]) -> i32 {
+    let mut_count: u64 = 0
+    let mut_ls: u64 = 0
+    while mut_ls < bytes.len() {
+        let le = ld_line_end(bytes, mut_ls)
+        let t0 = ld_token_span(bytes, mut_ls, le)
+        if t0.pos != t0.val.to_u64() && ld_span_eq(bytes, t0.pos, t0.val.to_u64(), "facet") {
+            mut_count += 1
+        }
+        mut_ls = le + 1u64
+    }
+    if mut_count == 0u64 { return BS_ERR_FORMAT }
+    if mut_count > MAX_VERTICES / 3u64 { return BS_ERR_CAPACITY }
+    let nv = mut_count * 3u64
+    let mut_rsv: [u32; 3] = [0u32, 0u32, 0u32]
+    let rcR = w.mesh_reserve(nv, nv, mut mut_rsv)
+    if rcR != BS_OK { return rcR }
+    let slot = mut_rsv[0].to_u64()
+    let vo = mut_rsv[1].to_u64()
+    let io = mut_rsv[2].to_u64()
+    let mut_f: u64 = 0
+    mut_ls = 0
+    while mut_f < mut_count {
+        let mut_found = false
+        while mut_ls < bytes.len() {
+            let le = ld_line_end(bytes, mut_ls)
+            let t0 = ld_token_span(bytes, mut_ls, le)
+            if t0.pos != t0.val.to_u64() && ld_span_eq(bytes, t0.pos, t0.val.to_u64(), "facet") {
+                mut_found = true
+                let rc = stl_ascii_facet(mut w, bytes, mut_ls, vo, mut_f)
+                if rc < 0 { return rc.to_i32() }
+                mut_ls = rc.to_u64()
+                break
+            }
+            mut_ls = le + 1u64
+        }
+        if !mut_found { return BS_ERR_FORMAT }
+        mut_f += 1
+    }
+    stl_finish(mut w, slot, vo, io, nv, nv)
+}
+
+/// Import an STL file (ASCII or binary). Returns entities added (1) or a negative error.
+pub fn World.stl_import(mut w: World, bytes: [u8]) -> i32 {
+    if bytes.len() == 0u64 { return BS_ERR_FORMAT }
+    if bytes_starts_with(bytes, "solid") && stl_has_facet(bytes) {
+        return stl_ascii(mut w, bytes)
+    }
+    stl_binary(mut w, bytes)
+}
+
+// ---- PLY ----
+
+struct PlyHeader {
+    format: u32 = 0u32
+    has_format: u8 = 0u8
+    vertex_count: u64 = 0
+    face_count: u64 = 0
+    has_face: u8 = 0u8
+    data_start: u64 = 0
+    prop_count: u64 = 0
+    prop_id: [u32; 16] = [0u32; 16]
+    prop_type: [u32; 16] = [0u32; 16]
+    prop_off: [u64; 16] = [0u64; 16]
+    stride: u64 = 0
+    has_normal: u8 = 0u8
+    has_color: u8 = 0u8
+    face_count_type: u32 = 1u32
+    face_idx_type: u32 = 4u32
+}
+
+/// vertex property type code: 0 = uchar(1), 1 = float(4), 2 = double(8); -1 unsupported.
+priv fn ply_type_code(src: [u8], s: u64, e: u64) -> i32 {
+    if ld_span_eq(src, s, e, "uchar") || ld_span_eq(src, s, e, "uint8") { return 0 }
+    if ld_span_eq(src, s, e, "float") || ld_span_eq(src, s, e, "float32") { return 1 }
+    if ld_span_eq(src, s, e, "double") || ld_span_eq(src, s, e, "float64") { return 2 }
+    -1
+}
+
+priv fn ply_type_size(code: u32) -> u64 {
+    if code == 0u32 { return 1u64 }
+    if code == 1u32 { return 4u64 }
+    8u64
+}
+
+/// list element type size by name; -1 unsupported.
+priv fn ply_list_size(src: [u8], s: u64, e: u64) -> i32 {
+    if ld_span_eq(src, s, e, "uchar") || ld_span_eq(src, s, e, "uint8") { return 1 }
+    if ld_span_eq(src, s, e, "char") || ld_span_eq(src, s, e, "int8") { return 1 }
+    if ld_span_eq(src, s, e, "short") || ld_span_eq(src, s, e, "int16") || ld_span_eq(src, s, e, "ushort") || ld_span_eq(src, s, e, "uint16") { return 2 }
+    if ld_span_eq(src, s, e, "int") || ld_span_eq(src, s, e, "int32") || ld_span_eq(src, s, e, "uint") || ld_span_eq(src, s, e, "uint32") { return 4 }
+    -1
+}
+
+priv fn ply_field_id(src: [u8], s: u64, e: u64) -> i32 {
+    if ld_span_eq(src, s, e, "x") { return 0 }
+    if ld_span_eq(src, s, e, "y") { return 1 }
+    if ld_span_eq(src, s, e, "z") { return 2 }
+    if ld_span_eq(src, s, e, "nx") { return 3 }
+    if ld_span_eq(src, s, e, "ny") { return 4 }
+    if ld_span_eq(src, s, e, "nz") { return 5 }
+    if ld_span_eq(src, s, e, "red") { return 6 }
+    if ld_span_eq(src, s, e, "green") { return 7 }
+    if ld_span_eq(src, s, e, "blue") { return 8 }
+    if ld_span_eq(src, s, e, "alpha") { return 9 }
+    10
+}
+
+priv fn ply_parse_header(bytes: [u8], mut h: PlyHeader) -> i32 {
+    if !bytes_starts_with(bytes, "ply") { return BS_ERR_FORMAT }
+    let le0 = ld_line_end(bytes, 0u64)
+    let t0 = ld_token_span(bytes, 0u64, le0)
+    if !ld_span_eq(bytes, t0.pos, t0.val.to_u64(), "ply") { return BS_ERR_FORMAT }
+    let mut_ls = le0 + 1u64
+    let mut_cur_elem: i32 = -1
+    let mut_seen_vertex: u8 = 0
+    loop {
+        if mut_ls >= bytes.len() { return BS_ERR_FORMAT }
+        let le = ld_line_end(bytes, mut_ls)
+        let tk0 = ld_token_span(bytes, mut_ls, le)
+        if tk0.pos == tk0.val.to_u64() {
+            mut_ls = le + 1u64
+            continue
+        }
+        let ts = tk0.pos
+        let te = tk0.val.to_u64()
+        if ld_span_eq(bytes, ts, te, "end_header") {
+            h.data_start = le + 1u64
+            break
+        } else if ld_span_eq(bytes, ts, te, "format") {
+            let tk = ld_token_span(bytes, te, le)
+            if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+            if ld_span_eq(bytes, tk.pos, tk.val.to_u64(), "ascii") {
+                h.format = 0
+            } else if ld_span_eq(bytes, tk.pos, tk.val.to_u64(), "binary_little_endian") {
+                h.format = 1
+            } else if ld_span_eq(bytes, tk.pos, tk.val.to_u64(), "binary_big_endian") {
+                h.format = 2
+            } else {
+                return BS_ERR_UNSUPPORTED
+            }
+            h.has_format = 1
+        } else if ld_span_eq(bytes, ts, te, "element") {
+            let nm = ld_token_span(bytes, te, le)
+            if nm.pos == nm.val.to_u64() { return BS_ERR_FORMAT }
+            let ct = ld_token_span(bytes, nm.val.to_u64(), le)
+            if ct.pos == ct.val.to_u64() { return BS_ERR_FORMAT }
+            let mut_cnt: [i64; 1] = [0i64]
+            if ld_span_int(bytes, ct.pos, ct.val.to_u64(), mut mut_cnt) != BS_OK { return BS_ERR_FORMAT }
+            if mut_cnt[0] < 0 { return BS_ERR_FORMAT }
+            if ld_span_eq(bytes, nm.pos, nm.val.to_u64(), "vertex") {
+                if mut_seen_vertex != 0u8 { return BS_ERR_FORMAT }
+                mut_seen_vertex = 1
+                mut_cur_elem = 0
+                h.vertex_count = mut_cnt[0].to_u64()
+                if h.vertex_count > MAX_VERTICES { return BS_ERR_CAPACITY }
+            } else if ld_span_eq(bytes, nm.pos, nm.val.to_u64(), "face") {
+                if mut_seen_vertex == 0u8 { return BS_ERR_UNSUPPORTED }
+                mut_cur_elem = 1
+                h.face_count = mut_cnt[0].to_u64()
+                h.has_face = 1
+            } else {
+                if mut_cnt[0] > 0 { return BS_ERR_UNSUPPORTED }
+                mut_cur_elem = 2
+            }
+        } else if ld_span_eq(bytes, ts, te, "property") {
+            if mut_cur_elem == 0 {
+                let ty = ld_token_span(bytes, te, le)
+                if ty.pos == ty.val.to_u64() { return BS_ERR_FORMAT }
+                let nm = ld_token_span(bytes, ty.val.to_u64(), le)
+                if nm.pos == nm.val.to_u64() { return BS_ERR_FORMAT }
+                let tc = ply_type_code(bytes, ty.pos, ty.val.to_u64())
+                if tc < 0 { return BS_ERR_UNSUPPORTED }
+                if h.prop_count >= LD_MAX_PROPS { return BS_ERR_CAPACITY }
+                let fid = ply_field_id(bytes, nm.pos, nm.val.to_u64())
+                h.prop_id[h.prop_count] = fid.to_u32()
+                h.prop_type[h.prop_count] = tc.to_u32()
+                h.prop_off[h.prop_count] = h.stride
+                h.stride += ply_type_size(tc.to_u32())
+                h.prop_count += 1
+                if fid >= 3 && fid <= 5 { h.has_normal = 1 }
+                if fid >= 6 && fid <= 8 { h.has_color = 1 }
+            } else if mut_cur_elem == 1 {
+                let lst = ld_token_span(bytes, te, le)
+                if !ld_span_eq(bytes, lst.pos, lst.val.to_u64(), "list") { return BS_ERR_UNSUPPORTED }
+                let ct = ld_token_span(bytes, lst.val.to_u64(), le)
+                if ct.pos == ct.val.to_u64() { return BS_ERR_FORMAT }
+                let it = ld_token_span(bytes, ct.val.to_u64(), le)
+                if it.pos == it.val.to_u64() { return BS_ERR_FORMAT }
+                let nm = ld_token_span(bytes, it.val.to_u64(), le)
+                if nm.pos == nm.val.to_u64() { return BS_ERR_FORMAT }
+                let csz = ply_list_size(bytes, ct.pos, ct.val.to_u64())
+                let isz = ply_list_size(bytes, it.pos, it.val.to_u64())
+                if csz < 0 || isz < 0 { return BS_ERR_UNSUPPORTED }
+                h.face_count_type = csz.to_u32()
+                h.face_idx_type = isz.to_u32()
+            }
+        }
+        mut_ls = le + 1u64
+    }
+    if h.has_format == 0u8 { return BS_ERR_FORMAT }
+    if mut_seen_vertex == 0u8 { return BS_ERR_FORMAT }
+    let mut_hx: u8 = 0
+    let mut_hy: u8 = 0
+    let mut_hz: u8 = 0
+    for k in 0..h.prop_count {
+        if h.prop_id[k] == 0u32 { mut_hx = 1 }
+        if h.prop_id[k] == 1u32 { mut_hy = 1 }
+        if h.prop_id[k] == 2u32 { mut_hz = 1 }
+    }
+    if mut_hx == 0u8 || mut_hy == 0u8 || mut_hz == 0u8 { return BS_ERR_FORMAT }
+    BS_OK
+}
+
+/// Read an unsigned integer of `size` bytes (1/2/4) with the header endianness.
+priv fn ply_read_uint(bytes: [u8], at: u64, size: u32, endian: u32) -> u64 {
+    if size == 1u32 { return bytes[at].to_u64() }
+    if size == 2u32 {
+        if endian == 2u32 { return ld_be_u16(bytes, at).to_u64() }
+        return ld_le_u16(bytes, at).to_u64()
+    }
+    if endian == 2u32 { return ld_be_u32(bytes, at).to_u64() }
+    ld_le_u32(bytes, at).to_u64()
+}
+
+/// Read one vertex property as f32 (uchar returned raw 0..255).
+priv fn ply_read_prop(bytes: [u8], at: u64, tcode: u32, endian: u32) -> f32 {
+    if tcode == 0u32 { return bytes[at].to_f32() }
+    if tcode == 1u32 {
+        if endian == 2u32 { return ld_be_f32(bytes, at) }
+        return ld_le_f32(bytes, at)
+    }
+    let d = if endian == 2u32 { ld_be_f64(bytes, at) } else { ld_le_f64(bytes, at) }
+    d.to_f32()
+}
+
+/// Assign a raw property value to the accumulating vertex fields.
+priv fn ply_assign(fid: u32, tcode: u32, val: f32, mut xyz: [f32], mut nrm: [f32], mut col: [f32]) {
+    if fid == 0u32 { xyz[0] = val }
+    else if fid == 1u32 { xyz[1] = val }
+    else if fid == 2u32 { xyz[2] = val }
+    else if fid == 3u32 { nrm[0] = val }
+    else if fid == 4u32 { nrm[1] = val }
+    else if fid == 5u32 { nrm[2] = val }
+    else if fid == 6u32 { col[0] = ply_color_norm(tcode, val) }
+    else if fid == 7u32 { col[1] = ply_color_norm(tcode, val) }
+    else if fid == 8u32 { col[2] = ply_color_norm(tcode, val) }
+    else if fid == 9u32 { col[3] = ply_color_norm(tcode, val) }
+}
+
+priv fn ply_color_norm(tcode: u32, val: f32) -> f32 {
+    if tcode == 0u32 { return saturate(val / 255.0) }
+    saturate(val)
+}
+
+priv fn ply_store_vtx(mut w: World, at: u64, xyz: [f32], nrm: [f32], col: [f32]) -> i32 {
+    if std.f32.is_nan(xyz[0]) || std.f32.is_nan(xyz[1]) || std.f32.is_nan(xyz[2]) { return BS_ERR_RANGE }
+    if std.f32.is_nan(nrm[0]) || std.f32.is_nan(nrm[1]) || std.f32.is_nan(nrm[2]) { return BS_ERR_RANGE }
+    w.verts[at] = Vtx {
+        px: xyz[0], py: xyz[1], pz: xyz[2],
+        nx: nrm[0], ny: nrm[1], nz: nrm[2],
+        u: 0.0, v: 0.0, tx: 0.0, ty: 0.0, tz: 0.0, tw: 1.0,
+        cr: col[0], cg: col[1], cb: col[2], ca: col[3],
+    }
+    BS_OK
+}
+
+priv fn ply_read_verts(mut w: World, bytes: [u8], h: PlyHeader, vo: u64) -> i32 {
+    let mut_xyz: [f32; 3] = [0.0, 0.0, 0.0]
+    let mut_nrm: [f32; 3] = [0.0, 0.0, 0.0]
+    let mut_col: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    if h.format == 0u32 {
+        let mut_ls = h.data_start
+        for i in 0..h.vertex_count {
+            let le = ld_line_end(bytes, mut_ls)
+            let mut_p = mut_ls
+            mut_xyz[0] = 0.0
+            mut_xyz[1] = 0.0
+            mut_xyz[2] = 0.0
+            mut_nrm[0] = 0.0
+            mut_nrm[1] = 0.0
+            mut_nrm[2] = 0.0
+            mut_col[0] = 1.0
+            mut_col[1] = 1.0
+            mut_col[2] = 1.0
+            mut_col[3] = 1.0
+            for k in 0..h.prop_count {
+                let tk = ld_token_span(bytes, mut_p, le)
+                if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+                let mut_one: [f32; 1] = [0.0]
+                let rc = ld_span_f32(bytes, tk.pos, tk.val.to_u64(), mut mut_one)
+                if rc != BS_OK { return rc }
+                ply_assign(h.prop_id[k], h.prop_type[k], mut_one[0], mut mut_xyz, mut mut_nrm, mut mut_col)
+                mut_p = tk.val.to_u64()
+            }
+            let rcS = ply_store_vtx(mut w, vo + i, mut_xyz, mut_nrm, mut_col)
+            if rcS != BS_OK { return rcS }
+            mut_ls = le + 1u64
+        }
+    } else {
+        if h.data_start + h.vertex_count * h.stride > bytes.len() { return BS_ERR_FORMAT }
+        for i in 0..h.vertex_count {
+            let at = h.data_start + i * h.stride
+            mut_xyz[0] = 0.0
+            mut_xyz[1] = 0.0
+            mut_xyz[2] = 0.0
+            mut_nrm[0] = 0.0
+            mut_nrm[1] = 0.0
+            mut_nrm[2] = 0.0
+            mut_col[0] = 1.0
+            mut_col[1] = 1.0
+            mut_col[2] = 1.0
+            mut_col[3] = 1.0
+            for k in 0..h.prop_count {
+                let val = ply_read_prop(bytes, at + h.prop_off[k], h.prop_type[k], h.format)
+                ply_assign(h.prop_id[k], h.prop_type[k], val, mut mut_xyz, mut mut_nrm, mut mut_col)
+            }
+            let rcS = ply_store_vtx(mut w, vo + i, mut_xyz, mut_nrm, mut_col)
+            if rcS != BS_OK { return rcS }
+        }
+    }
+    BS_OK
+}
+
+/// Line position just past the ASCII vertex block.
+priv fn ply_ascii_after_verts(bytes: [u8], h: PlyHeader) -> u64 {
+    let mut_ls = h.data_start
+    for i in 0..h.vertex_count {
+        let le = ld_line_end(bytes, mut_ls)
+        mut_ls = le + 1u64
+    }
+    mut_ls
+}
+
+/// Count triangulated indices across all faces (validates counts / bounds).
+priv fn ply_count_indices(bytes: [u8], h: PlyHeader) -> i64 {
+    if h.has_face == 0u8 { return 0 }
+    let mut_ni: u64 = 0
+    if h.format == 0u32 {
+        let mut_ls = ply_ascii_after_verts(bytes, h)
+        for f in 0..h.face_count {
+            if mut_ls >= bytes.len() { return BS_ERR_FORMAT.to_i64() }
+            let le = ld_line_end(bytes, mut_ls)
+            let tk = ld_token_span(bytes, mut_ls, le)
+            if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT.to_i64() }
+            let mut_cnt: [i64; 1] = [0i64]
+            if ld_span_int(bytes, tk.pos, tk.val.to_u64(), mut mut_cnt) != BS_OK { return BS_ERR_FORMAT.to_i64() }
+            if mut_cnt[0] < 3 { return BS_ERR_FORMAT.to_i64() }
+            mut_ni += (mut_cnt[0].to_u64() - 2u64) * 3u64
+            mut_ls = le + 1u64
+        }
+    } else {
+        let mut_pos = h.data_start + h.vertex_count * h.stride
+        let csz = h.face_count_type.to_u64()
+        let isz = h.face_idx_type.to_u64()
+        for f in 0..h.face_count {
+            if mut_pos + csz > bytes.len() { return BS_ERR_FORMAT.to_i64() }
+            let cnt = ply_read_uint(bytes, mut_pos, h.face_count_type, h.format)
+            if cnt < 3u64 { return BS_ERR_FORMAT.to_i64() }
+            mut_pos += csz
+            if mut_pos + cnt * isz > bytes.len() { return BS_ERR_FORMAT.to_i64() }
+            mut_ni += (cnt - 2u64) * 3u64
+            mut_pos += cnt * isz
+        }
+    }
+    if mut_ni > MAX_INDICES { return BS_ERR_CAPACITY.to_i64() }
+    mut_ni.to_i64()
+}
+
+/// Emit one face's indices as a fan. `read_idx` is inline per format.
+priv fn ply_read_faces(mut w: World, bytes: [u8], h: PlyHeader, io: u64, nv: u64) -> i32 {
+    if h.has_face == 0u8 { return BS_OK }
+    let mut_ii: u64 = 0
+    if h.format == 0u32 {
+        let mut_ls = ply_ascii_after_verts(bytes, h)
+        for f in 0..h.face_count {
+            if mut_ls >= bytes.len() { return BS_ERR_FORMAT }
+            let le = ld_line_end(bytes, mut_ls)
+            let tk = ld_token_span(bytes, mut_ls, le)
+            if tk.pos == tk.val.to_u64() { return BS_ERR_FORMAT }
+            let mut_cnt: [i64; 1] = [0i64]
+            if ld_span_int(bytes, tk.pos, tk.val.to_u64(), mut mut_cnt) != BS_OK { return BS_ERR_FORMAT }
+            if mut_cnt[0] < 3 { return BS_ERR_FORMAT }
+            let cnt = mut_cnt[0].to_u64()
+            let mut_p = tk.val.to_u64()
+            let mut_i0: u64 = 0
+            let mut_prev: u64 = 0
+            let mut_k: u64 = 0
+            while mut_k < cnt {
+                let t = ld_token_span(bytes, mut_p, le)
+                if t.pos == t.val.to_u64() { return BS_ERR_FORMAT }
+                let mut_iv: [i64; 1] = [0i64]
+                if ld_span_int(bytes, t.pos, t.val.to_u64(), mut mut_iv) != BS_OK { return BS_ERR_FORMAT }
+                if mut_iv[0] < 0 || mut_iv[0].to_u64() >= nv { return BS_ERR_FORMAT }
+                let idx = mut_iv[0].to_u64()
+                if mut_k == 0u64 {
+                    mut_i0 = idx
+                } else if mut_k == 1u64 {
+                    mut_prev = idx
+                } else {
+                    w.indices[io + mut_ii] = mut_i0.to_u32()
+                    w.indices[io + mut_ii + 1u64] = mut_prev.to_u32()
+                    w.indices[io + mut_ii + 2u64] = idx.to_u32()
+                    mut_ii += 3
+                    mut_prev = idx
+                }
+                mut_p = t.val.to_u64()
+                mut_k += 1
+            }
+            mut_ls = le + 1u64
+        }
+    } else {
+        let mut_pos = h.data_start + h.vertex_count * h.stride
+        let csz = h.face_count_type.to_u64()
+        let isz = h.face_idx_type.to_u64()
+        for f in 0..h.face_count {
+            if mut_pos + csz > bytes.len() { return BS_ERR_FORMAT }
+            let cnt = ply_read_uint(bytes, mut_pos, h.face_count_type, h.format)
+            if cnt < 3u64 { return BS_ERR_FORMAT }
+            mut_pos += csz
+            if mut_pos + cnt * isz > bytes.len() { return BS_ERR_FORMAT }
+            let mut_i0: u64 = 0
+            let mut_prev: u64 = 0
+            let mut_k: u64 = 0
+            while mut_k < cnt {
+                let idx = ply_read_uint(bytes, mut_pos, h.face_idx_type, h.format)
+                if idx >= nv { return BS_ERR_FORMAT }
+                if mut_k == 0u64 {
+                    mut_i0 = idx
+                } else if mut_k == 1u64 {
+                    mut_prev = idx
+                } else {
+                    w.indices[io + mut_ii] = mut_i0.to_u32()
+                    w.indices[io + mut_ii + 1u64] = mut_prev.to_u32()
+                    w.indices[io + mut_ii + 2u64] = idx.to_u32()
+                    mut_ii += 3
+                    mut_prev = idx
+                }
+                mut_pos += isz
+                mut_k += 1
+            }
+        }
+    }
+    BS_OK
+}
+
+priv fn ply_compute_normals(mut w: World, vo: u64, io: u64, nv: u64, ni: u64) {
+    let mut_ia: u64 = 0
+    while mut_ia + 2u64 < ni {
+        let i0 = w.indices[io + mut_ia].to_u64()
+        let i1 = w.indices[io + mut_ia + 1u64].to_u64()
+        let i2 = w.indices[io + mut_ia + 2u64].to_u64()
+        let p0 = w.verts[vo + i0]
+        let p1 = w.verts[vo + i1]
+        let p2 = w.verts[vo + i2]
+        let e1x = p1.px - p0.px
+        let e1y = p1.py - p0.py
+        let e1z = p1.pz - p0.pz
+        let e2x = p2.px - p0.px
+        let e2y = p2.py - p0.py
+        let e2z = p2.pz - p0.pz
+        let cx = e1y * e2z - e1z * e2y
+        let cy = e1z * e2x - e1x * e2z
+        let cz = e1x * e2y - e1y * e2x
+        w.verts[vo + i0].nx += cx
+        w.verts[vo + i0].ny += cy
+        w.verts[vo + i0].nz += cz
+        w.verts[vo + i1].nx += cx
+        w.verts[vo + i1].ny += cy
+        w.verts[vo + i1].nz += cz
+        w.verts[vo + i2].nx += cx
+        w.verts[vo + i2].ny += cy
+        w.verts[vo + i2].nz += cz
+        mut_ia += 3
+    }
+    for k in 0..nv {
+        let nx = w.verts[vo + k].nx
+        let ny = w.verts[vo + k].ny
+        let nz = w.verts[vo + k].nz
+        let len = std.f32.sqrt(nx * nx + ny * ny + nz * nz)
+        if len > 1e-12 {
+            w.verts[vo + k].nx = nx / len
+            w.verts[vo + k].ny = ny / len
+            w.verts[vo + k].nz = nz / len
+        } else {
+            w.verts[vo + k].nx = 0.0
+            w.verts[vo + k].ny = 1.0
+            w.verts[vo + k].nz = 0.0
+        }
+    }
+}
+
+/// Import a PLY file (ascii / binary_little_endian / binary_big_endian).
+/// Returns entities added (1) or a negative error.
+pub fn World.ply_import(mut w: World, bytes: [u8]) -> i32 {
+    let mut_h = PlyHeader {}
+    let rcH = ply_parse_header(bytes, mut mut_h)
+    if rcH != BS_OK { return rcH }
+    if mut_h.vertex_count == 0u64 { return BS_ERR_FORMAT }
+    let ni = ply_count_indices(bytes, mut_h)
+    if ni < 0 { return ni.to_i32() }
+    let nv = mut_h.vertex_count
+    let mut_rsv: [u32; 3] = [0u32, 0u32, 0u32]
+    let rcR = w.mesh_reserve(nv, ni.to_u64(), mut mut_rsv)
+    if rcR != BS_OK { return rcR }
+    let slot = mut_rsv[0].to_u64()
+    let vo = mut_rsv[1].to_u64()
+    let io = mut_rsv[2].to_u64()
+    let rcV = ply_read_verts(mut w, bytes, mut_h, vo)
+    if rcV != BS_OK { return rcV }
+    let rcF = ply_read_faces(mut w, bytes, mut_h, io, nv)
+    if rcF != BS_OK { return rcF }
+    if mut_h.has_normal == 0u8 {
+        ply_compute_normals(mut w, vo, io, nv, ni.to_u64())
+    }
+    mesh_gen_tangents(mut w, vo, io, nv, ni.to_u64())
+    let rcC = w.mesh_commit(slot, vo, io, nv, ni.to_u64(), "ply")
+    if rcC < 0 { return rcC }
+    let mut_mat = ld_default_material(mut w)
+    if mut_h.has_color != 0u8 { mut_mat = ld_vcol_material(mut w) }
+    if mut_mat < 0 { return mut_mat }
+    let e = ld_add_entity(mut w, slot.to_i32(), mut_mat, "ply")
+    if e < 0 { return e }
+    1
+}
+
+// ---- exports ----
+
+@export("bs_obj_import")
+pub fn bs_obj_import(mut w: World, obj: [u8], mtl: [u8], tex_ids: [u32]) -> i32 {
+    w.obj_import(obj, mtl, tex_ids)
+}
+
+@export("bs_stl_import")
+pub fn bs_stl_import(mut w: World, bytes: [u8]) -> i32 {
+    w.stl_import(bytes)
+}
+
+@export("bs_ply_import")
+pub fn bs_ply_import(mut w: World, bytes: [u8]) -> i32 {
+    w.ply_import(bytes)
+}
+
+// ---- pure-helper unit tests ----
+
+test "ld integer and resolve" {
+    let mut_v: [i64; 1] = [0i64]
+    assert ld_span_int("123", 0u64, 3u64, mut mut_v) == BS_OK && mut_v[0] == 123
+    assert ld_span_int("-4", 0u64, 2u64, mut mut_v) == BS_OK && mut_v[0] == -4
+    assert ld_span_int("12x", 0u64, 3u64, mut mut_v) == BS_ERR_FORMAT
+    assert ld_span_int("", 0u64, 0u64, mut mut_v) == BS_ERR_FORMAT
+    assert ld_resolve(1u64.to_i64(), 5u64) == 0
+    assert ld_resolve(5u64.to_i64(), 5u64) == 4
+    assert ld_resolve(-1i64, 5u64) == 4
+    assert ld_resolve(-5i64, 5u64) == 0
+    assert ld_resolve(0i64, 5u64) == -1
+    assert ld_resolve(6i64, 5u64) == -1
+    assert ld_resolve(-6i64, 5u64) == -1
+}
+
+test "ld face ref and pack" {
+    let mut_out: [i64; 3] = [0i64, 0i64, 0i64]
+    assert ld_face_ref("1/2/3", 0u64, 5u64, 4u64, 4u64, 4u64, mut mut_out) == BS_OK
+    assert mut_out[0] == 0 && mut_out[1] == 2 && mut_out[2] == 3
+    assert ld_face_ref("2//4", 0u64, 4u64, 4u64, 4u64, 4u64, mut mut_out) == BS_OK
+    assert mut_out[0] == 1 && mut_out[1] == 0 && mut_out[2] == 4
+    assert ld_face_ref("-1", 0u64, 2u64, 4u64, 0u64, 0u64, mut mut_out) == BS_OK
+    assert mut_out[0] == 3 && mut_out[1] == 0 && mut_out[2] == 0
+    assert ld_face_ref("5", 0u64, 1u64, 4u64, 0u64, 0u64, mut mut_out) == BS_ERR_FORMAT
+    let key = ld_pack_key(3i64, 0i64, 7i64)
+    assert (key & 16383u64) == 3u64
+    assert ((key >> 14) & 16383u64) == 0u64
+    assert ((key >> 28) & 16383u64) == 7u64
+}
+
+test "ld endian readers" {
+    let b: [u8; 8] = [0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8]
+    assert ld_le_u32(b, 0u64) == 0x04030201u32
+    assert ld_be_u32(b, 0u64) == 0x01020304u32
+    assert ld_le_u16(b, 0u64) == 0x0201u16
+    assert ld_be_u16(b, 0u64) == 0x0102u16
+    let one: [u8; 4] = [0x00u8, 0x00u8, 0x80u8, 0x3Fu8]
+    assert ld_le_f32(one, 0u64) == 1.0
+    assert ld_be_f32(one, 0u64) != 1.0
+}

@@ -338,8 +338,8 @@ vertex ShadowVertexOut shadow_vertex(MainVertexIn in [[stage_in]],
 
 fragment float4 shadow_fragment(ShadowVertexOut in [[stage_in]],
                                 constant ShadowFragmentUniforms &F [[buffer(0)]],
-                                texture2d<float> u_albedo_map [[texture(2)]]) {
-    constexpr sampler s(coord::normalized, filter::linear, address::repeat);
+                                texture2d<float> u_albedo_map [[texture(2)]],
+                                sampler s [[sampler(0)]]) {
     if (int(F.u_mask_t.x) != 0) {
         float a = F.u_mask_t.y * u_albedo_map.sample(s, in.v_uv).a;
         if (a < F.u_mask_t.z) {
@@ -607,8 +607,12 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
                               texture2d<float> u_metal_rough_map [[texture(5)]],
                               texture2d<float> u_normal_map [[texture(6)]],
                               texture2d<float> u_occlusion_map [[texture(7)]],
-                              texture2d<float> u_emissive_map [[texture(8)]]) {
-    constexpr sampler map_sampler(coord::normalized, filter::linear, mip_filter::linear, address::repeat);
+                              texture2d<float> u_emissive_map [[texture(8)]],
+                              sampler s_albedo [[sampler(0)]],
+                              sampler s_mr [[sampler(1)]],
+                              sampler s_nrm [[sampler(2)]],
+                              sampler s_occ [[sampler(3)]],
+                              sampler s_emis [[sampler(4)]]) {
     int u_view_mode = int(U.u_shadow_info_t.y);
     float3 N = normalize(in.v_normal_world);
     if (!in.front_facing) {
@@ -647,7 +651,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         alpha *= in.v_color.a;
     }
     if ((flags & FLAG_MAP_ALBEDO) != 0) {
-        float4 alb = u_albedo_map.sample(map_sampler, uv);
+        float4 alb = u_albedo_map.sample(s_albedo, uv);
         base_color *= alb.rgb;
         alpha *= alb.a;
     }
@@ -666,16 +670,16 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     float metallic = clamp(I.u_material_t.x, 0.0, 1.0);
     float rough = clamp(I.u_material_t.y, ROUGH_MIN, 1.0);
     if ((flags & FLAG_MAP_METAL_ROUGH) != 0) {
-        float4 mr = u_metal_rough_map.sample(map_sampler, uv);
+        float4 mr = u_metal_rough_map.sample(s_mr, uv);
         metallic = clamp(I.u_material_t.x * mr.b, 0.0, 1.0);
         rough = clamp(I.u_material_t.y * mr.g, ROUGH_MIN, 1.0);
     }
     float ao = 1.0;
     if ((flags & FLAG_MAP_OCCLUSION) != 0) {
-        ao = mix(1.0, u_occlusion_map.sample(map_sampler, uv).r, M[23]);
+        ao = mix(1.0, u_occlusion_map.sample(s_occ, uv).r, M[23]);
     }
     if ((flags & FLAG_MAP_NORMAL) != 0 && u_mat_kind == 0) {
-        float3 nt = u_normal_map.sample(map_sampler, uv).xyz * 2.0 - 1.0;
+        float3 nt = u_normal_map.sample(s_nrm, uv).xyz * 2.0 - 1.0;
         nt.xy *= M[22];
         float3 traw = in.v_tangent_world;
         float3 T = traw - N * dot(N, traw);
@@ -693,7 +697,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     float3 emissive_term = float3(0.0);
     eval_material_kind(U, I, u_mat_kind, world_pos, N, V, base_color, emissive_term);
     if (u_mat_kind == 0 && (flags & FLAG_MAP_EMISSIVE) != 0) {
-        emissive_term = I.u_emissive_t.xyz * I.u_emissive_t.w * u_emissive_map.sample(map_sampler, uv).rgb;
+        emissive_term = I.u_emissive_t.xyz * I.u_emissive_t.w * u_emissive_map.sample(s_emis, uv).rgb;
     }
     float3 f0 = mix(float3(F0_DIELECTRIC), base_color, float3(metallic));
 

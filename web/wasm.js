@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 5) {
+    if (abi !== 6) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -700,6 +700,13 @@ export class Engine {
     return this.ex.bs_texture_remove(this.world, idx);
   }
 
+  textureSamplerInfo(idx) {
+    const rc = this.ex.bs_texture_sampler_info(this.world, idx, this.scratch + this.off.info, 4);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.info, 4);
+  }
   textureInfo(idx) {
     const rc = this.ex.bs_texture_info(this.world, idx, this.scratch + this.off.texInfo, 8);
     if (rc !== BS_OK) {
@@ -849,6 +856,25 @@ export class Engine {
     return this._readU8(this.imgPtr, need);
   }
 
+  gltfImportExt(bytes, extBytes, extOffs, extLens, texIds = []) {
+    if (bytes.length > this.sceneMaxBytes) {
+      return BS_ERR_CAPACITY;
+    }
+    this._putBytes(this.scenePtr, bytes);
+    const extPtr = this._alloc(Math.max(extBytes.length, 16), 16);
+    this._putBytesAt(extPtr, extBytes);
+    const offPtr = this._alloc(Math.max(extOffs.length * 4, 16), 16);
+    new Uint32Array(this.ex.memory.buffer, offPtr, extOffs.length).set(extOffs);
+    const lenPtr = this._alloc(Math.max(extLens.length * 4, 16), 16);
+    new Uint32Array(this.ex.memory.buffer, lenPtr, extLens.length).set(extLens);
+    const idsPtr = this._alloc(Math.max(texIds.length * 4, 16), 16);
+    new Uint32Array(this.ex.memory.buffer, idsPtr, texIds.length).set(texIds);
+    return this.ex.bs_gltf_import_ext(
+      this.world, this.scenePtr, bytes.length, extPtr, extBytes.length,
+      offPtr, extOffs.length, lenPtr, extLens.length, extOffs.length,
+      idsPtr, texIds.length,
+    );
+  }
   gltfImportTex(bytes, texIds) {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;

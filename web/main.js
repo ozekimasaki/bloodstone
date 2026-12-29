@@ -21,6 +21,7 @@ bs.ready = false;
 bs.error = null;
 bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
 bs.state = { paused: false, viewMode: 0, cameraAuto: false, selected: -1 };
+bs.fly = { enabled: false, locked: false, yaw: 0, pitch: 0, pos: [0, 0, 0], camera: -1 };
 
 document.body.dataset.mode = MODE;
 
@@ -465,6 +466,7 @@ async function bootInteractive() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   canvas.addEventListener('pointerdown', (e) => {
+    if (fly.enabled && fly.locked) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -483,7 +485,7 @@ async function bootInteractive() {
         twoFinger = measureTouches();
       }
     } else {
-      const dragMode = e.button === 2 || (e.button === 0 && e.shiftKey) ? 'pan' : 'orbit';
+      const dragMode = fly.enabled ? 'fly' : (e.button === 2 || (e.button === 0 && e.shiftKey) ? 'pan' : 'orbit');
       mouseDrag = { id: e.pointerId, mode: dragMode, moved: 0, startX: e.clientX, startY: e.clientY };
       canvas.classList.add('dragging');
     }
@@ -498,6 +500,7 @@ async function bootInteractive() {
     p.x = e.clientX;
     p.y = e.clientY;
     if (p.type === 'touch') {
+      if (fly.enabled) return;
       if (pointers.size >= 2) {
         const m = measureTouches();
         if (twoFinger) {
@@ -510,7 +513,8 @@ async function bootInteractive() {
       }
     } else if (mouseDrag && mouseDrag.id === e.pointerId) {
       if (dx === 0 && dy === 0) return;
-      if (mouseDrag.mode === 'orbit') engine.cameraOrbit(dx, dy);
+      if (mouseDrag.mode === 'fly') flyLook(dx, dy);
+      else if (mouseDrag.mode === 'orbit') engine.cameraOrbit(dx, dy);
       else engine.cameraPan(dx, dy);
       const dist = Math.hypot(e.clientX - mouseDrag.startX, e.clientY - mouseDrag.startY);
       if (dist > mouseDrag.moved) mouseDrag.moved = dist;
@@ -530,7 +534,7 @@ async function bootInteractive() {
       const drag = mouseDrag;
       mouseDrag = null;
       canvas.classList.remove('dragging');
-      if (e.type === 'pointerup' && drag.mode === 'orbit' && drag.moved < 4) {
+      if (e.type === 'pointerup' && drag.mode === 'orbit' && drag.moved < 4 && !fly.enabled) {
         handleCanvasClick(e);
       }
     }
@@ -541,11 +545,204 @@ async function bootInteractive() {
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    if (fly.enabled) return;
     let delta = e.deltaY;
     if (e.deltaMode === 1) delta *= 16;
     else if (e.deltaMode === 2) delta *= 100;
     engine.cameraZoom(delta);
   }, { passive: false });
+
+  // ---- フライカメラ（透視投影専用） ----
+
+  const FLY_SPEED = 4;
+  const FLY_BOOST = 3;
+  const FLY_LOOK_SENS = 0.0025;
+  const FLY_PITCH_LIMIT = 89 * Math.PI / 180;
+  const HINT_DEFAULT = 'Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode · F: fly';
+  const HINT_FLY = 'Fly: mouse look · W/A/S/D move · Q/E down/up · Shift 3× speed · F or Esc exit';
+  const hintEl = $('hint');
+
+  const fly = {
+    enabled: false,
+    locked: false,
+    yaw: 0,
+    pitch: 0,
+    pos: [0, 0, 0],
+    slot: -1,
+    prevActive: -1,
+    fov: 0.785398,
+    near: 0.1,
+    far: 120,
+    orthoH: 16,
+    keys: new Set(),
+    shift: false,
+  };
+
+  const flyBtn = document.createElement('button');
+  flyBtn.type = 'button';
+  flyBtn.id = 'btn-fly';
+  flyBtn.className = 'btn toggle-btn';
+  flyBtn.textContent = 'Fly';
+  flyBtn.title = 'Fly camera (F)';
+  flyBtn.setAttribute('aria-label', 'Fly camera');
+  flyBtn.setAttribute('aria-pressed', 'false');
+  autoBtn.insertAdjacentElement('afterend', flyBtn);
+
+  function flyForward() {
+    const cp = Math.cos(fly.pitch);
+    return [Math.sin(fly.yaw) * cp, Math.sin(fly.pitch), -Math.cos(fly.yaw) * cp];
+  }
+
+  function applyFlyTransform() {
+    const f = flyForward();
+    const [px, py, pz] = fly.pos;
+    engine.cameraSetTransform(
+      fly.slot, px, py, pz, px + f[0], py + f[1], pz + f[2],
+      fly.fov, fly.near, fly.far, fly.orthoH,
+    );
+  }
+
+  function syncFlyUi() {
+    flyBtn.setAttribute('aria-pressed', fly.enabled ? 'true' : 'false');
+    flyBtn.title = fly.enabled ? 'Exit fly (F or Esc)' : 'Fly camera (F)';
+    canvas.classList.toggle('flying', fly.enabled);
+    if (hintEl) hintEl.textContent = fly.enabled ? HINT_FLY : HINT_DEFAULT;
+  }
+
+  function flySeedFromInfo(info) {
+    fly.pos = [info[4], info[5], info[6]];
+    fly.yaw = Math.atan2(info[14], -info[16]);
+    fly.pitch = Math.asin(Math.min(1, Math.max(-1, info[15])));
+    fly.fov = info[10];
+    fly.near = info[11];
+    fly.far = info[12];
+    fly.orthoH = info[13];
+  }
+
+  function enterFly() {
+    if (fly.enabled) return;
+    const active = engine.cameraActive();
+    const info = engine.cameraInfo(active);
+    let slot = active;
+    if (info && info[0] === 1) {
+      // アクティブが透視投影ならそれをそのままフライカメラにする
+      flySeedFromInfo(info);
+    } else {
+      if (fly.slot < 0 || !engine.cameraInfo(fly.slot)) {
+        const rc = engine.cameraAdd(1, 0xFFFF);
+        if (rc < 0) {
+          notify('Could not create a fly camera.', 'error');
+          return;
+        }
+        fly.slot = rc;
+      }
+      slot = fly.slot;
+      if (info) {
+        flySeedFromInfo(info);
+      } else {
+        fly.pos = [0, 2, 10];
+        fly.yaw = 0;
+        fly.pitch = 0;
+      }
+    }
+    fly.slot = slot;
+    fly.prevActive = active;
+    fly.enabled = true;
+    fly.keys.clear();
+    fly.shift = false;
+    engine.cameraSetActive(slot);
+    applyFlyTransform();
+    syncFlyUi();
+    try {
+      const p = canvas.requestPointerLock();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (err) {
+      // ポインタロックが拒否されてもフライは有効（ドラッグで視点操作）
+    }
+  }
+
+  function exitFly() {
+    if (!fly.enabled) return;
+    fly.enabled = false;
+    fly.keys.clear();
+    fly.shift = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    if (fly.prevActive >= 0 && engine.cameraInfo(fly.prevActive)) {
+      engine.cameraSetActive(fly.prevActive);
+    }
+    syncFlyUi();
+  }
+
+  function toggleFly() {
+    if (fly.enabled) exitFly();
+    else enterFly();
+  }
+
+  function flyLook(dx, dy) {
+    fly.yaw += dx * FLY_LOOK_SENS;
+    fly.pitch = Math.min(FLY_PITCH_LIMIT, Math.max(-FLY_PITCH_LIMIT, fly.pitch - dy * FLY_LOOK_SENS));
+  }
+
+  function flyTick(dt) {
+    if (!engine.cameraInfo(fly.slot)) {
+      // エディタ操作でフライカメラが削除された場合は終了する
+      exitFly();
+      return;
+    }
+    if (engine.cameraActive() !== fly.slot) engine.cameraSetActive(fly.slot);
+    const k = fly.keys;
+    let fwd = 0;
+    let strafe = 0;
+    let lift = 0;
+    if (k.has('KeyW')) fwd += 1;
+    if (k.has('KeyS')) fwd -= 1;
+    if (k.has('KeyD')) strafe += 1;
+    if (k.has('KeyA')) strafe -= 1;
+    if (k.has('KeyE')) lift += 1;
+    if (k.has('KeyQ')) lift -= 1;
+    if (fwd !== 0 || strafe !== 0 || lift !== 0) {
+      const speed = FLY_SPEED * (fly.shift ? FLY_BOOST : 1) * dt;
+      const sy = Math.sin(fly.yaw);
+      const cy = Math.cos(fly.yaw);
+      let mx = sy * fwd + cy * strafe;
+      let mz = -cy * fwd + sy * strafe;
+      const len = Math.hypot(mx, mz);
+      if (len > 1) {
+        mx /= len;
+        mz /= len;
+      }
+      fly.pos[0] += mx * speed;
+      fly.pos[2] += mz * speed;
+      fly.pos[1] += lift * speed;
+    }
+    applyFlyTransform();
+  }
+
+  flyBtn.addEventListener('click', toggleFly);
+
+  document.addEventListener('pointerlockchange', () => {
+    fly.locked = document.pointerLockElement === canvas;
+    if (fly.enabled && !fly.locked) exitFly();
+  });
+  document.addEventListener('pointerlockerror', () => {
+    fly.locked = false;
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!fly.enabled || !fly.locked) return;
+    flyLook(e.movementX || 0, e.movementY || 0);
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') fly.shift = false;
+    fly.keys.delete(e.code);
+  });
+  window.addEventListener('blur', () => {
+    fly.keys.clear();
+    fly.shift = false;
+  });
+
+  syncFlyUi();
 
   // ---- キーボード ----
 
@@ -561,6 +758,23 @@ async function bootInteractive() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (isTextTarget(e.target)) return;
     const key = e.key;
+    if (key === 'f' || key === 'F') {
+      e.preventDefault();
+      toggleFly();
+      return;
+    }
+    if (fly.enabled) {
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        fly.shift = true;
+        return;
+      }
+      if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' ||
+          e.code === 'KeyD' || e.code === 'KeyQ' || e.code === 'KeyE') {
+        e.preventDefault();
+        fly.keys.add(e.code);
+        return;
+      }
+    }
     if (key === ' ' || e.code === 'Space') {
       e.preventDefault();
       togglePlay();
@@ -577,6 +791,7 @@ async function bootInteractive() {
       e.preventDefault();
       setViewMode(Number(key) - 1);
     } else if (key === 'Escape') {
+      if (fly.enabled) exitFly();
       if (currentMode() === 'editor') {
         closeDrawers();
         setSelection(-1, 'escape');
@@ -672,7 +887,11 @@ async function bootInteractive() {
     const dtMs = lastFrameTime > 0 ? now - lastFrameTime : 0;
     lastFrameTime = now;
     const dt = Math.min(Math.max(dtMs / 1000, 0), 0.05);
-    engine.cameraTick(dt, pointers.size > 0);
+    if (fly.enabled) {
+      flyTick(dt);
+    } else {
+      engine.cameraTick(dt, pointers.size > 0);
+    }
     const substeps = engine.physicsStep(dt);
     engine.animUpdate(dt);
     renderer.render(currentMode() === 'editor' ? selection : -1);
@@ -687,6 +906,14 @@ async function bootInteractive() {
     bs.stats.substeps = substeps;
     bs.stats.backend = 'WebGL2';
     applyWorldState(st);
+    bs.fly.enabled = fly.enabled;
+    bs.fly.locked = fly.locked;
+    bs.fly.yaw = fly.yaw;
+    bs.fly.pitch = fly.pitch;
+    bs.fly.pos[0] = fly.pos[0];
+    bs.fly.pos[1] = fly.pos[1];
+    bs.fly.pos[2] = fly.pos[2];
+    bs.fly.camera = engine.cameraActive();
     if (now - lastStatusAt >= STATUS_INTERVAL_MS) {
       lastStatusAt = now;
       updateStatusBar(substeps, st);

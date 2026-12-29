@@ -328,6 +328,8 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     BOOL _morphTexValid;
 
     id<MTLTexture> _tex[BS_MAX_TEXTURES];
+    id<MTLSamplerState> _texSampler[BS_MAX_TEXTURES];
+    id<MTLSamplerState> _defaultSampler;
     uint32_t _texRevision;
     BOOL _texValid;
     id<MTLTexture> _envCube[BS_ENV_SLOTS];
@@ -542,6 +544,13 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         return nil;
     }
 
+    MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
+    sd.minFilter = MTLSamplerMinMagFilterLinear;
+    sd.magFilter = MTLSamplerMinMagFilterLinear;
+    sd.mipFilter = MTLSamplerMipFilterLinear;
+    sd.sAddressMode = MTLSamplerAddressModeRepeat;
+    sd.tAddressMode = MTLSamplerAddressModeRepeat;
+    _defaultSampler = [device newSamplerStateWithDescriptor:sd];
     _whiteTex = bs_white_texture(device);
     _dummyCube = bs_dummy_cube(device);
     if (!_whiteTex || !_dummyCube) {
@@ -711,6 +720,20 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             if (lh > 1) lh >>= 1;
         }
         _tex[idx] = ok ? t : nil;
+        float sp[4] = { 0.0f, 0.0f, 1.0f, 5.0f };
+        if (_tex[idx] && bs_texture_sampler_info(world, idx, sp, 4) == 0) {
+            MTLSamplerDescriptor *td = [MTLSamplerDescriptor new];
+            td.magFilter = sp[2] > 0.5f ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+            int mf = (int)sp[3];
+            td.minFilter = (mf == 0 || mf == 2 || mf == 4) ? MTLSamplerMinMagFilterNearest : MTLSamplerMinMagFilterLinear;
+            td.mipFilter = (mf <= 1) ? MTLSamplerMipFilterNotMipmapped : ((mf == 2 || mf == 3) ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterLinear);
+            const MTLSamplerAddressMode modes[3] = { MTLSamplerAddressModeRepeat, MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeMirrorRepeat };
+            td.sAddressMode = modes[(int)sp[0]];
+            td.tAddressMode = modes[(int)sp[1]];
+            _texSampler[idx] = [_device newSamplerStateWithDescriptor:td];
+        } else {
+            _texSampler[idx] = nil;
+        }
     }
     _shadowCacheValid = NO;
 }
@@ -769,6 +792,13 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
     }
     return _dummyCube;
+}
+
+- (id<MTLSamplerState>)mapSampler:(int)id {
+    if (id > 0 && id < BS_MAX_TEXTURES && _texSampler[id]) {
+        return _texSampler[id];
+    }
+    return _defaultSampler;
 }
 
 - (id<MTLTexture>)mapTexture:(int)id {
@@ -1121,6 +1151,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                     albedo = [self mapTexture:(int)M[BS_MAT_MAP_ALBEDO]];
                 }
                 [enc setFragmentTexture:albedo atIndex:2];
+                [enc setFragmentSamplerState:[self mapSampler:mask && (flags & BS_MAT_FLAG_MAP_ALBEDO) != 0 ? (int)M[BS_MAT_MAP_ALBEDO] : 0] atIndex:0];
             }
             ShadowVertexUniforms u;
             u.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
@@ -1162,6 +1193,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                 balbedo = [self mapTexture:(int)BM[BS_MAT_MAP_ALBEDO]];
             }
             [enc setFragmentTexture:balbedo atIndex:2];
+            [enc setFragmentSamplerState:[self mapSampler:(bflags & BS_MAT_FLAG_ALPHA_MASK) && (bflags & BS_MAT_FLAG_MAP_ALBEDO) ? (int)BM[BS_MAT_MAP_ALBEDO] : 0] atIndex:0];
             ShadowVertexUniforms bsu;
             bsu.u_model = bs_mat4_from_cols(frame + instBase);
             bsu.u_light_view_proj = lightViewProj;
@@ -1371,6 +1403,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:6];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_OCCLUSION) != 0 ? (int)M[BS_MAT_MAP_OCCLUSION] : 0)] atIndex:7];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_EMISSIVE) != 0 ? (int)M[BS_MAT_MAP_EMISSIVE] : 0)] atIndex:8];
+                [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_ALBEDO) != 0 ? (int)M[BS_MAT_MAP_ALBEDO] : 0)] atIndex:0];
+                [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_METAL_ROUGH) != 0 ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0)] atIndex:1];
+                [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:2];
+                [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_OCCLUSION) != 0 ? (int)M[BS_MAT_MAP_OCCLUSION] : 0)] atIndex:3];
+                [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_EMISSIVE) != 0 ? (int)M[BS_MAT_MAP_EMISSIVE] : 0)] atIndex:4];
             }
             MainVertexUniforms vu;
             vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
@@ -1528,6 +1565,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_NORMAL)) ? (int)M[BS_MAT_MAP_NORMAL] : 0] atIndex:6];
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_OCCLUSION)) ? (int)M[BS_MAT_MAP_OCCLUSION] : 0] atIndex:7];
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_EMISSIVE)) ? (int)M[BS_MAT_MAP_EMISSIVE] : 0] atIndex:8];
+        [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_ALBEDO)) ? (int)M[BS_MAT_MAP_ALBEDO] : 0] atIndex:0];
+        [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_METAL_ROUGH)) ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0] atIndex:1];
+        [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_NORMAL)) ? (int)M[BS_MAT_MAP_NORMAL] : 0] atIndex:2];
+        [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_OCCLUSION)) ? (int)M[BS_MAT_MAP_OCCLUSION] : 0] atIndex:3];
+        [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_EMISSIVE)) ? (int)M[BS_MAT_MAP_EMISSIVE] : 0] atIndex:4];
         MainInstanceUniforms iu;
         memset(&iu, 0, sizeof(iu));
         if (M) {

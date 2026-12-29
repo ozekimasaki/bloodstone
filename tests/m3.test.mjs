@@ -180,7 +180,7 @@ test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines 
   e.particleEmit(5, [0, 2, 0], 0.5, 1, 2, 0.1, [1, 1, 0, 1]);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 5);
+  assert.equal(json.version, 6);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.instancerCount(), 1);

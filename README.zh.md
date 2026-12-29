@@ -169,6 +169,11 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 | Esc | 取消选择 |
 | Delete / Backspace | 删除选中的实体（仅编辑器） |
 | H | 切换 HUD 显示（仅原生） |
+| F | 切换飞行相机（透视）。Web 为指针锁定 + 鼠标视角，原生为拖拽视角 |
+| W / A / S / D | 飞行前后左右（飞行时） |
+| Q / E | 飞行下降 / 上升（飞行时） |
+| Shift | 飞行 3 倍速（飞行时） |
+| Esc | 退出飞行（非飞行时清除选择） |
 
 ### Web 特有
 
@@ -207,7 +212,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 39 个 Blood 单元测试
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node 套件
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node 套件
 python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 的像素比较
 node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
 ./tools/verify-native.sh              # 原生验证
@@ -337,10 +342,38 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 一帧内 2 个阴影槽（方向光 + 聚光灯） | 阴影通道 1 次、阴影绘制 2、场景绘制 2，静止帧跳过 | 达成 |
 | 灯光容量上限 | 每类 4 / 8 / 8 / 2，共 22 盏，超出返回 `BS_ERR_CAPACITY` | 达成 |
 
+## 与 Three.js 的功能对比
+
+这里的“Three.js 级”指核心 3D 功能覆盖与三宿主一致结果，而非 API 兼容。
+
+| 功能 | Bloodstone | Three.js |
+| --- | --- | --- |
+| 场景图 / 组 / 图层 | 支持 | 支持 |
+| 多相机 / 透视 / 正交 | 支持 | 支持 |
+| PBR 5 贴图 / 切线 / 顶点色 | 支持 | 支持（MeshStandardMaterial） |
+| Alpha mask / blend 与深度排序 | 支持 | 支持 |
+| IBL / 天空盒 / 雾 | 支持 | 支持（IBL 需 PMREMGenerator） |
+| 实例化（1024 = 1 draw，含阴影） | 支持 | 支持（InstancedMesh） |
+| 相机距离 LOD | 支持 | 支持（LOD） |
+| 精灵 / 点 / 线 | 支持 | 支持 |
+| 确定性固定步长 CPU 粒子 | 支持 | 无内置（插件） |
+| 后处理（色调映射 / Bloom / FXAA / 暗角）/ RT | 支持 | 支持（examples/jsm） |
+| 动画剪辑 / 混合器 / crossfade | 支持 | 支持（AnimationMixer） |
+| GPU 蒙皮（关节调色板，含阴影） | 支持 | 支持 |
+| 形态目标（每网格 8 个） | 支持 | 支持 |
+| glTF 2.0 导入（含 KHR_lights_punctual / 相机 / texture transform） | 支持 | 支持（GLTFLoader） |
+| Draco / meshopt / KTX2 / Basis 压缩 | 不支持（M6+） | 支持（解码器） |
+| OBJ+MTL / STL / PLY 导入 | 支持 | 支持（examples 加载器） |
+| 核心内置确定性刚体物理 | 支持 | 无内置 |
+| 带图层的三角形射线 / 拾取 | 支持 | 支持（Raycaster） |
+| 指针锁定 + WASD 飞行 / orbit / pan / zoom | 支持 | 支持（PointerLockControls / OrbitControls） |
+| 固定容量 / 核心无 GC | 支持 | 不支持 |
+| WebGL2 / Metal / OpenGL 3.3 同帧 | 支持 | 不支持（仅 WebGL / WebGPU） |
+
 ## 已知限制
 
 - 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、2 个阴影槽）。超出即报错。
-- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。glTF 的 rotation / CUBICSPLINE 通道与 Draco / meshopt / KTX2 压缩尚不支持（M5 / M6+）。
+- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF 的 rotation / CUBICSPLINE 通道、texture transform 的 rotation、Draco / meshopt / KTX2 / Basis 压缩尚不支持（M6+）。
 - 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入编辑变换，没有 3D 操纵器。旋转仅支持 XYZ 欧拉角。
