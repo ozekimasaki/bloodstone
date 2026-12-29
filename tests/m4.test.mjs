@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { Engine } from "../web/wasm.js";
+
+const wasm = fs.readFileSync(new URL("../dist/bloodstone.wasm", import.meta.url));
+const { instance } = await WebAssembly.instantiate(wasm, {});
+const fresh = () => new Engine(instance);
+
+test("m4 clip sampling STEP/LINEAR and mixer crossfade", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4"), e.materialFind("default"));
+  e.entitySetTransform(ent, new Float32Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1]));
+  const keys = new Float32Array([0, 0, 0, 0, 1, 1, 10, 0, 0, 1]);
+  const clip = e.animClipAdd(0, 1, ent, keys, 2);
+  assert.equal(clip, 0);
+  const pl = e.animPlay(clip, 0);
+  assert.equal(pl, 0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  let trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 5) < 1e-4, `linear x=${trs[8]}`);
+  const clipS = e.animClipAdd(0, 0, ent, keys, 2);
+  const plS = e.animPlay(clipS, 0);
+  e.animSetTime(plS, 0.5);
+  e.animUpdate(0);
+  trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 0) < 1e-4, `step x=${trs[8]}`);
+  e.animStop(plS);
+  e.animCrossfade(pl, clipS, 0.5);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 2.5) < 1e-4, `crossfade x=${trs[8]}`);
+  assert.equal(e.animClipAdd(0, 2, ent, keys, 2), -4);
+  assert.equal(e.animClipAdd(0, 1, ent, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 2), -4);
+});
+
+test("m4 rigid-body entities are not animated", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4b"), e.materialFind("default"));
+  e.entitySetBody(ent, new Float32Array([1, 0, 0.5, 0, 0, 0, 1, 0.3, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]));
+  const keys = new Float32Array([0, 5, 5, 5, 1, 1, 5, 5, 5, 1]);
+  const clip = e.animClipAdd(0, 1, ent, keys, 2);
+  const pl = e.animPlay(clip, 1);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8]) < 1e-4, `body x should stay 0, got ${trs[8]}`);
+});
+
+test("m4 skin palette = jointWorld x inverseBind", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(2, 0, 0, "m4skin");
+  const joint = e.entityAdd(e.meshAddPrimitive(1, 0, 0, "joint"), e.materialFind("default"));
+  e.entitySetTransform(joint, new Float32Array([2, 0, 0, 0, 0, 0, 1, 1, 1, 1]));
+  const skinEnt = e.entityAdd(mesh, e.materialFind("default"));
+  const skin = e.skinAdd(mesh, 1);
+  assert.equal(skin, 0);
+  const ibm = new Float32Array(16);
+  ibm[0] = 1; ibm[5] = 1; ibm[10] = 1; ibm[15] = 1; ibm[12] = -2;
+  assert.equal(e.skinSetJoint(skin, 0, -1, joint, ibm), 0);
+  const pal = e.skinPalette(skin);
+  assert.ok(Math.abs(pal[12] - 0) < 1e-4, `palette tx=${pal[12]}`);
+  const n = e.meshInfo(mesh).vertexCount;
+  const joints = new Uint16Array(n * 4);
+  const weights = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) weights[i * 4] = 1;
+  assert.equal(e.meshSetSkinAttrs(mesh, joints, weights), 0);
+  const read = e.meshSkinRead(mesh);
+  assert.equal(read.weights[0], 1);
+  assert.equal(e.meshSkin(mesh), 0);
+  const frame = e.buildFrameView(64, 64, false);
+  const ib = frame[100] | 0;
+  let found = -1;
+  for (let i = 0; i < frame[101]; i++) {
+    const o = ib + i * 32;
+    if (frame[o + 17] === mesh) found = o;
+  }
+  assert.ok(found >= 0);
+  assert.equal(frame[found + 21], 1);
+});
+
+test("m4 morph targets and per-entity weights", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(2, 0, 0, "m4morph");
+  const n = e.meshInfo(mesh).vertexCount;
+  const deltas = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) deltas[i * 6] = 0.5;
+  const t0 = e.morphAdd(mesh, n, deltas);
+  assert.equal(t0, 0);
+  assert.equal(e.meshMorphCount(mesh), 1);
+  const ent = e.entityAdd(mesh, e.materialFind("default"));
+  assert.equal(e.entitySetMorphWeights(ent, new Float32Array([0.5, 0, 0, 0, 0, 0, 0, 0])), 0);
+  const w = e.entityMorphWeights(ent);
+  assert.equal(w[0], 0.5);
+  const frame = e.buildFrameView(64, 64, false);
+  const ib = frame[100] | 0;
+  let found = -1;
+  for (let i = 0; i < frame[101]; i++) {
+    const o = ib + i * 32;
+    if (frame[o + 17] === mesh) found = o;
+  }
+  assert.equal(frame[found + 23], mesh + 1);
+  for (let i = 0; i < 7; i++) assert.ok(e.morphAdd(mesh, n, deltas) >= 0);
+  assert.equal(e.morphAdd(mesh, n, deltas), -3);
+});
+
+test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(2, 0, 0, "m4rt");
+  const ent = e.entityAdd(mesh, e.materialFind("default"));
+  const keys = new Float32Array([0, 0, 0, 0, 1, 1, 10, 0, 0, 1]);
+  const clip = e.animClipAdd(0, 1, ent, keys, 2);
+  const pl = e.animPlay(clip, 1);
+  e.animSetTime(pl, 0.25);
+  const joint = e.entityAdd(e.meshAddPrimitive(1, 0, 0, "j"), e.materialFind("default"));
+  const skin = e.skinAdd(mesh, 1);
+  const ibm = new Float32Array(16);
+  ibm[0] = 1; ibm[5] = 1; ibm[10] = 1; ibm[15] = 1;
+  e.skinSetJoint(skin, 0, -1, joint, ibm);
+  const n = e.meshInfo(mesh).vertexCount;
+  const joints = new Uint16Array(n * 4);
+  const weights = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) weights[i * 4] = 1;
+  e.meshSetSkinAttrs(mesh, joints, weights);
+  const deltas = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) deltas[i * 6] = 0.25;
+  e.morphAdd(mesh, n, deltas);
+  e.entitySetMorphWeights(ent, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
+  const saved = e.sceneSave();
+  const json = JSON.parse(new TextDecoder().decode(saved));
+  assert.equal(json.version, 5);
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
+  assert.equal(e2.animClipCount(), 1);
+  assert.equal(e2.animPlayerCount(), 1);
+  assert.equal(e2.skinCount(), 1);
+  assert.equal(e2.morphCount(), 1);
+  const info = e2.animClipInfo(0);
+  assert.equal(info.keyCount, 2);
+  const k2 = e2.animClipKeys(0);
+  assert.equal(k2[5], 1);
+  const pi = e2.animPlayerInfo(0);
+  assert.ok(Math.abs(pi.time - 0.25) < 1e-5);
+  const w2 = e2.entityMorphWeights(ent);
+  assert.ok(Math.abs(w2[0] - 0.75) < 1e-5);
+  const pal = e2.skinPalette(0);
+  assert.ok(Math.abs(pal[0] - 1) < 1e-5);
+});

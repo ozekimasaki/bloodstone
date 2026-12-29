@@ -1,0 +1,261 @@
+namespace bloodstone
+
+// ---- アニメーションクリップ / ミキサー（M4） ----
+
+priv fn clip_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CLIPS { return BS_ERR_RANGE }
+    if w.clip_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+priv fn player_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_PLAYERS { return BS_ERR_RANGE }
+    if w.pl_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+/// keys は (time, v0..v3) × count の昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3。
+pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32 {
+    if kind > ANIM_MORPH || interp > INTERP_LINEAR { return BS_ERR_RANGE }
+    if target < 0 || target.to_u32().to_u64() >= MAX_ENTITIES { return BS_ERR_RANGE }
+    if count == 0u32 || count.to_u64() > MAX_KEYS { return BS_ERR_RANGE }
+    if keys.len() < count.to_u64() * 5u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if w.key_total.to_u64() + count.to_u64() > MAX_KEYS { return BS_ERR_CAPACITY }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_CLIPS {
+        if w.clip_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    let mut_prev = -1.0
+    for k in 0..count.to_u64() {
+        let t = keys[k * 5]
+        if std.f32.is_nan(t) || t < mut_prev { return BS_ERR_RANGE }
+        for j in 1..5u64 {
+            if std.f32.is_nan(keys[k * 5 + j]) { return BS_ERR_RANGE }
+        }
+        mut_prev = t
+    }
+    w.clip_used[s] = 1
+    w.clip_kind[s] = kind.to_u8()
+    w.clip_interp[s] = interp.to_u8()
+    w.clip_target[s] = target
+    w.clip_key_off[s] = w.key_total
+    w.clip_key_count[s] = count
+    for k in 0..count.to_u64() * 5u64 { w.clip_keys[w.key_total.to_u64() * 5u64 + k] = keys[k] }
+    w.key_total += count
+    w.clip_count += 1
+    bump_anim_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.anim_clip_remove(mut w: World, idx: i32) -> i32 {
+    let rc = clip_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    w.clip_used[s] = 0
+    w.clip_count -= 1
+    for i in 0..MAX_PLAYERS {
+        if w.pl_used[i] != 0u8 && (w.pl_clip[i] == idx || w.pl_clip_b[i] == idx) {
+            w.pl_used[i] = 0
+            w.player_count -= 1
+        }
+    }
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+/// out 6 語: used, kind, interp, target, key_count, key_off
+pub fn World.anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 6u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = clip_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.clip_used[s].to_f32()
+    out[1] = w.clip_kind[s].to_f32()
+    out[2] = w.clip_interp[s].to_f32()
+    out[3] = w.clip_target[s].to_f32()
+    out[4] = w.clip_key_count[s].to_f32()
+    out[5] = w.clip_key_off[s].to_f32()
+    BS_OK
+}
+
+pub fn World.anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32 {
+    let rc = clip_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    let need = w.clip_key_count[s].to_u64() * 5u64
+    if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL }
+    let off = w.clip_key_off[s].to_u64() * 5u64
+    for k in 0..need { out[k] = w.clip_keys[off + k] }
+    BS_OK
+}
+
+pub fn World.anim_play(mut w: World, clip: i32, loop_on: u32) -> i32 {
+    let rc = clip_slot_ok(w, clip)
+    if rc != BS_OK { return rc }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_PLAYERS {
+        if w.pl_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.pl_used[s] = 1
+    w.pl_clip[s] = clip
+    w.pl_clip_b[s] = -1
+    w.pl_weight[s] = 0.0
+    w.pl_time[s] = 0.0
+    w.pl_speed[s] = 1.0
+    w.pl_loop[s] = 0
+    if loop_on != 0u32 { w.pl_loop[s] = 1 }
+    w.pl_playing[s] = 1
+    w.player_count += 1
+    bump_anim_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.anim_stop(mut w: World, player: i32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    w.pl_used[player.to_u32().to_u64()] = 0
+    w.player_count -= 1
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+pub fn World.anim_pause(mut w: World, player: i32, paused: u32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    w.pl_playing[player.to_u32().to_u64()] = 0
+    if paused == 0u32 { w.pl_playing[player.to_u32().to_u64()] = 1 }
+    BS_OK
+}
+
+pub fn World.anim_set_time(mut w: World, player: i32, t: f32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    if std.f32.is_nan(t) || t < 0.0 { return BS_ERR_RANGE }
+    w.pl_time[player.to_u32().to_u64()] = t
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+pub fn World.anim_set_speed(mut w: World, player: i32, speed: f32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    if std.f32.is_nan(speed) { return BS_ERR_RANGE }
+    w.pl_speed[player.to_u32().to_u64()] = speed
+    BS_OK
+}
+
+pub fn World.anim_set_loop(mut w: World, player: i32, loop_on: u32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    w.pl_loop[player.to_u32().to_u64()] = 0
+    if loop_on != 0u32 { w.pl_loop[player.to_u32().to_u64()] = 1 }
+    BS_OK
+}
+
+pub fn World.anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    let r2 = clip_slot_ok(w, clip_b)
+    if r2 != BS_OK { return r2 }
+    if std.f32.is_nan(weight) { return BS_ERR_RANGE }
+    let s = player.to_u32().to_u64()
+    w.pl_clip_b[s] = clip_b
+    w.pl_weight[s] = clampf(weight, 0.0, 1.0)
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+/// out 8 語: used, clip, clip_b, weight, time, speed, loop, playing
+pub fn World.anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = player_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.pl_used[s].to_f32()
+    out[1] = w.pl_clip[s].to_f32()
+    out[2] = w.pl_clip_b[s].to_f32()
+    out[3] = w.pl_weight[s]
+    out[4] = w.pl_time[s]
+    out[5] = w.pl_speed[s]
+    out[6] = w.pl_loop[s].to_f32()
+    out[7] = w.pl_playing[s].to_f32()
+    BS_OK
+}
+
+priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
+    let off = w.clip_key_off[clip].to_u64() * 5u64
+    let n = w.clip_key_count[clip].to_u64()
+    if n == 0u64 {
+        for j in 0..4u64 { out[j] = 0.0 }
+        return
+    }
+    let mut_k: u64 = 0
+    while mut_k + 1u64 < n && w.clip_keys[off + (mut_k + 1u64) * 5u64] <= t {
+        mut_k += 1
+    }
+    let base = off + mut_k * 5u64
+    if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_k + 1u64 >= n || t <= w.clip_keys[base] {
+        for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
+        return
+    }
+    let t0 = w.clip_keys[base]
+    let t1 = w.clip_keys[base + 5u64]
+    let mut_a = 0.0
+    if t1 > t0 { mut_a = clampf((t - t0) / (t1 - t0), 0.0, 1.0) }
+    for j in 0..4u64 {
+        out[j] = w.clip_keys[base + 1u64 + j] * (1.0 - mut_a) + w.clip_keys[base + 6u64 + j] * mut_a
+    }
+}
+
+priv fn clip_duration(w: World, clip: u64) -> f32 {
+    let n = w.clip_key_count[clip].to_u64()
+    if n == 0u64 { return 0.0 }
+    w.clip_keys[w.clip_key_off[clip].to_u64() * 5u64 + (n - 1u64) * 5u64]
+}
+
+/// プレイヤーを進めてターゲットへサンプリングする。剛体付きエンティティは対象外。
+pub fn World.anim_update(mut w: World, dt: f32) {
+    if std.f32.is_nan(dt) { return }
+    for i in 0..MAX_PLAYERS {
+        if w.pl_used[i] == 0u8 || w.pl_playing[i] == 0u8 { continue }
+        let clip = w.pl_clip[i]
+        if clip < 0 { continue }
+        let cu = clip.to_u32().to_u64()
+        let mut_t = w.pl_time[i] + dt * w.pl_speed[i]
+        let dur = clip_duration(w, cu)
+        if w.pl_loop[i] != 0u8 && dur > 0.0 {
+            mut_t = mut_t - std.f32.floor(mut_t / dur) * dur
+        } else if mut_t > dur {
+            mut_t = dur
+            w.pl_playing[i] = 0
+        }
+        if mut_t < 0.0 { mut_t = 0.0 }
+        w.pl_time[i] = mut_t
+        let target = w.clip_target[cu]
+        if target < 0 { continue }
+        let tu = target.to_u32().to_u64()
+        if w.ent_active[tu] == 0u8 || w.ent_body[tu] >= 0 { continue }
+        let mut_va: [f32; 4] = [0.0; 4]
+        clip_sample(w, cu, mut_t, mut mut_va)
+        if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
+            let cb = w.pl_clip_b[i].to_u32().to_u64()
+            let mut_vb: [f32; 4] = [0.0; 4]
+            clip_sample(w, cb, mut_t, mut mut_vb)
+            let wgt = w.pl_weight[i]
+            for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - wgt) + mut_vb[j] * wgt }
+        }
+        if w.clip_kind[cu] == ANIM_TRS.to_u8() {
+            w.ent_pos[tu] = math.Vec3.new(mut_va[0], mut_va[1], mut_va[2])
+            let sc = mut_va[3]
+            w.ent_scale[tu] = math.Vec3.new(sc, sc, sc)
+        } else {
+            for j in 0..4u64 { w.ent_morph_weights[tu * 8u64 + j] = mut_va[j] }
+        }
+        bump_revision(mut w)
+        bump_anim_revision(mut w)
+    }
+}

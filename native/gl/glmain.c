@@ -664,6 +664,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
         double cpu_start = bsg_time_seconds();
         bs_api.camera_tick(world, dt, a.pointer_hold ? 1u : 0u);
         int32_t substeps = bs_api.physics_step(world, dt);
+        bs_api.anim_update(world, dt);
         if (substeps >= 0) {
             a.last_substeps = (int)substeps;
         }

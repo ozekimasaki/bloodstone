@@ -275,9 +275,77 @@ console.log("parity_m3fx.bscene bytes=" + scene.length + " sprites=" + engine.sp
 """.replace("__OUT__", repr(str(OUT / "parity_m3fx.bscene")))
 
 
+NODE_MAKE_M4 = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const mat = engine.materialFind("default");
+const jmesh = engine.meshAddPrimitive(1, 0, 0, "m4-joint");
+const j0 = engine.entityAdd(jmesh, mat);
+const j1 = engine.entityAdd(jmesh, mat);
+fail("j0", j0); fail("j1", j1);
+engine.entitySetTransform(j0, new Float32Array([-1, 1.2, 0, 0, 0, 0, 1, 0.15, 0.15, 0.15]));
+engine.entitySetTransform(j1, new Float32Array([1, 1.2, 0, 0, 0, 0, 1, 0.15, 0.15, 0.15]));
+const smesh = engine.meshAddPrimitive(2, 0, 0, "m4-skin");
+const sent = engine.entityAdd(smesh, mat);
+fail("sent", sent);
+const skin = engine.skinAdd(smesh, 2);
+fail("skin", skin);
+const inv = 1 / 0.15;
+const ibm0 = new Float32Array(16);
+ibm0[0] = inv; ibm0[5] = inv; ibm0[10] = inv; ibm0[15] = 1;
+ibm0[12] = inv; ibm0[13] = -1.2 * inv;
+const ibm1 = new Float32Array(16);
+ibm1[0] = inv; ibm1[5] = inv; ibm1[10] = inv; ibm1[15] = 1;
+ibm1[12] = -inv; ibm1[13] = -1.2 * inv;
+fail("joint0", engine.skinSetJoint(skin, 0, -1, j0, ibm0));
+fail("joint1", engine.skinSetJoint(skin, 1, -1, j1, ibm1));
+const rd = engine.meshRead(smesh);
+const n = rd.vertexCount;
+const vf = new Float32Array(rd.vertices.buffer, rd.vertices.byteOffset, n * 16);
+const joints = new Uint16Array(n * 4);
+const weights = new Float32Array(n * 4);
+for (let i = 0; i < n; i++) {
+  const x = vf[i * 16];
+  const j = x < 0 ? 0 : 1;
+  joints[i * 4] = j;
+  weights[i * 4] = 1;
+}
+fail("skinAttrs", engine.meshSetSkinAttrs(smesh, joints, weights));
+const keys = new Float32Array([0, 1, 1.2, 0, 0.15, 1, 1, 2.0, 0, 0.15]);
+const clip = engine.animClipAdd(0, 1, j1, keys, 2);
+fail("clip", clip);
+const pl = engine.animPlay(clip, 0);
+fail("play", pl);
+fail("setTime", engine.animSetTime(pl, 0.5));
+engine.animUpdate(0);
+fail("pause", engine.animPause(pl, 1));
+const mmesh = engine.meshAddPrimitive(2, 0, 0, "m4-morph");
+const ment = engine.entityAdd(mmesh, mat);
+engine.entitySetTransform(ment, new Float32Array([2.6, 0.9, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8]));
+const mn = engine.meshInfo(mmesh).vertexCount;
+const deltas = new Float32Array(mn * 6);
+for (let i = 0; i < mn; i++) deltas[i * 6 + 1] = 0.6;
+fail("morph", engine.morphAdd(mmesh, mn, deltas));
+fail("weights", engine.entitySetMorphWeights(ment, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0])));
+const rmesh = engine.meshAddPrimitive(2, 0, 0, "m4-ref");
+const rent = engine.entityAdd(rmesh, mat);
+engine.entitySetTransform(rent, new Float32Array([-2.6, 0.9, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8]));
+engine.setPaused(true);
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m4.bscene bytes=" + scene.length + " skins=" + engine.skinCount() + " morphs=" + engine.morphCount() + " clips=" + engine.animClipCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m4.bscene")))
+
+
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
@@ -470,7 +538,7 @@ def main():
     try:
         make_files()
         results = []
-        for prefix in ("parity", "parity_m1", "parity_m2", "parity_m3"):
+        for prefix in ("parity", "parity_m1", "parity_m2", "parity_m3", "parity_m4"):
             capture_web(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
             render_native(OUT / f"{prefix}.bscene", prefix)
             results.extend(compare(prefix, mode) for mode in MODES)
@@ -487,6 +555,9 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m3fx.bscene", "parity_m3fxgl")
         render_native_gl(OUT / "parity_m3fx.bscene", "parity_m3fxgl")
         results.extend(compare("parity_m3fxgl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m4.bscene", "parity_m4gl")
+        render_native_gl(OUT / "parity_m4.bscene", "parity_m4gl")
+        results.extend(compare("parity_m4gl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

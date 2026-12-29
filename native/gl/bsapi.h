@@ -81,6 +81,21 @@ typedef struct BsApi {
     int32_t (*gltf_import_tex)(struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len,
                                const uint32_t *tex_ids_ptr, size_t tex_ids_len);
     uint32_t (*instancer_revision)(const struct bloodstone_World *w);
+    uint32_t (*skin_revision)(const struct bloodstone_World *w);
+    uint32_t (*skin_count)(const struct bloodstone_World *w);
+    int32_t (*skin_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*skin_palette)(const struct bloodstone_World *w, int32_t skin, float *out_ptr, size_t out_len);
+    int32_t (*mesh_skin)(const struct bloodstone_World *w, int32_t mesh);
+    int32_t (*mesh_skin_read)(const struct bloodstone_World *w, int32_t mesh, uint16_t *joints_ptr, size_t joints_len,
+                              float *weights_ptr, size_t weights_len);
+    uint32_t (*morph_revision)(const struct bloodstone_World *w);
+    int32_t (*mesh_morph_count)(const struct bloodstone_World *w, int32_t mesh);
+    int32_t (*mesh_morph_target)(const struct bloodstone_World *w, int32_t mesh, uint32_t i);
+    int32_t (*morph_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*morph_read)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*entity_morph_weights)(const struct bloodstone_World *w, int32_t ent, float *out_ptr, size_t out_len);
+    uint32_t (*anim_revision)(const struct bloodstone_World *w);
+    int32_t (*anim_update)(struct bloodstone_World *w, float dt);
 } BsApi;
 
 extern BsApi bs_api;

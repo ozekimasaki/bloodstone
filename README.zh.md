@@ -207,11 +207,11 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 39 个 Blood 单元测试
-node --test tests/abi.test.mjs        # Node ABI 测试
-python3 tests/parity.py               # WebGL2 与 Metal 的像素比较
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node 套件
+python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 的像素比较
 node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
 ./tools/verify-native.sh              # 原生验证
-node tests/perf.mjs                   # 性能测试（ego-browser、19 项判定）
+node tests/perf.mjs                   # 性能测试（ego-browser、24 项判定）
 ./tools/verify-gl.sh                  # 便携式 OpenGL 宿主验证（Linux 通过 xvfb-run -a，macOS 仅离屏）
 ```
 
@@ -340,7 +340,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 ## 已知限制
 
 - 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、2 个阴影槽）。超出即报错。
-- 尚不支持蒙皮与动画（M4）。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。
+- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。glTF 的 rotation / CUBICSPLINE 通道与 Draco / meshopt / KTX2 压缩尚不支持（M5 / M6+）。
 - 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入编辑变换，没有 3D 操纵器。旋转仅支持 XYZ 欧拉角。

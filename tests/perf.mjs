@@ -906,6 +906,104 @@ check(
   m3,
 );
 
+
+// ---- 8. M4: スキン / モーフ / アニメーションの提出予算と影キャッシュ ----
+
+const m4 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    for (let i = 0; i < times.length; i++) sum += times[i];
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]) };
+  }
+  eng.sceneClear();
+  eng.sceneDefault();
+  const mat = eng.materialFind("default");
+  const jmesh = eng.meshAddPrimitive(1, 0, 0, "m4-j");
+  const j0 = eng.entityAdd(jmesh, mat);
+  const j1 = eng.entityAdd(jmesh, mat);
+  eng.entitySetTransform(j0, new Float32Array([-1, 1.2, 0, 0, 0, 0, 1, 0.15, 0.15, 0.15]));
+  eng.entitySetTransform(j1, new Float32Array([1, 1.2, 0, 0, 0, 0, 1, 0.15, 0.15, 0.15]));
+  const smesh = eng.meshAddPrimitive(2, 0, 0, "m4-s");
+  eng.entityAdd(smesh, mat);
+  const skin = eng.skinAdd(smesh, 2);
+  const inv = 1 / 0.15;
+  const ibm0 = new Float32Array(16);
+  ibm0[0] = inv; ibm0[5] = inv; ibm0[10] = inv; ibm0[15] = 1; ibm0[12] = inv; ibm0[13] = -1.2 * inv;
+  const ibm1 = new Float32Array(16);
+  ibm1[0] = inv; ibm1[5] = inv; ibm1[10] = inv; ibm1[15] = 1; ibm1[12] = -inv; ibm1[13] = -1.2 * inv;
+  eng.skinSetJoint(skin, 0, -1, j0, ibm0);
+  eng.skinSetJoint(skin, 1, -1, j1, ibm1);
+  const rd = eng.meshRead(smesh);
+  const n = rd.vertexCount;
+  const vf = new Float32Array(rd.vertices.buffer, rd.vertices.byteOffset, n * 16);
+  const joints = new Uint16Array(n * 4);
+  const weights = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    joints[i * 4] = vf[i * 16] < 0 ? 0 : 1;
+    weights[i * 4] = 1;
+  }
+  eng.meshSetSkinAttrs(smesh, joints, weights);
+  const mmesh = eng.meshAddPrimitive(2, 0, 0, "m4-m");
+  const ment = eng.entityAdd(mmesh, mat);
+  eng.entitySetTransform(ment, new Float32Array([2.6, 0.9, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8]));
+  const mn = eng.meshInfo(mmesh).vertexCount;
+  const deltas = new Float32Array(mn * 6);
+  for (let i = 0; i < mn; i++) deltas[i * 6 + 1] = 0.6;
+  eng.morphAdd(mmesh, mn, deltas);
+  eng.entitySetMorphWeights(ment, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
+  const keys = new Float32Array([0, 1, 1.2, 0, 0.15, 1, 1, 2.0, 0, 0.15]);
+  const clip = eng.animClipAdd(0, 1, j1, keys, 2);
+  const pl = eng.animPlay(clip, 1);
+  eng.setPaused(true);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const fresh = [];
+  for (let i = 0; i < 10; i++) {
+    eng.animUpdate(1 / 60);
+    eng.buildFrameView(1440, 900, false);
+    renderer.render(-1);
+    fresh.push(renderer.lastDraws.shadowDraws);
+  }
+  eng.animPause(pl, 1);
+  eng.buildFrameView(1440, 900, false);
+  renderer.render(-1);
+  const pausedShadow = renderer.lastDraws.shadowDraws;
+  const N = 60;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw[i] = performance.now() - t;
+  }
+  const steady = Array.from(raw).filter((v) => v <= 50);
+  return {
+    skins: eng.skinCount(),
+    morphs: eng.morphCount(),
+    clips: eng.animClipCount(),
+    playingFresh: fresh.every((d) => d >= 1),
+    pausedShadow,
+    submit: summarize(Float64Array.from(steady.length ? steady : [0])),
+    outliers: N - steady.length,
+    draws: { ...renderer.lastDraws },
+  };
+});
+summary.m4 = m4;
+console.log(
+  `m4 skin/morph: skins=${m4.skins} morphs=${m4.morphs} clips=${m4.clips} playingFresh=${m4.playingFresh} pausedShadow=${m4.pausedShadow} submit avg=${m4.submit.avg}ms p95=${m4.submit.p95}ms draws=${JSON.stringify(m4.draws)}`,
+);
+check(
+  "8a. スキン + モーフシーンの提出は平均 1ms / p95 2ms 未満、再生中は影毎フレーム・停止中はキャッシュ",
+  m4.skins === 1 && m4.morphs === 1 && m4.clips === 1 && m4.playingFresh && m4.pausedShadow === 0 &&
+    m4.submit.avg < 1.0 && m4.submit.p95 < 2.0 && m4.outliers <= 2,
+  m4,
+);
+
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

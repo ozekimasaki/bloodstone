@@ -122,6 +122,21 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(gltf_image_read, bs_gltf_image_read);
     BSG_DLL_LOAD(gltf_import_tex, bs_gltf_import_tex);
     BSG_DLL_LOAD(instancer_revision, bs_instancer_revision);
+    BSG_DLL_LOAD(skin_revision, bs_skin_revision);
+    BSG_DLL_LOAD(skin_count, bs_skin_count);
+    BSG_DLL_LOAD(skin_info, bs_skin_info);
+    BSG_DLL_LOAD(skin_palette, bs_skin_palette);
+    BSG_DLL_LOAD(mesh_skin, bs_mesh_skin);
+    BSG_DLL_LOAD(mesh_skin_read, bs_mesh_skin_read);
+    BSG_DLL_LOAD(morph_revision, bs_morph_revision);
+    BSG_DLL_LOAD(mesh_morph_count, bs_mesh_morph_count);
+    BSG_DLL_LOAD(mesh_morph_target, bs_mesh_morph_target);
+    BSG_DLL_LOAD(morph_info, bs_morph_info);
+    BSG_DLL_LOAD(morph_read, bs_morph_read);
+    BSG_DLL_LOAD(entity_morph_weights, bs_entity_morph_weights);
+    BSG_DLL_LOAD(anim_revision, bs_anim_revision);
+    BSG_DLL_LOAD(anim_update, bs_anim_update);
+
 #undef BSG_DLL_LOAD
     return 0;
 }

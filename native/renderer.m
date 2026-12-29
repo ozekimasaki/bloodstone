@@ -88,9 +88,21 @@ static MTLVertexDescriptor *bs_main_vertex_descriptor(void) {
     vd.attributes[4].format = MTLVertexFormatFloat4;
     vd.attributes[4].offset = 48;
     vd.attributes[4].bufferIndex = 0;
+    vd.attributes[5].format = MTLVertexFormatUShort4;
+    vd.attributes[5].offset = 0;
+    vd.attributes[5].bufferIndex = 3;
+    vd.attributes[6].format = MTLVertexFormatFloat4;
+    vd.attributes[6].offset = 0;
+    vd.attributes[6].bufferIndex = 4;
     vd.layouts[0].stride = 64;
     vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
     vd.layouts[0].stepRate = 1;
+    vd.layouts[3].stride = 8;
+    vd.layouts[3].stepFunction = MTLVertexStepFunctionPerVertex;
+    vd.layouts[3].stepRate = 1;
+    vd.layouts[4].stride = 16;
+    vd.layouts[4].stepFunction = MTLVertexStepFunctionPerVertex;
+    vd.layouts[4].stepRate = 1;
     return vd;
 }
 
@@ -292,6 +304,28 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t _meshCount;
     uint32_t _meshRevision;
     BOOL _meshesValid;
+    id<MTLBuffer> _meshJointsVB[32];
+    id<MTLBuffer> _meshWeightsVB[32];
+    int _meshSkinIdx[32];
+    int _meshMorphCount[32];
+    id<MTLTexture> _morphTex[32];
+    id<MTLTexture> _paletteTex[32];
+    int _paletteJointCount[32];
+    id<MTLBuffer> _dummyJointsBuf;
+    id<MTLBuffer> _dummyWeightsBuf;
+    id<MTLTexture> _dummyFloatTex;
+    uint16_t *_skinJointsStage;
+    float *_skinWeightsStage;
+    float *_paletteStage;
+    float *_morphStage;
+    float *_morphRowStage;
+    uint32_t _paletteAnimRev;
+    uint32_t _paletteSkinRev;
+    uint32_t _paletteSceneRev;
+    BOOL _paletteValid;
+    uint32_t _morphTexRevision;
+    uint32_t _morphMeshRevision;
+    BOOL _morphTexValid;
 
     id<MTLTexture> _tex[BS_MAX_TEXTURES];
     uint32_t _texRevision;
@@ -311,6 +345,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t _shadowCacheMeshRevision;
     uint32_t _shadowCacheMaterialRevision;
     uint32_t _shadowCacheTextureRevision;
+    uint32_t _shadowCacheSkinRevision;
+    uint32_t _shadowCacheAnimRevision;
+    uint32_t _shadowCacheMorphRevision;
     float _shadowCacheVP[BS_FRAME_MAX_SHADOWS * 16];
     float _shadowCacheTexel[BS_FRAME_MAX_SHADOWS * 4];
     int _shadowCacheCasterCount;
@@ -454,6 +491,40 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                                             options:MTLResourceStorageModeShared];
     _pointBuf = [device newBufferWithLength:BS_MAX_POINTS * 5 * sizeof(float) options:MTLResourceStorageModeShared];
     _line2Buf = [device newBufferWithLength:BS_MAX_LINE_VERTS * 4 * sizeof(float) options:MTLResourceStorageModeShared];
+    _dummyJointsBuf = [device newBufferWithLength:(NSUInteger)BS_MAX_VERTICES * 4 * sizeof(uint16_t)
+                                          options:MTLResourceStorageModeShared];
+    _dummyWeightsBuf = [device newBufferWithLength:(NSUInteger)BS_MAX_VERTICES * 4 * sizeof(float)
+                                           options:MTLResourceStorageModeShared];
+    _skinJointsStage = malloc((size_t)BS_MAX_VERTICES * 4 * sizeof(uint16_t));
+    _skinWeightsStage = malloc((size_t)BS_MAX_VERTICES * 4 * sizeof(float));
+    _paletteStage = malloc(64 * 16 * sizeof(float));
+    _morphStage = malloc((size_t)BS_MAX_VERTICES * 6 * sizeof(float));
+    _morphRowStage = malloc((size_t)BS_MAX_VERTICES * 4 * sizeof(float));
+    if (!_dummyJointsBuf || !_dummyWeightsBuf || !_skinJointsStage || !_skinWeightsStage ||
+        !_paletteStage || !_morphStage || !_morphRowStage) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"Could not allocate the skin/morph buffers.");
+        }
+        return nil;
+    }
+    memset(_dummyJointsBuf.contents, 0, (size_t)BS_MAX_VERTICES * 4 * sizeof(uint16_t));
+    memset(_dummyWeightsBuf.contents, 0, (size_t)BS_MAX_VERTICES * 4 * sizeof(float));
+    MTLTextureDescriptor *floatDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                         width:1 height:1 mipmapped:NO];
+    floatDesc.usage = MTLTextureUsageShaderRead;
+    _dummyFloatTex = [device newTextureWithDescriptor:floatDesc];
+    if (!_dummyFloatTex) {
+        if (outError) {
+            *outError = bs_error(BSRendererErrorMetal, @"Could not create the fallback float texture.");
+        }
+        return nil;
+    }
+    float zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    [_dummyFloatTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:zero4 bytesPerRow:16];
+    for (int i = 0; i < 32; i++) {
+        _meshSkinIdx[i] = -1;
+        _meshMorphCount[i] = 0;
+    }
     _batchCount = 0;
     _instancerRevision = 0;
     _postW = 0;
@@ -518,6 +589,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     free(_vertexStage);
     free(_indexStage);
     free(_texStage);
+    free(_skinJointsStage);
+    free(_skinWeightsStage);
+    free(_paletteStage);
+    free(_morphStage);
+    free(_morphRowStage);
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -537,6 +613,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         _meshVB[i] = nil;
         _meshIB[i] = nil;
         _meshIndexCount[i] = 0;
+        _meshJointsVB[i] = nil;
+        _meshWeightsVB[i] = nil;
+        _meshSkinIdx[i] = -1;
+        _meshMorphCount[i] = 0;
+        _morphTex[i] = nil;
     }
     _meshCount = 0;
     _meshRevision = revision;
@@ -570,6 +651,18 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             _meshIB[i] = nil;
             _meshIndexCount[i] = 0;
             continue;
+        }
+        _meshSkinIdx[i] = bs_mesh_skin(world, (int32_t)i);
+        _meshMorphCount[i] = bs_mesh_morph_count(world, (int32_t)i);
+        if (_meshSkinIdx[i] >= 0 &&
+            bs_mesh_skin_read(world, (int32_t)i, _skinJointsStage, (size_t)vertexCount * 4,
+                              _skinWeightsStage, (size_t)vertexCount * 4) == 0) {
+            _meshJointsVB[i] = [_device newBufferWithBytes:_skinJointsStage
+                                                    length:(size_t)vertexCount * 4 * sizeof(uint16_t)
+                                                   options:MTLResourceStorageModeShared];
+            _meshWeightsVB[i] = [_device newBufferWithBytes:_skinWeightsStage
+                                                     length:(size_t)vertexCount * 4 * sizeof(float)
+                                                    options:MTLResourceStorageModeShared];
         }
     }
     _meshCount = count;
@@ -685,6 +778,152 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     return _whiteTex;
 }
 
+- (void)syncSkinMorphWithWorld:(bloodstone_World *)world {
+    uint32_t animRev = bs_anim_revision(world);
+    uint32_t skinRev = bs_skin_revision(world);
+    uint32_t sceneRev = bs_scene_revision(world);
+    if (!_paletteValid || animRev != _paletteAnimRev || skinRev != _paletteSkinRev || sceneRev != _paletteSceneRev) {
+        _paletteAnimRev = animRev;
+        _paletteSkinRev = skinRev;
+        _paletteSceneRev = sceneRev;
+        _paletteValid = YES;
+        uint32_t skinCount = bs_skin_count(world);
+        for (uint32_t s = 0; s < 32; s++) {
+            float info[4];
+            if (s >= skinCount || bs_skin_info(world, (int32_t)s, info, 4) != 0 || info[0] < 0.5f) {
+                _paletteTex[s] = nil;
+                _paletteJointCount[s] = 0;
+                continue;
+            }
+            uint32_t jc = (uint32_t)info[1];
+            if (jc == 0 || jc > 64 || bs_skin_palette(world, (int32_t)s, _paletteStage, (size_t)jc * 16) != 0) {
+                _paletteTex[s] = nil;
+                _paletteJointCount[s] = 0;
+                continue;
+            }
+            if (!_paletteTex[s] || _paletteJointCount[s] != (int)jc) {
+                MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                             width:jc * 4 height:1 mipmapped:NO];
+                d.usage = MTLTextureUsageShaderRead;
+                _paletteTex[s] = [_device newTextureWithDescriptor:d];
+                _paletteJointCount[s] = (int)jc;
+            }
+            if (_paletteTex[s]) {
+                [_paletteTex[s] replaceRegion:MTLRegionMake2D(0, 0, jc * 4, 1)
+                                  mipmapLevel:0
+                                    withBytes:_paletteStage
+                                bytesPerRow:(NSUInteger)jc * 4 * 16];
+            }
+        }
+    }
+    uint32_t morphRev = bs_morph_revision(world);
+    uint32_t meshRev = bs_mesh_revision(world);
+    if (_morphTexValid && morphRev == _morphTexRevision && meshRev == _morphMeshRevision) {
+        return;
+    }
+    _morphTexRevision = morphRev;
+    _morphMeshRevision = meshRev;
+    _morphTexValid = YES;
+    for (uint32_t m = 0; m < 32; m++) {
+        _morphTex[m] = nil;
+        if (m >= _meshCount || _meshMorphCount[m] <= 0) {
+            continue;
+        }
+        float info[8];
+        if (bs_mesh_info(world, (int32_t)m, info, 8) != 0) {
+            continue;
+        }
+        uint32_t vc = (uint32_t)info[0];
+        int cnt = _meshMorphCount[m];
+        if (vc == 0 || vc > (uint32_t)BS_MAX_VERTICES || cnt > 8) {
+            continue;
+        }
+        BOOL ok = YES;
+        for (int t = 0; t < cnt; t++) {
+            int target = bs_mesh_morph_target(world, (int32_t)m, (uint32_t)t);
+            float minfo[4];
+            if (target < 0 || bs_morph_info(world, target, minfo, 4) != 0 || (uint32_t)minfo[2] != vc ||
+                bs_morph_read(world, target, _morphStage + (size_t)t * vc * 6, (size_t)vc * 6) != 0) {
+                ok = NO;
+                break;
+            }
+        }
+        if (!ok) {
+            continue;
+        }
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                                                     width:vc height:(NSUInteger)cnt * 2 mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> tex = [_device newTextureWithDescriptor:d];
+        if (!tex) {
+            continue;
+        }
+        for (int t = 0; t < cnt; t++) {
+            const float *src = _morphStage + (size_t)t * vc * 6;
+            for (uint32_t v = 0; v < vc; v++) {
+                _morphRowStage[v * 4] = src[v * 6];
+                _morphRowStage[v * 4 + 1] = src[v * 6 + 1];
+                _morphRowStage[v * 4 + 2] = src[v * 6 + 2];
+                _morphRowStage[v * 4 + 3] = 0.0f;
+            }
+            [tex replaceRegion:MTLRegionMake2D(0, (NSUInteger)t * 2, vc, 1)
+                   mipmapLevel:0 withBytes:_morphRowStage bytesPerRow:(NSUInteger)vc * 16];
+            for (uint32_t v = 0; v < vc; v++) {
+                _morphRowStage[v * 4] = src[v * 6 + 3];
+                _morphRowStage[v * 4 + 1] = src[v * 6 + 4];
+                _morphRowStage[v * 4 + 2] = src[v * 6 + 5];
+                _morphRowStage[v * 4 + 3] = 0.0f;
+            }
+            [tex replaceRegion:MTLRegionMake2D(0, (NSUInteger)t * 2 + 1, vc, 1)
+                   mipmapLevel:0 withBytes:_morphRowStage bytesPerRow:(NSUInteger)vc * 16];
+        }
+        _morphTex[m] = tex;
+    }
+}
+
+- (void)bindSkinMorphInEncoder:(id<MTLRenderCommandEncoder>)enc
+                          inst:(const float *)inst
+                         world:(bloodstone_World *)world
+                          mesh:(int)mesh
+                       skinOut:(int *)skinOut
+                 morphCountOut:(int *)morphCountOut
+                    weightsOut:(float *)weightsOut {
+    int skin = (int)inst[BS_INST_SKIN] - 1;
+    int morphMesh = (int)inst[BS_INST_MORPH_MESH] - 1;
+    int ent = (int)inst[BS_INST_ENTITY];
+    *skinOut = 0;
+    *morphCountOut = 0;
+    for (int j = 0; j < 8; j++) {
+        weightsOut[j] = 0.0f;
+    }
+    if (skin >= 0 && skin < 32 && _paletteTex[skin] && _meshJointsVB[mesh] && _meshWeightsVB[mesh]) {
+        *skinOut = 1;
+        [enc setVertexBuffer:_meshJointsVB[mesh] offset:0 atIndex:3];
+        [enc setVertexBuffer:_meshWeightsVB[mesh] offset:0 atIndex:4];
+        [enc setVertexTexture:_paletteTex[skin] atIndex:9];
+    } else {
+        [enc setVertexBuffer:_dummyJointsBuf offset:0 atIndex:3];
+        [enc setVertexBuffer:_dummyWeightsBuf offset:0 atIndex:4];
+        [enc setVertexTexture:_dummyFloatTex atIndex:9];
+    }
+    if (morphMesh >= 0 && morphMesh < 32 && _morphTex[morphMesh] && _meshMorphCount[morphMesh] > 0) {
+        *morphCountOut = _meshMorphCount[morphMesh];
+        if (ent >= 0) {
+            bs_entity_morph_weights(world, ent, weightsOut, 8);
+        }
+        [enc setVertexTexture:_morphTex[morphMesh] atIndex:10];
+    } else {
+        [enc setVertexTexture:_dummyFloatTex atIndex:10];
+    }
+}
+
+- (void)bindDummySkinMorphInEncoder:(id<MTLRenderCommandEncoder>)enc {
+    [enc setVertexBuffer:_dummyJointsBuf offset:0 atIndex:3];
+    [enc setVertexBuffer:_dummyWeightsBuf offset:0 atIndex:4];
+    [enc setVertexTexture:_dummyFloatTex atIndex:9];
+    [enc setVertexTexture:_dummyFloatTex atIndex:10];
+}
+
 - (BOOL)shadowCacheMatchesFrame:(const float *)frame
                      shadowBase:(int)shadowBase
                     shadowCount:(int)shadowCount
@@ -694,10 +933,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                         meshRev:(uint32_t)meshRev
                          matRev:(uint32_t)matRev
                          texRev:(uint32_t)texRev
-                         instRev:(uint32_t)instRev {
+                         instRev:(uint32_t)instRev
+                         skinRev:(uint32_t)skinRev
+                         animRev:(uint32_t)animRev
+                        morphRev:(uint32_t)morphRev {
     if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
         _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
         _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev ||
+        _shadowCacheSkinRevision != skinRev || _shadowCacheAnimRevision != animRev ||
+        _shadowCacheMorphRevision != morphRev ||
         _instancerRevision != instRev) {
         return NO;
     }
@@ -748,7 +992,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                          meshRev:(uint32_t)meshRev
                           matRev:(uint32_t)matRev
                           texRev:(uint32_t)texRev
-                          instRev:(uint32_t)instRev {
+                          instRev:(uint32_t)instRev
+                          skinRev:(uint32_t)skinRev
+                          animRev:(uint32_t)animRev
+                         morphRev:(uint32_t)morphRev {
     _shadowCacheValid = YES;
     _instancerRevision = instRev;
     _shadowCacheCount = shadowCount;
@@ -756,6 +1003,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _shadowCacheMeshRevision = meshRev;
     _shadowCacheMaterialRevision = matRev;
     _shadowCacheTextureRevision = texRev;
+    _shadowCacheSkinRevision = skinRev;
+    _shadowCacheAnimRevision = animRev;
+    _shadowCacheMorphRevision = morphRev;
     for (int s = 0; s < shadowCount; s++) {
         const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
         for (int k = 0; k < 16; k++) {
@@ -812,8 +1062,12 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t matRev = bs_material_revision(world);
     uint32_t texRev = bs_texture_revision(world);
     uint32_t instRev = bs_instancer_revision(world);
+    uint32_t skinRev = bs_skin_revision(world);
+    uint32_t animRev = bs_anim_revision(world);
+    uint32_t morphRev = bs_morph_revision(world);
+    [self syncSkinMorphWithWorld:world];
     [self syncBatchesWithFrame:frame];
-    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev]) {
+    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev skinRev:skinRev animRev:animRev morphRev:morphRev]) {
         _shadowSkips++;
         return YES;
     }
@@ -873,6 +1127,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             u.u_light_view_proj = lightViewProj;
             u.u_uv_transform = simd_make_float4(M[BS_MAT_UV_TRANSFORM], M[BS_MAT_UV_TRANSFORM + 1],
                                                 M[BS_MAT_UV_TRANSFORM + 2], M[BS_MAT_UV_TRANSFORM + 3]);
+            int skinFlag = 0, morphCount = 0;
+            float morphWeights[8];
+            [self bindSkinMorphInEncoder:enc inst:inst world:world mesh:mesh
+                                 skinOut:&skinFlag morphCountOut:&morphCount weightsOut:morphWeights];
+            u.u_skin = skinFlag;
+            u.u_morph_count = morphCount;
+            for (int j = 0; j < 8; j++) {
+                u.u_morph_weights[j] = morphWeights[j];
+            }
             [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
             [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
             [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
@@ -881,6 +1144,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                            indexBuffer:_meshIB[mesh]
                      indexBufferOffset:0];
         }
+        [self bindDummySkinMorphInEncoder:enc];
         for (int bi = 0; bi < _batchCount; bi++) {
             if (!_batchDescs[bi].cast) continue;
             int bmesh = _batchDescs[bi].mesh;
@@ -903,6 +1167,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             bsu.u_light_view_proj = lightViewProj;
             bsu.u_uv_transform = simd_make_float4(BM[BS_MAT_UV_TRANSFORM], BM[BS_MAT_UV_TRANSFORM + 1],
                                                   BM[BS_MAT_UV_TRANSFORM + 2], BM[BS_MAT_UV_TRANSFORM + 3]);
+            bsu.u_skin = 0;
+            bsu.u_morph_count = 0;
+            for (int j = 0; j < 8; j++) {
+                bsu.u_morph_weights[j] = 0.0f;
+            }
             [enc setRenderPipelineState:_shadowBatchPipeline];
             [enc setVertexBuffer:_meshVB[bmesh] offset:0 atIndex:0];
             [enc setVertexBuffer:_batchInstanceBuf offset:(NSUInteger)(_batchDescs[bi].off * 16 * sizeof(float)) atIndex:2];
@@ -916,7 +1185,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
         [enc endEncoding];
     }
-    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev];
+    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev skinRev:skinRev animRev:animRev morphRev:morphRev];
     return YES;
 }
 
@@ -952,6 +1221,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (shadowCount > BS_FRAME_MAX_SHADOWS) shadowCount = BS_FRAME_MAX_SHADOWS;
 
     simd_float4x4 viewProj = bs_mat4_from_cols(frame + BS_HDR_VIEW_PROJ);
+    [self syncSkinMorphWithWorld:world];
 
     MainFrameUniforms u;
     memset(&u, 0, sizeof(u));
@@ -1106,6 +1376,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
             vu.u_view_proj = viewProj;
             vu.u_normal_matrix = bs_normal_from_model(inst + BS_INST_MODEL);
+            int skinFlag = 0, morphCount = 0;
+            float morphWeights[8];
+            [self bindSkinMorphInEncoder:enc inst:inst world:world mesh:mesh
+                                 skinOut:&skinFlag morphCountOut:&morphCount weightsOut:morphWeights];
+            vu.u_skin = skinFlag;
+            vu.u_morph_count = morphCount;
+            for (int j = 0; j < 8; j++) {
+                vu.u_morph_weights[j] = morphWeights[j];
+            }
             MainInstanceUniforms iu;
             iu.u_base_color_t = simd_make_float4(M[BS_MAT_BASE_COLOR], M[BS_MAT_BASE_COLOR + 1],
                                                  M[BS_MAT_BASE_COLOR + 2], M[BS_MAT_BASE_COLOR + 3]);
@@ -1221,6 +1500,12 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     bvu.u_model = matrix_identity_float4x4;
     bvu.u_view_proj = viewProj;
     bvu.u_normal_matrix = matrix_identity_float3x3;
+    bvu.u_skin = 0;
+    bvu.u_morph_count = 0;
+    for (int j = 0; j < 8; j++) {
+        bvu.u_morph_weights[j] = 0.0f;
+    }
+    [self bindDummySkinMorphInEncoder:enc];
     [enc setVertexBytes:&bvu length:sizeof(bvu) atIndex:1];
     [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
     [enc setFragmentTexture:_shadowTexture[1] atIndex:1];

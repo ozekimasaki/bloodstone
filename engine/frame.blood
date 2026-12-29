@@ -229,6 +229,9 @@ pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u3
         let smesh = w.lod_shadow_mesh(ei).to_f32()
         frame_write_inst(mut out, mut_iw, model, w.ent_mat[ei].to_f32(), mesh, w.ent_layer[ei].to_f32(), mut_cast)
         out[mut_iw + 20] = smesh
+        out[mut_iw + 21] = (w.mesh_skin[w.ent_mesh[ei]] + 1).to_f32()
+        out[mut_iw + 22] = ei.to_f32()
+        out[mut_iw + 23] = if w.mesh_morph_count[w.ent_mesh[ei]] > 0u32 { (w.ent_mesh[ei] + 1).to_f32() } else { 0.0 }
         mut_iw += 32u64
     }
     if mut_tn > 1u64 {
@@ -263,6 +266,9 @@ pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u3
         let smesh = w.lod_shadow_mesh(ei).to_f32()
         frame_write_inst(mut out, mut_iw, model, w.ent_mat[ei].to_f32(), mesh, w.ent_layer[ei].to_f32(), mut_cast)
         out[mut_iw + 20] = smesh
+        out[mut_iw + 21] = (w.mesh_skin[w.ent_mesh[ei]] + 1).to_f32()
+        out[mut_iw + 22] = ei.to_f32()
+        out[mut_iw + 23] = if w.mesh_morph_count[w.ent_mesh[ei]] > 0u32 { (w.ent_mesh[ei] + 1).to_f32() } else { 0.0 }
         mut_iw += 32u64
     }
     frame_write_m3(w, mut out, cam_layers)

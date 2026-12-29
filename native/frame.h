@@ -174,6 +174,10 @@ enum {
     BS_INST_MESH = 17,
     BS_INST_LAYER = 18,
     BS_INST_CAST_SHADOW = 19,
+    BS_INST_SHADOW_MESH = 20,
+    BS_INST_SKIN = 21,
+    BS_INST_ENTITY = 22,
+    BS_INST_MORPH_MESH = 23,
 };
 
 // シャドウの相対語番号（SPEC 6.5.5）
@@ -193,12 +197,18 @@ typedef struct {
     simd_float4x4 u_model;
     simd_float4x4 u_view_proj;
     simd_float3x3 u_normal_matrix;
+    int32_t u_skin;
+    int32_t u_morph_count;
+    float u_morph_weights[8];
 } MainVertexUniforms;
 
 typedef struct {
     simd_float4x4 u_model;
     simd_float4x4 u_light_view_proj;
     simd_float4 u_uv_transform;
+    int32_t u_skin;
+    int32_t u_morph_count;
+    float u_morph_weights[8];
 } ShadowVertexUniforms;
 
 typedef struct {
@@ -284,8 +294,8 @@ typedef struct {
     simd_float4 u_params_t;
 } MainInstanceUniforms;
 
-_Static_assert(sizeof(MainVertexUniforms) == 176, "MainVertexUniforms size mismatch");
-_Static_assert(sizeof(ShadowVertexUniforms) == 144, "ShadowVertexUniforms size mismatch");
+_Static_assert(sizeof(MainVertexUniforms) == 224, "MainVertexUniforms size mismatch");
+_Static_assert(sizeof(ShadowVertexUniforms) == 192, "ShadowVertexUniforms size mismatch");
 _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms size mismatch");
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");

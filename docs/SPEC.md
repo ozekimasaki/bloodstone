@@ -1,7 +1,7 @@
 # Bloodstone 技術仕様書
 
 対応する製品要件: `docs/PRD.md`
-対象バージョン: Bloodstone 0.1.0、ABI バージョン 2、フレームパケットバージョン 2、シーン形式バージョン 2、マテリアル形式バージョン 1
+対象バージョン: Bloodstone 0.1.0、ABI バージョン 5、フレームパケットバージョン 2、シーン形式バージョン 5、マテリアル形式バージョン 2
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）
 ポータブル OpenGL 3.3 ホストの検証環境: Ubuntu 24.04（clang 18、Mesa llvmpipe の Xvfb 上）。Windows（Win32/WGL）はソースとビルドスクリプトのみで、実行検証は未実施。
 
@@ -277,10 +277,10 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 対象 | 値 | 取得方法 |
 | --- | --- | --- |
-| ABI | 2 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
+| ABI | 5 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
 | フレームパケット | 2 | ヘッダ語 0 |
-| シーン形式 | 2 | JSON の `version`。読み込みは 1 と 2 を受け付ける。 |
-| マテリアル形式 | 1 | JSON の `version` |
+| シーン形式 | 5 | JSON の `version`。読み込みは 1〜5 を受け付ける。 |
+| マテリアル形式 | 2 | JSON の `version`。読み込みは 1 と 2 を受け付ける。 |
 
 ## 5. 固定容量と World
 
@@ -320,9 +320,18 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `ENV_SIZE` | 64 | 環境キューブベース面の一辺（ピクセル）。 |
 | `ENV_LEVELS` | 7 | 環境キューブのミップ段数（64〜1）。 |
 | `BRDF_LUT_SIZE` | 64 | GGX スプリットサム BRDF LUT の一辺（ピクセル）。 |
+| `MAX_CLIPS` | 64 | アニメーションクリップ数（M4）。 |
+| `MAX_KEYS` | 16384 | キーフレーム総数（時刻 + 値 4 の f32、M4）。 |
+| `MAX_PLAYERS` | 64 | ミキサーのプレイヤー数（M4）。 |
+| `MAX_SKINS` | 32 | スキン数（M4）。 |
+| `MAX_JOINTS` | 256 | ジョイント総数（M4）。 |
+| `MAX_JOINTS_PER_SKIN` | 64 | 1 スキンあたりのジョイント上限（M4）。 |
+| `MAX_MORPH_TARGETS` | 128 | モーフターゲット総数（M4）。 |
+| `MAX_MORPH_PER_MESH` | 8 | メッシュあたりのモーフターゲット上限（M4）。 |
+| `MAX_MORPH_VERTS` | 65536 | モーフデルタプールの頂点総数（M4）。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 22.2MiB（23249996 バイト、M3 でインスタンサ / LOD / スプライト / ポイント / ライン / パーティクル / RT / ポストを追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 25.5MiB（26780692 バイト、M4 でクリップ / ミキサー / スキン / モーフを追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -399,7 +408,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_abi_version() -> u32` | 4 | ABI バージョン（M3）。 |
+| `bs_abi_version() -> u32` | 5 | ABI バージョン（M4）。 |
 | `bs_abi_info(mut out: [f32]) -> i32` | 0 | 32 語の ABI 情報を書く（下の表）。out 長 32 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 | `bs_world_size() -> u32` | バイト数 | `World` のサイズ。 |
 | `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
@@ -745,7 +754,7 @@ flags のビット:
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
 | `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 3）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1・2・3 を受け付ける。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1〜5 を受け付ける。 |
 | `bs_scene_max_bytes() -> u32` | 8388608 | 保存バッファの最大バイト数。読み込み入力の上限も同じ（超えると `BS_ERR_CAPACITY`）。 |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加エンティティ数 | GLB を取り込む（画像はデコードしない）。失敗時は元のシーンを保つ。 |
 | `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 語: 画像数、idx のエンコード済みバイト数、mime（0 PNG / 1 JPEG）、srgb（0/1）。 |
@@ -853,6 +862,41 @@ flags のビット:
 
 - ポスト無効時は既存の直接描画パスを維持（4 表示モードのパリティを保つ）。ポスト有効時はシーンをリニアでオフスクリーンに描き、フルスクリーンパスで合成する（`u_linear_out`）。
 - オフスクリーン / パリティ出力は MSAA なし RGBA8 + D24S8 で同一経路。MSAA は Web / Metal の既定パスのみ。HDR 浮動小数点 RT は M6+。
+
+#### 6.4.16 アニメーションクリップとミキサー（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | クリップ番号 | keys は (time, v0..v3) × count の昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3。interp 0 = STEP、1 = LINEAR。CUBICSPLINE は未対応（`BS_ERR_UNSUPPORTED` は glTF 経路）。NaN・非昇順は `BS_ERR_RANGE`、容量超過は `BS_ERR_CAPACITY`。 |
+| `bs_anim_clip_remove / info / keys / count` | — | 削除は参照プレイヤーも停止する。info は 6 語（used, kind, interp, target, key_count, key_off）。 |
+| `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | プレイヤー番号 | 再生開始。loop_on != 0 でループ。 |
+| `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | ミキサー操作。set_time は 0 以上。 |
+| `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | 2 クリップの重みブレンド（weight は 0..1 にクランプ）。 |
+| `bs_anim_player_info / count` | — | info は 8 語（used, clip, clip_b, weight, time, speed, loop, playing）。 |
+| `bs_anim_update(mut w, dt: f32)` | — | ホストが毎フレーム呼ぶ。プレイヤー時刻を進め、ターゲットのローカル TRS またはモーフ重み 0..3 へサンプリングする。剛体付きエンティティは対象外（§20）。`build_frame` はサンプリング済みのローカル値からワールド行列を計算する。 |
+| `bs_anim_revision(w) -> u32` | 改訂番号 | クリップ / プレイヤー / サンプリング変更で増える。影キャッシュキーに含める。 |
+
+#### 6.4.17 スキニング（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_skin_add(mut w, mesh: i32, joint_count: u32) -> i32` | スキン番号 | 1 メッシュ 1 スキン。joint_count は 1〜64。 |
+| `bs_skin_set_joint(mut w, skin, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32` | 0 | parent はスキン内ジョイント番号（-1 = ルート）、entity はジョイントのエンティティ、ibm は逆バインド行列 16 語（列優先）。 |
+| `bs_skin_info / joint_read / count / remove` | — | joint_read は 18 語（parent, entity, ibm16）。 |
+| `bs_skin_palette(w, skin, mut out: [f32]) -> i32` | 0 | jointWorld × inverseBind を count×16 語で返す。ホストは RGBA32F テクスチャ（ジョイントあたり 4 テクセル）としてアップロードする。 |
+| `bs_mesh_set_skin_attrs(mut w, mesh, joints: [u16], weights: [f32]) -> i32` | 0 | 頂点あたり joints u16×4 + weights f32×4。別プールに保持し `Vtx` 64B は維持。 |
+| `bs_mesh_skin_read / bs_mesh_skin` | — | 属性読取とメッシュのスキン番号（無しは -1）。 |
+| `bs_skin_revision(w) -> u32` | 改訂番号 | スキン / ジョイント / 属性変更で増える。 |
+
+#### 6.4.18 モーフターゲット（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_morph_add(mut w, mesh: i32, vcount: u32, deltas: [f32]) -> i32` | ターゲット番号 | deltas は (pos3, normal3) × vcount の加算デルタ。メッシュあたり 8、合計 128、プール 65536 頂点。 |
+| `bs_morph_info / read / count` | — | info は 4 語（used, mesh, vcount, delta_off）。 |
+| `bs_mesh_morph_count / bs_mesh_morph_target` | 件数 / 番号 | メッシュのモーフセット参照（インスタンス word 23）。 |
+| `bs_entity_set_morph_weights / bs_entity_morph_weights` | 0 / — | エンティティごと 8 f32（0..1 にクランプ）。 |
+| `bs_morph_revision(w) -> u32` | 改訂番号 | モーフ / 重み変更で増える。 |
 
 ### 6.5 フレームパケット
 
@@ -972,7 +1016,9 @@ flags のビット:
 | 18 | layer（エンティティのレイヤーマスク） |
 | 19 | cast_shadow（0/1） |
 | 20 | shadow_mesh（影パスで使うメッシュ。LOD は最上位レベル） |
-| 21..23 | 予約。0 |
+| 21 | skin + 1（スキン無しは 0） |
+| 22 | entity 番号（モーフ重みの参照元） |
+| 23 | morph mesh + 1（モーフセット参照。モーフ無しは 0） |
 | 24..27 | 予約。1.0 を書く。 |
 | 28..31 | 予約。0 |
 
@@ -1388,6 +1434,21 @@ output = color
 - ポスト段は最大 8。tonemap / bloom / fxaa / vignette をフルスクリーンパスで合成。ポスト有効時はシーンをリニア出力（`u_linear_out=1`）し、合成段でトーンマップ + ガンマ + ディザを適用。
 - Metal のポストはテクスチャ原点左上のため UV の Y を反転してサンプルする。
 
+### 11.15 アニメーション（M4）
+
+- ホストはフレームループで `bs_anim_update(dt)` を呼ぶ（物理ステップの後）。テスト / パリティは `bs_anim_set_time` + `bs_anim_update(0)` で時刻を固定する。
+- 影キャッシュキーに `anim_revision` / `skin_revision` / `morph_revision` を追加する（3 ホスト同時）。再生中は毎フレーム影を再描画し、停止中はキャッシュヒットする。
+
+### 11.16 スキニング（M4）
+
+- エンジンが `bs_skin_palette` でパレットを計算し、ホストは RGBA32F（jointCount×4 × 1、NEAREST）として毎改訂アップロードする。頂点シェーダーは `texelFetch`（Metal は `read`）で 4 ウェイト合成する。
+- スキン頂点属性は joints u16×4（整数属性）+ weights f32×4。WebGL2 / GL はスキン用 VAO、非スキン VAO はダミーバッファ（divisor 1）で属性 5/6 を常に有効にする。Metal は頂点記述子に attribute 5/6 を追加し、非スキン時はダミーバッファをバインドする。
+- 影パスも同じパレット / 属性でスキンする。パレット / モーフのサンプラーは未使用時も安全なテクスチャをバインドする（WebGL2 の framebuffer feedback loop 回避）。
+
+### 11.17 モーフターゲット（M4）
+
+- ホストはメッシュごとに RGBA32F（vcount × targets×2、行 t*2 = 位置デルタ、t*2+1 = 法線デルタ）をアップロードし、`gl_VertexID` / `vertex_id` で texelFetch する。重みはエンティティの 8 f32 を uniform で渡す。影パスも同様。
+
 ## 12. シェーダー仕様
 
 - GLSL と MSL は、関数分割、変数名、定数値、計算順序を対応させる。
@@ -1642,7 +1703,7 @@ output = color
 }
 ```
 
-- `format` は `"bloodstone.scene"`。`version` は 1・2・3・4（および未記載）を受け付け、保存は常に 4。v4 は `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` とエンティティの `lod` を追加する。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。v3 は `textures` と `environment` を追加する。format の不一致は `BS_ERR_FORMAT`、1・2・3 以外のバージョンは `BS_ERR_VERSION`。
+- `format` は `"bloodstone.scene"`。`version` は 1〜5（および未記載）を受け付け、保存は常に 5。v4 は `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` とエンティティの `lod` を追加する。v5 は `clips` / `players` / `skins`、メッシュの `skin` / `morphs`、エンティティの `morphWeights` を追加する。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。v3 は `textures` と `environment` を追加する。format の不一致は `BS_ERR_FORMAT`、1〜5 以外のバージョンは `BS_ERR_VERSION`。
 - `textures` は `{ id, width, height, srgb, pixels }` の配列。`pixels` はレベル 0 の RGBA8 を base64 で書いたもの（`null` なら画素なし）。id は昇順・重複なし。読み込み時は `texture_create_slot` で確保し、画素を復号してミップを再生成する。アリーナ容量（16 MiB）超は `BS_ERR_CAPACITY`。
 - `environment` は `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`。`faces` は 6 面 × 64×64 のリニア RGBA8 を base64 で連結したもの（`null` ならそのキューブは復元しない）。読み込み後は `env_set_active` / `env_set_background` / `fog_set` を適用する。
 - 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。範囲外は `BS_ERR_RANGE`。
@@ -1940,6 +2001,15 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 
 - `dist/image_decode.wasm` はインポート 0・エクスポート 4。PNG / JPEG の RGBA8 復号が Pillow と一致、1024 超は拒否、壊れた入力はエラー。
 
+### 17.2.3 M4 テスト（`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`）
+
+1. クリップの STEP / LINEAR サンプリングと crossfade の重みブレンド、非昇順キー / 補間 2 の拒否。
+2. 剛体付きエンティティがアニメーション対象外である不変条件。
+3. スキンパレット = jointWorld × inverseBind、フレーム word 21 = skin+1。
+4. モーフターゲット / 重み、word 23 = morph mesh+1、メッシュあたり 8 超過は `BS_ERR_CAPACITY`。
+5. `.bscene` v5 往復（clips / players / skins / morphs / morphWeights）。
+6. glTF の skins / morphs / animations 取り込み（JOINTS_0 / WEIGHTS_0 / targets / IBM / translation / weights チャンネル）。CUBICSPLINE と rotation チャンネルは `BS_ERR_UNSUPPORTED`、失敗時は M4 状態もロールバック。
+
 ### 17.3 ブラウザ E2E（`tools/e2e.mjs`）
 
 ego-browser でローカルサーバーを開き、次の順で検証する。各画面でスクリーンショットを `tests/fixtures/out/` に保存し、目視で確認する。
@@ -1982,12 +2052,12 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 
 ### 17.6 静的検査と性能測定
 
-- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh`（共有画像デコーダを含む）と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`（デバッグと `--release`）、`node --test tests/abi.test.mjs tests/m2.test.mjs tests/image_decode.test.mjs`、`python3 tests/parity.py`、`node tests/perf.mjs`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
+- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh`（共有画像デコーダを含む）と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`（デバッグと `--release`）、`node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs`、`python3 tests/parity.py`、`node tests/perf.mjs`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
 - 静的検査として、`engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認する。あわせて `blood lint` を 0 件で通す。
 - 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
 - Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測し、`window.__bloodstone.stats` とステータスバーの表示を検証する。128 ボディの物理ステップとフレーム生成・メッシュ同期の時間を plain モードのページ内で計測する）。スクリーンショットは `tests/fixtures/out/perf-web-*.png` に保存する。
 - `tests/perf.mjs` はストレス条件も計測する: 256 エンティティ（床 + 255 のプリミティブ）、128 ボディ、9 ライトを構築し、6 サブステップの物理、`buildFrame`、描画提出の時間を測る。動くシーンでは変化したフレームだけ影を再描画し（90 フレームで再描画と省略の合計が 90）、一時停止した静止シーンでは 60 フレームすべてで影を省略すること、描画コール数が影 255（床は `cast_shadow = 0`）・シーン 256・空 1 であることを検証する。
-- `tests/perf.mjs` の M1 検証は、方向ライトとスポットライトの 2 スロット影があるシーン（キャスター 1 件）で、フレーム v2 のセクション表に影 2 件が入り、2 スロットの VP が異なり有限であること、最初のフレームで影パス 1 回・影ドロー 2・シーンドロー 2、続く静止フレームで影を省略することを確認する。さらにライト容量（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、超過は `BS_ERR_CAPACITY`、削除で枠が空く）を確認する。M2 検証（6a〜6b）はテクスチャ付き 64 エンティティで描画提出が平均 1ms / p95 2ms 未満、テクスチャキャッシュが再アップロードしないこと、半透明が opaque の後に遠→近でソートされ MASK は不透明側・BLEND のみ透明側であることを確認する。チェック総数は 21（1a〜1e、2a、3a〜3e、4a〜4f、5a〜5b、6a〜6b）で、`summary` に `web1440`、`web1440Dpr2`、`stress`、`m1`、`m2` の計測値を出力する。
+- `tests/perf.mjs` の M1 検証は、方向ライトとスポットライトの 2 スロット影があるシーン（キャスター 1 件）で、フレーム v2 のセクション表に影 2 件が入り、2 スロットの VP が異なり有限であること、最初のフレームで影パス 1 回・影ドロー 2・シーンドロー 2、続く静止フレームで影を省略することを確認する。さらにライト容量（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、超過は `BS_ERR_CAPACITY`、削除で枠が空く）を確認する。M2 検証（6a〜6b）はテクスチャ付き 64 エンティティで描画提出が平均 1ms / p95 2ms 未満、テクスチャキャッシュが再アップロードしないこと、半透明が opaque の後に遠→近でソートされ MASK は不透明側・BLEND のみ透明側であることを確認する。M3 検証（7a〜7b）は 1024 インスタンス = 1 ドロー / 影 1 ドローとスプライト / ポイント / パーティクル / ポストの提出予算、M4 検証（8a）はスキン + モーフシーンの提出予算と再生中 / 停止中の影キャッシュ挙動を確認する。チェック総数は 24 で、`summary` に `web1440`、`web1440Dpr2`、`stress`、`m1`、`m2`、`m3`、`m4` の計測値を出力する。
 - `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは影パス実行回数 `shadowPasses`、省略回数 `shadowSkips` と、直近フレームの描画コール数 `lastDraws = { shadowPass, shadowDraws, opaqueDraws, transparentDraws, sceneDraws, lineDraws, skyDraws }` を公開する。
 - ポータブル OpenGL ホストも `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> shadow_passes=<値> shadow_skips=<値>` を `perf:` の直後に出す。CPU 時間はカメラ更新からスワップまでの 1 フレームの処理時間。
 - ポータブル OpenGL ホストの検証は `tools/verify-gl.sh` を Linux または macOS で個別に実行する（`tools/verify.sh` には含めない）。
@@ -2120,10 +2190,18 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - RT 4 / ポスト 8 / カメラ→RT、リニアシーン→合成、ポスト無効時は直接描画を維持。
 - `.bscene` v4、`tests/m3.test.mjs`、perf 7a-7b、e2e 19a-19d、parity_m3 / parity_m3fx を追加し全ゲートを通す。
 
+### Wave 10: M4 アニメーション / スキニング / モーフ（ABI 5 / SCENE 5）
+
+- クリップ 64 / キー 16384 / プレイヤー 64、STEP / LINEAR、crossfade、ホスト `bs_anim_update(dt)`、剛体除外。
+- スキン 32 / ジョイント 256（1 スキン 64）、RGBA32F パレット、3 ホストの頂点テクスチャスキニング（影含む）。
+- モーフ 128（メッシュあたり 8）、エンティティ重み 8、3 ホストのデルタ加算（影含む）。
+- glTF animations / skins / morphs 取り込み（CUBICSPLINE / rotation は未対応エラー）。
+- `.bscene` v5、`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`、perf 8a、e2e 20a-20c、parity_m4 / parity_m4gl を追加し全ゲートを通す。
+
 ## 20. 既知の制約と将来拡張
 
-- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 3 時点で 22644224 バイト）。
-- テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2 で実装済み。スキニング、アニメーション、インスタンシング、パーティクル、ポストプロセスは未実装（M3 以降）。
+- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 5 時点で 26780692 バイト）。
+- テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2、インスタンシング / LOD / スプライト / パーティクル / ポストは M3、アニメーション / スキニング / モーフは M4 で実装済み。glTF の rotation / CUBICSPLINE チャンネルと Draco / meshopt / KTX2 / Basis は未対応（M5 / M6+）。アニメーションは剛体付きエンティティを対象外とする（運動学的扱いは M6+）。
 - 影は最大 2 スロット（指向性とスポット）。ポイントライトに影はなく、半球ライトは影を落とさない。カスケードシャドウマップは扱わない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。
 - レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
 - 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。

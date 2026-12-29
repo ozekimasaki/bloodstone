@@ -150,19 +150,19 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 4);
+  assert.equal(instance.exports.bs_abi_version(), 5);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 4);
-  assert.equal(ex.bs_world_size(), 23249996, "world_size");
+  assert.equal(ex.bs_abi_version(), 5);
+  assert.equal(ex.bs_world_size(), 26780692, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    4, 2, 4, 2,
+    5, 2, 5, 2,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
@@ -338,7 +338,9 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
     assert.ok(Number.isInteger(mesh) && mesh >= 0 && mesh < engine.meshCount(), `instance ${i} mesh`);
     assert.ok(Number.isInteger(material) && material >= 0 && material < 13, `instance ${i} material`);
     assert.equal(inst[i][18], 1, `instance ${i} layer`);
-    for (let k = 21; k < 24; k++) assert.equal(inst[i][k], 0, `instance ${i} word ${k}`);
+    assert.equal(inst[i][21], 0, `instance ${i} word 21`);
+    assert.equal(inst[i][23], 0, `instance ${i} word 23`);
+    assert.ok(Number.isInteger(inst[i][22]) && inst[i][22] >= 0, `instance ${i} word 22`);
     arrayNearly(inst[i].slice(24, 32), [1, 1, 1, 1, 0, 0, 0, 0], 0, `instance ${i} reserved`);
   }
   arrayNearly(inst[0].slice(0, 16), [
@@ -487,7 +489,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   assert.ok(saved.length <= SCENE_MAX_BYTES);
   const parsed = JSON.parse(new TextDecoder().decode(saved));
   assert.equal(parsed.format, "bloodstone.scene");
-  assert.equal(parsed.version, 4);
+  assert.equal(parsed.version, 5);
   assert.equal(parsed.entities.length, 34);
   assert.equal(parsed.meshes.length, 4);
   assert.equal(parsed.materials.length, 13);
@@ -548,7 +550,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   const again = dst.sceneSave();
   assert.ok(again.length > 1024);
   const parsedAgain = JSON.parse(new TextDecoder().decode(again));
-  assert.equal(parsedAgain.version, 4);
+  assert.equal(parsedAgain.version, 5);
   assert.equal(parsedAgain.entities.length, 34);
   assert.equal(parsedAgain.cameras.length, 1);
   assert.equal(parsedAgain.time, parsed.time);
@@ -591,7 +593,7 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
     ["empty", new Uint8Array(0), BS_ERR_FORMAT],
     ["truncated", saved.subarray(0, saved.length >> 1), BS_ERR_FORMAT],
     ["not json", enc.encode("not a scene"), BS_ERR_FORMAT],
-    ["wrong version", enc.encode(text.replace('"version":4', '"version":9')), BS_ERR_VERSION],
+    ["wrong version", enc.encode(text.replace('"version":5', '"version":9')), BS_ERR_VERSION],
     ["wrong format", enc.encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
     ["broken tail", enc.encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
     ["bad reference", enc.encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],

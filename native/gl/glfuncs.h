@@ -246,6 +246,7 @@ enum {
     GL_DEPTH_COMPONENT24 = 0x81A6,
     GL_RGBA = 0x1908,
     GL_RGBA8 = 0x8058,
+    GL_RGBA32F = 0x8814,
     GL_SRGB8_ALPHA8 = 0x8C43,
     GL_R8 = 0x8229,
     GL_RED = 0x1903,

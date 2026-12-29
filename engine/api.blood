@@ -829,3 +829,191 @@ pub fn bs_post_count(w: World) -> u32 {
 pub fn bs_post_revision(w: World) -> u32 {
     w.post_revision
 }
+
+// ---- M4: アニメーション / スキン / モーフ ----
+
+@export("bs_anim_clip_add")
+pub fn bs_anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32 {
+    w.anim_clip_add(kind, interp, target, keys, count)
+}
+
+@export("bs_anim_clip_remove")
+pub fn bs_anim_clip_remove(mut w: World, idx: i32) -> i32 {
+    w.anim_clip_remove(idx)
+}
+
+@export("bs_anim_clip_info")
+pub fn bs_anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.anim_clip_info(idx, mut out)
+}
+
+@export("bs_anim_clip_keys")
+pub fn bs_anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.anim_clip_keys(idx, mut out)
+}
+
+@export("bs_anim_clip_count")
+pub fn bs_anim_clip_count(w: World) -> u32 {
+    w.clip_count
+}
+
+@export("bs_anim_play")
+pub fn bs_anim_play(mut w: World, clip: i32, loop_on: u32) -> i32 {
+    w.anim_play(clip, loop_on)
+}
+
+@export("bs_anim_stop")
+pub fn bs_anim_stop(mut w: World, player: i32) -> i32 {
+    w.anim_stop(player)
+}
+
+@export("bs_anim_pause")
+pub fn bs_anim_pause(mut w: World, player: i32, paused: u32) -> i32 {
+    w.anim_pause(player, paused)
+}
+
+@export("bs_anim_set_time")
+pub fn bs_anim_set_time(mut w: World, player: i32, t: f32) -> i32 {
+    w.anim_set_time(player, t)
+}
+
+@export("bs_anim_set_speed")
+pub fn bs_anim_set_speed(mut w: World, player: i32, speed: f32) -> i32 {
+    w.anim_set_speed(player, speed)
+}
+
+@export("bs_anim_set_loop")
+pub fn bs_anim_set_loop(mut w: World, player: i32, loop_on: u32) -> i32 {
+    w.anim_set_loop(player, loop_on)
+}
+
+@export("bs_anim_crossfade")
+pub fn bs_anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32) -> i32 {
+    w.anim_crossfade(player, clip_b, weight)
+}
+
+@export("bs_anim_update")
+pub fn bs_anim_update(mut w: World, dt: f32) -> i32 {
+    w.anim_update(dt)
+    BS_OK
+}
+
+@export("bs_anim_player_info")
+pub fn bs_anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.anim_player_info(idx, mut out)
+}
+
+@export("bs_anim_player_count")
+pub fn bs_anim_player_count(w: World) -> u32 {
+    w.player_count
+}
+
+@export("bs_anim_revision")
+pub fn bs_anim_revision(w: World) -> u32 {
+    w.anim_revision
+}
+
+@export("bs_skin_add")
+pub fn bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32 {
+    w.skin_add(mesh, joint_count)
+}
+
+@export("bs_skin_set_joint")
+pub fn bs_skin_set_joint(mut w: World, skin: i32, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32 {
+    w.skin_set_joint(skin, j, parent, entity, ibm)
+}
+
+@export("bs_skin_info")
+pub fn bs_skin_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.skin_info(idx, mut out)
+}
+
+@export("bs_skin_joint_read")
+pub fn bs_skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32 {
+    w.skin_joint_read(skin, j, mut out)
+}
+
+@export("bs_skin_palette")
+pub fn bs_skin_palette(w: World, skin: i32, mut out: [f32]) -> i32 {
+    w.skin_palette(skin, mut out)
+}
+
+@export("bs_skin_remove")
+pub fn bs_skin_remove(mut w: World, skin: i32) -> i32 {
+    w.skin_remove(skin)
+}
+
+@export("bs_skin_count")
+pub fn bs_skin_count(w: World) -> u32 {
+    w.skin_count
+}
+
+@export("bs_skin_revision")
+pub fn bs_skin_revision(w: World) -> u32 {
+    w.skin_revision
+}
+
+@export("bs_mesh_set_skin_attrs")
+pub fn bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [f32]) -> i32 {
+    w.mesh_set_skin_attrs(mesh, joints, weights)
+}
+
+@export("bs_mesh_skin_read")
+pub fn bs_mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32 {
+    w.mesh_skin_read(mesh, mut joints, mut weights)
+}
+
+@export("bs_mesh_skin")
+pub fn bs_mesh_skin(w: World, mesh: i32) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= MAX_MESHES { return BS_ERR_RANGE }
+    w.mesh_skin[mesh.to_u32().to_u64()]
+}
+
+@export("bs_morph_add")
+pub fn bs_morph_add(mut w: World, mesh: i32, vcount: u32, deltas: [f32]) -> i32 {
+    w.morph_add(mesh, vcount, deltas)
+}
+
+@export("bs_morph_info")
+pub fn bs_morph_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.morph_info(idx, mut out)
+}
+
+@export("bs_morph_read")
+pub fn bs_morph_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.morph_read(idx, mut out)
+}
+
+@export("bs_morph_count")
+pub fn bs_morph_count(w: World) -> u32 {
+    w.morph_total
+}
+
+@export("bs_mesh_morph_count")
+pub fn bs_mesh_morph_count(w: World, mesh: i32) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= MAX_MESHES { return BS_ERR_RANGE }
+    w.mesh_morph_count[mesh.to_u32().to_u64()].to_i32()
+}
+
+@export("bs_mesh_morph_target")
+pub fn bs_mesh_morph_target(w: World, mesh: i32, i: u32) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= MAX_MESHES { return BS_ERR_RANGE }
+    let m = mesh.to_u32().to_u64()
+    if i >= w.mesh_morph_count[m] { return BS_ERR_RANGE }
+    w.mesh_morph_off[m] + i.to_i32()
+}
+
+@export("bs_entity_set_morph_weights")
+pub fn bs_entity_set_morph_weights(mut w: World, ent: i32, weights: [f32]) -> i32 {
+    w.entity_set_morph_weights(ent, weights)
+}
+
+@export("bs_entity_morph_weights")
+pub fn bs_entity_morph_weights(w: World, ent: i32, mut out: [f32]) -> i32 {
+    w.entity_morph_weights(ent, mut out)
+}
+
+@export("bs_morph_revision")
+pub fn bs_morph_revision(w: World) -> u32 {
+    w.morph_revision
+}

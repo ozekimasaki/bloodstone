@@ -526,6 +526,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     if (substeps >= 0) {
         _lastSubsteps = (int)substeps;
     }
+    bs_anim_update(_world, dt);
 
     CGSize ds = _mtkView.drawableSize;
     int w = (int)lround(ds.width);
@@ -541,6 +542,7 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     [_renderer syncMeshesWithWorld:_world];
     [_renderer syncTexturesWithWorld:_world];
     [_renderer syncEnvironmentWithWorld:_world];
+    [_renderer syncSkinMorphWithWorld:_world];
 
     CFTimeInterval waitStart = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = _mtkView.currentDrawable;

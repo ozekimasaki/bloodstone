@@ -190,7 +190,8 @@ test("m2 frame split: opaque original order, transparent far-to-near, reserved w
   }
   for (let i = 0; i < instTotal; i++) {
     const off = instBase + i * 32;
-    for (const w of [21, 22, 23, 28, 29, 30, 31]) assert.equal(frame[off + w], 0, `inst word ${w}`);
+    for (const w of [21, 23, 28, 29, 30, 31]) assert.equal(frame[off + w], 0, `inst word ${w}`);
+    assert.ok(Number.isInteger(frame[off + 22]) && frame[off + 22] >= 0, `inst word 22`);
     for (const w of [24, 25, 26, 27]) assert.equal(frame[off + w], 1, `inst word ${w}`);
   }
   for (const w of [24, 29, 30, 31, 87]) assert.equal(frame[w], 0, `header word ${w}`);

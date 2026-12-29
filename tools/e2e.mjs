@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 4 &&
+    savedJson.version === 5 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -1264,6 +1264,71 @@ check(
 await page.screenshot({ path: `${OUT}/e2e-19-m3.png` });
 const errs19 = (await state()).errors;
 check("19d. M3 操作後もコンソールエラー 0", errs19.length === 0, errs19);
+
+
+// ---- 20. M4: アニメーション / スキニング / モーフ ----
+
+await page.goto(`${BASE}/web/?mode=plain&w=800&h=600&steps=0`);
+await waitReady();
+const m4ui = await page.evaluate(async () => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const res = await fetch("/tests/fixtures/out/parity_m4.bscene");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const rc = eng.sceneLoad(bytes);
+  for (let i = 0; i < 3; i++) renderer.render(-1);
+  const frame = eng.buildFrameView(800, 600, false);
+  const ib = frame[100] | 0;
+  let skinWord = 0, morphWord = 0, entWord = -1;
+  for (let i = 0; i < frame[101]; i++) {
+    const o = ib + i * 32;
+    if (frame[o + 21] > 0) skinWord = frame[o + 21];
+    if (frame[o + 23] > 0) morphWord = frame[o + 23];
+    if (frame[o + 22] >= 0) entWord = frame[o + 22];
+  }
+  const drawsStatic = { ...renderer.lastDraws };
+  renderer.render(-1);
+  const cachedShadow = renderer.lastDraws.shadowDraws;
+  const pl = 0;
+  eng.animPause(pl, 0);
+  eng.animSetTime(pl, 0);
+  const freshShadows = [];
+  for (let i = 0; i < 6; i++) {
+    eng.animUpdate(1 / 30);
+    renderer.render(-1);
+    freshShadows.push(renderer.lastDraws.shadowDraws);
+  }
+  eng.animPause(pl, 1);
+  const trs = eng.entityRead(1);
+  renderer.render(-1);
+  return {
+    rc,
+    skins: eng.skinCount(),
+    morphs: eng.morphCount(),
+    clips: eng.animClipCount(),
+    skinWord,
+    morphWord,
+    entWord,
+    cachedShadow,
+    freshShadows,
+    jointY: trs[9],
+    glError: renderer.gl.getError(),
+  };
+});
+check(
+  "20a. parity_m4 シーンがスキン / モーフ / クリップ付きで読み込まれる",
+  m4ui.rc > 0 && m4ui.skins === 1 && m4ui.morphs === 1 && m4ui.clips === 1 &&
+    m4ui.skinWord === 1 && m4ui.morphWord >= 1 && m4ui.entWord >= 0,
+  m4ui,
+);
+check(
+  "20b. 静止時は影キャッシュがヒットし、アニメーション中は毎フレーム影が更新される",
+  m4ui.cachedShadow === 0 && m4ui.freshShadows.every((d) => d >= 1) && m4ui.jointY > 1.2,
+  m4ui,
+);
+await page.screenshot({ path: `${OUT}/e2e-20-m4.png` });
+const errs20 = (await state()).errors;
+check("20c. M4 描画後もコンソールエラー / GL エラー 0", errs20.length === 0 && m4ui.glError === 0, { errs20, glError: m4ui.glError });
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

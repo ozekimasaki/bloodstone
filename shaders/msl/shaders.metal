@@ -38,15 +38,21 @@ struct MainVertexUniforms {
     float4x4 u_model;
     float4x4 u_view_proj;
     float3x3 u_normal_matrix;
+    int u_skin;
+    int u_morph_count;
+    float u_morph_weights[8];
 };
-static_assert(sizeof(MainVertexUniforms) == 176, "MainVertexUniforms size mismatch");
+static_assert(sizeof(MainVertexUniforms) == 224, "MainVertexUniforms size mismatch");
 
 struct ShadowVertexUniforms {
     float4x4 u_model;
     float4x4 u_light_view_proj;
     float4 u_uv_transform;
+    int u_skin;
+    int u_morph_count;
+    float u_morph_weights[8];
 };
-static_assert(sizeof(ShadowVertexUniforms) == 144, "ShadowVertexUniforms size mismatch");
+static_assert(sizeof(ShadowVertexUniforms) == 192, "ShadowVertexUniforms size mismatch");
 
 struct ShadowFragmentUniforms {
     float4 u_mask_t;                 // x: mask 有効, y: ベースアルファ, z: カットオフ
@@ -121,6 +127,8 @@ struct MainVertexIn {
     float2 a_uv [[attribute(2)]];
     float4 a_tangent [[attribute(3)]];
     float4 a_color [[attribute(4)]];
+    uint4 a_joints [[attribute(5)]];
+    float4 a_weights [[attribute(6)]];
 };
 
 struct LineVertexIn {
@@ -254,13 +262,77 @@ fragment float4 sky_fragment(SkyVertexOut in [[stage_in]],
     return float4(F.u_linear_out.x > 0.5 ? linear_color : finalize_lit(linear_color, pixel_coord), 1.0);
 }
 
+// ---- M4: モーフ / スキン ----
+
+static inline float3 bs_morph_pos(float3 p, int count, constant float *weights,
+                                  texture2d<float, access::read> tex, uint vid) {
+    for (int t = 0; t < 8; t++) {
+        if (t >= count) break;
+        float w = weights[t];
+        if (w == 0.0) continue;
+        p += w * tex.read(uint2(vid, uint(t * 2))).xyz;
+    }
+    return p;
+}
+
+static inline float3 bs_morph_nrm(float3 n, int count, constant float *weights,
+                                  texture2d<float, access::read> tex, uint vid) {
+    for (int t = 0; t < 8; t++) {
+        if (t >= count) break;
+        float w = weights[t];
+        if (w == 0.0) continue;
+        n += w * tex.read(uint2(vid, uint(t * 2 + 1))).xyz;
+    }
+    return n;
+}
+
+static inline float4x4 bs_palette_mat(uint joint, texture2d<float, access::read> pal) {
+    return float4x4(pal.read(uint2(joint * 4 + 0, 0)),
+                    pal.read(uint2(joint * 4 + 1, 0)),
+                    pal.read(uint2(joint * 4 + 2, 0)),
+                    pal.read(uint2(joint * 4 + 3, 0)));
+}
+
+static inline float4 bs_skin_pos(float4 p, uint4 joints, float4 weights,
+                                 texture2d<float, access::read> pal) {
+    float4 sp = float4(0.0);
+    for (int j = 0; j < 4; j++) {
+        float w = weights[j];
+        if (w == 0.0) continue;
+        sp += w * (bs_palette_mat(joints[j], pal) * p);
+    }
+    return sp;
+}
+
+static inline float3 bs_skin_nrm(float3 n, uint4 joints, float4 weights,
+                                 texture2d<float, access::read> pal) {
+    float3 sn = float3(0.0);
+    for (int j = 0; j < 4; j++) {
+        float w = weights[j];
+        if (w == 0.0) continue;
+        float4x4 pmat = bs_palette_mat(joints[j], pal);
+        sn += w * (float3x3(pmat[0].xyz, pmat[1].xyz, pmat[2].xyz) * n);
+    }
+    return sn;
+}
+
 // ---- シャドウ（深度のみ） ----
 
 vertex ShadowVertexOut shadow_vertex(MainVertexIn in [[stage_in]],
-                                     constant ShadowVertexUniforms &V [[buffer(1)]]) {
+                                     constant ShadowVertexUniforms &V [[buffer(1)]],
+                                     texture2d<float, access::read> u_palette [[texture(9)]],
+                                     texture2d<float, access::read> u_morph_tex [[texture(10)]],
+                                     uint vid [[vertex_id]]) {
+    float3 pos = in.a_position;
+    if (V.u_morph_count > 0) {
+        pos = bs_morph_pos(pos, V.u_morph_count, V.u_morph_weights, u_morph_tex, vid);
+    }
+    if (V.u_skin != 0) {
+        pos = bs_skin_pos(float4(pos, 1.0), in.a_joints, in.a_weights, u_palette).xyz;
+    }
     ShadowVertexOut out;
     out.v_uv = in.a_uv * V.u_uv_transform.zw + V.u_uv_transform.xy;
-    out.position = V.u_light_view_proj * V.u_model * float4(in.a_position, 1.0);
+    out.position = V.u_light_view_proj * V.u_model * float4(pos, 1.0);
     return out;
 }
 
@@ -280,11 +352,24 @@ fragment float4 shadow_fragment(ShadowVertexOut in [[stage_in]],
 // ---- メイン ----
 
 vertex MainVertexOut main_vertex(MainVertexIn in [[stage_in]],
-                                 constant MainVertexUniforms &V [[buffer(1)]]) {
-    float4 world = V.u_model * float4(in.a_position, 1.0);
+                                 constant MainVertexUniforms &V [[buffer(1)]],
+                                 texture2d<float, access::read> u_palette [[texture(9)]],
+                                 texture2d<float, access::read> u_morph_tex [[texture(10)]],
+                                 uint vid [[vertex_id]]) {
+    float3 pos = in.a_position;
+    float3 nrm = in.a_normal;
+    if (V.u_morph_count > 0) {
+        pos = bs_morph_pos(pos, V.u_morph_count, V.u_morph_weights, u_morph_tex, vid);
+        nrm = bs_morph_nrm(nrm, V.u_morph_count, V.u_morph_weights, u_morph_tex, vid);
+    }
+    if (V.u_skin != 0) {
+        pos = bs_skin_pos(float4(pos, 1.0), in.a_joints, in.a_weights, u_palette).xyz;
+        nrm = bs_skin_nrm(nrm, in.a_joints, in.a_weights, u_palette);
+    }
+    float4 world = V.u_model * float4(pos, 1.0);
     MainVertexOut out;
     out.v_world_pos = world.xyz;
-    out.v_normal_world = normalize(V.u_normal_matrix * in.a_normal);
+    out.v_normal_world = normalize(V.u_normal_matrix * nrm);
     out.v_uv = in.a_uv;
     out.v_tangent_world = V.u_normal_matrix * in.a_tangent.xyz;
     out.v_tangent_sign = in.a_tangent.w;

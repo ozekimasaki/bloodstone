@@ -53,6 +53,8 @@ const UNIT_METAL_ROUGH = 5;
 const UNIT_NORMAL = 6;
 const UNIT_OCCLUSION = 7;
 const UNIT_EMISSIVE = 8;
+const UNIT_PALETTE = 9;
+const UNIT_MORPH = 10;
 const UNIT_SHADOW_ALBEDO = 2;
 
 export function trsToModel(pos, quat, scale, out = new Float32Array(16)) {
@@ -301,9 +303,10 @@ export class Renderer {
     const gl = this.gl;
     const s = this.sources;
     this.progSky = linkProgram(gl, s['fullscreen.vert.glsl'], s['sky.frag.glsl'], [], 'Sky');
-    this.progShadow = linkProgram(gl, s['shadow.vert.glsl'], s['shadow.frag.glsl'], [[0, 'a_position'], [2, 'a_uv']], 'Shadow');
+    this.progShadow = linkProgram(gl, s['shadow.vert.glsl'], s['shadow.frag.glsl'], [[0, 'a_position'], [2, 'a_uv'], [5, 'a_joints'], [6, 'a_weights']], 'Shadow');
     this.progMain = linkProgram(gl, s['main.vert.glsl'], s['main.frag.glsl'], [
       [0, 'a_position'], [1, 'a_normal'], [2, 'a_uv'], [3, 'a_tangent'], [4, 'a_color'],
+      [5, 'a_joints'], [6, 'a_weights'],
     ], 'Main');
     this.progLine = linkProgram(gl, s['line.vert.glsl'], s['line.frag.glsl'], [[0, 'a_position']], 'Lines');
     this.progBatch = linkProgram(gl, s['batch.vert.glsl'], s['main.frag.glsl'], [
@@ -434,6 +437,19 @@ export class Renderer {
     this.meshes = [];
     this.meshRevision = -1;
     this._shadowKeyValid = false;
+    this.skinVao = [];
+    this.skinJointsBuf = [];
+    this.skinWeightsBuf = [];
+    this.dummyJointsBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dummyJointsBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint16Array(4), gl.STATIC_DRAW);
+    this.dummyWeightsBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dummyWeightsBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(4), gl.STATIC_DRAW);
+    this.paletteTex = [];
+    this.morphTex = [];
+    this.skinRevision = -1;
+    this.morphRevision = -1;
     for (const v of this.batchVaos) { if (v) gl.deleteVertexArray(v); }
     this.batchVaos = [];
   }
@@ -513,6 +529,14 @@ export class Renderer {
       gl.vertexAttribPointer(3, 4, gl.FLOAT, false, VERTEX_STRIDE, 32);
       gl.enableVertexAttribArray(4);
       gl.vertexAttribPointer(4, 4, gl.FLOAT, false, VERTEX_STRIDE, 48);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dummyJointsBuf);
+      gl.enableVertexAttribArray(5);
+      gl.vertexAttribIPointer(5, 4, gl.UNSIGNED_SHORT, 8, 0);
+      gl.vertexAttribDivisor(5, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dummyWeightsBuf);
+      gl.enableVertexAttribArray(6);
+      gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribDivisor(6, 1);
       gl.bindVertexArray(null);
       meshes[i] = { vao, vbo, ibo, indexCount: data.indexCount };
     }
@@ -713,6 +737,7 @@ export class Renderer {
     this.syncMeshes();
     this.syncTextures();
     this.syncEnvironment();
+    this.syncSkinMorph();
 
     const engine = this.engine;
     const frame = engine.buildFrameView(width, height, false);
@@ -868,7 +893,7 @@ export class Renderer {
           gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
           gl.clear(gl.DEPTH_BUFFER_BIT);
           gl.uniformMatrix4fv(this.uShadow.u_light_view_proj, false, frame.subarray(soff + 8, soff + 24));
-          let boundMesh = -1;
+          let boundVao = null;
           let boundMat = -1;
           for (let i = 0; i < instTotal; i++) {
             const off = instBase + i * INSTANCE_STRIDE;
@@ -876,9 +901,10 @@ export class Renderer {
             const meshIdx = frame[off + 17] | 0;
             const mesh = this.meshes[meshIdx];
             if (!mesh) continue;
-            if (boundMesh !== meshIdx) {
-              gl.bindVertexArray(mesh.vao);
-              boundMesh = meshIdx;
+            const vao = this._bindSkinMorph(this.uShadow, frame, off, meshIdx);
+            if (boundVao !== vao) {
+              gl.bindVertexArray(vao);
+              boundVao = vao;
             }
             let matIdx = frame[off + 16] | 0;
             if (matTotal > 0) {
@@ -1108,16 +1134,17 @@ export class Renderer {
 
     const normalTmp = this._normalTmp;
     const pass = (from, to, transparentPass) => {
-      let boundMesh = -1;
+      let boundVao = null;
       let boundMat = -1;
       for (let i = from; i < to; i++) {
         const off = instBase + i * INSTANCE_STRIDE;
         const meshIdx = frame[off + 17] | 0;
         const mesh = this.meshes[meshIdx];
         if (!mesh) continue;
-        if (boundMesh !== meshIdx) {
-          gl.bindVertexArray(mesh.vao);
-          boundMesh = meshIdx;
+        const vao = this._bindSkinMorph(u, frame, off, meshIdx);
+        if (boundVao !== vao) {
+          gl.bindVertexArray(vao);
+          boundVao = vao;
         }
         const model = frame.subarray(off, off + 16);
         gl.uniformMatrix4fv(u.u_model, false, model);
@@ -1427,6 +1454,138 @@ export class Renderer {
     gl.uniform1f(u.u_fog_density, frame[21]);
     gl.uniform1f(u.u_fog_near, frame[22]);
     gl.uniform1f(u.u_fog_far, frame[23]);
+  }
+
+  syncSkinMorph() {
+    const gl = this.gl;
+    const engine = this.engine;
+    const skinRev = engine.skinRevision();
+    const morphRev = engine.morphRevision();
+    const meshRev = engine.meshRevision();
+    if (skinRev !== this.skinRevision || meshRev !== this.meshRevisionSkin) {
+      this.skinRevision = skinRev;
+      this.meshRevisionSkin = meshRev;
+      for (const v of this.skinVao) { if (v) gl.deleteVertexArray(v); }
+      for (const b of this.skinJointsBuf) { if (b) gl.deleteBuffer(b); }
+      for (const b of this.skinWeightsBuf) { if (b) gl.deleteBuffer(b); }
+      this.skinVao = [];
+      this.skinJointsBuf = [];
+      this.skinWeightsBuf = [];
+      for (let m = 0; m < this.meshes.length; m++) {
+        const mesh = this.meshes[m];
+        if (!mesh) continue;
+        if (engine.meshSkin(m) < 0) continue;
+        const data = engine.meshSkinRead(m);
+        if (!data) continue;
+        const jb = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, jb);
+        gl.bufferData(gl.ARRAY_BUFFER, new Uint16Array(data.joints), gl.STATIC_DRAW);
+        const wb = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, wb);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data.weights), gl.STATIC_DRAW);
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+        for (let a = 0; a < 5; a++) gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE, 0);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE, 12);
+        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, VERTEX_STRIDE, 24);
+        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, VERTEX_STRIDE, 32);
+        gl.vertexAttribPointer(4, 4, gl.FLOAT, false, VERTEX_STRIDE, 48);
+        gl.bindBuffer(gl.ARRAY_BUFFER, jb);
+        gl.enableVertexAttribArray(5);
+        gl.vertexAttribIPointer(5, 4, gl.UNSIGNED_SHORT, 8, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, wb);
+        gl.enableVertexAttribArray(6);
+        gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 16, 0);
+        gl.bindVertexArray(null);
+        this.skinVao[m] = vao;
+        this.skinJointsBuf[m] = jb;
+        this.skinWeightsBuf[m] = wb;
+      }
+    }
+    if (morphRev !== this.morphRevision || meshRev !== this.meshRevisionMorph) {
+      this.morphRevision = morphRev;
+      this.meshRevisionMorph = meshRev;
+      for (const t of this.morphTex) { if (t) gl.deleteTexture(t); }
+      this.morphTex = [];
+      for (let m = 0; m < this.meshes.length; m++) {
+        const cnt = engine.meshMorphCount(m);
+        if (cnt <= 0) continue;
+        const info = engine.meshInfo(m);
+        if (!info) continue;
+        const nv = info.vertexCount;
+        const data = new Float32Array(nv * cnt * 2 * 4);
+        for (let t = 0; t < cnt; t++) {
+          const target = engine.meshMorphTarget(m, t);
+          const deltas = engine.morphRead(target);
+          if (!deltas) continue;
+          for (let v = 0; v < nv; v++) {
+            for (let c = 0; c < 3; c++) {
+              data[(t * 2 * nv + v) * 4 + c] = deltas[v * 6 + c];
+              data[((t * 2 + 1) * nv + v) * 4 + c] = deltas[v * 6 + 3 + c];
+            }
+          }
+        }
+        const tex = gl.createTexture();
+        this._bind2D(UNIT_MORPH, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, nv, cnt * 2, 0, gl.RGBA, gl.FLOAT, data);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        this.morphTex[m] = tex;
+      }
+    }
+  }
+
+  _paletteFor(skin) {
+    const gl = this.gl;
+    const engine = this.engine;
+    const info = engine.skinInfo(skin);
+    if (!info) return this.whiteTex;
+    const pal = engine.skinPalette(skin);
+    if (!pal) return this.whiteTex;
+    let tex = this.paletteTex[skin];
+    if (!tex) {
+      tex = gl.createTexture();
+      this.paletteTex[skin] = tex;
+    }
+    this._bind2D(UNIT_PALETTE, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, info.jointCount * 4, 1, 0, gl.RGBA, gl.FLOAT, pal);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  _bindSkinMorph(u, frame, off, meshIdx) {
+    const gl = this.gl;
+    const skin = (frame[off + 21] | 0) - 1;
+    const morphMesh = (frame[off + 23] | 0) - 1;
+    const ent = frame[off + 22] | 0;
+    if (skin >= 0) {
+      this._paletteFor(skin);
+      gl.uniform1i(u.u_skin, 1);
+    } else {
+      gl.uniform1i(u.u_skin, 0);
+      this._bind2D(UNIT_PALETTE, this.whiteTex);
+    }
+    gl.uniform1i(u.u_palette, UNIT_PALETTE);
+    if (morphMesh >= 0 && this.morphTex[morphMesh]) {
+      const cnt = this.engine.meshMorphCount(morphMesh);
+      this._bind2D(UNIT_MORPH, this.morphTex[morphMesh]);
+      gl.uniform1i(u.u_morph_count, cnt);
+      const w = this.engine.entityMorphWeights(ent) || new Float32Array(8);
+      gl.uniform1fv(u.u_morph_weights, w);
+    } else {
+      gl.uniform1i(u.u_morph_count, 0);
+      this._bind2D(UNIT_MORPH, this.whiteTex);
+    }
+    gl.uniform1i(u.u_morph_tex, UNIT_MORPH);
+    return skin >= 0 && this.skinVao[meshIdx] ? this.skinVao[meshIdx] : this.meshes[meshIdx].vao;
   }
 
   _drawBatches(frame, matBase, matTotal, draws) {

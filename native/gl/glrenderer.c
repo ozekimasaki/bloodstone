@@ -40,7 +40,7 @@ enum {
     ENV_SLOTS = 2,
     ENV_LEVELS = 7,
     BRDF_SIZE = 64,
-    TEX_UNIT_COUNT = 9,
+    TEX_UNIT_COUNT = 11,
 };
 
 #define TEX_STAGE_BYTES (1024 * 1024 * 4)
@@ -56,6 +56,11 @@ typedef struct {
     GLint base_alpha;
     GLint mat_cutoff;
     GLint albedo_map;
+    GLint skin;
+    GLint morph_count;
+    GLint morph_weights;
+    GLint palette;
+    GLint morph_tex;
 } ShadowUniforms;
 
 typedef struct {
@@ -122,6 +127,11 @@ typedef struct {
     GLint fog_density;
     GLint fog_near;
     GLint fog_far;
+    GLint skin;
+    GLint morph_count;
+    GLint morph_weights;
+    GLint palette;
+    GLint morph_tex;
 } MainUniforms;
 
 typedef struct {
@@ -149,6 +159,11 @@ typedef struct {
     GLuint vbo;
     GLuint ibo;
     uint32_t index_count;
+    GLuint skin_vao;
+    GLuint joints_vbo;
+    GLuint weights_vbo;
+    int skin;
+    int morph_count;
 } BsgMesh;
 
 struct BsGlRenderer {
@@ -188,6 +203,22 @@ struct BsGlRenderer {
     int meshes_valid;
     uint8_t *vertex_stage;
     uint32_t *index_stage;
+    GLuint palette_tex[32];
+    int palette_joints[32];
+    GLuint morph_tex[MAX_MESHES];
+    GLuint dummy_float_tex;
+    uint16_t *skin_joints_stage;
+    float *skin_weights_stage;
+    float *palette_stage;
+    float *morph_stage;
+    float *morph_row_stage;
+    uint32_t palette_anim_rev;
+    uint32_t palette_skin_rev;
+    uint32_t palette_scene_rev;
+    int palette_valid;
+    uint32_t morph_tex_revision;
+    uint32_t morph_mesh_revision;
+    int morph_tex_valid;
 
     GLuint tex[MAX_TEXTURES];
     uint32_t tex_revision;
@@ -208,6 +239,9 @@ struct BsGlRenderer {
     uint32_t shadow_cache_mesh_revision;
     uint32_t shadow_cache_material_revision;
     uint32_t shadow_cache_texture_revision;
+    uint32_t shadow_cache_skin_revision;
+    uint32_t shadow_cache_anim_revision;
+    uint32_t shadow_cache_morph_revision;
     int shadow_cache_shadow_count;
     float shadow_cache_vp[BSG_FRAME_MAX_SHADOWS * 16];
     float shadow_cache_texel[BSG_FRAME_MAX_SHADOWS * 4];
@@ -500,6 +534,11 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->fog_density = uloc(prog, "u_fog_density");
     m->fog_near = uloc(prog, "u_fog_near");
     m->fog_far = uloc(prog, "u_fog_far");
+    m->skin = uloc(prog, "u_skin");
+    m->morph_count = uloc(prog, "u_morph_count");
+    m->morph_weights = uloc(prog, "u_morph_weights");
+    m->palette = uloc(prog, "u_palette");
+    m->morph_tex = uloc(prog, "u_morph_tex");
 }
 
 int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err_cap) {
@@ -512,12 +551,23 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->vertex_stage = (uint8_t *)malloc((size_t)MAX_VERTICES * 64u);
     r->index_stage = (uint32_t *)malloc((size_t)MAX_INDICES * sizeof(uint32_t));
     r->tex_stage = (uint8_t *)malloc(TEX_STAGE_BYTES);
-    if (!r->vertex_stage || !r->index_stage || !r->tex_stage) {
+    r->skin_joints_stage = (uint16_t *)malloc((size_t)MAX_VERTICES * 4u * sizeof(uint16_t));
+    r->skin_weights_stage = (float *)malloc((size_t)MAX_VERTICES * 4u * sizeof(float));
+    r->palette_stage = (float *)malloc(64u * 16u * sizeof(float));
+    r->morph_stage = (float *)malloc((size_t)MAX_VERTICES * 6u * sizeof(float));
+    r->morph_row_stage = (float *)malloc((size_t)MAX_VERTICES * 4u * sizeof(float));
+    if (!r->vertex_stage || !r->index_stage || !r->tex_stage || !r->skin_joints_stage ||
+        !r->skin_weights_stage || !r->palette_stage || !r->morph_stage || !r->morph_row_stage) {
         *err_code = BSG_ERR_GL;
         snprintf(err, err_cap, "Could not allocate the staging buffers");
         free(r->vertex_stage);
         free(r->index_stage);
         free(r->tex_stage);
+        free(r->skin_joints_stage);
+        free(r->skin_weights_stage);
+        free(r->palette_stage);
+        free(r->morph_stage);
+        free(r->morph_row_stage);
         free(r);
         return -1;
     }
@@ -529,16 +579,16 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
         return -1;
     }
 
-    static const char *const attrib_shadow[3] = { "a_position", "a_unused_slot1", "a_uv" };
-    static const char *const attrib_main[5] = { "a_position", "a_normal", "a_uv", "a_tangent", "a_color" };
+    static const char *const attrib_shadow[7] = { "a_position", "a_unused_slot1", "a_uv", "a_unused3", "a_unused4", "a_joints", "a_weights" };
+    static const char *const attrib_main[7] = { "a_position", "a_normal", "a_uv", "a_tangent", "a_color", "a_joints", "a_weights" };
     static const char *const attrib_line[1] = { "a_position" };
     static const char *const attrib_batch[9] = { "a_position", "a_normal", "a_uv", "a_tangent", "a_color", "a_model0", "a_model1", "a_model2", "a_model3" };
     static const char *const attrib_shadow_batch[9] = { "a_position", "a_unused1", "a_uv", "a_unused3", "a_unused4", "a_model0", "a_model1", "a_model2", "a_model3" };
     static const char *const attrib_point[3] = { "a_position", "a_size", "a_color" };
     static const char *const attrib_line2[2] = { "a_position", "a_color" };
     if (load_program(dir, SHADER_FILES[0], SHADER_FILES[1], NULL, 0, "Sky", &r->prog_sky, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[2], SHADER_FILES[3], attrib_shadow, 3, "Shadow", &r->prog_shadow, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[4], SHADER_FILES[5], attrib_main, 5, "Main", &r->prog_main, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[2], SHADER_FILES[3], attrib_shadow, 7, "Shadow", &r->prog_shadow, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[4], SHADER_FILES[5], attrib_main, 7, "Main", &r->prog_main, err, err_cap) != 0 ||
         load_program(dir, SHADER_FILES[6], SHADER_FILES[7], attrib_line, 1, "Lines", &r->prog_line, err, err_cap) != 0 ||
         load_program(dir, SHADER_FILES[8], SHADER_FILES[5], attrib_batch, 9, "Batch", &r->prog_batch, err, err_cap) != 0 ||
         load_program(dir, SHADER_FILES[9], SHADER_FILES[3], attrib_shadow_batch, 9, "ShadowBatch", &r->prog_shadow_batch, err, err_cap) != 0 ||
@@ -607,6 +657,11 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->u_shadow.base_alpha = uloc(r->prog_shadow, "u_base_alpha");
     r->u_shadow.mat_cutoff = uloc(r->prog_shadow, "u_mat_cutoff");
     r->u_shadow.albedo_map = uloc(r->prog_shadow, "u_albedo_map");
+    r->u_shadow.skin = uloc(r->prog_shadow, "u_skin");
+    r->u_shadow.morph_count = uloc(r->prog_shadow, "u_morph_count");
+    r->u_shadow.morph_weights = uloc(r->prog_shadow, "u_morph_weights");
+    r->u_shadow.palette = uloc(r->prog_shadow, "u_palette");
+    r->u_shadow.morph_tex = uloc(r->prog_shadow, "u_morph_tex");
 
     SkyUniforms *sk = &r->u_sky;
     sk->bg_mode = uloc(r->prog_sky, "u_bg_mode");
@@ -690,6 +745,17 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+    glGenTextures(1, &r->dummy_float_tex);
+    glBindTexture(GL_TEXTURE_2D, r->dummy_float_tex);
+    {
+        const float px[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1, 1, 0, GL_RGBA, GL_FLOAT, px);
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
     glGenTextures(1, &r->dummy_cube);
     glBindTexture(GL_TEXTURE_CUBE_MAP, r->dummy_cube);
     {
@@ -724,6 +790,26 @@ void bsg_renderer_destroy(BsGlRenderer *r) {
         if (r->meshes[i].ibo) {
             glDeleteBuffers(1, &r->meshes[i].ibo);
         }
+        if (r->meshes[i].skin_vao) {
+            glDeleteVertexArrays(1, &r->meshes[i].skin_vao);
+        }
+        if (r->meshes[i].joints_vbo) {
+            glDeleteBuffers(1, &r->meshes[i].joints_vbo);
+        }
+        if (r->meshes[i].weights_vbo) {
+            glDeleteBuffers(1, &r->meshes[i].weights_vbo);
+        }
+        if (r->morph_tex[i]) {
+            glDeleteTextures(1, &r->morph_tex[i]);
+        }
+    }
+    for (int i = 0; i < 32; i++) {
+        if (r->palette_tex[i]) {
+            glDeleteTextures(1, &r->palette_tex[i]);
+        }
+    }
+    if (r->dummy_float_tex) {
+        glDeleteTextures(1, &r->dummy_float_tex);
     }
     if (r->empty_vao) {
         glDeleteVertexArrays(1, &r->empty_vao);
@@ -776,6 +862,11 @@ void bsg_renderer_destroy(BsGlRenderer *r) {
     free(r->vertex_stage);
     free(r->index_stage);
     free(r->tex_stage);
+    free(r->skin_joints_stage);
+    free(r->skin_weights_stage);
+    free(r->palette_stage);
+    free(r->morph_stage);
+    free(r->morph_row_stage);
     free(r);
 }
 
@@ -855,6 +946,160 @@ int bsg_renderer_target_read(BsGlRenderer *r, int width, int height, uint8_t *rg
 unsigned long long bsg_renderer_shadow_passes(const BsGlRenderer *r) { return r ? r->shadow_passes : 0; }
 unsigned long long bsg_renderer_shadow_skips(const BsGlRenderer *r) { return r ? r->shadow_skips : 0; }
 
+static void bind_2d(BsGlRenderer *r, int unit, GLuint tex);
+
+static GLuint make_float_tex(int w, int h, const float *data) {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, w, h, 0, GL_RGBA, GL_FLOAT, data);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+
+static void sync_skin_morph(BsGlRenderer *r, const struct bloodstone_World *world) {
+    uint32_t anim_rev = bs_api.anim_revision(world);
+    uint32_t skin_rev = bs_api.skin_revision(world);
+    uint32_t scene_rev = bs_api.scene_revision(world);
+    if (!r->palette_valid || anim_rev != r->palette_anim_rev || skin_rev != r->palette_skin_rev ||
+        scene_rev != r->palette_scene_rev) {
+        r->palette_anim_rev = anim_rev;
+        r->palette_skin_rev = skin_rev;
+        r->palette_scene_rev = scene_rev;
+        r->palette_valid = 1;
+        uint32_t skin_count = bs_api.skin_count(world);
+        for (uint32_t s = 0; s < 32; s++) {
+            float info[4];
+            if (s >= skin_count || bs_api.skin_info(world, (int32_t)s, info, 4) != 0 || info[0] < 0.5f) {
+                if (r->palette_tex[s]) {
+                    glDeleteTextures(1, &r->palette_tex[s]);
+                }
+                r->palette_tex[s] = 0;
+                r->palette_joints[s] = 0;
+                continue;
+            }
+            uint32_t jc = (uint32_t)info[1];
+            if (jc == 0 || jc > 64 || bs_api.skin_palette(world, (int32_t)s, r->palette_stage, (size_t)jc * 16u) != 0) {
+                if (r->palette_tex[s]) {
+                    glDeleteTextures(1, &r->palette_tex[s]);
+                }
+                r->palette_tex[s] = 0;
+                r->palette_joints[s] = 0;
+                continue;
+            }
+            if (!r->palette_tex[s] || r->palette_joints[s] != (int)jc) {
+                if (r->palette_tex[s]) {
+                    glDeleteTextures(1, &r->palette_tex[s]);
+                }
+                r->palette_tex[s] = make_float_tex((int)(jc * 4u), 1, r->palette_stage);
+                r->palette_joints[s] = (int)jc;
+            } else {
+                glBindTexture(GL_TEXTURE_2D, r->palette_tex[s]);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)(jc * 4u), 1, GL_RGBA, GL_FLOAT, r->palette_stage);
+            }
+        }
+    }
+    uint32_t morph_rev = bs_api.morph_revision(world);
+    uint32_t mesh_rev = bs_api.mesh_revision(world);
+    if (r->morph_tex_valid && morph_rev == r->morph_tex_revision && mesh_rev == r->morph_mesh_revision) {
+        glBindTexture(GL_TEXTURE_2D, 0);
+        memset(r->bound_2d, 0, sizeof(r->bound_2d));
+        return;
+    }
+    r->morph_tex_revision = morph_rev;
+    r->morph_mesh_revision = mesh_rev;
+    r->morph_tex_valid = 1;
+    for (uint32_t m = 0; m < MAX_MESHES; m++) {
+        if (r->morph_tex[m]) {
+            glDeleteTextures(1, &r->morph_tex[m]);
+        }
+        r->morph_tex[m] = 0;
+        if (m >= r->mesh_count || r->meshes[m].morph_count <= 0) {
+            continue;
+        }
+        float info[8];
+        if (bs_api.mesh_info(world, (int32_t)m, info, 8) != 0) {
+            continue;
+        }
+        uint32_t vc = (uint32_t)info[0];
+        int cnt = r->meshes[m].morph_count;
+        if (vc == 0 || vc > (uint32_t)MAX_VERTICES || cnt > 8) {
+            continue;
+        }
+        int ok = 1;
+        for (int t = 0; t < cnt; t++) {
+            int target = bs_api.mesh_morph_target(world, (int32_t)m, (uint32_t)t);
+            float minfo[4];
+            if (target < 0 || bs_api.morph_info(world, target, minfo, 4) != 0 || (uint32_t)minfo[2] != vc ||
+                bs_api.morph_read(world, target, r->morph_stage + (size_t)t * vc * 6u, (size_t)vc * 6u) != 0) {
+                ok = 0;
+                break;
+            }
+        }
+        if (!ok) {
+            continue;
+        }
+        GLuint tex = make_float_tex((int)vc, cnt * 2, NULL);
+        for (int t = 0; t < cnt; t++) {
+            const float *src = r->morph_stage + (size_t)t * vc * 6u;
+            for (uint32_t v = 0; v < vc; v++) {
+                r->morph_row_stage[v * 4u] = src[v * 6u];
+                r->morph_row_stage[v * 4u + 1u] = src[v * 6u + 1u];
+                r->morph_row_stage[v * 4u + 2u] = src[v * 6u + 2u];
+                r->morph_row_stage[v * 4u + 3u] = 0.0f;
+            }
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, t * 2, (GLsizei)vc, 1, GL_RGBA, GL_FLOAT, r->morph_row_stage);
+            for (uint32_t v = 0; v < vc; v++) {
+                r->morph_row_stage[v * 4u] = src[v * 6u + 3u];
+                r->morph_row_stage[v * 4u + 1u] = src[v * 6u + 4u];
+                r->morph_row_stage[v * 4u + 2u] = src[v * 6u + 5u];
+                r->morph_row_stage[v * 4u + 3u] = 0.0f;
+            }
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, t * 2 + 1, (GLsizei)vc, 1, GL_RGBA, GL_FLOAT, r->morph_row_stage);
+        }
+        r->morph_tex[m] = tex;
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    memset(r->bound_2d, 0, sizeof(r->bound_2d));
+}
+
+static GLuint skin_morph_vao(BsGlRenderer *r, const struct bloodstone_World *world, const float *inst, int mesh,
+                             GLint loc_skin, GLint loc_morph_count, GLint loc_morph_weights,
+                             GLint loc_palette, GLint loc_morph_tex) {
+    int skin = (int)inst[BSG_INST_SKIN] - 1;
+    int morph_mesh = (int)inst[BSG_INST_MORPH_MESH] - 1;
+    int ent = (int)inst[BSG_INST_ENTITY];
+    GLuint vao = r->meshes[mesh].vao;
+    if (skin >= 0 && skin < 32 && r->palette_tex[skin] && r->meshes[mesh].skin_vao) {
+        glUniform1i(loc_skin, 1);
+        bind_2d(r, 9, r->palette_tex[skin]);
+        vao = r->meshes[mesh].skin_vao;
+    } else {
+        glUniform1i(loc_skin, 0);
+        bind_2d(r, 9, r->dummy_float_tex);
+    }
+    float weights[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    int cnt = 0;
+    if (morph_mesh >= 0 && morph_mesh < MAX_MESHES && r->morph_tex[morph_mesh] &&
+        r->meshes[morph_mesh].morph_count > 0) {
+        cnt = r->meshes[morph_mesh].morph_count;
+        if (ent >= 0) {
+            bs_api.entity_morph_weights(world, ent, weights, 8);
+        }
+        bind_2d(r, 10, r->morph_tex[morph_mesh]);
+    } else {
+        bind_2d(r, 10, r->dummy_float_tex);
+    }
+    glUniform1i(loc_morph_count, cnt);
+    glUniform1fv(loc_morph_weights, 8, weights);
+    glUniform1i(loc_palette, 9);
+    glUniform1i(loc_morph_tex, 10);
+    return vao;
+}
+
 void bsg_renderer_sync_meshes(BsGlRenderer *r, const struct bloodstone_World *world) {
     uint32_t revision = bs_api.mesh_revision(world);
     uint32_t count = bs_api.mesh_count(world);
@@ -871,10 +1116,28 @@ void bsg_renderer_sync_meshes(BsGlRenderer *r, const struct bloodstone_World *wo
         if (r->meshes[i].ibo) {
             glDeleteBuffers(1, &r->meshes[i].ibo);
         }
+        if (r->meshes[i].skin_vao) {
+            glDeleteVertexArrays(1, &r->meshes[i].skin_vao);
+        }
+        if (r->meshes[i].joints_vbo) {
+            glDeleteBuffers(1, &r->meshes[i].joints_vbo);
+        }
+        if (r->meshes[i].weights_vbo) {
+            glDeleteBuffers(1, &r->meshes[i].weights_vbo);
+        }
+        if (r->morph_tex[i]) {
+            glDeleteTextures(1, &r->morph_tex[i]);
+        }
         r->meshes[i].vao = 0;
         r->meshes[i].vbo = 0;
         r->meshes[i].ibo = 0;
         r->meshes[i].index_count = 0;
+        r->meshes[i].skin_vao = 0;
+        r->meshes[i].joints_vbo = 0;
+        r->meshes[i].weights_vbo = 0;
+        r->meshes[i].skin = -1;
+        r->meshes[i].morph_count = 0;
+        r->morph_tex[i] = 0;
     }
     r->mesh_count = 0;
     r->mesh_revision = revision;
@@ -927,6 +1190,45 @@ void bsg_renderer_sync_meshes(BsGlRenderer *r, const struct bloodstone_World *wo
         r->meshes[i].vbo = vbo;
         r->meshes[i].ibo = ibo;
         r->meshes[i].index_count = index_count;
+        r->meshes[i].skin = bs_api.mesh_skin(world, (int32_t)i);
+        r->meshes[i].morph_count = bs_api.mesh_morph_count(world, (int32_t)i);
+        if (r->meshes[i].skin >= 0 &&
+            bs_api.mesh_skin_read(world, (int32_t)i, r->skin_joints_stage, (size_t)vertex_count * 4u,
+                                  r->skin_weights_stage, (size_t)vertex_count * 4u) == 0) {
+            GLuint jvbo = 0, wvbo = 0, svao = 0;
+            glGenBuffers(1, &jvbo);
+            glBindBuffer(GL_ARRAY_BUFFER, jvbo);
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)vertex_count * 4u * sizeof(uint16_t)),
+                         r->skin_joints_stage, GL_STATIC_DRAW);
+            glGenBuffers(1, &wvbo);
+            glBindBuffer(GL_ARRAY_BUFFER, wvbo);
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)vertex_count * 4u * sizeof(float)),
+                         r->skin_weights_stage, GL_STATIC_DRAW);
+            glGenVertexArrays(1, &svao);
+            glBindVertexArray(svao);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 64, (const void *)0);
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 64, (const void *)12);
+            glEnableVertexAttribArray(2);
+            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 64, (const void *)24);
+            glEnableVertexAttribArray(3);
+            glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 64, (const void *)32);
+            glEnableVertexAttribArray(4);
+            glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 64, (const void *)48);
+            glBindBuffer(GL_ARRAY_BUFFER, jvbo);
+            glEnableVertexAttribArray(5);
+            glVertexAttribIPointer(5, 4, GL_UNSIGNED_SHORT, 8, (const void *)0);
+            glBindBuffer(GL_ARRAY_BUFFER, wvbo);
+            glEnableVertexAttribArray(6);
+            glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, 16, (const void *)0);
+            glBindVertexArray(0);
+            r->meshes[i].skin_vao = svao;
+            r->meshes[i].joints_vbo = jvbo;
+            r->meshes[i].weights_vbo = wvbo;
+        }
     }
     r->mesh_count = count;
 }
@@ -1539,6 +1841,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
 
     sync_textures(r, world);
     sync_environment(r, world);
+    sync_skin_morph(r, world);
     sync_batches(r, world, frame);
     int post_count = (int)frame[BSG_HDR_POST_COUNT];
     int post_base = (int)frame[BSG_HDR_POST_OFFSET];
@@ -1650,9 +1953,14 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         uint32_t mesh_rev = bs_api.mesh_revision(world);
         uint32_t mat_rev = bs_api.material_revision(world);
         uint32_t tex_rev = bs_api.texture_revision(world);
+        uint32_t skin_rev = bs_api.skin_revision(world);
+        uint32_t anim_rev = bs_api.anim_revision(world);
+        uint32_t morph_rev = bs_api.morph_revision(world);
         int hit = r->shadow_cache_valid && r->shadow_cache_scene_revision == scene_rev &&
                   r->shadow_cache_mesh_revision == mesh_rev && r->shadow_cache_material_revision == mat_rev &&
                   r->shadow_cache_texture_revision == tex_rev &&
+                  r->shadow_cache_skin_revision == skin_rev && r->shadow_cache_anim_revision == anim_rev &&
+                  r->shadow_cache_morph_revision == morph_rev &&
                   r->shadow_cache_shadow_count == shadow_count;
         if (hit) {
             for (int s = 0; s < shadow_count && hit; s++) {
@@ -1704,7 +2012,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glUniformMatrix4fv(r->u_shadow.light_view_proj, 1, GL_FALSE, shadow_vp + s * 16);
                 glUniform1i(r->u_shadow.albedo_map, 2);
                 bind_2d(r, 2, r->white_tex);
-                int bound_mesh = -1;
+                GLuint bound_vao = 0;
                 int bound_mat = -1;
                 for (int i = 0; i < inst_count; i++) {
                     int off = inst_base + i * BSG_FRAME_INSTANCE_STRIDE;
@@ -1715,9 +2023,13 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     if (mesh < 0 || (uint32_t)mesh >= r->mesh_count || !r->meshes[mesh].vao) {
                         continue;
                     }
-                    if (bound_mesh != mesh) {
-                        glBindVertexArray(r->meshes[mesh].vao);
-                        bound_mesh = mesh;
+                    GLuint vao = skin_morph_vao(r, world, frame + off, mesh,
+                                                r->u_shadow.skin, r->u_shadow.morph_count,
+                                                r->u_shadow.morph_weights, r->u_shadow.palette,
+                                                r->u_shadow.morph_tex);
+                    if (bound_vao != vao) {
+                        glBindVertexArray(vao);
+                        bound_vao = vao;
                     }
                     int mat_idx = (int)frame[off + BSG_INST_MATERIAL];
                     if (mat_count > 0) {
@@ -1788,6 +2100,9 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             r->shadow_cache_mesh_revision = mesh_rev;
             r->shadow_cache_material_revision = mat_rev;
             r->shadow_cache_texture_revision = tex_rev;
+            r->shadow_cache_skin_revision = skin_rev;
+            r->shadow_cache_anim_revision = anim_rev;
+            r->shadow_cache_morph_revision = morph_rev;
             r->shadow_cache_shadow_count = shadow_count;
             memcpy(r->shadow_cache_vp, shadow_vp, sizeof(shadow_vp));
             memcpy(r->shadow_cache_texel, shadow_texel, sizeof(shadow_texel));
@@ -1920,7 +2235,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     for (int pass = 0; pass < 2; pass++) {
         int from = pass == 0 ? 0 : opaque_count;
         int to = pass == 0 ? opaque_count : inst_count;
-        int bound_mesh = -1;
+        GLuint bound_vao = 0;
         int bound_mat = -1;
         int flags = 0;
         for (int i = from; i < to; i++) {
@@ -1929,9 +2244,11 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             if (mesh_idx < 0 || (uint32_t)mesh_idx >= r->mesh_count || !r->meshes[mesh_idx].vao) {
                 continue;
             }
-            if (bound_mesh != mesh_idx) {
-                glBindVertexArray(r->meshes[mesh_idx].vao);
-                bound_mesh = mesh_idx;
+            GLuint vao = skin_morph_vao(r, world, frame + off, mesh_idx,
+                                        u->skin, u->morph_count, u->morph_weights, u->palette, u->morph_tex);
+            if (bound_vao != vao) {
+                glBindVertexArray(vao);
+                bound_vao = vao;
             }
             const float *model = frame + off + BSG_INST_MODEL;
             float normal[9];

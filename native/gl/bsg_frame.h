@@ -158,6 +158,10 @@ enum {
     BSG_INST_MESH = 17,
     BSG_INST_LAYER = 18,
     BSG_INST_CAST_SHADOW = 19,
+    BSG_INST_SHADOW_MESH = 20,
+    BSG_INST_SKIN = 21,
+    BSG_INST_ENTITY = 22,
+    BSG_INST_MORPH_MESH = 23,
 };
 
 enum {

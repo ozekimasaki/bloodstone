@@ -674,6 +674,7 @@ async function bootInteractive() {
     const dt = Math.min(Math.max(dtMs / 1000, 0), 0.05);
     engine.cameraTick(dt, pointers.size > 0);
     const substeps = engine.physicsStep(dt);
+    engine.animUpdate(dt);
     renderer.render(currentMode() === 'editor' ? selection : -1);
     if (dtMs > 0 && dtMs < 250) {
       cpuRing[ringPos] = performance.now() - cpuStart;

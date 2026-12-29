@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 4) {
+    if (abi !== 5) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -1124,5 +1124,133 @@ export class Engine {
 
   postRevision() {
     return this.ex.bs_post_revision(this.world) >>> 0;
+  }
+
+  // ---- M4: アニメーション / スキン / モーフ ----
+
+  animClipAdd(kind, interp, target, keys, count) {
+    this._putBytes(this.scenePtr, new Uint8Array(new Float32Array(keys).buffer, 0, count * 5 * 4));
+    return this.ex.bs_anim_clip_add(this.world, kind, interp, target, this.scenePtr, count * 5, count);
+  }
+
+  animClipRemove(idx) { return this.ex.bs_anim_clip_remove(this.world, idx); }
+
+  animClipInfo(idx) {
+    const rc = this.ex.bs_anim_clip_info(this.world, idx, this.scratch + this.off.insRead, 6);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.insRead, 6);
+    return { used: f[0] !== 0, kind: f[1], interp: f[2], target: f[3], keyCount: f[4], keyOff: f[5] };
+  }
+
+  animClipKeys(idx) {
+    const info = this.animClipInfo(idx);
+    if (!info) return null;
+    const need = info.keyCount * 5;
+    const rc = this.ex.bs_anim_clip_keys(this.world, idx, this.scenePtr, need);
+    if (rc !== BS_OK) return null;
+    return this._readF32(this.scenePtr, need);
+  }
+
+  animClipCount() { return this.ex.bs_anim_clip_count(this.world) >>> 0; }
+  animPlay(clip, loop = 1) { return this.ex.bs_anim_play(this.world, clip, loop ? 1 : 0); }
+  animStop(player) { return this.ex.bs_anim_stop(this.world, player); }
+  animPause(player, paused) { return this.ex.bs_anim_pause(this.world, player, paused ? 1 : 0); }
+  animSetTime(player, t) { return this.ex.bs_anim_set_time(this.world, player, t); }
+  animSetSpeed(player, s) { return this.ex.bs_anim_set_speed(this.world, player, s); }
+  animSetLoop(player, loop) { return this.ex.bs_anim_set_loop(this.world, player, loop ? 1 : 0); }
+  animCrossfade(player, clipB, weight) { return this.ex.bs_anim_crossfade(this.world, player, clipB, weight); }
+  animUpdate(dt) { return this.ex.bs_anim_update(this.world, dt); }
+  animPlayerCount() { return this.ex.bs_anim_player_count(this.world) >>> 0; }
+  animRevision() { return this.ex.bs_anim_revision(this.world) >>> 0; }
+
+  animPlayerInfo(idx) {
+    const rc = this.ex.bs_anim_player_info(this.world, idx, this.scratch + this.off.insRead, 8);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.insRead, 8);
+    return { used: f[0] !== 0, clip: f[1], clipB: f[2], weight: f[3], time: f[4], speed: f[5], loop: f[6] !== 0, playing: f[7] !== 0 };
+  }
+
+  skinAdd(mesh, jointCount) { return this.ex.bs_skin_add(this.world, mesh, jointCount); }
+
+  skinSetJoint(skin, j, parent, entity, ibm) {
+    this._writeF32(this.scratch + this.off.insMat, ibm);
+    return this.ex.bs_skin_set_joint(this.world, skin, j, parent, entity, this.scratch + this.off.insMat, 16);
+  }
+
+  skinInfo(idx) {
+    const rc = this.ex.bs_skin_info(this.world, idx, this.scratch + this.off.insRead, 4);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.insRead, 4);
+    return { used: f[0] !== 0, jointCount: f[1], jointOff: f[2], mesh: f[3] };
+  }
+
+  skinPalette(skin) {
+    const info = this.skinInfo(skin);
+    if (!info) return null;
+    const need = info.jointCount * 16;
+    const rc = this.ex.bs_skin_palette(this.world, skin, this.scenePtr, need);
+    if (rc !== BS_OK) return null;
+    return this._readF32(this.scenePtr, need);
+  }
+
+  skinRemove(skin) { return this.ex.bs_skin_remove(this.world, skin); }
+  skinCount() { return this.ex.bs_skin_count(this.world) >>> 0; }
+  skinRevision() { return this.ex.bs_skin_revision(this.world) >>> 0; }
+  meshSkin(mesh) { return this.ex.bs_mesh_skin(this.world, mesh); }
+
+  meshSetSkinAttrs(mesh, joints, weights) {
+    const n = joints.length;
+    this._putBytes(this.scenePtr, new Uint8Array(new Uint16Array(joints).buffer, 0, n * 2));
+    const wPtr = this.scenePtr + n * 2;
+    this._putBytesAt(wPtr, new Uint8Array(new Float32Array(weights).buffer, 0, n * 4));
+    return this.ex.bs_mesh_set_skin_attrs(this.world, mesh, this.scenePtr, n, wPtr, n);
+  }
+
+  meshSkinRead(mesh) {
+    const info = this.meshInfo(mesh);
+    if (!info) return null;
+    const n = info.vertexCount * 4;
+    const rc = this.ex.bs_mesh_skin_read(this.world, mesh, this.scenePtr, n, this.scenePtr + n * 2, n);
+    if (rc !== BS_OK) return null;
+    const joints = Array.from(new Uint16Array(this.ex.memory.buffer, this.scenePtr, n));
+    const weights = this._readF32(this.scenePtr + n * 2, n);
+    return { joints, weights };
+  }
+
+  morphAdd(mesh, vcount, deltas) {
+    this._putBytes(this.scenePtr, new Uint8Array(new Float32Array(deltas).buffer, 0, vcount * 6 * 4));
+    return this.ex.bs_morph_add(this.world, mesh, vcount, this.scenePtr, vcount * 6);
+  }
+
+  morphInfo(idx) {
+    const rc = this.ex.bs_morph_info(this.world, idx, this.scratch + this.off.insRead, 4);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.insRead, 4);
+    return { used: f[0] !== 0, mesh: f[1], vcount: f[2], deltaOff: f[3] };
+  }
+
+  morphRead(idx) {
+    const info = this.morphInfo(idx);
+    if (!info) return null;
+    const need = info.vcount * 6;
+    const rc = this.ex.bs_morph_read(this.world, idx, this.scenePtr, need);
+    if (rc !== BS_OK) return null;
+    return this._readF32(this.scenePtr, need);
+  }
+
+  morphCount() { return this.ex.bs_morph_count(this.world) >>> 0; }
+  meshMorphCount(mesh) { return this.ex.bs_mesh_morph_count(this.world, mesh); }
+  meshMorphTarget(mesh, i) { return this.ex.bs_mesh_morph_target(this.world, mesh, i); }
+  morphRevision() { return this.ex.bs_morph_revision(this.world) >>> 0; }
+
+  entitySetMorphWeights(ent, weights) {
+    this._writeF32(this.scratch + this.off.insRead, weights);
+    return this.ex.bs_entity_set_morph_weights(this.world, ent, this.scratch + this.off.insRead, 8);
+  }
+
+  entityMorphWeights(ent) {
+    const rc = this.ex.bs_entity_morph_weights(this.world, ent, this.scratch + this.off.insRead, 8);
+    if (rc !== BS_OK) return null;
+    return this._readF32(this.scratch + this.off.insRead, 8);
   }
 }

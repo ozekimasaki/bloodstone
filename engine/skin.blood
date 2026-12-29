@@ -1,0 +1,172 @@
+namespace bloodstone
+
+// ---- スキニング（M4） ----
+
+priv fn skin_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_SKINS { return BS_ERR_RANGE }
+    if w.skin_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+pub fn World.skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    if joint_count == 0u32 || joint_count.to_u64() > MAX_JOINTS_PER_SKIN { return BS_ERR_RANGE }
+    if w.joint_total.to_u64() + joint_count.to_u64() > MAX_JOINTS { return BS_ERR_CAPACITY }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_SKINS {
+        if w.skin_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.skin_used[s] = 1
+    w.skin_joint_off[s] = w.joint_total
+    w.skin_joint_count[s] = joint_count
+    w.skin_mesh[s] = mesh
+    w.mesh_skin[mesh.to_u32().to_u64()] = mut_slot.to_i32()
+    for j in 0..joint_count.to_u64() {
+        let g = w.joint_total.to_u64() + j
+        w.joint_parent[g] = -1
+        w.joint_entity[g] = -1
+        for k in 0..16u64 { w.joint_ibm[g * 16 + k] = 0.0 }
+        w.joint_ibm[g * 16] = 1.0
+        w.joint_ibm[g * 16 + 5] = 1.0
+        w.joint_ibm[g * 16 + 10] = 1.0
+        w.joint_ibm[g * 16 + 15] = 1.0
+    }
+    w.joint_total += joint_count
+    w.skin_count += 1
+    bump_skin_revision(mut w)
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.skin_set_joint(mut w: World, skin: i32, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32 {
+    let rc = skin_slot_ok(w, skin)
+    if rc != BS_OK { return rc }
+    let s = skin.to_u32().to_u64()
+    if j >= w.skin_joint_count[s] { return BS_ERR_RANGE }
+    if parent >= w.skin_joint_count[s].to_i32() { return BS_ERR_RANGE }
+    if entity >= w.entity_count.to_i32() { return BS_ERR_RANGE }
+    if ibm.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let g = w.skin_joint_off[s].to_u64() + j.to_u64()
+    w.joint_parent[g] = parent
+    w.joint_entity[g] = entity
+    for k in 0..16u64 {
+        if std.f32.is_nan(ibm[k]) { return BS_ERR_RANGE }
+        w.joint_ibm[g * 16 + k] = ibm[k]
+    }
+    bump_skin_revision(mut w)
+    BS_OK
+}
+
+/// out 4 語: used, joint_count, joint_off, mesh
+pub fn World.skin_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = skin_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.skin_used[s].to_f32()
+    out[1] = w.skin_joint_count[s].to_f32()
+    out[2] = w.skin_joint_off[s].to_f32()
+    out[3] = w.skin_mesh[s].to_f32()
+    BS_OK
+}
+
+/// out 18 語: parent, entity, ibm16
+pub fn World.skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32 {
+    if out.len() < 18u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = skin_slot_ok(w, skin)
+    if rc != BS_OK { return rc }
+    let s = skin.to_u32().to_u64()
+    if j >= w.skin_joint_count[s] { return BS_ERR_RANGE }
+    let g = w.skin_joint_off[s].to_u64() + j.to_u64()
+    out[0] = w.joint_parent[g].to_f32()
+    out[1] = w.joint_entity[g].to_f32()
+    for k in 0..16u64 { out[2u64 + k] = w.joint_ibm[g * 16 + k] }
+    BS_OK
+}
+
+/// ジョイントパレット（jointWorld × inverseBind）を out[count*16] へ書く。
+pub fn World.skin_palette(w: World, skin: i32, mut out: [f32]) -> i32 {
+    let rc = skin_slot_ok(w, skin)
+    if rc != BS_OK { return rc }
+    let s = skin.to_u32().to_u64()
+    let need = w.skin_joint_count[s].to_u64() * 16u64
+    if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL }
+    for j in 0..w.skin_joint_count[s].to_u64() {
+        let g = w.skin_joint_off[s].to_u64() + j
+        let mut_world = math.Mat4.IDENTITY
+        let e = w.joint_entity[g]
+        if e >= 0 && e.to_u32().to_u64() < MAX_ENTITIES && w.ent_active[e.to_u32().to_u64()] != 0u8 {
+            mut_world = w.ent_world_matrix_slot(e.to_u32().to_u64())
+        }
+        let b = g * 16u64
+        let ibm = math.Mat4 {
+            x_axis: math.Vec4.new(w.joint_ibm[b], w.joint_ibm[b + 1], w.joint_ibm[b + 2], w.joint_ibm[b + 3]),
+            y_axis: math.Vec4.new(w.joint_ibm[b + 4], w.joint_ibm[b + 5], w.joint_ibm[b + 6], w.joint_ibm[b + 7]),
+            z_axis: math.Vec4.new(w.joint_ibm[b + 8], w.joint_ibm[b + 9], w.joint_ibm[b + 10], w.joint_ibm[b + 11]),
+            w_axis: math.Vec4.new(w.joint_ibm[b + 12], w.joint_ibm[b + 13], w.joint_ibm[b + 14], w.joint_ibm[b + 15]),
+        }
+        let pal = math.Mat4.mul(mut_world, ibm)
+        let o = j * 16u64
+        out[o] = pal.x_axis.x
+        out[o + 1] = pal.x_axis.y
+        out[o + 2] = pal.x_axis.z
+        out[o + 3] = pal.x_axis.w
+        out[o + 4] = pal.y_axis.x
+        out[o + 5] = pal.y_axis.y
+        out[o + 6] = pal.y_axis.z
+        out[o + 7] = pal.y_axis.w
+        out[o + 8] = pal.z_axis.x
+        out[o + 9] = pal.z_axis.y
+        out[o + 10] = pal.z_axis.z
+        out[o + 11] = pal.z_axis.w
+        out[o + 12] = pal.w_axis.x
+        out[o + 13] = pal.w_axis.y
+        out[o + 14] = pal.w_axis.z
+        out[o + 15] = pal.w_axis.w
+    }
+    BS_OK
+}
+
+pub fn World.skin_remove(mut w: World, skin: i32) -> i32 {
+    let rc = skin_slot_ok(w, skin)
+    if rc != BS_OK { return rc }
+    let s = skin.to_u32().to_u64()
+    let mesh = w.skin_mesh[s]
+    if mesh >= 0 { w.mesh_skin[mesh.to_u32().to_u64()] = -1 }
+    w.skin_used[s] = 0
+    w.skin_count -= 1
+    bump_skin_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// メッシュ頂点のスキン属性（joints u16×4 + weights f32×4）を設定する。
+pub fn World.mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [f32]) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    let m = mesh.to_u32().to_u64()
+    let n = w.mesh_v_count[m].to_u64()
+    if joints.len() < n * 4u64 || weights.len() < n * 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let off = w.mesh_v_off[m].to_u64() * 4u64
+    for k in 0..n * 4u64 {
+        w.skin_attr_joints[off + k] = joints[k]
+        if std.f32.is_nan(weights[k]) { return BS_ERR_RANGE }
+        w.skin_attr_weights[off + k] = weights[k]
+    }
+    bump_skin_revision(mut w)
+    BS_OK
+}
+
+pub fn World.mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    let m = mesh.to_u32().to_u64()
+    let n = w.mesh_v_count[m].to_u64()
+    if joints.len() < n * 4u64 || weights.len() < n * 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let off = w.mesh_v_off[m].to_u64() * 4u64
+    for k in 0..n * 4u64 {
+        joints[k] = w.skin_attr_joints[off + k]
+        weights[k] = w.skin_attr_weights[off + k]
+    }
+    BS_OK
+}

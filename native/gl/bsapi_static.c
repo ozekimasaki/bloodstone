@@ -70,5 +70,20 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.gltf_image_read = bs_gltf_image_read;
     bs_api.gltf_import_tex = bs_gltf_import_tex;
     bs_api.instancer_revision = bs_instancer_revision;
+    bs_api.skin_revision = bs_skin_revision;
+    bs_api.skin_count = bs_skin_count;
+    bs_api.skin_info = bs_skin_info;
+    bs_api.skin_palette = bs_skin_palette;
+    bs_api.mesh_skin = bs_mesh_skin;
+    bs_api.mesh_skin_read = bs_mesh_skin_read;
+    bs_api.morph_revision = bs_morph_revision;
+    bs_api.mesh_morph_count = bs_mesh_morph_count;
+    bs_api.mesh_morph_target = bs_mesh_morph_target;
+    bs_api.morph_info = bs_morph_info;
+    bs_api.morph_read = bs_morph_read;
+    bs_api.entity_morph_weights = bs_entity_morph_weights;
+    bs_api.anim_revision = bs_anim_revision;
+    bs_api.anim_update = bs_anim_update;
+
     return 0;
 }

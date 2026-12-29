@@ -207,11 +207,11 @@ Running checks individually:
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 39 Blood unit tests
-node --test tests/abi.test.mjs        # Node ABI tests
-python3 tests/parity.py               # pixel comparison between WebGL2 and Metal
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node suites
+python3 tests/parity.py               # pixel comparison between WebGL2, Metal and OpenGL 3.3
 node tools/e2e.mjs                    # browser E2E (ego-browser)
 ./tools/verify-native.sh              # native verification
-node tests/perf.mjs                   # performance tests (ego-browser, 19 criteria)
+node tests/perf.mjs                   # performance tests (ego-browser, 24 criteria)
 ./tools/verify-gl.sh                  # portable OpenGL host verification (Linux via xvfb-run -a, macOS offscreen only)
 ```
 
@@ -342,7 +342,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
-- No skinning or animation yet (M4). Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported.
+- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF rotation / CUBICSPLINE channels and Draco / meshopt / KTX2 compression are not supported yet (M5 / M6+).
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.

@@ -207,11 +207,11 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 ```
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テスト 39 件を実際に実行
-node --test tests/abi.test.mjs        # Node ABI テスト
-python3 tests/parity.py               # WebGL2 と Metal の画素比較
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/image_decode.test.mjs   # Node スイート
+python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 の画素比較
 node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
 ./tools/verify-native.sh              # ネイティブ検証
-node tests/perf.mjs                   # 性能計測（ego-browser、19 項目の判定）
+node tests/perf.mjs                   # 性能計測（ego-browser、24 項目の判定）
 ./tools/verify-gl.sh                  # ポータブル OpenGL ホスト検証（Linux は xvfb-run -a 経由、macOS はオフスクリーンのみ）
 ```
 
@@ -340,7 +340,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 ## 既知の制約
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 2）。超過はエラーになる。
-- スキニング、アニメーションは未対応（M4）。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF の rotation / CUBICSPLINE チャンネルと Draco / meshopt / KTX2 圧縮は未対応（M5 / M6+）。
 - 1 フレームに描く影マップは最大 2 枚（方向・スポットのうち決定的に選ばれた最大 2 灯）。点光源と半球ライトは影を落とさず、カスケードシャドウもない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。回転は XYZ オイラー角のみ。

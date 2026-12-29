@@ -1,0 +1,88 @@
+namespace bloodstone
+
+// ---- モーフターゲット（M4） ----
+
+priv fn morph_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_MORPH_TARGETS { return BS_ERR_RANGE }
+    if w.morph_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+/// deltas は (pos3, normal3) × vcount。メッシュあたり最大 8 ターゲット。
+pub fn World.morph_add(mut w: World, mesh: i32, vcount: u32, deltas: [f32]) -> i32 {
+    if mesh < 0 || mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    let m = mesh.to_u32().to_u64()
+    if vcount == 0u32 { return BS_ERR_RANGE }
+    if vcount.to_u64() != w.mesh_v_count[m].to_u64() { return BS_ERR_RANGE }
+    if w.mesh_morph_count[m] >= MAX_MORPH_PER_MESH.to_u32() { return BS_ERR_CAPACITY }
+    if deltas.len() < vcount.to_u64() * 6u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if w.morph_delta_used.to_u64() + vcount.to_u64() > MAX_MORPH_VERTS { return BS_ERR_CAPACITY }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_MORPH_TARGETS {
+        if w.morph_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    for k in 0..vcount.to_u64() * 6u64 {
+        if std.f32.is_nan(deltas[k]) { return BS_ERR_RANGE }
+    }
+    w.morph_used[s] = 1
+    w.morph_mesh[s] = mesh.to_u32()
+    w.morph_off[s] = w.morph_delta_used
+    w.morph_vcount[s] = vcount
+    let off = w.morph_delta_used.to_u64() * 6u64
+    for k in 0..vcount.to_u64() * 6u64 { w.morph_deltas[off + k] = deltas[k] }
+    w.morph_delta_used += vcount
+    if w.mesh_morph_off[m] < 0 { w.mesh_morph_off[m] = mut_slot.to_i32() }
+    w.mesh_morph_count[m] += 1
+    w.morph_total += 1
+    bump_morph_revision(mut w)
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+/// out 4 語: used, mesh, vcount, delta_off
+pub fn World.morph_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = morph_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.morph_used[s].to_f32()
+    out[1] = w.morph_mesh[s].to_f32()
+    out[2] = w.morph_vcount[s].to_f32()
+    out[3] = w.morph_off[s].to_f32()
+    BS_OK
+}
+
+pub fn World.morph_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    let rc = morph_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    let need = w.morph_vcount[s].to_u64() * 6u64
+    if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL }
+    let off = w.morph_off[s].to_u64() * 6u64
+    for k in 0..need { out[k] = w.morph_deltas[off + k] }
+    BS_OK
+}
+
+pub fn World.entity_set_morph_weights(mut w: World, ent: i32, weights: [f32]) -> i32 {
+    let rc = ent_active_ok(w, ent)
+    if rc != BS_OK { return rc }
+    if weights.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let e = ent.to_u32().to_u64()
+    for j in 0..8u64 {
+        if std.f32.is_nan(weights[j]) { return BS_ERR_RANGE }
+        w.ent_morph_weights[e * 8u64 + j] = clampf(weights[j], 0.0, 1.0)
+    }
+    bump_morph_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.entity_morph_weights(w: World, ent: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if ent < 0 || ent.to_u32().to_u64() >= MAX_ENTITIES { return BS_ERR_RANGE }
+    let e = ent.to_u32().to_u64()
+    for j in 0..8u64 { out[j] = w.ent_morph_weights[e * 8u64 + j] }
+    BS_OK
+}

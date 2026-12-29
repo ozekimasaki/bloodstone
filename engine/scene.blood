@@ -295,7 +295,7 @@ priv fn scene_mesh_decode(mut w: World, src: [u8], vp: u64, ip: u64, nv: u64, ni
     }
     let rc2 = w.mesh_commit(slot, vo, io, nv, ni, name)
     if rc2 < 0 { return rc2 }
-    BS_OK
+    slot.to_i32()
 }
 
 // ---- base64 ストリーム符号化（保存用） ----
@@ -940,6 +940,8 @@ pub struct EntRec {
     parent: i32
     layer: u32
     lod: i32
+    has_morph: u8
+    morph_w: [f32; 8]
 }
 
 pub fn ent_rec_new() -> EntRec {
@@ -958,6 +960,8 @@ pub fn ent_rec_new() -> EntRec {
         parent: -1,
         layer: 1u32,
         lod: -1,
+        has_morph: 0,
+        morph_w: [0.0; 8],
     }
 }
 
@@ -1064,6 +1068,11 @@ pub fn scene_parse_entity(src: [u8], p: u64, counts: [u32; 10], mut rec: EntRec)
             mut_nx = json_int_at(src, vp, mut mut_ti)
             if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
             rec.lod = mut_ti[0]
+        } else if key_is(mut_kb, kr.val, "morphWeights") {
+            if seen_dup(mut mut_seen, 8192u32) { return BS_ERR_FORMAT.to_i64() }
+            mut_nx = json_read_f32_array(src, vp, mut rec.morph_w, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            rec.has_morph = 1
         } else {
             mut_nx = json_skip_value(src, vp, 4, 32)
             if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -1268,6 +1277,8 @@ priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
                     out[0] = 3u32
                 } else if mut_t1[0] == 4.0 {
                     out[0] = 4u32
+                } else if mut_t1[0] == 5.0 {
+                    out[0] = 5u32
                 } else {
                     return BS_ERR_VERSION
                 }
@@ -1431,6 +1442,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 } else if mut_t1[0] == 2.0 {
                 } else if mut_t1[0] == 3.0 {
                 } else if mut_t1[0] == 4.0 {
+                } else if mut_t1[0] == 5.0 {
                 } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
@@ -1908,6 +1920,10 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                                 let rc_lod = w.entity_set_lod(e, mut_rec.lod)
                                 if rc_lod < 0 { return rc_lod }
                             }
+                            if mut_rec.has_morph != 0u8 {
+                                let rc_mw = w.entity_set_morph_weights(e, mut_rec.morph_w)
+                                if rc_mw < 0 { return rc_mw }
+                            }
                             if mut_rec.has_name != 0 {
                                 let mut_tn = utf8_truncate_len(mut_rec.name_buf, mut_rec.name_len)
                                 let rc_n = w.entity_set_name(e, mut_rec.name_buf[0..mut_tn])
@@ -2036,6 +2052,18 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                     mut_nx = r.to_u64()
                 } else if key_is(mut_kb, kr.val, "post") {
                     let r = scene_parse_post(mut w, src, vp)
+                    if r < 0 { return r.to_i32() }
+                    mut_nx = r.to_u64()
+                } else if key_is(mut_kb, kr.val, "clips") {
+                    let r = scene_parse_clips(mut w, src, vp)
+                    if r < 0 { return r.to_i32() }
+                    mut_nx = r.to_u64()
+                } else if key_is(mut_kb, kr.val, "players") {
+                    let r = scene_parse_players(mut w, src, vp)
+                    if r < 0 { return r.to_i32() }
+                    mut_nx = r.to_u64()
+                } else if key_is(mut_kb, kr.val, "skins") {
+                    let r = scene_parse_skins(mut w, src, vp)
                     if r < 0 { return r.to_i32() }
                     mut_nx = r.to_u64()
                 } else {
@@ -2389,6 +2417,8 @@ priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64, ver: u32) -> i64 {
     let mut_name_p: u64 = JSON_ERR
     let mut_v_p: u64 = JSON_ERR
     let mut_i_p: u64 = JSON_ERR
+    let mut_skin_p: u64 = JSON_ERR
+    let mut_morph_p: u64 = JSON_ERR
     loop {
         let kr = json_read_key(src, mut_q, mut mut_kb)
         if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -2403,6 +2433,12 @@ priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64, ver: u32) -> i64 {
         } else if key_is(mut_kb, kr.val, "indices") {
             mut_i_p = vp
             mut_nx = json_skip_string(src, vp)
+        } else if key_is(mut_kb, kr.val, "skin") {
+            mut_skin_p = vp
+            mut_nx = json_skip_value(src, vp, 4, 32)
+        } else if key_is(mut_kb, kr.val, "morphs") {
+            mut_morph_p = vp
+            mut_nx = json_skip_value(src, vp, 4, 32)
         } else {
             mut_nx = json_skip_value(src, vp, 4, 32)
         }
@@ -2434,7 +2470,84 @@ priv fn scene_apply_mesh(mut w: World, src: [u8], p: u64, ver: u32) -> i64 {
     let ni = si.count
     let rc = scene_mesh_decode(mut w, src, mut_v_p, mut_i_p, nv, ni, mut_nb[0..nl], ver)
     if rc < 0 { return rc.to_i64() }
+    if mut_skin_p != JSON_ERR {
+        let r2 = scene_apply_mesh_skin(mut w, rc, src, mut_skin_p, nv)
+        if r2 < 0 { return r2 }
+    }
+    if mut_morph_p != JSON_ERR {
+        let r3 = scene_apply_mesh_morphs(mut w, rc, src, mut_morph_p, nv)
+        if r3 < 0 { return r3 }
+    }
     mut_q.to_i64()
+}
+
+priv fn scene_apply_mesh_skin(mut w: World, mesh: i32, src: [u8], p: u64, nv: u64) -> i64 {
+    let mut_q = m3_obj_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_jp: u64 = JSON_ERR
+    let mut_wp: u64 = JSON_ERR
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        if key_is(mut_kb, kr.val, "joints") {
+            mut_jp = vp
+            mut_nx = json_skip_string(src, vp)
+        } else if key_is(mut_kb, kr.val, "weights") {
+            mut_wp = vp
+            mut_nx = json_skip_string(src, vp)
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+        }
+        if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let mut_nq: [u64; 1] = [0u64]
+        let st = m3_after_value(src, mut_nx, mut mut_nq)
+        if st < 0 { return st }
+        mut_q = mut_nq[0]
+        if st == 1i64 { break }
+    }
+    if mut_jp == JSON_ERR || mut_wp == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    let n4 = nv * 4u64
+    let mut_jb: [u8; 262144] = [0u8; 262144]
+    let mut_wb: [u8; 262144] = [0u8; 262144]
+    if n4 * 4u64 > 262144u64 { return BS_ERR_CAPACITY.to_i64() }
+    if m3_b64_bytes(src, mut_jp, mut mut_jb, n4 * 4u64) == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    if m3_b64_bytes(src, mut_wp, mut mut_wb, n4 * 4u64) == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    let mut_joints: [u16; 65536] = [0u16; 65536]
+    let mut_weights: [f32; 65536] = [0.0; 65536]
+    if n4 > 65536u64 { return BS_ERR_CAPACITY.to_i64() }
+    for k in 0..n4 {
+        mut_joints[k] = m3_le_u32(mut_jb, k * 4u64).to_u16()
+        mut_weights[k] = m3_le_f32(mut_wb, k * 4u64)
+    }
+    let rc = w.mesh_set_skin_attrs(mesh, mut_joints, mut_weights)
+    if rc < 0 { return rc.to_i64() }
+    mut_q.to_i64()
+}
+
+priv fn scene_apply_mesh_morphs(mut w: World, mesh: i32, src: [u8], p: u64, nv: u64) -> i64 {
+    let mut_q = m3_arr_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    if src[mut_q] == 93u8 { return (mut_q + 1u64).to_i64() }
+    let mut_db: [u8; 393216] = [0u8; 393216]
+    let need = nv * 6u64 * 4u64
+    if need > 393216u64 { return BS_ERR_CAPACITY.to_i64() }
+    loop {
+        let end = m3_b64_bytes(src, mut_q, mut mut_db, need)
+        if end == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let mut_deltas: [f32; 65536] = [0.0; 65536]
+        if nv * 6u64 > 65536u64 { return BS_ERR_CAPACITY.to_i64() }
+        for k in 0..nv * 6u64 { mut_deltas[k] = m3_le_f32(mut_db, k * 4u64) }
+        let rc = w.morph_add(mesh, nv.to_u32(), mut_deltas)
+        if rc < 0 { return rc.to_i64() }
+        let q3 = json_skip_ws(src, end)
+        if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+        if src[q3] == 44u8 { mut_q = json_skip_ws(src, q3 + 1u64); continue }
+        if src[q3] == 93u8 { return (q3 + 1u64).to_i64() }
+        return BS_ERR_FORMAT.to_i64()
+    }
 }
 
 // ---- 保存 ----
@@ -2452,7 +2565,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             mut_saved += 1u64
         }
     }
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":4")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":5")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")
@@ -2600,7 +2713,36 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             b64e_u32(mut mut_ienc, mut wr, mut out, w.indices[io + k])
         }
         b64e_flush(mut mut_ienc, mut wr, mut out)
-        wr_put(mut wr, mut out, "\"}")
+        wr_put(mut wr, mut out, "\"")
+        if w.mesh_skin[i] >= 0 {
+            wr_put(mut wr, mut out, ",\"skin\":{\"joints\":\"")
+            let mut_se = b64e_new()
+            let so = w.mesh_v_off[i].to_u64() * 4u64
+            let nv4 = w.mesh_v_count[i].to_u64() * 4u64
+            for k in 0..nv4 { b64e_u32(mut mut_se, mut wr, mut out, w.skin_attr_joints[so + k].to_u32()) }
+            b64e_flush(mut mut_se, mut wr, mut out)
+            wr_put(mut wr, mut out, "\",\"weights\":\"")
+            let mut_we = b64e_new()
+            for k in 0..nv4 { b64e_f32(mut mut_we, mut wr, mut out, w.skin_attr_weights[so + k]) }
+            b64e_flush(mut mut_we, mut wr, mut out)
+            wr_put(mut wr, mut out, "\"}")
+        }
+        if w.mesh_morph_count[i] > 0u32 {
+            wr_put(mut wr, mut out, ",\"morphs\":[")
+            for t in 0..w.mesh_morph_count[i].to_u64() {
+                if t > 0u64 { wr_put(mut wr, mut out, ",") }
+                let mi = (w.mesh_morph_off[i] + t.to_i32()).to_u32().to_u64()
+                wr_put(mut wr, mut out, "\"")
+                let mut_me = b64e_new()
+                let mo = w.morph_off[mi].to_u64() * 6u64
+                let mn = w.morph_vcount[mi].to_u64() * 6u64
+                for k in 0..mn { b64e_f32(mut mut_me, mut wr, mut out, w.morph_deltas[mo + k]) }
+                b64e_flush(mut mut_me, mut wr, mut out)
+                wr_put(mut wr, mut out, "\"")
+            }
+            wr_put(mut wr, mut out, "]")
+        }
+        wr_put(mut wr, mut out, "}")
     }
     wr_put(mut wr, mut out, "]")
 
@@ -2714,6 +2856,14 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         if w.ent_lod[i] >= 0 {
             wr_put(mut wr, mut out, ",\"lod\":")
             wr_i64(mut wr, mut out, w.ent_lod[i].to_i64())
+        }
+        if w.ent_has_mesh[i] != 0u8 && w.mesh_morph_count[w.ent_mesh[i]] > 0u32 {
+            wr_put(mut wr, mut out, ",\"morphWeights\":[")
+            for j in 0..8u64 {
+                if j > 0u64 { wr_put(mut wr, mut out, ",") }
+                wr_f32(mut wr, mut out, w.ent_morph_weights[i * 8u64 + j])
+            }
+            wr_put(mut wr, mut out, "]")
         }
         wr_put(mut wr, mut out, ",\"parent\":")
         let pv = w.ent_parent[i]
@@ -2855,6 +3005,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
     }
     wr_put(mut wr, mut out, "]}")
     scene_write_m3(w, mut wr, mut out, mut_cap)
+    scene_write_m4(w, mut wr, mut out, mut_cap)
     wr_put(mut wr, mut out, "}")
     if wr.overflow != 0 {
         if out.len() >= MAX_SCENE_BYTES { return BS_ERR_CAPACITY }
@@ -3726,6 +3877,330 @@ priv fn scene_parse_post(mut w: World, src: [u8], p: u64) -> i64 {
         }
         let rc = w.post_add(mut_kind, mut_mode, mut_params)
         if rc < 0 { return rc.to_i64() }
+        let q3 = json_skip_ws(src, mut_q)
+        if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+        if src[q3] == 44u8 { mut_q = json_skip_ws(src, q3 + 1u64); continue }
+        if src[q3] == 93u8 { return (q3 + 1u64).to_i64() }
+        return BS_ERR_FORMAT.to_i64()
+    }
+}
+
+
+priv fn scene_write_m4(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
+    wr_put(mut wr, mut out, ",\"clips\":[")
+    let mut_cfirst = true
+    for i in 0..MAX_CLIPS {
+        if w.clip_used[i] == 0u8 { continue }
+        if !mut_cfirst { wr_put(mut wr, mut out, ",") }
+        mut_cfirst = false
+        wr_put(mut wr, mut out, "{\"kind\":")
+        wr_u64(mut wr, mut out, w.clip_kind[i].to_u64())
+        wr_put(mut wr, mut out, ",\"interp\":")
+        wr_u64(mut wr, mut out, w.clip_interp[i].to_u64())
+        wr_put(mut wr, mut out, ",\"target\":")
+        wr_i64(mut wr, mut out, w.clip_target[i].to_i64())
+        let nb = w.clip_key_count[i].to_u64() * 20u64
+        let b64_len = ((nb + 2u64) / 3u64) * 4u64
+        if wr.overflow == 0 && wr.pos + b64_len + 200u64 <= mut_cap {
+            wr_put(mut wr, mut out, ",\"keys\":\"")
+            let mut_enc = b64e_new()
+            let off = w.clip_key_off[i].to_u64() * 5u64
+            for k in 0..w.clip_key_count[i].to_u64() * 5u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_keys[off + k]) }
+            b64e_flush(mut mut_enc, mut wr, mut out)
+            wr_put(mut wr, mut out, "\"")
+        }
+        wr_put(mut wr, mut out, "}")
+    }
+    wr_put(mut wr, mut out, "],\"players\":[")
+    let mut_pfirst = true
+    for i in 0..MAX_PLAYERS {
+        if w.pl_used[i] == 0u8 { continue }
+        if !mut_pfirst { wr_put(mut wr, mut out, ",") }
+        mut_pfirst = false
+        wr_put(mut wr, mut out, "{\"clip\":")
+        wr_i64(mut wr, mut out, w.pl_clip[i].to_i64())
+        wr_put(mut wr, mut out, ",\"clipB\":")
+        wr_i64(mut wr, mut out, w.pl_clip_b[i].to_i64())
+        wr_put(mut wr, mut out, ",\"weight\":")
+        wr_f32(mut wr, mut out, w.pl_weight[i])
+        wr_put(mut wr, mut out, ",\"time\":")
+        wr_f32(mut wr, mut out, w.pl_time[i])
+        wr_put(mut wr, mut out, ",\"speed\":")
+        wr_f32(mut wr, mut out, w.pl_speed[i])
+        wr_put(mut wr, mut out, ",\"loop\":")
+        wr_bool(mut wr, mut out, w.pl_loop[i] != 0)
+        wr_put(mut wr, mut out, ",\"playing\":")
+        wr_bool(mut wr, mut out, w.pl_playing[i] != 0)
+        wr_put(mut wr, mut out, "}")
+    }
+    wr_put(mut wr, mut out, "],\"skins\":[")
+    let mut_sfirst = true
+    for i in 0..MAX_SKINS {
+        if w.skin_used[i] == 0u8 { continue }
+        if !mut_sfirst { wr_put(mut wr, mut out, ",") }
+        mut_sfirst = false
+        wr_put(mut wr, mut out, "{\"mesh\":")
+        wr_i64(mut wr, mut out, w.skin_mesh[i].to_i64())
+        wr_put(mut wr, mut out, ",\"count\":")
+        wr_u64(mut wr, mut out, w.skin_joint_count[i].to_u64())
+        wr_put(mut wr, mut out, ",\"joints\":[")
+        for j in 0..w.skin_joint_count[i].to_u64() {
+            if j > 0u64 { wr_put(mut wr, mut out, ",") }
+            let g = w.skin_joint_off[i].to_u64() + j
+            wr_put(mut wr, mut out, "{\"parent\":")
+            wr_i64(mut wr, mut out, w.joint_parent[g].to_i64())
+            wr_put(mut wr, mut out, ",\"entity\":")
+            wr_i64(mut wr, mut out, w.joint_entity[g].to_i64())
+            wr_put(mut wr, mut out, ",\"ibm\":[")
+            for k in 0..16u64 {
+                if k > 0u64 { wr_put(mut wr, mut out, ",") }
+                wr_f32(mut wr, mut out, w.joint_ibm[g * 16 + k])
+            }
+            wr_put(mut wr, mut out, "]}")
+        }
+        wr_put(mut wr, mut out, "]}")
+    }
+    wr_put(mut wr, mut out, "]")
+}
+
+priv fn scene_parse_clips(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_q = m3_arr_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    if src[mut_q] == 93u8 { return (mut_q + 1u64).to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_kbbuf: [u8; 65536] = [0u8; 65536]
+    loop {
+        let mut_kind: u32 = 0
+        let mut_interp: u32 = 0
+        let mut_target: i32 = -1
+        let mut_kp: u64 = JSON_ERR
+        let mut_oq = m3_obj_begin(src, mut_q)
+        if mut_oq == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        mut_q = mut_oq
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            let mut_ti: [i32; 1] = [0]
+            if key_is(mut_kb, kr.val, "kind") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_kind = mut_ti[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "interp") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_interp = mut_ti[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "target") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_target = mut_ti[0]
+            } else if key_is(mut_kb, kr.val, "keys") {
+                mut_kp = vp
+                mut_nx = json_skip_string(src, vp)
+            } else {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+            }
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let mut_nq: [u64; 1] = [0u64]
+            let st = m3_after_value(src, mut_nx, mut mut_nq)
+            if st < 0 { return st }
+            mut_q = mut_nq[0]
+            if st == 1i64 { break }
+        }
+        if mut_kp == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let sv = b64_json_scan(src, mut_kp, 3u8, 0u64)
+        if sv.err != 0 { return sv.err.to_i64() }
+        if sv.nbytes < 0 || (sv.nbytes.to_u64() % 20u64) != 0u64 { return BS_ERR_FORMAT.to_i64() }
+        let count = sv.nbytes.to_u64() / 20u64
+        if count == 0u64 || count > 16384u64 { return BS_ERR_RANGE.to_i64() }
+        if m3_b64_bytes(src, mut_kp, mut mut_kbbuf, sv.nbytes.to_u64()) == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let mut_keys: [f32; 81920] = [0.0; 81920]
+        for k in 0..count * 5u64 { mut_keys[k] = m3_le_f32(mut_kbbuf, k * 4u64) }
+        let rc = w.anim_clip_add(mut_kind, mut_interp, mut_target, mut_keys, count.to_u32())
+        if rc < 0 { return rc.to_i64() }
+        let q3 = json_skip_ws(src, mut_q)
+        if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+        if src[q3] == 44u8 { mut_q = json_skip_ws(src, q3 + 1u64); continue }
+        if src[q3] == 93u8 { return (q3 + 1u64).to_i64() }
+        return BS_ERR_FORMAT.to_i64()
+    }
+}
+
+priv fn scene_parse_players(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_q = m3_arr_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    if src[mut_q] == 93u8 { return (mut_q + 1u64).to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    loop {
+        let mut_clip: i32 = -1
+        let mut_clipb: i32 = -1
+        let mut_weight: f32 = 0.0
+        let mut_time: f32 = 0.0
+        let mut_speed: f32 = 1.0
+        let mut_loop: u32 = 1
+        let mut_playing: u32 = 1
+        let mut_oq = m3_obj_begin(src, mut_q)
+        if mut_oq == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        mut_q = mut_oq
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            let mut_ti: [i32; 1] = [0]
+            let mut_t1: [f32; 1] = [0.0]
+            let mut_b: [u8; 1] = [0u8]
+            if key_is(mut_kb, kr.val, "clip") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_clip = mut_ti[0]
+            } else if key_is(mut_kb, kr.val, "clipB") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_clipb = mut_ti[0]
+            } else if key_is(mut_kb, kr.val, "weight") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_weight = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "time") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_time = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "speed") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_speed = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "loop") {
+                mut_nx = json_read_bool(src, vp, mut mut_b)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_loop = mut_b[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "playing") {
+                mut_nx = json_read_bool(src, vp, mut mut_b)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_playing = mut_b[0].to_u32()
+            } else {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+            }
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let mut_nq: [u64; 1] = [0u64]
+            let st = m3_after_value(src, mut_nx, mut mut_nq)
+            if st < 0 { return st }
+            mut_q = mut_nq[0]
+            if st == 1i64 { break }
+        }
+        let pl = w.anim_play(mut_clip, mut_loop)
+        if pl < 0 { return pl.to_i64() }
+        let _ = w.anim_set_time(pl, mut_time)
+        let _ = w.anim_set_speed(pl, mut_speed)
+        let _ = w.anim_pause(pl, if mut_playing != 0u32 { 0u32 } else { 1u32 })
+        if mut_clipb >= 0 {
+            let rc = w.anim_crossfade(pl, mut_clipb, mut_weight)
+            if rc < 0 { return rc.to_i64() }
+        }
+        let q3 = json_skip_ws(src, mut_q)
+        if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+        if src[q3] == 44u8 { mut_q = json_skip_ws(src, q3 + 1u64); continue }
+        if src[q3] == 93u8 { return (q3 + 1u64).to_i64() }
+        return BS_ERR_FORMAT.to_i64()
+    }
+}
+
+priv fn scene_parse_skins(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_q = m3_arr_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    if src[mut_q] == 93u8 { return (mut_q + 1u64).to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    loop {
+        let mut_mesh: i32 = -1
+        let mut_jcount: u32 = 0
+        let mut_jp: u64 = JSON_ERR
+        let mut_oq = m3_obj_begin(src, mut_q)
+        if mut_oq == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        mut_q = mut_oq
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            let mut_ti: [i32; 1] = [0]
+            if key_is(mut_kb, kr.val, "mesh") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_mesh = mut_ti[0]
+            } else if key_is(mut_kb, kr.val, "count") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                if mut_ti[0] < 0 { return BS_ERR_RANGE.to_i64() }
+                mut_jcount = mut_ti[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "joints") {
+                mut_jp = vp
+                mut_nx = json_skip_value(src, vp, 4, 32)
+            } else {
+                mut_nx = json_skip_value(src, vp, 1, 8)
+            }
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let mut_nq: [u64; 1] = [0u64]
+            let st = m3_after_value(src, mut_nx, mut mut_nq)
+            if st < 0 { return st }
+            mut_q = mut_nq[0]
+            if st == 1i64 { break }
+        }
+        if mut_jp == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let mut_jq = m3_arr_begin(src, mut_jp)
+        if mut_jq == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let skin = w.skin_add(mut_mesh, mut_jcount)
+        if skin < 0 { return skin.to_i64() }
+        if mut_jcount > 0u32 {
+            let mut_cq = mut_jq
+            let mut_j: u32 = 0
+            loop {
+                let mut_parent: i32 = -1
+                let mut_entity: i32 = -1
+                let mut_ibm: [f32; 16] = [0.0; 16]
+                let mut_oq2 = m3_obj_begin(src, mut_cq)
+                if mut_oq2 == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_cq = mut_oq2
+                loop {
+                    let kr = json_read_key(src, mut_cq, mut mut_kb)
+                    if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                    let vp = json_skip_ws(src, kr.pos)
+                    let mut_nx = 0u64
+                    let mut_ti: [i32; 1] = [0]
+                    if key_is(mut_kb, kr.val, "parent") {
+                        mut_nx = json_int_at(src, vp, mut mut_ti)
+                        if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                        mut_parent = mut_ti[0]
+                    } else if key_is(mut_kb, kr.val, "entity") {
+                        mut_nx = json_int_at(src, vp, mut mut_ti)
+                        if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                        mut_entity = mut_ti[0]
+                    } else if key_is(mut_kb, kr.val, "ibm") {
+                        mut_nx = json_read_f32_array(src, vp, mut mut_ibm, 16)
+                        if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                    } else {
+                        mut_nx = json_skip_value(src, vp, 1, 8)
+                    }
+                    if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                    let mut_nq: [u64; 1] = [0u64]
+                    let st = m3_after_value(src, mut_nx, mut mut_nq)
+                    if st < 0 { return st }
+                    mut_cq = mut_nq[0]
+                    if st == 1i64 { break }
+                }
+                let rc = w.skin_set_joint(skin, mut_j, mut_parent, mut_entity, mut_ibm)
+                if rc < 0 { return rc.to_i64() }
+                mut_j += 1
+                let q3 = json_skip_ws(src, mut_cq)
+                if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+                if src[q3] == 44u8 { mut_cq = json_skip_ws(src, q3 + 1u64); continue }
+                if src[q3] == 93u8 { mut_q = q3 + 1u64; break }
+                return BS_ERR_FORMAT.to_i64()
+            }
+        }
+        let qo = json_skip_ws(src, mut_q)
+        if qo >= src.len() || src[qo] != 125u8 { return BS_ERR_FORMAT.to_i64() }
+        mut_q = qo + 1u64
         let q3 = json_skip_ws(src, mut_q)
         if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
         if src[q3] == 44u8 { mut_q = json_skip_ws(src, q3 + 1u64); continue }

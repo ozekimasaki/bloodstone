@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 4
+pub const ABI_VERSION: u32 = 5
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 4
+pub const SCENE_FORMAT_VERSION: u32 = 5
 pub const MATERIAL_FORMAT_VERSION: u32 = 2
 
 pub const BS_OK: i32 = 0
@@ -83,6 +83,19 @@ pub const MAX_LINE_VERTS: u64 = 8192
 pub const MAX_PARTICLES: u64 = 4096
 pub const MAX_RTS: u64 = 4
 pub const MAX_POST_STEPS: u64 = 8
+pub const MAX_CLIPS: u64 = 64
+pub const MAX_KEYS: u64 = 16384
+pub const MAX_PLAYERS: u64 = 64
+pub const MAX_SKINS: u64 = 32
+pub const MAX_JOINTS: u64 = 256
+pub const MAX_JOINTS_PER_SKIN: u64 = 64
+pub const MAX_MORPH_TARGETS: u64 = 128
+pub const MAX_MORPH_PER_MESH: u64 = 8
+pub const MAX_MORPH_VERTS: u64 = 65536
+pub const ANIM_TRS: u32 = 0
+pub const ANIM_MORPH: u32 = 1
+pub const INTERP_STEP: u32 = 0
+pub const INTERP_LINEAR: u32 = 1
 pub const FRAME_BATCH_OFFSET: u64 = 41904
 pub const FRAME_BATCH_WORDS: u64 = 5
 pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 42240
@@ -382,6 +395,52 @@ pub struct World {
     post_params: [f32; 48] = [0.0; 48]
     post_count: u32 = 0u32
     post_revision: u32 = 0u32
+    // アニメーションクリップ / ミキサー（M4）
+    clip_used: [u8; 64] = [0u8; 64]
+    clip_kind: [u8; 64] = [0u8; 64]
+    clip_interp: [u8; 64] = [0u8; 64]
+    clip_target: [i32; 64] = [0i32; 64]
+    clip_key_off: [u32; 64] = [0u32; 64]
+    clip_key_count: [u32; 64] = [0u32; 64]
+    clip_keys: [f32; 81920] = [0.0; 81920]
+    clip_count: u32 = 0u32
+    key_total: u32 = 0u32
+    pl_used: [u8; 64] = [0u8; 64]
+    pl_clip: [i32; 64] = [0i32; 64]
+    pl_clip_b: [i32; 64] = [0i32; 64]
+    pl_weight: [f32; 64] = [0.0; 64]
+    pl_time: [f32; 64] = [0.0; 64]
+    pl_speed: [f32; 64] = [0.0; 64]
+    pl_loop: [u8; 64] = [0u8; 64]
+    pl_playing: [u8; 64] = [0u8; 64]
+    player_count: u32 = 0u32
+    anim_revision: u32 = 0u32
+    // スキニング（M4）
+    skin_used: [u8; 32] = [0u8; 32]
+    skin_joint_off: [u32; 32] = [0u32; 32]
+    skin_joint_count: [u32; 32] = [0u32; 32]
+    skin_mesh: [i32; 32] = [0i32; 32]
+    skin_count: u32 = 0u32
+    joint_parent: [i32; 256] = [0i32; 256]
+    joint_entity: [i32; 256] = [0i32; 256]
+    joint_ibm: [f32; 4096] = [0.0; 4096]
+    joint_total: u32 = 0u32
+    mesh_skin: [i32; 128] = [0i32; 128]
+    skin_attr_joints: [u16; 262144] = [0u16; 262144]
+    skin_attr_weights: [f32; 262144] = [0.0; 262144]
+    skin_revision: u32 = 0u32
+    // モーフターゲット（M4）
+    morph_used: [u8; 128] = [0u8; 128]
+    morph_mesh: [u32; 128] = [0u32; 128]
+    morph_off: [u32; 128] = [0u32; 128]
+    morph_vcount: [u32; 128] = [0u32; 128]
+    morph_deltas: [f32; 393216] = [0.0; 393216]
+    morph_total: u32 = 0u32
+    morph_delta_used: u32 = 0u32
+    mesh_morph_off: [i32; 128] = [0i32; 128]
+    mesh_morph_count: [u32; 128] = [0u32; 128]
+    ent_morph_weights: [f32; 8192] = [0.0; 8192]
+    morph_revision: u32 = 0u32
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -414,6 +473,75 @@ pub fn bump_instancer_revision(mut w: World) {
 
 pub fn bump_post_revision(mut w: World) {
     w.post_revision += 1
+}
+
+pub fn bump_anim_revision(mut w: World) {
+    w.anim_revision += 1
+}
+
+pub fn bump_skin_revision(mut w: World) {
+    w.skin_revision += 1
+}
+
+pub fn bump_morph_revision(mut w: World) {
+    w.morph_revision += 1
+}
+
+/// M4 のプール（クリップ / ミキサー / スキン / モーフ）を既定へ。
+pub fn World.m4_defaults(mut w: World) {
+    for i in 0..64u64 {
+        w.clip_used[i] = 0
+        w.clip_kind[i] = 0
+        w.clip_interp[i] = 0
+        w.clip_target[i] = -1
+        w.clip_key_off[i] = 0
+        w.clip_key_count[i] = 0
+        w.pl_used[i] = 0
+        w.pl_clip[i] = -1
+        w.pl_clip_b[i] = -1
+        w.pl_weight[i] = 0.0
+        w.pl_time[i] = 0.0
+        w.pl_speed[i] = 1.0
+        w.pl_loop[i] = 1
+        w.pl_playing[i] = 0
+    }
+    for i in 0..81920u64 { w.clip_keys[i] = 0.0 }
+    w.clip_count = 0
+    w.key_total = 0
+    w.player_count = 0
+    for i in 0..32u64 {
+        w.skin_used[i] = 0
+        w.skin_joint_off[i] = 0
+        w.skin_joint_count[i] = 0
+        w.skin_mesh[i] = -1
+    }
+    w.skin_count = 0
+    for i in 0..256u64 {
+        w.joint_parent[i] = -1
+        w.joint_entity[i] = -1
+        for j in 0..16u64 { w.joint_ibm[i * 16 + j] = 0.0 }
+    }
+    w.joint_total = 0
+    for i in 0..128u64 {
+        w.mesh_skin[i] = -1
+        w.mesh_morph_off[i] = -1
+        w.mesh_morph_count[i] = 0
+        w.morph_used[i] = 0
+        w.morph_mesh[i] = 0
+        w.morph_off[i] = 0
+        w.morph_vcount[i] = 0
+    }
+    for i in 0..262144u64 {
+        w.skin_attr_joints[i] = 0
+        w.skin_attr_weights[i] = 0.0
+    }
+    for i in 0..393216u64 { w.morph_deltas[i] = 0.0 }
+    w.morph_total = 0
+    w.morph_delta_used = 0
+    for i in 0..8192u64 { w.ent_morph_weights[i] = 0.0 }
+    w.anim_revision += 1
+    w.skin_revision += 1
+    w.morph_revision += 1
 }
 
 /// M3 のプール（インスタンサ / LOD / スプライト / ポイント / ライン / パーティクル / RT / ポスト）を既定へ。
@@ -719,4 +847,5 @@ pub fn World.zero_and_default(mut w: World) {
     w.env_defaults()
     w.sim_defaults()
     w.m3_defaults()
+    w.m4_defaults()
 }

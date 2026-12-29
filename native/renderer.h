@@ -32,6 +32,7 @@ enum {
 - (void)syncMeshesWithWorld:(bloodstone_World *)world;
 - (void)syncTexturesWithWorld:(bloodstone_World *)world;
 - (void)syncEnvironmentWithWorld:(bloodstone_World *)world;
+- (void)syncSkinMorphWithWorld:(bloodstone_World *)world;
 
 // シャドウ深度パス（2048×2048、サンプル数 1）。影を落とす光源がなければ何もせず YES。
 - (BOOL)encodeShadowPassForFrame:(const float *)frame
