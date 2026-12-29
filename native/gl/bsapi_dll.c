@@ -121,6 +121,7 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(gltf_image_info, bs_gltf_image_info);
     BSG_DLL_LOAD(gltf_image_read, bs_gltf_image_read);
     BSG_DLL_LOAD(gltf_import_tex, bs_gltf_import_tex);
+    BSG_DLL_LOAD(instancer_revision, bs_instancer_revision);
 #undef BSG_DLL_LOAD
     return 0;
 }

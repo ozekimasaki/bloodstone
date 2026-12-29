@@ -55,6 +55,46 @@ enum {
     BS_HDR_FOG = 85,
     BS_HDR_BG_MODE_MIRROR = 86,
     BS_HDR_SECTION_TABLE = 96,
+    BS_HDR_BATCH_OFFSET = 104,
+    BS_HDR_BATCH_COUNT = 105,
+    BS_HDR_BATCH_MATRIX_OFFSET = 106,
+    BS_HDR_BATCH_MATRIX_COUNT = 107,
+    BS_HDR_SPRITE_OFFSET = 108,
+    BS_HDR_SPRITE_COUNT = 109,
+    BS_HDR_POINT_OFFSET = 110,
+    BS_HDR_POINT_COUNT = 111,
+    BS_HDR_LINE_OFFSET = 112,
+    BS_HDR_LINE_COUNT = 113,
+    BS_HDR_RT_OFFSET = 114,
+    BS_HDR_RT_COUNT = 115,
+    BS_HDR_POST_OFFSET = 116,
+    BS_HDR_POST_COUNT = 117,
+    BS_HDR_CAMTARGET_OFFSET = 118,
+    BS_HDR_CAMTARGET_COUNT = 119,
+};
+
+enum {
+    BS_FRAME_BATCH_OFFSET = 41904,
+    BS_FRAME_BATCH_WORDS = 5,
+    BS_FRAME_BATCH_MATRIX_OFFSET = 42240,
+    BS_FRAME_SPRITE_OFFSET = 58624,
+    BS_FRAME_SPRITE_WORDS = 10,
+    BS_FRAME_POINT_OFFSET = 68864,
+    BS_FRAME_POINT_WORDS = 5,
+    BS_FRAME_LINE_OFFSET = 89344,
+    BS_FRAME_LINE_WORDS = 4,
+    BS_FRAME_RT_OFFSET = 122112,
+    BS_FRAME_RT_WORDS = 8,
+    BS_FRAME_POST_OFFSET = 122144,
+    BS_FRAME_POST_WORDS = 8,
+    BS_FRAME_CAMTARGET_OFFSET = 122208,
+    BS_FRAME_CAMTARGET_WORDS = 2,
+    BS_MAX_BATCHES = 64,
+    BS_MAX_BATCH_INSTANCES = 1024,
+    BS_MAX_SPRITES = 1024,
+    BS_MAX_POINTS = 4096,
+    BS_MAX_LINE_VERTS = 8192,
+    BS_MAX_POST = 8,
 };
 
 // ヘッダのセクションテーブル（0/1 ライト, 2/3 マテリアル, 4/5 インスタンス, 6/7 シャドウ）
@@ -167,6 +207,30 @@ typedef struct {
 
 typedef struct {
     simd_float4x4 u_view_proj;
+    simd_float4 u_cam_right;
+    simd_float4 u_cam_up;
+    simd_float4 u_pos_size;
+    simd_float4 u_color;
+    float u_rot;
+    float u_has_map;
+    float pad0;
+    float pad1;
+} SpriteUniforms;
+
+typedef struct {
+    simd_float4x4 u_view_proj;
+    simd_float4 u_camera_pos;
+    simd_float4 u_params;
+} PointUniforms;
+
+typedef struct {
+    simd_float4 u_p0;
+    simd_float4 u_p1;
+    simd_float4 u_meta;
+} PostUniforms;
+
+typedef struct {
+    simd_float4x4 u_view_proj;
 } LineVertexUniforms;
 
 typedef struct {
@@ -175,6 +239,7 @@ typedef struct {
 
 typedef struct {
     simd_float4 u_viewport_t;
+    simd_float4 u_linear_out;
     simd_float4 u_bg_t;
     simd_float4 u_bg_color_t;
     simd_float4 u_cam_forward_t;
@@ -206,6 +271,7 @@ typedef struct {
     simd_float4 u_hemi_sky_t[2];          // xyz: スカイ色
     simd_float4 u_hemi_ground_t[2];       // xyz: グラウンド色, w: 強度
     simd_float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    simd_float4 u_linear_out;             // x: 1 = リニア出力（ポスト前）
     simd_float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
     simd_float4 u_fog_color_t;            // xyz: fog 色（リニア）
     simd_float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
@@ -223,9 +289,12 @@ _Static_assert(sizeof(ShadowVertexUniforms) == 144, "ShadowVertexUniforms size m
 _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms size mismatch");
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
-_Static_assert(sizeof(SkyFragmentUniforms) == 96, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFrameUniforms) == 1456, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(SkyFragmentUniforms) == 112, "SkyFragmentUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 1472, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
+_Static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");
+_Static_assert(sizeof(PointUniforms) == 96, "PointUniforms size mismatch");
+_Static_assert(sizeof(PostUniforms) == 48, "PostUniforms size mismatch");
 
 static inline simd_float4x4 bs_mat4_from_cols(const float *m) {
     simd_float4x4 r;

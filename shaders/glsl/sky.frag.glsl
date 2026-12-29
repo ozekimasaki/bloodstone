@@ -16,6 +16,7 @@ const float DITHER_DOT_X = 0.06711056;
 const float DITHER_DOT_Y = 0.00583715;
 
 uniform int u_bg_mode;
+uniform int u_linear_out;
 uniform vec3 u_bg_color;
 uniform samplerCube u_env_map;
 uniform int u_fog_mode;
@@ -84,5 +85,5 @@ void main() {
         linear_color = sky_procedural(v_ndc);
     }
     linear_color = apply_sky_fog(linear_color);
-    frag_color = vec4(finalize_lit(linear_color, gl_FragCoord.xy), 1.0);
+    frag_color = vec4(u_linear_out != 0 ? linear_color : finalize_lit(linear_color, gl_FragCoord.xy), 1.0);
 }

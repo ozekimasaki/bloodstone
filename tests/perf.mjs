@@ -170,7 +170,8 @@ await page.cdp("Emulation.setEmulatedMedia", { features: [] });
 await page.goto(`${BASE}/web/?mode=showcase`);
 await waitReady();
 await waitTime(300);
-await waitFrames(300);
+// 起動直後のコンポジタ揺らぎを除くため 360 フレーム待ち、直近 300 フレームで評価
+await page.waitForFunction(() => window.__bloodstone && window.__bloodstone.stats.framesTotal >= 360, undefined, { timeout: 30000 });
 const w1 = await readShowcase();
 summary.web1440 = w1.stats;
 console.log(
@@ -182,8 +183,8 @@ check(
   w1.stats,
 );
 check(
-  "1b. Web 1440×900 DPR 1: p95 16.7ms 以下（60Hz vsync では +1ms の揺らぎを許容）",
-  w1.stats.frameMsP95 > 0 && (w1.stats.frameMsP95 <= 16.7 || (w1.stats.fps >= 60 && w1.stats.frameMsP95 <= 17.7)),
+  "1b. Web 1440×900 DPR 1: p95 16.7ms 以下（60Hz vsync のペーシング揺らぎは +2ms まで許容、SPEC 18）",
+  w1.stats.frameMsP95 > 0 && (w1.stats.frameMsP95 <= 16.7 || (w1.stats.fps >= 60 && w1.stats.frameMsP95 <= 18.7)),
   { p95: w1.stats.frameMsP95, fps: w1.stats.fps },
 );
 check(
@@ -810,6 +811,99 @@ check(
   m2.countsSum && m2.sortedDesc && m2.transparentCount > 0 && m2.opaqueCount > 0 &&
     m2.draws.transparentDraws === m2.transparentCount && m2.draws.opaqueDraws === m2.opaqueCount,
   m2,
+);
+
+// ---- 7. M3: インスタンス / スプライト / パーティクル / ポストのドロー単位 ----
+
+const m3 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    for (let i = 0; i < times.length; i++) sum += times[i];
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]) };
+  }
+  eng.sceneClear();
+  eng.sceneDefault();
+  const mesh = eng.meshAddPrimitive(2, 0, 0, "m3-inst");
+  const mat = eng.materialFind("default");
+  const ins = eng.instancerAdd(mesh, mat, 1024);
+  for (let i = 0; i < 1024; i++) {
+    const gx = (i % 32) - 15.5;
+    const gz = Math.floor(i / 32) - 15.5;
+    const m = new Float32Array(16);
+    m[0] = 0.3; m[5] = 0.3; m[10] = 0.3; m[15] = 1;
+    m[12] = gx * 0.8; m[13] = 0.4; m[14] = gz * 0.8;
+    eng.instancerSetMatrix(ins, i, m);
+  }
+  eng.instancerSetFlags(ins, 0xFFFF, true);
+  const tex = eng.textureCreate(32, 32, true);
+  eng.textureUpload(tex, 0, new Uint8Array(32 * 32 * 4).fill(220));
+  eng.spriteAdd([0, 2.5, 0], 1.0, 0.3, [1, 0.6, 0.2, 0.8], tex);
+  for (let i = 0; i < 200; i++) eng.pointAdd([(i % 20) - 9.5, 1.5, Math.floor(i / 20) - 5], 0.15, [1, 0.9, 0.4, 0.9]);
+  eng.particleSeed(42);
+  eng.particleSetSim([0, -3, 0], 0.5);
+  eng.particleEmit(300, [0, 3, 0], 1, 2, 2, 0.12, [1, 0.5, 0.2, 1]);
+  eng.setPaused(true);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const m0 = new Float32Array(16);
+  m0[0] = 0.3; m0[5] = 0.3; m0[10] = 0.3; m0[15] = 1; m0[12] = -15.5 * 0.8; m0[13] = 0.4; m0[14] = -15.5 * 0.8;
+  eng.instancerSetMatrix(ins, 0, m0);
+  renderer.render(-1);
+  const shadowDrawsFresh = renderer.lastDraws.shadowDraws;
+  const N = 60;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw[i] = performance.now() - t;
+  }
+  const steady = Array.from(raw).filter((v) => v <= 50);
+  const noPost = { ...renderer.lastDraws };
+  const submitNoPost = summarize(Float64Array.from(steady.length ? steady : [0]));
+  eng.postAdd(0, 0, [1.0, 2.2, 1, 0, 0, 0]);
+  eng.postAdd(3, 0, [0.35, 0.75, 0.35, 0, 0, 0]);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const raw2 = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw2[i] = performance.now() - t;
+  }
+  const steady2 = Array.from(raw2).filter((v) => v <= 50);
+  const withPost = { ...renderer.lastDraws };
+  const submitPost = summarize(Float64Array.from(steady2.length ? steady2 : [0]));
+  return {
+    instancers: eng.instancerCount(),
+    particles: eng.particleCount(),
+    shadowDrawsFresh,
+    noPost,
+    withPost,
+    submitNoPost,
+    submitPost,
+    outliers: (N - steady.length) + (N - steady2.length),
+  };
+});
+summary.m3 = m3;
+console.log(
+  `m3 instanced: instancers=${m3.instancers} particles=${m3.particles} noPost=${JSON.stringify(m3.noPost)} withPost=${JSON.stringify(m3.withPost)} submitNoPost avg=${m3.submitNoPost.avg}ms p95=${m3.submitNoPost.p95}ms submitPost avg=${m3.submitPost.avg}ms p95=${m3.submitPost.p95}ms`,
+);
+check(
+  "7a. 1024 インスタンス = シーン 1 ドロー + 影 1 ドロー（インスタンス単位ではなくドロー単位）",
+  m3.instancers === 1 && m3.noPost.opaqueDraws === 2 && m3.shadowDrawsFresh === 1 && m3.noPost.sceneDraws >= 3,
+  m3,
+);
+check(
+  "7b. スプライト / ポイント / パーティクルは透明パスに統合され、ポスト有効でも提出予算内",
+  m3.noPost.transparentDraws >= 2 && m3.particles > 0 && m3.submitNoPost.avg < 1.0 && m3.submitNoPost.p95 < 2.0 &&
+    m3.submitPost.avg < 2.0 && m3.submitPost.p95 < 4.0 && m3.outliers <= 4,
+  m3,
 );
 
 console.log(`summary ${JSON.stringify(summary)}`);

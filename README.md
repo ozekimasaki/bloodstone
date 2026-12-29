@@ -342,7 +342,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
-- No skinning or animation yet (M4). Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes are supported (M2); UVs also drive the grid and procedural plasma.
+- No skinning or animation yet (M4). Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported.
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.

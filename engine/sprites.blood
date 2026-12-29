@@ -1,0 +1,166 @@
+namespace bloodstone
+
+// ---- スプライト / ポイント / ライン（M3） ----
+
+/// RGBA を 0..1 から RGBA8 パック（u32 を f32 ビットでフレームへ渡す）。
+pub fn pack_color8(r: f32, g: f32, b: f32, a: f32) -> u32 {
+    let ri = (saturate(r) * 255.0 + 0.5).to_u32()
+    let gi = (saturate(g) * 255.0 + 0.5).to_u32()
+    let bi = (saturate(b) * 255.0 + 0.5).to_u32()
+    let ai = (saturate(a) * 255.0 + 0.5).to_u32()
+    ri | (gi << 8u32) | (bi << 16u32) | (ai << 24u32)
+}
+
+priv fn spr_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_SPRITES { return BS_ERR_RANGE }
+    if w.spr_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+pub fn World.sprite_add(mut w: World, pos: [f32], size: f32, rot: f32, color: [f32], tex: u32) -> i32 {
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    if tex.to_u64() >= MAX_TEXTURES { return BS_ERR_RANGE }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_SPRITES {
+        if w.spr_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.spr_used[s] = 1
+    w.spr_pos[s] = math.Vec3.new(pos[0], pos[1], pos[2])
+    w.spr_size[s] = size
+    w.spr_rot[s] = rot
+    for j in 0..4u64 { w.spr_color[s * 4 + j] = color[j] }
+    w.spr_tex[s] = tex
+    w.spr_count += 1
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.sprite_set(mut w: World, idx: i32, pos: [f32], size: f32, rot: f32, color: [f32], tex: u32) -> i32 {
+    let rc = spr_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    if tex.to_u64() >= MAX_TEXTURES { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    w.spr_pos[s] = math.Vec3.new(pos[0], pos[1], pos[2])
+    w.spr_size[s] = size
+    w.spr_rot[s] = rot
+    for j in 0..4u64 { w.spr_color[s * 4 + j] = color[j] }
+    w.spr_tex[s] = tex
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.sprite_remove(mut w: World, idx: i32) -> i32 {
+    let rc = spr_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    w.spr_used[idx.to_u32().to_u64()] = 0
+    w.spr_count -= 1
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// out 10 語: pos3, size, rot, color4, tex
+pub fn World.sprite_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 10u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = spr_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.spr_pos[s].x
+    out[1] = w.spr_pos[s].y
+    out[2] = w.spr_pos[s].z
+    out[3] = w.spr_size[s]
+    out[4] = w.spr_rot[s]
+    for j in 0..4u64 { out[5u64 + j] = w.spr_color[s * 4 + j] }
+    out[9] = w.spr_tex[s].to_f32()
+    BS_OK
+}
+
+priv fn pt_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_POINTS { return BS_ERR_RANGE }
+    if w.pt_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+pub fn World.point_add(mut w: World, pos: [f32], size: f32, color: [f32]) -> i32 {
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_POINTS {
+        if w.pt_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.pt_used[s] = 1
+    w.pt_pos[s] = math.Vec3.new(pos[0], pos[1], pos[2])
+    w.pt_size[s] = size
+    for j in 0..4u64 { w.pt_color[s * 4 + j] = color[j] }
+    w.pt_count += 1
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.point_set(mut w: World, idx: i32, pos: [f32], size: f32, color: [f32]) -> i32 {
+    let rc = pt_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    w.pt_pos[s] = math.Vec3.new(pos[0], pos[1], pos[2])
+    w.pt_size[s] = size
+    for j in 0..4u64 { w.pt_color[s * 4 + j] = color[j] }
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.point_remove(mut w: World, idx: i32) -> i32 {
+    let rc = pt_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    w.pt_used[idx.to_u32().to_u64()] = 0
+    w.pt_count -= 1
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// out 8 語: pos3, size, color4
+pub fn World.point_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = pt_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.pt_pos[s].x
+    out[1] = w.pt_pos[s].y
+    out[2] = w.pt_pos[s].z
+    out[3] = w.pt_size[s]
+    for j in 0..4u64 { out[4u64 + j] = w.pt_color[s * 4 + j] }
+    BS_OK
+}
+
+/// ラインセグメント頂点を丸ごと置き換える（count は偶数、8192 以下）。色は RGBA8 パック。
+pub fn World.line_set(mut w: World, pos: [f32], col: [u32], count: u32) -> i32 {
+    if count.to_u64() > MAX_LINE_VERTS { return BS_ERR_CAPACITY }
+    if (count & 1u32) != 0u32 { return BS_ERR_RANGE }
+    if pos.len() < count.to_u64() * 3u64 || col.len() < count.to_u64() { return BS_ERR_BUFFER_TOO_SMALL }
+    for i in 0..count.to_u64() {
+        let x = pos[i * 3]
+        let y = pos[i * 3 + 1]
+        let z = pos[i * 3 + 2]
+        if std.f32.is_nan(x) || std.f32.is_nan(y) || std.f32.is_nan(z) { return BS_ERR_RANGE }
+        w.line_pos[i * 3] = x
+        w.line_pos[i * 3 + 1] = y
+        w.line_pos[i * 3 + 2] = z
+        w.line_col[i] = col[i]
+    }
+    w.line_vert_count = count
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.line_clear(mut w: World) -> i32 {
+    w.line_vert_count = 0
+    bump_revision(mut w)
+    BS_OK
+}

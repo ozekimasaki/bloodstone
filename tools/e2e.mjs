@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 3 &&
+    savedJson.version === 4 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -1184,6 +1184,86 @@ check(
 await page.screenshot({ path: `${OUT}/e2e-18-m2-ui.png` });
 const errs18 = (await state()).errors;
 check("18d. M2 エディタ操作後もコンソールエラー 0", errs18.length === 0, errs18);
+
+// ---- 19. M3: インスタンシング / LOD / スプライト / ポイント / パーティクル / ポスト ----
+
+await page.goto(`${BASE}/web/?mode=plain&w=800&h=600&steps=0`);
+await waitReady();
+const m3ui = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  eng.sceneClear();
+  eng.sceneDefault();
+  const mesh = eng.meshAddPrimitive(2, 0, 0, "e2e-inst");
+  const mat = eng.materialFind("default");
+  const ins = eng.instancerAdd(mesh, mat, 512);
+  for (let i = 0; i < 512; i++) {
+    const gx = (i % 24) - 11.5;
+    const gz = Math.floor(i / 24) - 10.5;
+    const m = new Float32Array(16);
+    m[0] = 0.3; m[5] = 0.3; m[10] = 0.3; m[15] = 1;
+    m[12] = gx * 0.9; m[13] = 0.4; m[14] = gz * 0.9;
+    eng.instancerSetMatrix(ins, i, m);
+  }
+  eng.instancerSetFlags(ins, 0xFFFF, true);
+  const tex = eng.textureCreate(32, 32, true);
+  eng.textureUpload(tex, 0, new Uint8Array(32 * 32 * 4).fill(220));
+  eng.spriteAdd([0, 2.5, 0], 1.0, 0.3, [1, 0.6, 0.2, 0.8], tex);
+  for (let i = 0; i < 100; i++) eng.pointAdd([(i % 10) - 4.5, 1.6, Math.floor(i / 10) - 5], 0.15, [1, 0.9, 0.4, 0.9]);
+  eng.particleSeed(42);
+  eng.particleSetSim([0, -3, 0], 0.5);
+  eng.particleEmit(200, [0, 3, 0], 1, 2, 2, 0.12, [1, 0.5, 0.2, 1]);
+  const lod = eng.lodAdd();
+  eng.lodSetLevel(lod, 0, mesh, 0);
+  const far = eng.meshAddPrimitive(1, 0, 0, "e2e-far");
+  eng.lodSetLevel(lod, 1, far, 25);
+  const ent = eng.entityAdd(mesh, mat);
+  eng.entitySetTransform(ent, new Float32Array([0, 0.6, 0, 0, 0, 0, 1, 1, 1, 1]));
+  eng.entitySetLod(ent, lod);
+  eng.setPaused(true);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const m0 = new Float32Array(16);
+  m0[0] = 0.3; m0[5] = 0.3; m0[10] = 0.3; m0[15] = 1; m0[12] = -10.35; m0[13] = 0.4; m0[14] = -9.45;
+  eng.instancerSetMatrix(ins, 0, m0);
+  renderer.render(-1);
+  const noPost = { ...renderer.lastDraws };
+  const frame = eng.buildFrameView(800, 600, false);
+  const batchCount = frame[105] | 0;
+  const batchInstances = frame[107] | 0;
+  eng.postAdd(0, 0, [1.0, 2.2, 1, 0, 0, 0]);
+  renderer.render(-1);
+  const withPost = { ...renderer.lastDraws };
+  const pc = eng.cameraAdd(1, 0xFFFF);
+  eng.cameraSetTransform(pc, 0, 0.6, 60, 0, 0.6, 0, 0.8, 0.1, 200, 16);
+  eng.cameraSetActive(pc);
+  renderer.render(-1);
+  const f2 = eng.buildFrameView(800, 600, false);
+  let lodMesh = -1;
+  const ib = f2[100] | 0;
+  for (let i = 0; i < f2[101]; i++) {
+    const o = ib + i * 32;
+    if (f2[o + 16] === mat && (f2[o + 17] === mesh || f2[o + 17] === far)) lodMesh = f2[o + 17];
+  }
+  return { noPost, withPost, batchCount, batchInstances, lodMesh, far, particles: eng.particleCount(), glError: renderer.gl.getError() };
+});
+check(
+  "19a. 512 インスタンスが 1 ドロー（影も 1）で描画される",
+  m3ui.batchCount === 1 && m3ui.batchInstances === 512 && m3ui.noPost.opaqueDraws === 3 && m3ui.noPost.shadowDraws === 2,
+  m3ui,
+);
+check(
+  "19b. スプライト / ポイント / パーティクルが透明パスに統合される",
+  m3ui.noPost.transparentDraws >= 2 && m3ui.particles > 0 && m3ui.glError === 0,
+  m3ui,
+);
+check(
+  "19c. LOD がカメラ距離で切り替わり、ポスト有効でも描画が破綻しない",
+  m3ui.lodMesh === m3ui.far && m3ui.withPost.sceneDraws >= 3 && m3ui.withPost.skyDraws === 1,
+  m3ui,
+);
+await page.screenshot({ path: `${OUT}/e2e-19-m3.png` });
+const errs19 = (await state()).errors;
+check("19d. M3 操作後もコンソールエラー 0", errs19.length === 0, errs19);
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

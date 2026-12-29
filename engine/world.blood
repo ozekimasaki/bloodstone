@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 3
+pub const ABI_VERSION: u32 = 4
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 3
+pub const SCENE_FORMAT_VERSION: u32 = 4
 pub const MATERIAL_FORMAT_VERSION: u32 = 2
 
 pub const BS_OK: i32 = 0
@@ -73,6 +73,39 @@ pub const FRAME_SHADOW_WORDS: u64 = 24
 pub const FRAME_MAX_SHADOWS: u64 = 2
 pub const FRAME_MAX_WORDS: u64 = 131072
 pub const FRAME_SECTION_COUNT: u64 = 16
+pub const MAX_INSTANCERS: u64 = 64
+pub const MAX_BATCH_INSTANCES: u64 = 1024
+pub const MAX_LOD_SETS: u64 = 256
+pub const LOD_LEVELS: u64 = 4
+pub const MAX_SPRITES: u64 = 1024
+pub const MAX_POINTS: u64 = 4096
+pub const MAX_LINE_VERTS: u64 = 8192
+pub const MAX_PARTICLES: u64 = 4096
+pub const MAX_RTS: u64 = 4
+pub const MAX_POST_STEPS: u64 = 8
+pub const FRAME_BATCH_OFFSET: u64 = 41904
+pub const FRAME_BATCH_WORDS: u64 = 5
+pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 42240
+pub const FRAME_SPRITE_OFFSET: u64 = 58624
+pub const FRAME_SPRITE_WORDS: u64 = 10
+pub const FRAME_POINT_OFFSET: u64 = 68864
+pub const FRAME_POINT_WORDS: u64 = 5
+pub const FRAME_LINE_OFFSET: u64 = 89344
+pub const FRAME_LINE_WORDS: u64 = 4
+pub const FRAME_RT_OFFSET: u64 = 122112
+pub const FRAME_RT_WORDS: u64 = 8
+pub const FRAME_POST_OFFSET: u64 = 122144
+pub const FRAME_POST_WORDS: u64 = 8
+pub const FRAME_CAMTARGET_OFFSET: u64 = 122208
+pub const FRAME_CAMTARGET_WORDS: u64 = 2
+pub const POST_TONEMAP: u32 = 0
+pub const POST_BLOOM: u32 = 1
+pub const POST_FXAA: u32 = 2
+pub const POST_VIGNETTE: u32 = 3
+pub const TONEMAP_ACES: u32 = 0
+pub const TONEMAP_REINHARD: u32 = 1
+pub const TONEMAP_LINEAR: u32 = 2
+pub const TONEMAP_NONE: u32 = 3
 
 pub const FIXED_STEP: f32 = 1.0 / 120.0
 pub const SHADOW_SIZE: f32 = 2048.0
@@ -278,6 +311,77 @@ pub struct World {
     material_revision: u32 = 0u32
     texture_revision: u32 = 0u32
     env_revision: u32 = 0u32
+    instancer_revision: u32 = 0u32
+    // インスタンサ（総インスタンス 1024 の行列プールを共有）
+    ins_used: [u8; 64] = [0u8; 64]
+    ins_mesh: [u32; 64] = [0u32; 64]
+    ins_mat: [u32; 64] = [0u32; 64]
+    ins_count: [u32; 64] = [0u32; 64]
+    ins_cap: [u32; 64] = [0u32; 64]
+    ins_mat_off: [u32; 64] = [0u32; 64]
+    ins_layer: [u32; 64] = [0u32; 64]
+    ins_cast: [u8; 64] = [0u8; 64]
+    ins_matrices: [f32; 16384] = [0.0; 16384]
+    ins_pool_used: u32 = 0u32
+    instancer_count: u32 = 0u32
+    // LOD セット（4 レベル × 256）とエンティティ参照
+    lod_used: [u8; 256] = [0u8; 256]
+    lod_mesh: [u32; 1024] = [0u32; 1024]
+    lod_levels: [u8; 256] = [0u8; 256]
+    lod_dist: [f32; 1024] = [0.0; 1024]
+    lod_count: u32 = 0u32
+    ent_lod: [i32; 1024] = [0i32; 1024]
+    // スプライト（カメラ向きビルボード）
+    spr_used: [u8; 1024] = [0u8; 1024]
+    spr_pos: [math.Vec3; 1024] = [math.Vec3 {}; 1024]
+    spr_size: [f32; 1024] = [0.0; 1024]
+    spr_rot: [f32; 1024] = [0.0; 1024]
+    spr_color: [f32; 4096] = [0.0; 4096]
+    spr_tex: [u32; 1024] = [0u32; 1024]
+    spr_count: u32 = 0u32
+    // ポイント（サイズ減衰）
+    pt_used: [u8; 4096] = [0u8; 4096]
+    pt_pos: [math.Vec3; 4096] = [math.Vec3 {}; 4096]
+    pt_size: [f32; 4096] = [0.0; 4096]
+    pt_color: [f32; 16384] = [0.0; 16384]
+    pt_count: u32 = 0u32
+    // ラインセグメント（8192 頂点、色は RGBA8 パック）
+    line_pos: [f32; 24576] = [0.0; 24576]
+    line_col: [u32; 8192] = [0u32; 8192]
+    line_vert_count: u32 = 0u32
+    // パーティクル（CPU シミュレーション、決定論的 xorshift）
+    p_used: [u8; 4096] = [0u8; 4096]
+    p_pos: [math.Vec3; 4096] = [math.Vec3 {}; 4096]
+    p_vel: [math.Vec3; 4096] = [math.Vec3 {}; 4096]
+    p_life: [f32; 4096] = [0.0; 4096]
+    p_max_life: [f32; 4096] = [0.0; 4096]
+    p_size: [f32; 4096] = [0.0; 4096]
+    p_color: [f32; 16384] = [0.0; 16384]
+    p_count: u32 = 0u32
+    p_rng: u32 = 0u32
+    p_gravity: math.Vec3 = math.Vec3 {}
+    p_drag: f32 = 0.0
+    p_emit_rate: f32 = 0.0
+    p_emit_accum: f32 = 0.0
+    p_emit_pos: math.Vec3 = math.Vec3 {}
+    p_emit_spread: f32 = 0.0
+    p_emit_speed: f32 = 0.0
+    p_emit_life: f32 = 0.0
+    p_emit_size: f32 = 0.0
+    p_emit_color: [f32; 4] = [0.0; 4]
+    p_tex: u32 = 0u32
+    // レンダーターゲットとポスト
+    rt_used: [u8; 4] = [0u8; 4]
+    rt_w: [u32; 4] = [0u32; 4]
+    rt_h: [u32; 4] = [0u32; 4]
+    rt_samples: [u32; 4] = [0u32; 4]
+    rt_count: u32 = 0u32
+    cam_rt: [i32; 8] = [0i32; 8]
+    post_kind: [u32; 8] = [0u32; 8]
+    post_mode: [u32; 8] = [0u32; 8]
+    post_params: [f32; 48] = [0.0; 48]
+    post_count: u32 = 0u32
+    post_revision: u32 = 0u32
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -302,6 +406,96 @@ pub fn bump_material_revision(mut w: World) {
 
 pub fn bump_texture_revision(mut w: World) {
     w.texture_revision += 1
+}
+
+pub fn bump_instancer_revision(mut w: World) {
+    w.instancer_revision += 1
+}
+
+pub fn bump_post_revision(mut w: World) {
+    w.post_revision += 1
+}
+
+/// M3 のプール（インスタンサ / LOD / スプライト / ポイント / ライン / パーティクル / RT / ポスト）を既定へ。
+pub fn World.m3_defaults(mut w: World) {
+    let zv = math.Vec3.ZERO
+    for i in 0..64u64 {
+        w.ins_used[i] = 0
+        w.ins_mesh[i] = 0
+        w.ins_mat[i] = 0
+        w.ins_count[i] = 0
+        w.ins_cap[i] = 0
+        w.ins_mat_off[i] = 0
+        w.ins_layer[i] = LAYER_ALL
+        w.ins_cast[i] = 0
+    }
+    for i in 0..16384u64 { w.ins_matrices[i] = 0.0 }
+    w.ins_pool_used = 0
+    w.instancer_count = 0
+    for i in 0..256u64 { w.lod_used[i] = 0; w.lod_levels[i] = 0 }
+    for i in 0..1024u64 {
+        w.lod_mesh[i] = 0
+        w.lod_dist[i] = 0.0
+    }
+    w.lod_count = 0
+    for i in 0..1024u64 { w.ent_lod[i] = -1 }
+    for i in 0..1024u64 {
+        w.spr_used[i] = 0
+        w.spr_pos[i] = zv
+        w.spr_size[i] = 0.0
+        w.spr_rot[i] = 0.0
+        w.spr_tex[i] = 0
+        for j in 0..4u64 { w.spr_color[i * 4 + j] = 1.0 }
+    }
+    w.spr_count = 0
+    for i in 0..4096u64 {
+        w.pt_used[i] = 0
+        w.pt_pos[i] = zv
+        w.pt_size[i] = 0.0
+        for j in 0..4u64 { w.pt_color[i * 4 + j] = 1.0 }
+    }
+    w.pt_count = 0
+    for i in 0..24576u64 { w.line_pos[i] = 0.0 }
+    for i in 0..8192u64 { w.line_col[i] = 0xFFFFFFFFu32 }
+    w.line_vert_count = 0
+    for i in 0..4096u64 {
+        w.p_used[i] = 0
+        w.p_pos[i] = zv
+        w.p_vel[i] = zv
+        w.p_life[i] = 0.0
+        w.p_max_life[i] = 0.0
+        w.p_size[i] = 0.0
+        for j in 0..4u64 { w.p_color[i * 4 + j] = 1.0 }
+    }
+    w.p_count = 0
+    w.p_rng = 0x12345678u32
+    w.p_gravity = zv
+    w.p_drag = 0.0
+    w.p_emit_rate = 0.0
+    w.p_emit_accum = 0.0
+    w.p_emit_pos = zv
+    w.p_emit_spread = 0.0
+    w.p_emit_speed = 0.0
+    w.p_emit_life = 1.0
+    w.p_emit_size = 0.1
+    w.p_emit_color = [1.0, 1.0, 1.0, 1.0]
+    w.p_tex = 0
+    for i in 0..4u64 {
+        w.rt_used[i] = 0
+        w.rt_w[i] = 0
+        w.rt_h[i] = 0
+        w.rt_samples[i] = 1
+    }
+    w.rt_count = 0
+    for i in 0..8u64 { w.cam_rt[i] = -1 }
+    for i in 0..8u64 {
+        w.post_kind[i] = 0
+        w.post_mode[i] = 0
+        for j in 0..6u64 { w.post_params[i * 6 + j] = 0.0 }
+    }
+    w.post_count = 0
+    w.instancer_revision += 1
+    w.post_revision += 1
 }
 
 pub fn bump_env_revision(mut w: World) {
@@ -524,4 +718,5 @@ pub fn World.zero_and_default(mut w: World) {
     w.env_revision = 0
     w.env_defaults()
     w.sim_defaults()
+    w.m3_defaults()
 }

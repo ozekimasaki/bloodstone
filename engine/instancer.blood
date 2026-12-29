@@ -1,0 +1,235 @@
+namespace bloodstone
+
+// ---- インスタンサ（M3） ----
+
+priv fn ins_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_INSTANCERS { return BS_ERR_RANGE }
+    if w.ins_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+/// 行列プールから capacity 件を確保してインスタンサを追加する。戻り値はスロット番号。
+pub fn World.instancer_add(mut w: World, mut_mesh: i32, material: i32, capacity: u32) -> i32 {
+    if mut_mesh < 0 || mut_mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    if material < 0 || material.to_u32().to_u64() >= w.mat_count.to_u64() { return BS_ERR_RANGE }
+    if capacity == 0u32 || capacity.to_u64() > MAX_BATCH_INSTANCES { return BS_ERR_RANGE }
+    if w.ins_pool_used.to_u64() + capacity.to_u64() > MAX_BATCH_INSTANCES { return BS_ERR_CAPACITY }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_INSTANCERS {
+        if w.ins_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.ins_used[s] = 1
+    w.ins_mesh[s] = mut_mesh.to_u32()
+    w.ins_mat[s] = material.to_u32()
+    w.ins_cap[s] = capacity
+    w.ins_count[s] = capacity
+    w.ins_mat_off[s] = w.ins_pool_used
+    w.ins_layer[s] = LAYER_ALL
+    w.ins_cast[s] = 0
+    let off = w.ins_pool_used.to_u64()
+    for i in 0..capacity.to_u64() {
+        let b = (off + i) * 16u64
+        for j in 0..16u64 { w.ins_matrices[b + j] = 0.0 }
+        w.ins_matrices[b] = 1.0
+        w.ins_matrices[b + 5] = 1.0
+        w.ins_matrices[b + 10] = 1.0
+        w.ins_matrices[b + 15] = 1.0
+    }
+    w.ins_pool_used += capacity
+    w.instancer_count += 1
+    bump_instancer_revision(mut w)
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.instancer_remove(mut w: World, idx: i32) -> i32 {
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    w.ins_used[s] = 0
+    w.ins_count[s] = 0
+    w.ins_cap[s] = 0
+    w.instancer_count -= 1
+    bump_instancer_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.instancer_set_count(mut w: World, idx: i32, count: u32) -> i32 {
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    if count > w.ins_cap[s] { return BS_ERR_RANGE }
+    w.ins_count[s] = count
+    bump_instancer_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.instancer_set_matrix(mut w: World, idx: i32, i: u32, m: [f32]) -> i32 {
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    if i >= w.ins_count[s] { return BS_ERR_RANGE }
+    if m.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let b = (w.ins_mat_off[s].to_u64() + i.to_u64()) * 16u64
+    for j in 0..16u64 {
+        let v = m[j]
+        if std.f32.is_nan(v) || !std.f32.is_finite(v) { return BS_ERR_RANGE }
+        w.ins_matrices[b + j] = v
+    }
+    bump_instancer_revision(mut w)
+    BS_OK
+}
+
+pub fn World.instancer_set_material(mut w: World, idx: i32, material: i32) -> i32 {
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if material < 0 || material.to_u32().to_u64() >= w.mat_count.to_u64() { return BS_ERR_RANGE }
+    w.ins_mat[idx.to_u32().to_u64()] = material.to_u32()
+    bump_instancer_revision(mut w)
+    bump_material_revision(mut w)
+    BS_OK
+}
+
+pub fn World.instancer_set_flags(mut w: World, idx: i32, layer: u32, cast: u32) -> i32 {
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    w.ins_layer[s] = layer
+    w.ins_cast[s] = 0
+    if cast != 0u32 { w.ins_cast[s] = 1 }
+    bump_instancer_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// out 8 語: used, mut_mesh, material, count, capacity, matrix_off, layer, cast
+pub fn World.instancer_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_INSTANCERS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    out[0] = w.ins_used[s].to_f32()
+    out[1] = w.ins_mesh[s].to_f32()
+    out[2] = w.ins_mat[s].to_f32()
+    out[3] = w.ins_count[s].to_f32()
+    out[4] = w.ins_cap[s].to_f32()
+    out[5] = w.ins_mat_off[s].to_f32()
+    out[6] = w.ins_layer[s].to_f32()
+    out[7] = w.ins_cast[s].to_f32()
+    BS_OK
+}
+
+pub fn World.instancer_matrix(w: World, idx: i32, i: u32, mut out: [f32]) -> i32 {
+    if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = ins_slot_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let s = idx.to_u32().to_u64()
+    if i >= w.ins_count[s] { return BS_ERR_RANGE }
+    let b = (w.ins_mat_off[s].to_u64() + i.to_u64()) * 16u64
+    for j in 0..16u64 { out[j] = w.ins_matrices[b + j] }
+    BS_OK
+}
+
+// ---- LOD（M3） ----
+
+priv fn lod_slot_ok(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_LOD_SETS { return BS_ERR_RANGE }
+    if w.lod_used[idx.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+    BS_OK
+}
+
+pub fn World.lod_add(mut w: World) -> i32 {
+    let mut_slot: i64 = -1
+    for i in 0..MAX_LOD_SETS {
+        if w.lod_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u32().to_u64()
+    w.lod_used[s] = 1
+    w.lod_levels[s] = 0
+    for l in 0..LOD_LEVELS {
+        w.lod_mesh[s * LOD_LEVELS + l] = 0
+        w.lod_dist[s * LOD_LEVELS + l] = 0.0
+    }
+    w.lod_count += 1
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.lod_set_level(mut w: World, set: i32, level: u32, mut_mesh: i32, dist: f32) -> i32 {
+    let rc = lod_slot_ok(w, set)
+    if rc != BS_OK { return rc }
+    if level >= LOD_LEVELS.to_u32() { return BS_ERR_RANGE }
+    if mut_mesh < 0 || mut_mesh.to_u32().to_u64() >= w.mesh_count.to_u64() { return BS_ERR_RANGE }
+    if std.f32.is_nan(dist) || dist < 0.0 { return BS_ERR_RANGE }
+    let s = set.to_u32().to_u64()
+    w.lod_mesh[s * LOD_LEVELS + level.to_u64()] = mut_mesh.to_u32()
+    w.lod_dist[s * LOD_LEVELS + level.to_u64()] = dist
+    if level.to_u64() + 1u64 > w.lod_levels[s].to_u64() { w.lod_levels[s] = (level + 1u32).to_u8() }
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.lod_remove(mut w: World, set: i32) -> i32 {
+    let rc = lod_slot_ok(w, set)
+    if rc != BS_OK { return rc }
+    let s = set.to_u32().to_u64()
+    w.lod_used[s] = 0
+    for i in 0..MAX_ENTITIES {
+        if w.ent_lod[i] == set { w.ent_lod[i] = -1 }
+    }
+    w.lod_count -= 1
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// out 8 語: mesh0..3, dist0..3
+pub fn World.lod_read(w: World, set: i32, mut out: [f32]) -> i32 {
+    if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = lod_slot_ok(w, set)
+    if rc != BS_OK { return rc }
+    let s = set.to_u32().to_u64()
+    for l in 0..LOD_LEVELS {
+        out[l] = w.lod_mesh[s * LOD_LEVELS + l].to_f32()
+        out[4u64 + l] = w.lod_dist[s * LOD_LEVELS + l]
+    }
+    BS_OK
+}
+
+pub fn World.entity_set_lod(mut w: World, idx: i32, set: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if set >= 0 {
+        let r2 = lod_slot_ok(w, set)
+        if r2 != BS_OK { return r2 }
+    }
+    w.ent_lod[idx.to_u32().to_u64()] = set
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// カメラ距離で LOD メッシュを選ぶ。閾値昇順で dist 以上の最後のレベル。
+pub fn World.lod_pick_mesh(w: World, entity: u64, dist: f32) -> u32 {
+    let set = w.ent_lod[entity]
+    if set < 0 { return w.ent_mesh[entity] }
+    let s = set.to_u32().to_u64()
+    if w.lod_used[s] == 0u8 { return w.ent_mesh[entity] }
+    let mut_mesh = w.ent_mesh[entity]
+    for l in 0..w.lod_levels[s].to_u64() {
+        let d = w.lod_dist[s * LOD_LEVELS + l]
+        if dist >= d { mut_mesh = w.lod_mesh[s * LOD_LEVELS + l] }
+    }
+    mut_mesh
+}
+
+/// 影は最上位 LOD（レベル 0）を使う。
+pub fn World.lod_shadow_mesh(w: World, entity: u64) -> u32 {
+    let set = w.ent_lod[entity]
+    if set < 0 { return w.ent_mesh[entity] }
+    let s = set.to_u32().to_u64()
+    if w.lod_used[s] == 0u8 { return w.ent_mesh[entity] }
+    w.lod_mesh[s * LOD_LEVELS]
+}

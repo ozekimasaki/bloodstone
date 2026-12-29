@@ -76,6 +76,7 @@ uniform vec3 u_hemi_ground[2];
 uniform float u_hemi_intensity[2];
 
 uniform int u_view_mode;
+uniform int u_linear_out;
 uniform int u_mat_kind;
 uniform int u_mat_flags;
 uniform vec4 u_base_color;
@@ -378,7 +379,7 @@ void main() {
 
     if (is_unlit) {
         vec3 linear_color = apply_fog(base_color, world_pos);
-        frag_color = vec4(finalize_lit(linear_color, gl_FragCoord.xy), out_alpha);
+        frag_color = vec4(u_linear_out != 0 ? linear_color : finalize_lit(linear_color, gl_FragCoord.xy), out_alpha);
         return;
     }
 
@@ -441,5 +442,5 @@ void main() {
     ambient *= ao;
     ambient += eval_hemi_lights(N, V, f0, base_color, metallic, rough);
     vec3 linear_color = apply_fog(direct + ambient + emissive_term, world_pos);
-    frag_color = vec4(finalize_lit(linear_color, gl_FragCoord.xy), out_alpha);
+    frag_color = vec4(u_linear_out != 0 ? linear_color : finalize_lit(linear_color, gl_FragCoord.xy), out_alpha);
 }

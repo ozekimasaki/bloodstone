@@ -1,0 +1,197 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { Engine } from "../web/wasm.js";
+
+const wasm = fs.readFileSync(new URL("../dist/bloodstone.wasm", import.meta.url));
+const { instance } = await WebAssembly.instantiate(wasm, {});
+const fresh = () => new Engine(instance);
+
+test("m3 instancer frame batch = 1 draw for 1024 instances", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(2, 0, 0, "inst");
+  const mat = e.materialFind("default");
+  const ins = e.instancerAdd(mesh, mat, 1024);
+  assert.equal(ins, 0);
+  for (let i = 0; i < 1024; i++) {
+    const m = new Float32Array(16);
+    m[0] = 1; m[5] = 1; m[10] = 1; m[15] = 1;
+    m[12] = (i % 32) - 16; m[13] = 0.5; m[14] = Math.floor(i / 32) - 16;
+    assert.equal(e.instancerSetMatrix(ins, i, m), 0);
+  }
+  e.instancerSetFlags(ins, 0xFFFF, true);
+  assert.equal(e.instancerAdd(mesh, mat, 1), -3);
+  const frame = e.buildFrameView(64, 64, false);
+  assert.equal(frame[105], 1);
+  assert.equal(frame[107], 1024);
+  const descBase = frame[104] | 0;
+  assert.equal(frame[descBase + 2], 1024);
+  assert.equal(frame[descBase + 4], 1);
+  const matOff = frame[106] | 0;
+  assert.equal(frame[matOff + 3 * 16 + 12], (3 % 32) - 16);
+  const info = e.instancerRead(ins);
+  assert.equal(info.count, 1024);
+  assert.equal(info.cast, true);
+  assert.equal(e.instancerSetCount(ins, 512), 0);
+  const f2 = e.buildFrameView(64, 64, false);
+  assert.equal(f2[107], 512);
+});
+
+test("m3 LOD selection by camera distance and shadow top level", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const near = e.meshAddPrimitive(2, 0, 0, "near");
+  const far = e.meshAddPrimitive(1, 0, 0, "far");
+  const set = e.lodAdd();
+  assert.equal(e.lodSetLevel(set, 0, near, 0), 0);
+  assert.equal(e.lodSetLevel(set, 1, far, 20), 0);
+  const ent = e.entityAdd(near, e.materialFind("default"));
+  e.entitySetTransform(ent, new Float32Array([0, 0.5, 0, 0, 0, 0, 1, 1, 1, 1]));
+  e.entitySetLod(ent, set);
+  e.entitySetFlags(ent, true, true);
+  const frame = e.buildFrameView(64, 64, false);
+  const instBase = frame[100] | 0;
+  const instTotal = frame[101] | 0;
+  let found = -1;
+  for (let i = 0; i < instTotal; i++) {
+    const off = instBase + i * 32;
+    if (frame[off + 17] === near || frame[off + 17] === far) found = off;
+  }
+  assert.ok(found >= 0);
+  // default camera distance ~13.5 < 20 -> near mesh; shadow word20 = top LOD (near)
+  assert.equal(frame[found + 17], near);
+  assert.equal(frame[found + 20], near);
+  const pc = e.cameraAdd(1, 0xFFFF);
+  e.cameraSetTransform(pc, 0, 0.5, 60, 0, 0.5, 0, 0.8, 0.1, 200, 16);
+  e.cameraSetActive(pc);
+  const f2 = e.buildFrameView(64, 64, false);
+  let found2 = -1;
+  for (let i = 0; i < f2[101]; i++) {
+    const off = (f2[100] | 0) + i * 32;
+    if (f2[off + 17] === near || f2[off + 17] === far) found2 = off;
+  }
+  assert.equal(f2[found2 + 17], far);
+  assert.equal(f2[found2 + 20], near);
+});
+
+test("m3 particles deterministic xorshift and fixed step", () => {
+  const run = () => {
+    const e = fresh();
+    e.sceneClear();
+    e.sceneDefault();
+    e.particleSeed(12345);
+    e.particleSetSim([0, -9.81, 0], 0.2);
+    e.particleEmit(64, [0, 3, 0], 1, 2, 2, 0.1, [1, 0.5, 0.2, 1]);
+    e.setPaused(false);
+    for (let i = 0; i < 60; i++) e.physicsStepOnce();
+    const out = [];
+    for (let i = 0; i < 4096; i++) {
+      const p = e.particleRead(i);
+      if (p) out.push([p.pos[0], p.pos[1], p.pos[2], p.lifeFrac]);
+    }
+    return out;
+  };
+  const a = run();
+  const b = run();
+  assert.ok(a.length > 0);
+  assert.deepEqual(a, b);
+});
+
+test("m3 sprites / points / lines frame sections and capacity", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const s0 = e.spriteAdd([1, 2, 3], 0.5, 0.25, [1, 0, 0, 0.5], 0);
+  assert.equal(s0, 0);
+  const p0 = e.pointAdd([0, 1, 0], 0.2, [0, 1, 0, 1]);
+  assert.equal(p0, 0);
+  assert.equal(e.lineSet(new Float32Array([0, 0, 0, 1, 1, 1]), new Uint32Array([0xFFFFFFFF, 0xFF000000]), 2), 0);
+  assert.equal(e.lineSet(new Float32Array([0, 0, 0]), new Uint32Array([0]), 1), -4);
+  const frame = e.buildFrameView(64, 64, false);
+  assert.equal(frame[109], 1);
+  assert.equal(frame[111], 1);
+  assert.equal(frame[113], 2);
+  const sb = frame[108] | 0;
+  assert.equal(frame[sb + 3], 0.5);
+  const lb = frame[112] | 0;
+  const bits = new Uint32Array(new Float32Array([frame[lb + 3]]).buffer);
+  assert.equal(bits[0], 0xFFFFFFFF);
+  assert.equal(e.spriteRemove(s0), 0);
+  assert.equal(e.pointRemove(p0), 0);
+  const f2 = e.buildFrameView(64, 64, false);
+  assert.equal(f2[109], 0);
+  assert.equal(f2[111], 0);
+});
+
+test("m3 render targets / post / camera bind roundtrip", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const rt = e.rendertargetAdd(320, 240, 4);
+  assert.equal(rt, 0);
+  assert.equal(e.rendertargetAdd(1, 1, 3), -4);
+  assert.equal(e.cameraSetTarget(0, rt), 0);
+  assert.equal(e.postAdd(0, 0, [1, 2.2, 1, 0, 0, 0]), 0);
+  assert.equal(e.postAdd(3, 0, [0.3, 0.7, 0.3, 0, 0, 0]), 0);
+  assert.equal(e.postAdd(9, 0, [0, 0, 0, 0, 0, 0]), -4);
+  const saved = e.sceneSave();
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
+  assert.equal(e2.rendertargetCount(), 1);
+  const info = e2.rendertargetInfo(0);
+  assert.equal(info.width, 320);
+  assert.equal(info.samples, 4);
+  assert.equal(e2.cameraTarget(0), 0);
+  assert.equal(e2.postCount(), 2);
+  const p0 = e2.postRead(0);
+  assert.equal(p0.kind, 0);
+  assert.ok(Math.abs(p0.params[1] - 2.2) < 1e-5);
+  const frame = e2.buildFrameView(64, 64, false);
+  assert.equal(frame[115], 1);
+  assert.equal(frame[117], 2);
+  assert.equal(frame[119], 8);
+});
+
+test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines / particles", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(2, 0, 0, "s");
+  const mat = e.materialFind("default");
+  const ins = e.instancerAdd(mesh, mat, 16);
+  for (let i = 0; i < 16; i++) {
+    const m = new Float32Array(16);
+    m[0] = 1; m[5] = 1; m[10] = 1; m[15] = 1; m[12] = i * 0.5;
+    e.instancerSetMatrix(ins, i, m);
+  }
+  e.instancerSetFlags(ins, 0xFFFF, true);
+  const lod = e.lodAdd();
+  e.lodSetLevel(lod, 0, mesh, 0);
+  e.lodSetLevel(lod, 1, mesh, 30);
+  e.entitySetLod(0, lod);
+  e.spriteAdd([1, 2, 3], 0.5, 0.2, [1, 0, 0, 0.5], 0);
+  e.pointAdd([0, 1, 0], 0.2, [0, 1, 0, 1]);
+  e.lineSet(new Float32Array([0, 0, 0, 1, 1, 1]), new Uint32Array([0xFFFFFFFF, 0xFF000000]), 2);
+  e.particleSeed(7);
+  e.particleSetSim([0, -9, 0], 0.1);
+  e.particleEmit(5, [0, 2, 0], 0.5, 1, 2, 0.1, [1, 1, 0, 1]);
+  const saved = e.sceneSave();
+  const json = JSON.parse(new TextDecoder().decode(saved));
+  assert.equal(json.version, 4);
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
+  assert.equal(e2.instancerCount(), 1);
+  assert.equal(e2.lodCount(), 1);
+  assert.equal(e2.spriteCount(), 1);
+  assert.equal(e2.pointCount(), 1);
+  assert.equal(e2.lineCount(), 2);
+  assert.equal(e2.particleCount(), 5);
+  assert.equal(e2.entityLod(0), 0);
+  const m3 = e2.instancerMatrix(ins, 3);
+  assert.equal(m3[12], 1.5);
+  const l = e2.lodRead(0);
+  assert.equal(l.dists[1], 30);
+});

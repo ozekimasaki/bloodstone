@@ -19,7 +19,7 @@ const STATUS_INTERVAL_MS = 200;
 const bs = (window.__bloodstone = window.__bloodstone || {});
 bs.ready = false;
 bs.error = null;
-bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
+bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
 bs.state = { paused: false, viewMode: 0, cameraAuto: false, selected: -1 };
 
 document.body.dataset.mode = MODE;
@@ -128,7 +128,7 @@ async function bootPlain() {
   const st = engine.worldState();
   bs.engine = engine;
   bs.renderer = renderer;
-  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
+  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
   bs.state = { paused: true, viewMode: view, cameraAuto: st[10] !== 0, selected: -1 };
   bs.ready = true;
   window.__bloodstoneReady = '1';
@@ -215,6 +215,7 @@ async function bootInteractive() {
   let announcedReady = false;
 
   const frameRing = new Float32Array(300);
+  let totalFrames = 0;
   const cpuRing = new Float32Array(300);
   let ringCount = 0;
   let ringPos = 0;
@@ -631,6 +632,7 @@ async function bootInteractive() {
   // ---- フレームループ ----
 
   function recordFrame(ms) {
+    totalFrames += 1;
     frameRing[ringPos] = ms;
     ringPos = (ringPos + 1) % frameRing.length;
     if (ringCount < frameRing.length) ringCount += 1;
@@ -660,6 +662,7 @@ async function bootInteractive() {
     bs.stats.cpuMsAvg = Math.round((cpuSum / n) * 1000) / 1000;
     bs.stats.cpuMsP95 = Math.round(statsScratch[idx] * 1000) / 1000;
     bs.stats.frames = n;
+    bs.stats.framesTotal = totalFrames;
   }
 
   function tick(now) {

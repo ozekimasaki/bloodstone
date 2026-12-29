@@ -1,0 +1,130 @@
+namespace bloodstone
+
+// ---- パーティクル（M3、CPU・決定論的） ----
+
+priv fn p_next(mut w: World) -> u32 {
+    let mut_x = w.p_rng
+    mut_x ^= mut_x << 13u32
+    mut_x ^= mut_x >> 17u32
+    mut_x ^= mut_x << 5u32
+    w.p_rng = mut_x
+    mut_x
+}
+
+priv fn p_unit(mut w: World) -> f32 {
+    (p_next(mut w) & 0xFFFFFFu32).to_f32() / 16777216.0
+}
+
+pub fn World.particle_clear(mut w: World) -> i32 {
+    for i in 0..MAX_PARTICLES { w.p_used[i] = 0 }
+    w.p_count = 0
+    w.p_emit_accum = 0.0
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.particle_seed(mut w: World, seed: u32) -> i32 {
+    if seed == 0u32 { return BS_ERR_RANGE }
+    w.p_rng = seed
+    BS_OK
+}
+
+///  burst 発生。戻り値は実際に発生した数。
+pub fn World.particle_emit(mut w: World, count: u32, pos: [f32], spread: f32, speed: f32, life: f32, size: f32, color: [f32]) -> i32 {
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(life) || life <= 0.0 || std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    let mut_emitted: i32 = 0
+    for mut_n in 0..count.to_u64() {
+        let mut_slot: i64 = -1
+        for i in 0..MAX_PARTICLES {
+            if w.p_used[i] == 0u8 { mut_slot = i.to_i64(); break }
+        }
+        if mut_slot < 0 { break }
+        let s = mut_slot.to_u32().to_u64()
+        let dx = (p_unit(mut w) * 2.0 - 1.0) * spread
+        let dy = (p_unit(mut w) * 2.0 - 1.0) * spread
+        let dz = (p_unit(mut w) * 2.0 - 1.0) * spread
+        let vx = (p_unit(mut w) * 2.0 - 1.0) * speed
+        let vy = (p_unit(mut w) * 2.0 - 1.0) * speed
+        let vz = (p_unit(mut w) * 2.0 - 1.0) * speed
+        w.p_used[s] = 1
+        w.p_pos[s] = math.Vec3.new(pos[0] + dx, pos[1] + dy, pos[2] + dz)
+        w.p_vel[s] = math.Vec3.new(vx, vy, vz)
+        w.p_life[s] = life
+        w.p_max_life[s] = life
+        w.p_size[s] = size
+        for j in 0..4u64 { w.p_color[s * 4 + j] = color[j] }
+        w.p_count += 1
+        mut_emitted += 1
+    }
+    if mut_emitted > 0 { bump_revision(mut w) }
+    mut_emitted
+}
+
+pub fn World.particle_set_sim(mut w: World, gravity: [f32], drag: f32) -> i32 {
+    if gravity.len() < 3u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(drag) || drag < 0.0 { return BS_ERR_RANGE }
+    w.p_gravity = math.Vec3.new(gravity[0], gravity[1], gravity[2])
+    w.p_drag = drag
+    BS_OK
+}
+
+pub fn World.particle_set_emitter(mut w: World, rate: f32, pos: [f32], spread: f32, speed: f32, life: f32, size: f32, color: [f32], tex: u32) -> i32 {
+    if pos.len() < 3u64 || color.len() < 4u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if std.f32.is_nan(rate) || rate < 0.0 || std.f32.is_nan(life) || life <= 0.0 || std.f32.is_nan(size) || size <= 0.0 { return BS_ERR_RANGE }
+    if tex.to_u64() >= MAX_TEXTURES { return BS_ERR_RANGE }
+    w.p_emit_rate = rate
+    w.p_emit_pos = math.Vec3.new(pos[0], pos[1], pos[2])
+    w.p_emit_spread = spread
+    w.p_emit_speed = speed
+    w.p_emit_life = life
+    w.p_emit_size = size
+    for j in 0..4u64 { w.p_emit_color[j] = color[j] }
+    w.p_tex = tex
+    BS_OK
+}
+
+/// 固定ステップ h で寿命・運動を進め、連続エミッタを発生させる。
+pub fn World.particle_step(mut w: World, h: f32) {
+    if w.p_emit_rate > 0.0 {
+        w.p_emit_accum += w.p_emit_rate * h
+        let mut_n = w.p_emit_accum.to_u32()
+        if mut_n > 64u32 { mut_n = 64u32 }
+        if mut_n > 0u32 {
+            w.p_emit_accum -= mut_n.to_f32()
+            let _ = w.particle_emit(mut_n, [w.p_emit_pos.x, w.p_emit_pos.y, w.p_emit_pos.z], w.p_emit_spread, w.p_emit_speed, w.p_emit_life, w.p_emit_size, w.p_emit_color)
+        }
+    }
+    let damp = 1.0 / (1.0 + w.p_drag * h)
+    for i in 0..MAX_PARTICLES {
+        if w.p_used[i] == 0u8 { continue }
+        w.p_life[i] -= h
+        if w.p_life[i] <= 0.0 {
+            w.p_used[i] = 0
+            w.p_count -= 1
+            continue
+        }
+        let v = w.p_vel[i]
+        let nv = math.Vec3.new((v.x + w.p_gravity.x * h) * damp, (v.y + w.p_gravity.y * h) * damp, (v.z + w.p_gravity.z * h) * damp)
+        w.p_vel[i] = nv
+        let p = w.p_pos[i]
+        w.p_pos[i] = math.Vec3.new(p.x + nv.x * h, p.y + nv.y * h, p.z + nv.z * h)
+    }
+}
+
+/// out 10 語: pos3, size, color4, life_frac（残り寿命 / 最大寿命）
+pub fn World.particle_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 10u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_PARTICLES { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.p_used[s] == 0u8 { return BS_ERR_RANGE }
+    out[0] = w.p_pos[s].x
+    out[1] = w.p_pos[s].y
+    out[2] = w.p_pos[s].z
+    out[3] = w.p_size[s]
+    for j in 0..4u64 { out[4u64 + j] = w.p_color[s * 4 + j] }
+    let mut_frac = 0.0
+    if w.p_max_life[s] > 0.0 { mut_frac = w.p_life[s] / w.p_max_life[s] }
+    out[9] = mut_frac
+    BS_OK
+}

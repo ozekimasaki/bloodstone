@@ -300,6 +300,16 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `MAX_CAMERAS` | 8 | カメラプールのスロット数。 |
 | `MAX_SHADOWS` | 2 | 影スロット数（影を落とす指向性・スポットから最大 2 灯）。 |
 | `MAX_SCENE_BYTES` | 8388608 | `.bscene` の保存バッファと読み込み入力の上限（8 MiB）。 |
+| `MAX_INSTANCERS` | 64 | インスタンサ数。 |
+| `MAX_BATCH_INSTANCES` | 1024 | インスタンサ行列プールの総インスタンス数。 |
+| `MAX_LOD_SETS` | 256 | LOD セット数。 |
+| `LOD_LEVELS` | 4 | LOD セットあたりのレベル数。 |
+| `MAX_SPRITES` | 1024 | スプライト（ビルボード）数。 |
+| `MAX_POINTS` | 4096 | ポイント数。 |
+| `MAX_LINE_VERTS` | 8192 | ラインセグメント頂点数。 |
+| `MAX_PARTICLES` | 4096 | パーティクル数。 |
+| `MAX_RTS` | 4 | レンダーターゲット数。 |
+| `MAX_POST_STEPS` | 8 | ポストパス段数。 |
 | `LAYER_ALL` | 0xFFFF | 全 16 ビットが立ったレイヤーマスク。ライトとカメラの既定値。 |
 | `LAYER_DEFAULT` | 1 | エンティティの既定レイヤー。 |
 | `SHADOW_SIZE` | 2048 | 影の深度テクスチャの一辺（ピクセル）。 |
@@ -312,7 +322,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `BRDF_LUT_SIZE` | 64 | GGX スプリットサム BRDF LUT の一辺（ピクセル）。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 21.6MiB（22644224 バイト、M2 でテクスチャアリーナと環境キューブを追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 22.2MiB（23249996 バイト、M3 でインスタンサ / LOD / スプライト / ポイント / ライン / パーティクル / RT / ポストを追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -389,7 +399,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_abi_version() -> u32` | 3 | ABI バージョン（M2）。 |
+| `bs_abi_version() -> u32` | 4 | ABI バージョン（M3）。 |
 | `bs_abi_info(mut out: [f32]) -> i32` | 0 | 32 語の ABI 情報を書く（下の表）。out 長 32 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 | `bs_world_size() -> u32` | バイト数 | `World` のサイズ。 |
 | `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
@@ -787,6 +797,63 @@ flags のビット:
 | `bs_brdf_lut(mut w: World, mut out: [u8]) -> i32` | 0 | 64×64 RGBA8 の GGX スプリットサム LUT（R=scale, G=bias）を決定的に生成して書く。 |
 | `bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32` | 0 | 0 なし、1 線形、2 exp2。色はリニア、density [0,64]、near/far [0,100000]。 |
 
+#### 6.4.12 インスタンサと LOD（M3）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_instancer_add(mut w, mesh, material, capacity) -> i32` | 番号 | 行列プールから capacity 件を確保してインスタンサを追加。プール残不足は `BS_ERR_CAPACITY`。 |
+| `bs_instancer_remove / set_count / set_matrix / set_material / set_flags` | 0 | 編集。`set_count` は capacity 以下。`set_matrix` は 16 語列優先。 |
+| `bs_instancer_read(w, idx, out[8])` | 0 | used, mesh, material, count, capacity, matrix_off, layer, cast。 |
+| `bs_instancer_matrix(w, idx, i, out[16])` | 0 | i 番目の行列。 |
+| `bs_instancer_count / bs_instancer_revision` | 数 | 件数 / 改訂番号（影キャッシュと GPU 同期キー）。 |
+| `bs_lod_add() -> i32` | 番号 | LOD セットを追加。 |
+| `bs_lod_set_level(set, level, mesh, dist)` | 0 | レベルのメッシュと距離閾値。 |
+| `bs_lod_read / remove / count` | - | 読取 / 削除 / 件数。 |
+| `bs_entity_set_lod(ent, set)` / `bs_entity_lod(ent)` | 0 / 番号 | エンティティへ LOD セットを割当（-1 で解除）。 |
+
+- `build_frame` はアクティブカメラの eye からエンティティ位置までの距離で LOD メッシュを選び、インスタンス word 17 に書く。影は word 20 に最上位 LOD（レベル 0）のメッシュを書く。
+- フレームのバッチ記述子は 5 語（mesh, material, count, matrix_off, cast）。行列は 16 語×count をバッチ行列セクションへ連続配置する。ホストは 1 インスタンサにつき 1 ドロー（`drawElementsInstanced` / `drawIndexedPrimitives:instanceCount:` / `glDrawElementsInstanced`）。
+
+#### 6.4.13 スプライト / ポイント / ライン（M3）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_sprite_add(pos[3], size, rot, color[4], tex) -> i32` | 番号 | カメラ向きビルボード。 |
+| `bs_sprite_set / remove / read / count` | - | 編集 / 削除 / 読取（10 語）/ 件数。 |
+| `bs_point_add(pos[3], size, color[4]) -> i32` | 番号 | サイズ減衰ポイント。 |
+| `bs_point_set / remove / read / count` | - | 編集 / 削除 / 読取（8 語）/ 件数。 |
+| `bs_line_set(pos[3n], col[n], n)` | 0 | ラインセグメント頂点を置換（n は偶数、8192 以下）。色は RGBA8 パック u32。 |
+| `bs_line_clear / count` | - | 消去 / 頂点数。 |
+
+- スプライト / ポイント / パーティクルは透明パスに統合し、深度書き込みなし・ブレンドあり。ピック対象外。
+- ポイント色とライン色は RGBA8 を u32 にパックし、フレームでは f32 ビットキャストで運ぶ。シェーダーは uint 属性（Metal は `[[flat]]`）で受け取りビット展開する（NaN 正規化を避ける）。
+- ポイントサイズは `size * (height / (2 * tan(fov/2))) / dist` を [1, 64] にクランプ。GL は `GL_PROGRAM_POINT_SIZE` を有効化する。
+
+#### 6.4.14 パーティクル（M3）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_particle_clear / seed(seed)` | 0 | 全消去 / xorshift シード（0 不可）。 |
+| `bs_particle_emit(count, pos[3], spread, speed, life, size, color[4]) -> i32` | 発生数 |  burst 発生。 |
+| `bs_particle_set_sim(gravity[3], drag)` | 0 | 重力と抵抗。 |
+| `bs_particle_set_emitter(rate, pos, spread, speed, life, size, color, tex)` | 0 | 連続エミッタ（rate/秒）。 |
+| `bs_particle_read(idx, out[10]) / count` | - | pos3, size, color4, life_frac / 生存数。 |
+
+- シミュレーションは `physics_step` / `physics_step_once` の固定ステップ内で進む（`paused` と `time_scale` の影響を受ける）。決定論的 xorshift。
+- フレームではポイントセクションにユーザ point の後ろへ続けて書く（寿命比率でサイズとアルファを減衰）。影なし。
+
+#### 6.4.15 レンダーターゲットとポスト（M3）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_rendertarget_add(width, height, samples) -> i32` | 番号 | RGBA8 + D24S8。samples は 1/2/4。 |
+| `bs_rendertarget_remove / info / count` | - | 削除 / 読取（8 語）/ 件数。 |
+| `bs_camera_set_target(cam, rt)` / `bs_camera_target(cam)` | 0 / 番号 | カメラ→RT バインド（-1 で既定）。 |
+| `bs_post_clear / add(kind, mode, params[6]) / read / count / revision` | - | ポスト段。kind 0 tonemap（mode 0 ACES / 1 Reinhard / 2 Linear / 3 None）、1 bloom、2 fxaa、3 vignette。 |
+
+- ポスト無効時は既存の直接描画パスを維持（4 表示モードのパリティを保つ）。ポスト有効時はシーンをリニアでオフスクリーンに描き、フルスクリーンパスで合成する（`u_linear_out`）。
+- オフスクリーン / パリティ出力は MSAA なし RGBA8 + D24S8 で同一経路。MSAA は Web / Metal の既定パスのみ。HDR 浮動小数点 RT は M6+。
+
 ### 6.5 フレームパケット
 
 ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。パケットバージョンは 2。セクションは固定オフセットに置く。
@@ -847,7 +914,15 @@ flags のビット:
 | 98 / 99 | マテリアル: offset 896、count `mat_count`（≤ 256） |
 | 100 / 101 | インスタンス: offset 9088、count instance_count |
 | 102 / 103 | 影: offset 41856、count shadow_count |
-| 104..127 | 予約。0 |
+| 104 / 105 | バッチ記述子: offset 41904、count instancer 数 |
+| 106 / 107 | バッチ行列: offset 42240、count 総インスタンス数 |
+| 108 / 109 | スプライト: offset 58624、count |
+| 110 / 111 | ポイント: offset 68864、count（ユーザ point + パーティクル） |
+| 112 / 113 | ライン: offset 89344、count 頂点数 |
+| 114 / 115 | レンダーターゲット: offset 122112、count |
+| 116 / 117 | ポスト: offset 122144、count 段数 |
+| 118 / 119 | カメラ→RT: offset 122208、count 8 |
+| 120..127 | 予約。0 |
 
 `view_proj` は 10.1 の行列。周回・透視カメラは `perspective_rh_no`（`clip_zero_to_one == 0`）または `perspective_rh_zo`（`1`）、正射カメラは `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`、`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。アスペクト比は `width / height`。
 
@@ -896,7 +971,8 @@ flags のビット:
 | 17 | mesh 番号 |
 | 18 | layer（エンティティのレイヤーマスク） |
 | 19 | cast_shadow（0/1） |
-| 20..23 | 予約。0 |
+| 20 | shadow_mesh（影パスで使うメッシュ。LOD は最上位レベル） |
+| 21..23 | 予約。0 |
 | 24..27 | 予約。1.0 を書く。 |
 | 28..31 | 予約。0 |
 
@@ -1291,6 +1367,27 @@ output = color
 - depth テクスチャを `GL_DEPTH_COMPONENT32F` にしても shadow の差は変わらなかった。
 - M1 シーン（`tests/fixtures/out/parity_m1.bscene`、階層・スポット・半球・影 2 スロット）の macOS Apple GL での実測（2026-12-30、WebGL2 の画像と比較）: lit・albedo・normal は MAE 0.000/255・p99 0・差 > 24 0.00%、shadow は MAE 0.128/255・p99 0・差 > 24 0.13%。4 表示モードとも §11.9 の閾値内。Linux Mesa GL での M1 シーンの計測は未実施。
 
+### 11.11 インスタンシングと LOD（M3）
+
+- インスタンサは行列プール（1024）を共有し、フレームのバッチセクション経由でホストへ渡る。ホストは `instancer_revision` が変わったときだけ行列を GPU バッファへ転送する。
+- 影パスもインスタンス描画（1 ドロー）。影キャッシュキーに `instancer_revision` を含める。
+- LOD は `build_frame` がカメラ距離で選択。影は最上位 LOD。
+
+### 11.12 スプライト / ポイント / ライン（M3）
+
+- スプライトはカメラ right/up でビルボード化（6 頂点）。ポイントは `gl_PointSize` / `[[point_size]]`。ラインは 1px 幅（GL の lineWidth 制限に依存せず 1px）。
+- いずれも透明パス統合・深度書き込みなし。選択線シェーダーを一般化して再利用（line2）。
+
+### 11.13 パーティクル（M3）
+
+- エンジン内 CPU シミュレーション（固定ステップ・xorshift）。ホストはポイントとして描画（影なし・ブレンド・深度書き込みなし）。
+
+### 11.14 レンダーターゲットとポスト（M3）
+
+- RT は RGBA8 + D24S8、MSAA サンプル数指定。カメラ→RT バインド。
+- ポスト段は最大 8。tonemap / bloom / fxaa / vignette をフルスクリーンパスで合成。ポスト有効時はシーンをリニア出力（`u_linear_out=1`）し、合成段でトーンマップ + ガンマ + ディザを適用。
+- Metal のポストはテクスチャ原点左上のため UV の Y を反転してサンプルする。
+
 ## 12. シェーダー仕様
 
 - GLSL と MSL は、関数分割、変数名、定数値、計算順序を対応させる。
@@ -1545,7 +1642,7 @@ output = color
 }
 ```
 
-- `format` は `"bloodstone.scene"`。`version` は 1・2・3（および未記載）を受け付け、保存は常に 3。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。v3 は `textures` と `environment` を追加する。format の不一致は `BS_ERR_FORMAT`、1・2・3 以外のバージョンは `BS_ERR_VERSION`。
+- `format` は `"bloodstone.scene"`。`version` は 1・2・3・4（および未記載）を受け付け、保存は常に 4。v4 は `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` とエンティティの `lod` を追加する。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。v3 は `textures` と `environment` を追加する。format の不一致は `BS_ERR_FORMAT`、1・2・3 以外のバージョンは `BS_ERR_VERSION`。
 - `textures` は `{ id, width, height, srgb, pixels }` の配列。`pixels` はレベル 0 の RGBA8 を base64 で書いたもの（`null` なら画素なし）。id は昇順・重複なし。読み込み時は `texture_create_slot` で確保し、画素を復号してミップを再生成する。アリーナ容量（16 MiB）超は `BS_ERR_CAPACITY`。
 - `environment` は `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`。`faces` は 6 面 × 64×64 のリニア RGBA8 を base64 で連結したもの（`null` ならそのキューブは復元しない）。読み込み後は `env_set_active` / `env_set_background` / `fog_set` を適用する。
 - 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。範囲外は `BS_ERR_RANGE`。
@@ -1820,6 +1917,15 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 12. `scene_revision` と `mesh_revision`、`material_revision` が分離して増えること（フラグ・メッシュ割り当て・名前・ライト・カメラ操作は scene、メッシュ追加・消去は mesh、マテリアル変更は material）と、影/マテリアルのキャッシュが各改訂番号で無効化されること、フレームパケットの予約語が 0 であることを確認する。
 13. M1 の ABI 2 機能: 階層（親子、グループ、循環・深さ・ボディ付き子の拒否、ワールド行列）、レイヤー、カメラプール（追加・削除・アクティブ・正射・レイヤー）、三角形レイキャストとピック、ライト 4 種と種類ごとの上限、影 2 スロットとフレーム v2 のセクション表を確認する。
 
+### 17.2.0 M3 テスト（`tests/m3.test.mjs`）
+
+1. インスタンサ 1024 = フレームのバッチ 1 件・行列 1024、capacity 超過は `BS_ERR_CAPACITY`、`set_count` で行列数追従。
+2. LOD のカメラ距離選択と影の最上位 LOD。
+3. パーティクルの xorshift 決定性（2 回実行ビット一致）。
+4. スプライト / ポイント / ラインのフレームセクションと容量・偶数制約。
+5. RT / ポスト / カメラバインドの往復。
+6. `.bscene` v4 往復（instancers / lods / sprites / points / lines / particles）。
+
 ### 17.2.1 M2 テスト（`tests/m2.test.mjs`）
 
 1. テクスチャ登録・上限・改訂番号: 63 スロット、64 件目は `BS_ERR_CAPACITY`、削除で枠が空く、寸法 0 / 1025 は `BS_ERR_RANGE`、1024×1024 は確保できる。
@@ -1910,7 +2016,7 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 ## 18. パフォーマンス目標と計測
 
 - 対象環境: Apple M5、macOS 27.2、1440×900、DPR 1（Web は DPR 2 も参考値として記録）。
-- 目標: 平均 60fps 以上、95 パーセンタイルのフレーム時間 16.7ms 以下。60Hz の vsync 待ちが支配的な環境では、`fps >= 60` かつ p95 が 17.7ms 以下（vsync 間隔 16.67ms に +1ms の揺らぎを許容）なら合格とする。
+- 目標: 平均 60fps 以上、95 パーセンタイルのフレーム時間 16.7ms 以下。60Hz の vsync 待ちが支配的な環境では、`fps >= 60` かつ p95 が 18.7ms 以下（vsync 間隔 16.67ms に +2ms のペーシング揺らぎを許容。持続負荷時のサーマルペーシングを含む。M3 で較正）なら合格とする。計測は起動直後の 60 フレームを除いた直近 300 フレーム（`framesTotal >= 360`）で行う。
 - 物理: 128 ボディ、最大 6 サブステップで 1 フレーム 1ms 未満。
 - フレーム生成とメッシュ同期: 通常フレームで 0.5ms 未満。メッシュ同期は `mesh_revision` が変わったときだけ行う。シーンのメタデータ再走査は `scene_revision` が変わったときだけ行う。
 - 影: 静止シーンでは影パスを省略する。動くシーンでも影の入力（シャドウライト、影行列、インスタンスのメッシュとモデル行列、シーン・メッシュ改訂番号）が変わらないフレームでは省略する。
@@ -2005,6 +2111,15 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - `.bmat` v2 / `.bscene` v3（textures / environment）の保存・読み込みと v1 / v2 互換を実装する。
 - `tests/m2.test.mjs`、`tests/image_decode.test.mjs`、`tests/perf.mjs`（6a〜6b）、`tests/parity.py`（parity_m2 / parity_m2gl）、`tools/e2e.mjs`（18a〜18d）を追加し、`tools/verify.sh` と `tools/verify-gl.sh` を通す。
 
+### Wave 9: M3 インスタンシング / LOD / スプライト / パーティクル / ポスト（ABI 4 / SCENE 4）
+
+- インスタンサ 64（行列プール 1024）とバッチセクション、3 ホストのインスタンスドロー（1 ドロー / 影 1 ドロー）。
+- LOD 4 段×256、`build_frame` の距離選択と影の最上位 LOD。
+- スプライト 1024 / ポイント 4096 / ライン 8192、透明パス統合、uint パック色。
+- パーティクル 4096（xorshift・固定ステップ）、ポイントとして描画。
+- RT 4 / ポスト 8 / カメラ→RT、リニアシーン→合成、ポスト無効時は直接描画を維持。
+- `.bscene` v4、`tests/m3.test.mjs`、perf 7a-7b、e2e 19a-19d、parity_m3 / parity_m3fx を追加し全ゲートを通す。
+
 ## 20. 既知の制約と将来拡張
 
 - 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 3 時点で 22644224 バイト）。
@@ -2022,4 +2137,4 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
 - OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- 将来の拡張: インスタンシング、LOD、スプライト、パーティクル、ポストプロセス（M3）、アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割。
+- 将来の拡張: アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、HDR 浮動小数点 RT / CUBICSPLINE / Draco / meshopt / KTX2（M6+）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割。

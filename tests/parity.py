@@ -219,9 +219,65 @@ console.log("parity_m2.bscene bytes=" + scene.length + " entities=" + engine.ent
 """ % repr(str(OUT / "parity_m2.bscene"))
 
 
+NODE_MAKE_M3 = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const mesh = engine.meshAddPrimitive(2, 0, 0, "m3-sphere");
+const mat = engine.materialFind("default");
+const ins = engine.instancerAdd(mesh, mat, 256);
+fail("ins", ins);
+for (let i = 0; i < 256; i++) {
+  const gx = (i % 16) - 7.5, gz = Math.floor(i / 16) - 7.5;
+  const m = new Float32Array(16);
+  m[0] = 0.35; m[5] = 0.35; m[10] = 0.35; m[15] = 1;
+  m[12] = gx * 1.1; m[13] = 0.5; m[14] = gz * 1.1;
+  fail("mat", engine.instancerSetMatrix(ins, i, m));
+}
+fail("flags", engine.instancerSetFlags(ins, 0xFFFF, true));
+const tex = engine.textureCreate(32, 32, true);
+engine.textureUpload(tex, 0, new Uint8Array(32 * 32 * 4).fill(230));
+engine.setPaused(true);
+for (let i = 0; i < 40; i++) engine.physicsStepOnce();
+fail("post", engine.postAdd(0, 0, [1.0, 2.2, 1, 0, 0, 0]));
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m3.bscene bytes=" + scene.length + " instancers=" + engine.instancerCount() + " particles=" + engine.particleCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m3.bscene")))
+
+
+NODE_MAKE_M3FX = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const tex = engine.textureCreate(32, 32, true);
+engine.textureUpload(tex, 0, new Uint8Array(32 * 32 * 4).fill(230));
+fail("spr", engine.spriteAdd([0, 3, 0], 1.2, 0.2, [1, 0.7, 0.3, 0.85], tex));
+for (let i = 0; i < 120; i++) engine.pointAdd([(i % 12) - 5.5, 2.0, Math.floor(i / 12) - 5], 0.18, [0.9, 0.9, 0.5, 0.9]);
+engine.particleSeed(99);
+engine.particleSetSim([0, -4, 0], 0.4);
+engine.particleEmit(150, [0, 4, 0], 1.2, 1.5, 3, 0.14, [1, 0.5, 0.25, 1]);
+engine.setPaused(true);
+for (let i = 0; i < 40; i++) engine.physicsStepOnce();
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m3fx.bscene bytes=" + scene.length + " sprites=" + engine.spriteCount() + " points=" + engine.pointCount() + " particles=" + engine.particleCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m3fx.bscene")))
+
+
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
@@ -353,7 +409,7 @@ def render_native_gl(scene, prefix):
             raise RuntimeError(f"GL ネイティブ描画に失敗しました（{prefix}/{mode}、終了コード {res.returncode}）:\n{res.stderr}")
 
 
-def compare(prefix, mode):
+def compare(prefix, mode, mae_limit=MAE_LIMIT, p99_limit=P99_LIMIT, large_limit=LARGE_LIMIT):
     web_path = OUT / f"{prefix}_web_{mode}.png"
     native_path = OUT / f"{prefix}_native_{mode}.png"
     diff_path = OUT / f"{prefix}_diff_{mode}.png"
@@ -380,7 +436,7 @@ def compare(prefix, mode):
             p99 = v
             break
     large = sum(hist[LARGE_DIFF + 1:]) / total
-    ok = mae <= MAE_LIMIT and p99 <= P99_LIMIT and large < LARGE_LIMIT
+    ok = mae <= mae_limit and p99 <= p99_limit and large < large_limit
     print(f"{prefix:9s} {mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'}")
     if ok:
         if diff_path.exists():
@@ -414,7 +470,7 @@ def main():
     try:
         make_files()
         results = []
-        for prefix in ("parity", "parity_m1", "parity_m2"):
+        for prefix in ("parity", "parity_m1", "parity_m2", "parity_m3"):
             capture_web(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
             render_native(OUT / f"{prefix}.bscene", prefix)
             results.extend(compare(prefix, mode) for mode in MODES)
@@ -422,6 +478,15 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m2.bscene", "parity_m2gl")
         render_native_gl(OUT / "parity_m2.bscene", "parity_m2gl")
         results.extend(compare("parity_m2gl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m3.bscene", "parity_m3gl")
+        render_native_gl(OUT / "parity_m3.bscene", "parity_m3gl")
+        results.extend(compare("parity_m3gl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m3fx.bscene", "parity_m3fx")
+        render_native(OUT / "parity_m3fx.bscene", "parity_m3fx")
+        results.extend(compare("parity_m3fx", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m3fx.bscene", "parity_m3fxgl")
+        render_native_gl(OUT / "parity_m3fx.bscene", "parity_m3fxgl")
+        results.extend(compare("parity_m3fxgl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

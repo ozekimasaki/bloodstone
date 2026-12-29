@@ -579,3 +579,253 @@ pub fn bs_frame_max_words() -> u32 {
 pub fn bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
     w.build_frame(width, height, clip_zero_to_one, mut out)
 }
+
+// ---- M3: インスタンサ / LOD ----
+
+@export("bs_instancer_add")
+pub fn bs_instancer_add(mut w: World, mesh: i32, material: i32, capacity: u32) -> i32 {
+    w.instancer_add(mesh, material, capacity)
+}
+
+@export("bs_instancer_remove")
+pub fn bs_instancer_remove(mut w: World, idx: i32) -> i32 {
+    w.instancer_remove(idx)
+}
+
+@export("bs_instancer_set_count")
+pub fn bs_instancer_set_count(mut w: World, idx: i32, count: u32) -> i32 {
+    w.instancer_set_count(idx, count)
+}
+
+@export("bs_instancer_set_matrix")
+pub fn bs_instancer_set_matrix(mut w: World, idx: i32, i: u32, m: [f32]) -> i32 {
+    w.instancer_set_matrix(idx, i, m)
+}
+
+@export("bs_instancer_set_material")
+pub fn bs_instancer_set_material(mut w: World, idx: i32, material: i32) -> i32 {
+    w.instancer_set_material(idx, material)
+}
+
+@export("bs_instancer_set_flags")
+pub fn bs_instancer_set_flags(mut w: World, idx: i32, layer: u32, cast: u32) -> i32 {
+    w.instancer_set_flags(idx, layer, cast)
+}
+
+@export("bs_instancer_read")
+pub fn bs_instancer_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.instancer_read(idx, mut out)
+}
+
+@export("bs_instancer_matrix")
+pub fn bs_instancer_matrix(w: World, idx: i32, i: u32, mut out: [f32]) -> i32 {
+    w.instancer_matrix(idx, i, mut out)
+}
+
+@export("bs_instancer_count")
+pub fn bs_instancer_count(w: World) -> u32 {
+    w.instancer_count
+}
+
+@export("bs_instancer_revision")
+pub fn bs_instancer_revision(w: World) -> u32 {
+    w.instancer_revision
+}
+
+@export("bs_lod_add")
+pub fn bs_lod_add(mut w: World) -> i32 {
+    w.lod_add()
+}
+
+@export("bs_lod_set_level")
+pub fn bs_lod_set_level(mut w: World, set: i32, level: u32, mesh: i32, dist: f32) -> i32 {
+    w.lod_set_level(set, level, mesh, dist)
+}
+
+@export("bs_lod_remove")
+pub fn bs_lod_remove(mut w: World, set: i32) -> i32 {
+    w.lod_remove(set)
+}
+
+@export("bs_lod_read")
+pub fn bs_lod_read(w: World, set: i32, mut out: [f32]) -> i32 {
+    w.lod_read(set, mut out)
+}
+
+@export("bs_lod_count")
+pub fn bs_lod_count(w: World) -> u32 {
+    w.lod_count
+}
+
+@export("bs_entity_set_lod")
+pub fn bs_entity_set_lod(mut w: World, idx: i32, set: i32) -> i32 {
+    w.entity_set_lod(idx, set)
+}
+
+@export("bs_entity_lod")
+pub fn bs_entity_lod(w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_ENTITIES { return BS_ERR_RANGE }
+    w.ent_lod[idx.to_u32().to_u64()]
+}
+
+// ---- M3: スプライト / ポイント / ライン ----
+
+@export("bs_sprite_add")
+pub fn bs_sprite_add(mut w: World, pos: [f32], size: f32, rot: f32, color: [f32], tex: u32) -> i32 {
+    w.sprite_add(pos, size, rot, color, tex)
+}
+
+@export("bs_sprite_set")
+pub fn bs_sprite_set(mut w: World, idx: i32, pos: [f32], size: f32, rot: f32, color: [f32], tex: u32) -> i32 {
+    w.sprite_set(idx, pos, size, rot, color, tex)
+}
+
+@export("bs_sprite_remove")
+pub fn bs_sprite_remove(mut w: World, idx: i32) -> i32 {
+    w.sprite_remove(idx)
+}
+
+@export("bs_sprite_read")
+pub fn bs_sprite_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.sprite_read(idx, mut out)
+}
+
+@export("bs_sprite_count")
+pub fn bs_sprite_count(w: World) -> u32 {
+    w.spr_count
+}
+
+@export("bs_point_add")
+pub fn bs_point_add(mut w: World, pos: [f32], size: f32, color: [f32]) -> i32 {
+    w.point_add(pos, size, color)
+}
+
+@export("bs_point_set")
+pub fn bs_point_set(mut w: World, idx: i32, pos: [f32], size: f32, color: [f32]) -> i32 {
+    w.point_set(idx, pos, size, color)
+}
+
+@export("bs_point_remove")
+pub fn bs_point_remove(mut w: World, idx: i32) -> i32 {
+    w.point_remove(idx)
+}
+
+@export("bs_point_read")
+pub fn bs_point_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.point_read(idx, mut out)
+}
+
+@export("bs_point_count")
+pub fn bs_point_count(w: World) -> u32 {
+    w.pt_count
+}
+
+@export("bs_line_set")
+pub fn bs_line_set(mut w: World, pos: [f32], col: [u32], count: u32) -> i32 {
+    w.line_set(pos, col, count)
+}
+
+@export("bs_line_clear")
+pub fn bs_line_clear(mut w: World) -> i32 {
+    w.line_clear()
+}
+
+@export("bs_line_count")
+pub fn bs_line_count(w: World) -> u32 {
+    w.line_vert_count
+}
+
+// ---- M3: パーティクル ----
+
+@export("bs_particle_clear")
+pub fn bs_particle_clear(mut w: World) -> i32 {
+    w.particle_clear()
+}
+
+@export("bs_particle_seed")
+pub fn bs_particle_seed(mut w: World, seed: u32) -> i32 {
+    w.particle_seed(seed)
+}
+
+@export("bs_particle_emit")
+pub fn bs_particle_emit(mut w: World, count: u32, pos: [f32], spread: f32, speed: f32, life: f32, size: f32, color: [f32]) -> i32 {
+    w.particle_emit(count, pos, spread, speed, life, size, color)
+}
+
+@export("bs_particle_set_sim")
+pub fn bs_particle_set_sim(mut w: World, gravity: [f32], drag: f32) -> i32 {
+    w.particle_set_sim(gravity, drag)
+}
+
+@export("bs_particle_set_emitter")
+pub fn bs_particle_set_emitter(mut w: World, rate: f32, pos: [f32], spread: f32, speed: f32, life: f32, size: f32, color: [f32], tex: u32) -> i32 {
+    w.particle_set_emitter(rate, pos, spread, speed, life, size, color, tex)
+}
+
+@export("bs_particle_read")
+pub fn bs_particle_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.particle_read(idx, mut out)
+}
+
+@export("bs_particle_count")
+pub fn bs_particle_count(w: World) -> u32 {
+    w.p_count
+}
+
+// ---- M3: レンダーターゲット / ポスト ----
+
+@export("bs_rendertarget_add")
+pub fn bs_rendertarget_add(mut w: World, width: u32, height: u32, samples: u32) -> i32 {
+    w.rendertarget_add(width, height, samples)
+}
+
+@export("bs_rendertarget_remove")
+pub fn bs_rendertarget_remove(mut w: World, idx: i32) -> i32 {
+    w.rendertarget_remove(idx)
+}
+
+@export("bs_rendertarget_info")
+pub fn bs_rendertarget_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.rendertarget_info(idx, mut out)
+}
+
+@export("bs_rendertarget_count")
+pub fn bs_rendertarget_count(w: World) -> u32 {
+    w.rt_count
+}
+
+@export("bs_camera_set_target")
+pub fn bs_camera_set_target(mut w: World, cam: i32, rt: i32) -> i32 {
+    w.camera_set_target(cam, rt)
+}
+
+@export("bs_camera_target")
+pub fn bs_camera_target(w: World, cam: i32) -> i32 {
+    if cam < 0 || cam.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    w.cam_rt[cam.to_u32().to_u64()]
+}
+
+@export("bs_post_clear")
+pub fn bs_post_clear(mut w: World) -> i32 {
+    w.post_clear()
+}
+
+@export("bs_post_add")
+pub fn bs_post_add(mut w: World, kind: u32, mode: u32, params: [f32]) -> i32 {
+    w.post_add(kind, mode, params)
+}
+
+@export("bs_post_read")
+pub fn bs_post_read(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.post_read(idx, mut out)
+}
+
+@export("bs_post_count")
+pub fn bs_post_count(w: World) -> u32 {
+    w.post_count
+}
+
+@export("bs_post_revision")
+pub fn bs_post_revision(w: World) -> u32 {
+    w.post_revision
+}

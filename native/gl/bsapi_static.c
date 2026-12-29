@@ -69,5 +69,6 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.gltf_image_info = bs_gltf_image_info;
     bs_api.gltf_image_read = bs_gltf_image_read;
     bs_api.gltf_import_tex = bs_gltf_import_tex;
+    bs_api.instancer_revision = bs_instancer_revision;
     return 0;
 }

@@ -7,6 +7,16 @@ const SHADER_FILES = [
   'main.frag.glsl',
   'line.vert.glsl',
   'line.frag.glsl',
+  'batch.vert.glsl',
+  'shadow_inst.vert.glsl',
+  'sprite.vert.glsl',
+  'sprite.frag.glsl',
+  'point.vert.glsl',
+  'point.frag.glsl',
+  'line2.vert.glsl',
+  'line2.frag.glsl',
+  'post.vert.glsl',
+  'post.frag.glsl',
 ];
 
 const SHADOW_SIZE = 2048;
@@ -296,10 +306,56 @@ export class Renderer {
       [0, 'a_position'], [1, 'a_normal'], [2, 'a_uv'], [3, 'a_tangent'], [4, 'a_color'],
     ], 'Main');
     this.progLine = linkProgram(gl, s['line.vert.glsl'], s['line.frag.glsl'], [[0, 'a_position']], 'Lines');
+    this.progBatch = linkProgram(gl, s['batch.vert.glsl'], s['main.frag.glsl'], [
+      [0, 'a_position'], [1, 'a_normal'], [2, 'a_uv'], [3, 'a_tangent'], [4, 'a_color'],
+      [5, 'a_model0'], [6, 'a_model1'], [7, 'a_model2'], [8, 'a_model3'],
+    ], 'Batch');
+    this.progShadowBatch = linkProgram(gl, s['shadow_inst.vert.glsl'], s['shadow.frag.glsl'], [
+      [0, 'a_position'], [2, 'a_uv'], [5, 'a_model0'], [6, 'a_model1'], [7, 'a_model2'], [8, 'a_model3'],
+    ], 'ShadowBatch');
+    this.progSprite = linkProgram(gl, s['sprite.vert.glsl'], s['sprite.frag.glsl'], [], 'Sprite');
+    this.progPoint = linkProgram(gl, s['point.vert.glsl'], s['point.frag.glsl'], [[0, 'a_position'], [1, 'a_size'], [2, 'a_color']], 'Point');
+    this.progLine2 = linkProgram(gl, s['line2.vert.glsl'], s['line2.frag.glsl'], [[0, 'a_position'], [1, 'a_color']], 'Lines2');
+    this.progPost = linkProgram(gl, s['post.vert.glsl'], s['post.frag.glsl'], [], 'Post');
     this.uSky = collectUniforms(gl, this.progSky);
     this.uShadow = collectUniforms(gl, this.progShadow);
     this.uMain = collectUniforms(gl, this.progMain);
     this.uLine = collectUniforms(gl, this.progLine);
+    this.uBatch = collectUniforms(gl, this.progBatch);
+    this.uShadowBatch = collectUniforms(gl, this.progShadowBatch);
+    this.uSprite = collectUniforms(gl, this.progSprite);
+    this.uPoint = collectUniforms(gl, this.progPoint);
+    this.uLine2 = collectUniforms(gl, this.progLine2);
+    this.uPost = collectUniforms(gl, this.progPost);
+    this.batchInstanceBuf = gl.createBuffer();
+    this.batchVaos = [];
+    this.batchDescs = [];
+    this.instancerRevision = -1;
+    this.pointVao = gl.createVertexArray();
+    this.pointVbo = gl.createBuffer();
+    gl.bindVertexArray(this.pointVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.pointVbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, 20, 16);
+    gl.bindVertexArray(null);
+    this.line2Vao = gl.createVertexArray();
+    this.line2Vbo = gl.createBuffer();
+    gl.bindVertexArray(this.line2Vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.line2Vbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 16, 12);
+    gl.bindVertexArray(null);
+    this.postFbo = [null, null];
+    this.postTex = [null, null];
+    this.postDepth = [null, null];
+    this.postW = 0;
+    this.postH = 0;
 
     this.emptyVao = gl.createVertexArray();
 
@@ -378,6 +434,8 @@ export class Renderer {
     this.meshes = [];
     this.meshRevision = -1;
     this._shadowKeyValid = false;
+    for (const v of this.batchVaos) { if (v) gl.deleteVertexArray(v); }
+    this.batchVaos = [];
   }
 
   async restore() {
@@ -532,10 +590,10 @@ export class Renderer {
     this.envRevision = rev;
   }
 
-  _shadowKeyMatches(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev) {
+  _shadowKeyMatches(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
     if (!this._shadowKeyValid) return false;
     if (shadowCount !== this._skShadowCount || sceneRev !== this._skSceneRev || meshRev !== this._skMeshRev ||
-        matRev !== this._skMatRev || texRev !== this._skTexRev) {
+        matRev !== this._skMatRev || texRev !== this._skTexRev || instRev !== this._skInstRev) {
       return false;
     }
     const vpCache = this._skVP;
@@ -571,8 +629,9 @@ export class Renderer {
     return ci === this._skCasterCount;
   }
 
-  _cacheShadowKey(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev) {
+  _cacheShadowKey(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
     this._shadowKeyValid = true;
+    this._skInstRev = instRev;
     this._skShadowCount = shadowCount;
     this._skSceneRev = sceneRev;
     this._skMeshRev = meshRev;
@@ -663,6 +722,8 @@ export class Renderer {
     const meshRev = engine.meshRevision();
     const matRev = engine.materialRevision();
     const texRev = this.texRevision;
+    const instRev = engine.instancerRevision();
+    this.syncBatches(frame);
 
     const lightBase = frame[96] | 0;
     const lightTotal = Math.min(frame[97] | 0, 32);
@@ -789,7 +850,7 @@ export class Renderer {
       sceneDraws: 0, lineDraws: 0, skyDraws: 0,
     };
     if (shadowTotal > 0) {
-      if (!this._shadowKeyMatches(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev)) {
+      if (!this._shadowKeyMatches(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev, instRev)) {
         this.shadowPasses += 1;
         draws.shadowPass = 1;
         gl.enable(gl.DEPTH_TEST);
@@ -863,15 +924,55 @@ export class Renderer {
             gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
             draws.shadowDraws += 1;
           }
+          for (const d of this.batchDescs) {
+            if (!d.cast) continue;
+            const bmesh = this.meshes[d.mesh];
+            if (!bmesh) continue;
+            const vao = this._batchVao(d.mesh);
+            if (!vao) continue;
+            const sb = this.uShadowBatch;
+            let maskOn = 0; let baseAlpha = 1; let cutoff = 0.5; let uvt = [0, 0, 1, 1]; let albedoTex = this.whiteTex;
+            if (d.mat >= 0 && d.mat < matTotal) {
+              const moff = matBase + d.mat * MATERIAL_STRIDE;
+              const flags = frame[moff + 15] | 0;
+              baseAlpha = frame[moff + 4];
+              cutoff = frame[moff + 21];
+              uvt = [frame[moff + 24], frame[moff + 25], frame[moff + 26], frame[moff + 27]];
+              if ((flags & MAT_FLAG_ALPHA_MASK) !== 0) {
+                maskOn = 1;
+                if ((flags & MAT_FLAG_MAP_ALBEDO) !== 0) {
+                  const entry = this.texCache.get(frame[moff + 16] | 0);
+                  if (entry) albedoTex = entry.tex;
+                }
+              }
+            }
+            gl.useProgram(this.progShadowBatch);
+            gl.uniform1i(sb.u_mask_enabled, maskOn);
+            gl.uniform1f(sb.u_base_alpha, baseAlpha);
+            gl.uniform1f(sb.u_mat_cutoff, cutoff);
+            gl.uniform4f(sb.u_uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+            gl.uniform1i(sb.u_albedo_map, UNIT_SHADOW_ALBEDO);
+            this._bind2D(UNIT_SHADOW_ALBEDO, albedoTex);
+            gl.uniformMatrix4fv(sb.u_light_view_proj, false, frame.subarray(soff + 8, soff + 24));
+            gl.bindVertexArray(vao);
+            gl.drawElementsInstanced(gl.TRIANGLES, bmesh.indexCount, gl.UNSIGNED_INT, 0, d.count);
+            draws.shadowDraws += 1;
+          }
         }
         gl.disable(gl.POLYGON_OFFSET_FILL);
-        this._cacheShadowKey(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev);
+        this._cacheShadowKey(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev, instRev);
       } else {
         this.shadowSkips += 1;
       }
     }
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const postCount = Math.min(frame[117] | 0, 8);
+    const postBase = frame[116] | 0;
+    const postActive = postCount > 0 && viewMode === 0;
+    const linearOut = postActive ? 1 : 0;
+    this._linearOut = linearOut;
+    if (postActive) this._ensurePost(width, height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, postActive ? this.postFbo[0] : null);
     gl.viewport(0, 0, width, height);
 
     gl.disable(gl.DEPTH_TEST);
@@ -882,6 +983,7 @@ export class Renderer {
     {
       const su = this.uSky;
       gl.uniform1i(su.u_bg_mode, bgMode);
+      gl.uniform1i(su.u_linear_out, linearOut);
       gl.uniform3f(su.u_bg_color, frame[26], frame[27], frame[28]);
       gl.uniform1i(su.u_env_map, UNIT_ENV);
       gl.uniform1i(su.u_fog_mode, fogMode);
@@ -941,6 +1043,7 @@ export class Renderer {
     gl.uniform3fv(u.u_hemi_ground, hemiGround);
     gl.uniform1fv(u.u_hemi_intensity, hemiIntensity);
     gl.uniform1i(u.u_view_mode, viewMode);
+    gl.uniform1i(u.u_linear_out, linearOut);
     gl.uniform1f(u.u_time, time);
     gl.uniformMatrix4fv(u.u_view_proj, false, frame.subarray(32, 48));
     gl.uniform1i(u.u_env_active, envActive);
@@ -1082,6 +1185,8 @@ export class Renderer {
     };
     pass(0, opaqueCount, false);
     pass(opaqueCount, instTotal, true);
+    this._drawBatches(frame, matBase, matTotal, draws);
+    this._drawSpritesPointsLines(frame, camFwdX, camFwdY, camFwdZ, camFov, width, height, draws);
 
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
@@ -1106,7 +1211,417 @@ export class Renderer {
       }
     }
 
+    if (postActive) this._runPost(frame, postBase, postCount, width, height);
     gl.bindVertexArray(null);
     this.lastDraws = draws;
+  }
+
+  syncBatches(frame) {
+    const gl = this.gl;
+    const rev = this.engine.instancerRevision();
+    const descBase = frame[104] | 0;
+    const descCount = Math.min(frame[105] | 0, 64);
+    const matOff = frame[106] | 0;
+    const matCount = Math.min(frame[107] | 0, 1024);
+    if (rev === this.instancerRevision && this.batchDescs.length === descCount) return;
+    this.instancerRevision = rev;
+    this.batchDescs = [];
+    for (let i = 0; i < descCount; i++) {
+      const b = descBase + i * 5;
+      this.batchDescs.push({
+        mesh: frame[b] | 0,
+        mat: frame[b + 1] | 0,
+        count: frame[b + 2] | 0,
+        off: frame[b + 3] | 0,
+        cast: (frame[b + 4] | 0) !== 0,
+      });
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.batchInstanceBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, frame.subarray(matOff, matOff + matCount * 16), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    for (const v of this.batchVaos) { if (v) gl.deleteVertexArray(v); }
+    this.batchVaos = [];
+    this._shadowKeyValid = false;
+  }
+
+  _batchVao(meshIdx) {
+    const gl = this.gl;
+    if (this.batchVaos[meshIdx]) return this.batchVaos[meshIdx];
+    const mesh = this.meshes[meshIdx];
+    if (!mesh) return null;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+    for (let a = 0; a < 5; a++) {
+      gl.enableVertexAttribArray(a);
+    }
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_STRIDE, 0);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_STRIDE, 12);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, VERTEX_STRIDE, 24);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, VERTEX_STRIDE, 32);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, VERTEX_STRIDE, 48);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.batchInstanceBuf);
+    for (let a = 5; a < 9; a++) {
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, 4, gl.FLOAT, false, 64, (a - 5) * 16);
+      gl.vertexAttribDivisor(a, 1);
+    }
+    gl.bindVertexArray(null);
+    this.batchVaos[meshIdx] = vao;
+    return vao;
+  }
+
+  _setMatUniforms(u, frame, matBase, matIdx) {
+    const gl = this.gl;
+    let flags = 0;
+    let baseColor = [1, 1, 1, 1];
+    let metallic = 0; let roughness = 0.5;
+    let emissive = [0, 0, 0]; let emissiveStrength = 0;
+    let params = [0, 0, 0, 0]; let matKind = 0;
+    let cutoff = 0.5; let normalScale = 1; let occlusionStrength = 1;
+    let uvTransform = [0, 0, 1, 1]; let mapIds = [0, 0, 0, 0, 0];
+    if (matIdx >= 0) {
+      const moff = matBase + matIdx * MATERIAL_STRIDE;
+      matKind = frame[moff] | 0;
+      baseColor = [frame[moff + 1], frame[moff + 2], frame[moff + 3], frame[moff + 4]];
+      metallic = frame[moff + 5];
+      roughness = frame[moff + 6];
+      emissive = [frame[moff + 7], frame[moff + 8], frame[moff + 9]];
+      emissiveStrength = frame[moff + 10];
+      params = [frame[moff + 11], frame[moff + 12], frame[moff + 13], frame[moff + 14]];
+      flags = frame[moff + 15] | 0;
+      mapIds = [frame[moff + 16] | 0, frame[moff + 17] | 0, frame[moff + 18] | 0, frame[moff + 19] | 0, frame[moff + 20] | 0];
+      cutoff = frame[moff + 21];
+      normalScale = frame[moff + 22];
+      occlusionStrength = frame[moff + 23];
+      uvTransform = [frame[moff + 24], frame[moff + 25], frame[moff + 26], frame[moff + 27]];
+    }
+    gl.uniform1i(u.u_mat_kind, matKind);
+    gl.uniform1i(u.u_mat_flags, flags);
+    gl.uniform4f(u.u_base_color, baseColor[0], baseColor[1], baseColor[2], baseColor[3]);
+    gl.uniform1f(u.u_metallic, metallic);
+    gl.uniform1f(u.u_roughness, roughness);
+    gl.uniform3f(u.u_emissive, emissive[0], emissive[1], emissive[2]);
+    gl.uniform1f(u.u_emissive_strength, emissiveStrength);
+    gl.uniform4f(u.u_params, params[0], params[1], params[2], params[3]);
+    gl.uniform1f(u.u_alpha_cutoff, cutoff);
+    gl.uniform1f(u.u_normal_scale, normalScale);
+    gl.uniform1f(u.u_occlusion_strength, occlusionStrength);
+    gl.uniform4f(u.u_uv_transform, uvTransform[0], uvTransform[1], uvTransform[2], uvTransform[3]);
+    const bindMap = (unit, enabled, id) => {
+      let tex = this.whiteTex;
+      if (enabled && id > 0) {
+        const entry = this.texCache.get(id);
+        if (entry) tex = entry.tex;
+      }
+      this._bind2D(unit, tex);
+    };
+    bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
+    bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
+    bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
+    bindMap(UNIT_OCCLUSION, (flags & MAT_FLAG_MAP_OCCLUSION) !== 0, mapIds[3]);
+    bindMap(UNIT_EMISSIVE, (flags & MAT_FLAG_MAP_EMISSIVE) !== 0, mapIds[4]);
+    return flags;
+  }
+
+  _applyState(flags) {
+    const gl = this.gl;
+    const wantBlend = (flags & MAT_FLAG_ALPHA_BLEND) !== 0 && (flags & MAT_FLAG_ALPHA_MASK) === 0;
+    if (wantBlend) {
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    } else {
+      gl.disable(gl.BLEND);
+    }
+    gl.depthMask(!wantBlend);
+    if ((flags & MAT_FLAG_CULL_BACK) !== 0) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.frontFace(gl.CCW);
+    } else {
+      gl.disable(gl.CULL_FACE);
+    }
+    return wantBlend;
+  }
+
+  _setFrameUniforms(u, frame, width, height) {
+    const gl = this.gl;
+    const lightBase = frame[96] | 0;
+    const lightTotal = Math.min(frame[97] | 0, 32);
+    const shadowBase = frame[102] | 0;
+    const shadowTotal = Math.min(frame[103] | 0, MAX_SHADOWS);
+    gl.uniform3f(u.u_camera_pos, frame[8], frame[9], frame[10]);
+    gl.uniform3f(u.u_ambient_sky, frame[11], frame[12], frame[13]);
+    gl.uniform3f(u.u_ambient_ground, frame[14], frame[15], frame[16]);
+    gl.uniform1f(u.u_ambient_intensity, frame[17]);
+    gl.uniform1i(u.u_shadow_count, shadowTotal);
+    const vp = this._shadowVp;
+    const texel = this._shadowTexel;
+    for (let s = 0; s < shadowTotal; s++) {
+      const soff = shadowBase + s * SHADOW_STRIDE;
+      texel[s * 4] = frame[soff + 1];
+      texel[s * 4 + 1] = frame[soff + 2];
+      texel[s * 4 + 2] = frame[soff + 3];
+      texel[s * 4 + 3] = frame[soff + 4];
+      for (let k = 0; k < 16; k++) vp[s * 16 + k] = frame[soff + 8 + k];
+    }
+    gl.uniformMatrix4fv(u.u_shadow_vp, false, vp);
+    gl.uniform4fv(u.u_shadow_texel, texel);
+    const dirDir = this._dirDir, dirColor = this._dirColor, dirIntensity = this._dirIntensity, dirShadow = this._dirShadow;
+    const pointPos = this._pointPos, pointColor = this._pointColor, pointIntensity = this._pointIntensity, pointRange = this._pointRange;
+    const spotPos = this._spotPos, spotDir = this._spotDir, spotColor = this._spotColor, spotIntensity = this._spotIntensity, spotRange = this._spotRange, spotInner = this._spotInner, spotOuter = this._spotOuter, spotShadow = this._spotShadow;
+    const hemiSky = this._hemiSky, hemiGround = this._hemiGround, hemiIntensity = this._hemiIntensity;
+    let dirCount = 0, pointCount = 0, spotCount = 0, hemiCount = 0;
+    for (let i = 0; i < lightTotal; i++) {
+      const off = lightBase + i * LIGHT_STRIDE;
+      const kind = frame[off] | 0;
+      const slot = frame[off + 16] | 0;
+      if (kind === 0 && dirCount < 4) {
+        const k = dirCount++;
+        for (let j = 0; j < 3; j++) { dirDir[k * 3 + j] = frame[off + 6 + j]; dirColor[k * 3 + j] = frame[off + 9 + j]; }
+        dirIntensity[k] = frame[off + 12]; dirShadow[k] = slot;
+      } else if (kind === 1 && pointCount < 8) {
+        const k = pointCount++;
+        for (let j = 0; j < 3; j++) { pointPos[k * 3 + j] = frame[off + 3 + j]; pointColor[k * 3 + j] = frame[off + 9 + j]; }
+        pointIntensity[k] = frame[off + 12]; pointRange[k] = frame[off + 13];
+      } else if (kind === 2 && spotCount < 8) {
+        const k = spotCount++;
+        for (let j = 0; j < 3; j++) { spotPos[k * 3 + j] = frame[off + 3 + j]; spotDir[k * 3 + j] = frame[off + 6 + j]; spotColor[k * 3 + j] = frame[off + 9 + j]; }
+        spotIntensity[k] = frame[off + 12]; spotRange[k] = frame[off + 13];
+        spotInner[k] = frame[off + 14]; spotOuter[k] = frame[off + 15]; spotShadow[k] = slot;
+      } else if (kind === 3 && hemiCount < 2) {
+        const k = hemiCount++;
+        for (let j = 0; j < 3; j++) { hemiGround[k * 3 + j] = frame[off + 6 + j]; hemiSky[k * 3 + j] = frame[off + 9 + j]; }
+        hemiIntensity[k] = frame[off + 12];
+      }
+    }
+    gl.uniform1i(u.u_dir_count, dirCount);
+    gl.uniform3fv(u.u_dir_direction, dirDir);
+    gl.uniform3fv(u.u_dir_color, dirColor);
+    gl.uniform1fv(u.u_dir_intensity, dirIntensity);
+    gl.uniform1iv(u.u_dir_shadow, dirShadow);
+    gl.uniform1i(u.u_point_count, pointCount);
+    gl.uniform3fv(u.u_point_pos, pointPos);
+    gl.uniform3fv(u.u_point_color, pointColor);
+    gl.uniform1fv(u.u_point_intensity, pointIntensity);
+    gl.uniform1fv(u.u_point_range, pointRange);
+    gl.uniform1i(u.u_spot_count, spotCount);
+    gl.uniform3fv(u.u_spot_pos, spotPos);
+    gl.uniform3fv(u.u_spot_dir, spotDir);
+    gl.uniform3fv(u.u_spot_color, spotColor);
+    gl.uniform1fv(u.u_spot_intensity, spotIntensity);
+    gl.uniform1fv(u.u_spot_range, spotRange);
+    gl.uniform1fv(u.u_spot_inner, spotInner);
+    gl.uniform1fv(u.u_spot_outer, spotOuter);
+    gl.uniform1iv(u.u_spot_shadow, spotShadow);
+    gl.uniform1i(u.u_hemi_count, hemiCount);
+    gl.uniform3fv(u.u_hemi_sky, hemiSky);
+    gl.uniform3fv(u.u_hemi_ground, hemiGround);
+    gl.uniform1fv(u.u_hemi_intensity, hemiIntensity);
+    gl.uniform1i(u.u_view_mode, frame[7] | 0);
+    gl.uniform1f(u.u_time, frame[6]);
+    gl.uniform1i(u.u_env_active, frame[84] | 0);
+    gl.uniform1i(u.u_fog_mode, frame[85] | 0);
+    gl.uniform3f(u.u_fog_color, frame[18], frame[19], frame[20]);
+    gl.uniform1f(u.u_fog_density, frame[21]);
+    gl.uniform1f(u.u_fog_near, frame[22]);
+    gl.uniform1f(u.u_fog_far, frame[23]);
+  }
+
+  _drawBatches(frame, matBase, matTotal, draws) {
+    const gl = this.gl;
+    if (this.batchDescs.length === 0) return;
+    gl.useProgram(this.progBatch);
+    this._setFrameUniforms(this.uBatch, frame, this.canvas.width, this.canvas.height);
+    gl.uniform1i(this.uBatch.u_linear_out, this._linearOut || 0);
+    gl.uniformMatrix4fv(this.uBatch.u_view_proj, false, frame.subarray(32, 48));
+    gl.uniform1i(this.uBatch.u_shadow_map0, UNIT_SHADOW0);
+    gl.uniform1i(this.uBatch.u_shadow_map1, UNIT_SHADOW1);
+    gl.uniform1i(this.uBatch.u_env_map, UNIT_ENV);
+    gl.uniform1i(this.uBatch.u_brdf_lut, UNIT_BRDF);
+    gl.uniform1i(this.uBatch.u_albedo_map, UNIT_ALBEDO);
+    gl.uniform1i(this.uBatch.u_metal_rough_map, UNIT_METAL_ROUGH);
+    gl.uniform1i(this.uBatch.u_normal_map, UNIT_NORMAL);
+    gl.uniform1i(this.uBatch.u_occlusion_map, UNIT_OCCLUSION);
+    gl.uniform1i(this.uBatch.u_emissive_map, UNIT_EMISSIVE);
+    for (const d of this.batchDescs) {
+      const mesh = this.meshes[d.mesh];
+      if (!mesh || d.count <= 0) continue;
+      const vao = this._batchVao(d.mesh);
+      if (!vao) continue;
+      let matIdx = d.mat;
+      if (matTotal > 0) { if (matIdx < 0 || matIdx >= matTotal) matIdx = 0; } else matIdx = -1;
+      const flags = this._setMatUniforms(this.uBatch, frame, matBase, matIdx);
+      const blend = this._applyState(flags);
+      gl.bindVertexArray(vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0, d.count);
+      draws.sceneDraws += 1;
+      if (blend) draws.transparentDraws += 1; else draws.opaqueDraws += 1;
+    }
+  }
+
+  _drawSpritesPointsLines(frame, fx, fy, fz, fov, width, height, draws) {
+    const gl = this.gl;
+    const eye = [frame[8], frame[9], frame[10]];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    const fwd = [fx / fl, fy / fl, fz / fl];
+    const upRef = Math.abs(fwd[1]) > 0.999 ? [0, 0, -1] : [0, 1, 0];
+    const right = [
+      fwd[1] * upRef[2] - fwd[2] * upRef[1],
+      fwd[2] * upRef[0] - fwd[0] * upRef[2],
+      fwd[0] * upRef[1] - fwd[1] * upRef[0],
+    ];
+    const rl = Math.hypot(right[0], right[1], right[2]) || 1;
+    right[0] /= rl; right[1] /= rl; right[2] /= rl;
+    const up = [
+      right[1] * fwd[2] - right[2] * fwd[1],
+      right[2] * fwd[0] - right[0] * fwd[2],
+      right[0] * fwd[1] - right[1] * fwd[0],
+    ];
+    const depthOf = (x, y, z) => (x - eye[0]) * fwd[0] + (y - eye[1]) * fwd[1] + (z - eye[2]) * fwd[2];
+
+    const sprBase = frame[108] | 0;
+    const sprCount = Math.min(frame[109] | 0, 1024);
+    const sprites = [];
+    for (let i = 0; i < sprCount; i++) {
+      const b = sprBase + i * 10;
+      sprites.push({
+        x: frame[b], y: frame[b + 1], z: frame[b + 2], size: frame[b + 3], rot: frame[b + 4],
+        r: frame[b + 5], g: frame[b + 6], bl: frame[b + 7], a: frame[b + 8], tex: frame[b + 9] | 0,
+        d: depthOf(frame[b], frame[b + 1], frame[b + 2]),
+      });
+    }
+    sprites.sort((a, b) => b.d - a.d);
+    if (sprites.length > 0) {
+      gl.useProgram(this.progSprite);
+      gl.uniformMatrix4fv(this.uSprite.u_view_proj, false, frame.subarray(32, 48));
+      gl.uniform3f(this.uSprite.u_cam_right, right[0], right[1], right[2]);
+      gl.uniform3f(this.uSprite.u_cam_up, up[0], up[1], up[2]);
+      gl.uniform1i(this.uSprite.u_map, UNIT_ALBEDO);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+      gl.bindVertexArray(this.emptyVao);
+      for (const sp of sprites) {
+        gl.uniform3f(this.uSprite.u_pos, sp.x, sp.y, sp.z);
+        gl.uniform1f(this.uSprite.u_size, sp.size);
+        gl.uniform1f(this.uSprite.u_rot, sp.rot);
+        gl.uniform4f(this.uSprite.u_color, sp.r, sp.g, sp.bl, sp.a);
+        let tex = this.whiteTex;
+        let has = 0;
+        if (sp.tex > 0) {
+          const entry = this.texCache.get(sp.tex);
+          if (entry) { tex = entry.tex; has = 1; }
+        }
+        gl.uniform1i(this.uSprite.u_has_map, has);
+        this._bind2D(UNIT_ALBEDO, tex);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        draws.sceneDraws += 1;
+        draws.transparentDraws += 1;
+      }
+    }
+
+    const ptBase = frame[110] | 0;
+    const ptCount = Math.min(frame[111] | 0, 4096);
+    if (ptCount > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.pointVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, frame.subarray(ptBase, ptBase + ptCount * 5), gl.DYNAMIC_DRAW);
+      gl.useProgram(this.progPoint);
+      gl.uniformMatrix4fv(this.uPoint.u_view_proj, false, frame.subarray(32, 48));
+      gl.uniform3f(this.uPoint.u_camera_pos, eye[0], eye[1], eye[2]);
+      gl.uniform1f(this.uPoint.u_point_scale, height / (2 * Math.tan(fov * 0.5)));
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.bindVertexArray(this.pointVao);
+      gl.drawArrays(gl.POINTS, 0, ptCount);
+      draws.sceneDraws += 1;
+      draws.transparentDraws += 1;
+    }
+
+    const lnBase = frame[112] | 0;
+    const lnCount = Math.min(frame[113] | 0, 8192);
+    if (lnCount > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.line2Vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, frame.subarray(lnBase, lnBase + lnCount * 4), gl.DYNAMIC_DRAW);
+      gl.useProgram(this.progLine2);
+      gl.uniformMatrix4fv(this.uLine2.u_view_proj, false, frame.subarray(32, 48));
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(false);
+      gl.bindVertexArray(this.line2Vao);
+      gl.drawArrays(gl.LINES, 0, lnCount);
+      draws.lineDraws += 1;
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+    }
+  }
+
+  _ensurePost(w, h) {
+    const gl = this.gl;
+    if (this.postW === w && this.postH === h && this.postFbo[0]) return;
+    for (let i = 0; i < 2; i++) {
+      if (this.postFbo[i]) gl.deleteFramebuffer(this.postFbo[i]);
+      if (this.postTex[i]) gl.deleteTexture(this.postTex[i]);
+      if (this.postDepth[i]) gl.deleteRenderbuffer(this.postDepth[i]);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.postTex[i] = tex;
+      this.postDepth[i] = depth;
+      this.postFbo[i] = fbo;
+    }
+    this.postW = w;
+    this.postH = h;
+    this._bound2D.fill(null);
+    this._activeUnit = -1;
+  }
+
+  _runPost(frame, postBase, postCount, w, h) {
+    const gl = this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.progPost);
+    gl.uniform1i(this.uPost.u_src, 0);
+    gl.uniform2f(this.uPost.u_texel, 1 / w, 1 / h);
+    gl.bindVertexArray(this.emptyVao);
+    let srcTex = this.postTex[0];
+    for (let i = 0; i < postCount; i++) {
+      const b = postBase + i * 8;
+      const last = i === postCount - 1;
+      const dstIdx = 1 - (i % 2);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, last ? null : this.postFbo[dstIdx]);
+      gl.viewport(0, 0, w, h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      this._bound2D[0] = srcTex;
+      this._activeUnit = 0;
+      gl.uniform1i(this.uPost.u_op, frame[b] | 0);
+      gl.uniform1i(this.uPost.u_mode, frame[b + 1] | 0);
+      gl.uniform4f(this.uPost.u_p0, frame[b + 2], frame[b + 3], frame[b + 4], frame[b + 5]);
+      gl.uniform4f(this.uPost.u_p1, frame[b + 6], frame[b + 7], 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!last) srcTex = this.postTex[dstIdx];
+    }
+    gl.depthMask(true);
   }
 }

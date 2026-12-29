@@ -11,7 +11,7 @@
 #include "glio.h"
 #include "glplatform.h"
 
-static const char *const SHADER_FILES[8] = {
+static const char *const SHADER_FILES[18] = {
     "fullscreen.vert.glsl",
     "sky.frag.glsl",
     "shadow.vert.glsl",
@@ -20,6 +20,16 @@ static const char *const SHADER_FILES[8] = {
     "main.frag.glsl",
     "line.vert.glsl",
     "line.frag.glsl",
+    "batch.vert.glsl",
+    "shadow_inst.vert.glsl",
+    "sprite.vert.glsl",
+    "sprite.frag.glsl",
+    "point.vert.glsl",
+    "point.frag.glsl",
+    "line2.vert.glsl",
+    "line2.frag.glsl",
+    "post.vert.glsl",
+    "post.frag.glsl",
 };
 
 enum {
@@ -85,6 +95,7 @@ typedef struct {
     GLint hemi_ground;
     GLint hemi_intensity;
     GLint view_mode;
+    GLint linear_out;
     GLint mat_kind;
     GLint base_color;
     GLint metallic;
@@ -115,6 +126,7 @@ typedef struct {
 
 typedef struct {
     GLint bg_mode;
+    GLint linear_out;
     GLint bg_color;
     GLint env_map;
     GLint fog_mode;
@@ -144,7 +156,15 @@ struct BsGlRenderer {
     GLuint prog_shadow;
     GLuint prog_main;
     GLuint prog_line;
+    GLuint prog_batch;
+    GLuint prog_shadow_batch;
+    GLuint prog_sprite;
+    GLuint prog_point;
+    GLuint prog_line2;
+    GLuint prog_post;
     ShadowUniforms u_shadow;
+    ShadowUniforms u_shadow_batch;
+    MainUniforms u_batch;
     MainUniforms u_main;
     SkyUniforms u_sky;
     LineUniforms u_line;
@@ -198,6 +218,28 @@ struct BsGlRenderer {
     float shadow_cache_models[BSG_FRAME_MAX_INSTANCES * 16];
     unsigned long long shadow_passes;
     unsigned long long shadow_skips;
+
+    GLuint batch_instance_buf;
+    GLuint batch_vao[MAX_MESHES];
+    int batch_mesh[BSG_MAX_BATCHES];
+    int batch_mat[BSG_MAX_BATCHES];
+    int batch_count_arr[BSG_MAX_BATCHES];
+    int batch_off[BSG_MAX_BATCHES];
+    int batch_cast[BSG_MAX_BATCHES];
+    int batch_count;
+    uint32_t instancer_revision;
+    GLuint point_vao;
+    GLuint point_vbo;
+    GLuint line2_vao;
+    GLuint line2_vbo;
+    GLuint post_fbo[2];
+    GLuint post_tex[2];
+    GLuint post_depth[2];
+    int post_w;
+    int post_h;
+    GLint sp_view_proj, sp_cam_right, sp_cam_up, sp_pos, sp_size, sp_rot, sp_color, sp_has_map, sp_map;
+    GLint pt_view_proj, pt_camera_pos, pt_scale;
+    GLint po_src, po_op, po_mode, po_p0, po_p1, po_texel;
 };
 
 static int probe_shader_dir(const char *dir) {
@@ -394,6 +436,72 @@ static GLint uloc(GLuint prog, const char *name) {
     return glGetUniformLocation(prog, name);
 }
 
+static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
+    m->model = uloc(prog, "u_model");
+    m->normal_matrix = uloc(prog, "u_normal_matrix");
+    m->view_proj = uloc(prog, "u_view_proj");
+    m->camera_pos = uloc(prog, "u_camera_pos");
+    m->ambient_sky = uloc(prog, "u_ambient_sky");
+    m->ambient_ground = uloc(prog, "u_ambient_ground");
+    m->ambient_intensity = uloc(prog, "u_ambient_intensity");
+    m->shadow_count = uloc(prog, "u_shadow_count");
+    m->shadow_vp = uloc(prog, "u_shadow_vp");
+    m->shadow_texel = uloc(prog, "u_shadow_texel");
+    m->shadow_map0 = uloc(prog, "u_shadow_map0");
+    m->shadow_map1 = uloc(prog, "u_shadow_map1");
+    m->dir_count = uloc(prog, "u_dir_count");
+    m->dir_direction = uloc(prog, "u_dir_direction");
+    m->dir_color = uloc(prog, "u_dir_color");
+    m->dir_intensity = uloc(prog, "u_dir_intensity");
+    m->dir_shadow = uloc(prog, "u_dir_shadow");
+    m->point_count = uloc(prog, "u_point_count");
+    m->point_pos = uloc(prog, "u_point_pos");
+    m->point_color = uloc(prog, "u_point_color");
+    m->point_intensity = uloc(prog, "u_point_intensity");
+    m->point_range = uloc(prog, "u_point_range");
+    m->spot_count = uloc(prog, "u_spot_count");
+    m->spot_pos = uloc(prog, "u_spot_pos");
+    m->spot_dir = uloc(prog, "u_spot_dir");
+    m->spot_color = uloc(prog, "u_spot_color");
+    m->spot_intensity = uloc(prog, "u_spot_intensity");
+    m->spot_range = uloc(prog, "u_spot_range");
+    m->spot_inner = uloc(prog, "u_spot_inner");
+    m->spot_outer = uloc(prog, "u_spot_outer");
+    m->spot_shadow = uloc(prog, "u_spot_shadow");
+    m->hemi_count = uloc(prog, "u_hemi_count");
+    m->hemi_sky = uloc(prog, "u_hemi_sky");
+    m->hemi_ground = uloc(prog, "u_hemi_ground");
+    m->hemi_intensity = uloc(prog, "u_hemi_intensity");
+    m->view_mode = uloc(prog, "u_view_mode");
+    m->linear_out = uloc(prog, "u_linear_out");
+    m->mat_kind = uloc(prog, "u_mat_kind");
+    m->base_color = uloc(prog, "u_base_color");
+    m->metallic = uloc(prog, "u_metallic");
+    m->roughness = uloc(prog, "u_roughness");
+    m->emissive = uloc(prog, "u_emissive");
+    m->emissive_strength = uloc(prog, "u_emissive_strength");
+    m->params = uloc(prog, "u_params");
+    m->time = uloc(prog, "u_time");
+    m->mat_flags = uloc(prog, "u_mat_flags");
+    m->alpha_cutoff = uloc(prog, "u_alpha_cutoff");
+    m->normal_scale = uloc(prog, "u_normal_scale");
+    m->occlusion_strength = uloc(prog, "u_occlusion_strength");
+    m->uv_transform = uloc(prog, "u_uv_transform");
+    m->env_active = uloc(prog, "u_env_active");
+    m->env_map = uloc(prog, "u_env_map");
+    m->brdf_lut = uloc(prog, "u_brdf_lut");
+    m->albedo_map = uloc(prog, "u_albedo_map");
+    m->metal_rough_map = uloc(prog, "u_metal_rough_map");
+    m->normal_map = uloc(prog, "u_normal_map");
+    m->occlusion_map = uloc(prog, "u_occlusion_map");
+    m->emissive_map = uloc(prog, "u_emissive_map");
+    m->fog_mode = uloc(prog, "u_fog_mode");
+    m->fog_color = uloc(prog, "u_fog_color");
+    m->fog_density = uloc(prog, "u_fog_density");
+    m->fog_near = uloc(prog, "u_fog_near");
+    m->fog_far = uloc(prog, "u_fog_far");
+}
+
 int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err_cap) {
     BsGlRenderer *r = (BsGlRenderer *)calloc(1, sizeof(BsGlRenderer));
     if (!r) {
@@ -424,15 +532,74 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     static const char *const attrib_shadow[3] = { "a_position", "a_unused_slot1", "a_uv" };
     static const char *const attrib_main[5] = { "a_position", "a_normal", "a_uv", "a_tangent", "a_color" };
     static const char *const attrib_line[1] = { "a_position" };
+    static const char *const attrib_batch[9] = { "a_position", "a_normal", "a_uv", "a_tangent", "a_color", "a_model0", "a_model1", "a_model2", "a_model3" };
+    static const char *const attrib_shadow_batch[9] = { "a_position", "a_unused1", "a_uv", "a_unused3", "a_unused4", "a_model0", "a_model1", "a_model2", "a_model3" };
+    static const char *const attrib_point[3] = { "a_position", "a_size", "a_color" };
+    static const char *const attrib_line2[2] = { "a_position", "a_color" };
     if (load_program(dir, SHADER_FILES[0], SHADER_FILES[1], NULL, 0, "Sky", &r->prog_sky, err, err_cap) != 0 ||
         load_program(dir, SHADER_FILES[2], SHADER_FILES[3], attrib_shadow, 3, "Shadow", &r->prog_shadow, err, err_cap) != 0 ||
         load_program(dir, SHADER_FILES[4], SHADER_FILES[5], attrib_main, 5, "Main", &r->prog_main, err, err_cap) != 0 ||
-        load_program(dir, SHADER_FILES[6], SHADER_FILES[7], attrib_line, 1, "Lines", &r->prog_line, err, err_cap) != 0) {
+        load_program(dir, SHADER_FILES[6], SHADER_FILES[7], attrib_line, 1, "Lines", &r->prog_line, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[8], SHADER_FILES[5], attrib_batch, 9, "Batch", &r->prog_batch, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[9], SHADER_FILES[3], attrib_shadow_batch, 9, "ShadowBatch", &r->prog_shadow_batch, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[10], SHADER_FILES[11], NULL, 0, "Sprite", &r->prog_sprite, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[12], SHADER_FILES[13], attrib_point, 3, "Point", &r->prog_point, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[14], SHADER_FILES[15], attrib_line2, 2, "Lines2", &r->prog_line2, err, err_cap) != 0 ||
+        load_program(dir, SHADER_FILES[16], SHADER_FILES[17], NULL, 0, "Post", &r->prog_post, err, err_cap) != 0) {
         *err_code = BSG_ERR_SHADER;
         bsg_renderer_destroy(r);
         return -1;
     }
 
+    r->u_shadow_batch.model = uloc(r->prog_shadow_batch, "u_model");
+    r->u_shadow_batch.light_view_proj = uloc(r->prog_shadow_batch, "u_light_view_proj");
+    r->u_shadow_batch.uv_transform = uloc(r->prog_shadow_batch, "u_uv_transform");
+    r->u_shadow_batch.mask_enabled = uloc(r->prog_shadow_batch, "u_mask_enabled");
+    r->u_shadow_batch.base_alpha = uloc(r->prog_shadow_batch, "u_base_alpha");
+    r->u_shadow_batch.mat_cutoff = uloc(r->prog_shadow_batch, "u_mat_cutoff");
+    r->u_shadow_batch.albedo_map = uloc(r->prog_shadow_batch, "u_albedo_map");
+    r->sp_view_proj = uloc(r->prog_sprite, "u_view_proj");
+    r->sp_cam_right = uloc(r->prog_sprite, "u_cam_right");
+    r->sp_cam_up = uloc(r->prog_sprite, "u_cam_up");
+    r->sp_pos = uloc(r->prog_sprite, "u_pos");
+    r->sp_size = uloc(r->prog_sprite, "u_size");
+    r->sp_rot = uloc(r->prog_sprite, "u_rot");
+    r->sp_color = uloc(r->prog_sprite, "u_color");
+    r->sp_has_map = uloc(r->prog_sprite, "u_has_map");
+    r->sp_map = uloc(r->prog_sprite, "u_map");
+    r->pt_view_proj = uloc(r->prog_point, "u_view_proj");
+    r->pt_camera_pos = uloc(r->prog_point, "u_camera_pos");
+    r->pt_scale = uloc(r->prog_point, "u_point_scale");
+    r->po_src = uloc(r->prog_post, "u_src");
+    r->po_op = uloc(r->prog_post, "u_op");
+    r->po_mode = uloc(r->prog_post, "u_mode");
+    r->po_p0 = uloc(r->prog_post, "u_p0");
+    r->po_p1 = uloc(r->prog_post, "u_p1");
+    r->po_texel = uloc(r->prog_post, "u_texel");
+    glGenBuffers(1, &r->batch_instance_buf);
+    glGenVertexArrays(1, &r->point_vao);
+    glGenBuffers(1, &r->point_vbo);
+    glBindVertexArray(r->point_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, r->point_vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (const void *)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 20, (const void *)12);
+    glEnableVertexAttribArray(2);
+    glVertexAttribIPointer(2, 1, GL_UNSIGNED_INT, 20, (const void *)16);
+    glGenVertexArrays(1, &r->line2_vao);
+    glGenBuffers(1, &r->line2_vbo);
+    glBindVertexArray(r->line2_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, r->line2_vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 16, (const void *)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribIPointer(1, 1, GL_UNSIGNED_INT, 16, (const void *)12);
+    glBindVertexArray(0);
+    r->batch_count = 0;
+    r->instancer_revision = 0;
+    r->post_w = 0;
+    r->post_h = 0;
     r->u_shadow.model = uloc(r->prog_shadow, "u_model");
     r->u_shadow.light_view_proj = uloc(r->prog_shadow, "u_light_view_proj");
     r->u_shadow.uv_transform = uloc(r->prog_shadow, "u_uv_transform");
@@ -443,6 +610,7 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
 
     SkyUniforms *sk = &r->u_sky;
     sk->bg_mode = uloc(r->prog_sky, "u_bg_mode");
+    sk->linear_out = uloc(r->prog_sky, "u_linear_out");
     sk->bg_color = uloc(r->prog_sky, "u_bg_color");
     sk->env_map = uloc(r->prog_sky, "u_env_map");
     sk->fog_mode = uloc(r->prog_sky, "u_fog_mode");
@@ -454,69 +622,8 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     sk->cam_aspect = uloc(r->prog_sky, "u_cam_aspect");
     sk->cam_kind = uloc(r->prog_sky, "u_cam_kind");
 
-    MainUniforms *m = &r->u_main;
-    m->model = uloc(r->prog_main, "u_model");
-    m->normal_matrix = uloc(r->prog_main, "u_normal_matrix");
-    m->view_proj = uloc(r->prog_main, "u_view_proj");
-    m->camera_pos = uloc(r->prog_main, "u_camera_pos");
-    m->ambient_sky = uloc(r->prog_main, "u_ambient_sky");
-    m->ambient_ground = uloc(r->prog_main, "u_ambient_ground");
-    m->ambient_intensity = uloc(r->prog_main, "u_ambient_intensity");
-    m->shadow_count = uloc(r->prog_main, "u_shadow_count");
-    m->shadow_vp = uloc(r->prog_main, "u_shadow_vp");
-    m->shadow_texel = uloc(r->prog_main, "u_shadow_texel");
-    m->shadow_map0 = uloc(r->prog_main, "u_shadow_map0");
-    m->shadow_map1 = uloc(r->prog_main, "u_shadow_map1");
-    m->dir_count = uloc(r->prog_main, "u_dir_count");
-    m->dir_direction = uloc(r->prog_main, "u_dir_direction");
-    m->dir_color = uloc(r->prog_main, "u_dir_color");
-    m->dir_intensity = uloc(r->prog_main, "u_dir_intensity");
-    m->dir_shadow = uloc(r->prog_main, "u_dir_shadow");
-    m->point_count = uloc(r->prog_main, "u_point_count");
-    m->point_pos = uloc(r->prog_main, "u_point_pos");
-    m->point_color = uloc(r->prog_main, "u_point_color");
-    m->point_intensity = uloc(r->prog_main, "u_point_intensity");
-    m->point_range = uloc(r->prog_main, "u_point_range");
-    m->spot_count = uloc(r->prog_main, "u_spot_count");
-    m->spot_pos = uloc(r->prog_main, "u_spot_pos");
-    m->spot_dir = uloc(r->prog_main, "u_spot_dir");
-    m->spot_color = uloc(r->prog_main, "u_spot_color");
-    m->spot_intensity = uloc(r->prog_main, "u_spot_intensity");
-    m->spot_range = uloc(r->prog_main, "u_spot_range");
-    m->spot_inner = uloc(r->prog_main, "u_spot_inner");
-    m->spot_outer = uloc(r->prog_main, "u_spot_outer");
-    m->spot_shadow = uloc(r->prog_main, "u_spot_shadow");
-    m->hemi_count = uloc(r->prog_main, "u_hemi_count");
-    m->hemi_sky = uloc(r->prog_main, "u_hemi_sky");
-    m->hemi_ground = uloc(r->prog_main, "u_hemi_ground");
-    m->hemi_intensity = uloc(r->prog_main, "u_hemi_intensity");
-    m->view_mode = uloc(r->prog_main, "u_view_mode");
-    m->mat_kind = uloc(r->prog_main, "u_mat_kind");
-    m->base_color = uloc(r->prog_main, "u_base_color");
-    m->metallic = uloc(r->prog_main, "u_metallic");
-    m->roughness = uloc(r->prog_main, "u_roughness");
-    m->emissive = uloc(r->prog_main, "u_emissive");
-    m->emissive_strength = uloc(r->prog_main, "u_emissive_strength");
-    m->params = uloc(r->prog_main, "u_params");
-    m->time = uloc(r->prog_main, "u_time");
-    m->mat_flags = uloc(r->prog_main, "u_mat_flags");
-    m->alpha_cutoff = uloc(r->prog_main, "u_alpha_cutoff");
-    m->normal_scale = uloc(r->prog_main, "u_normal_scale");
-    m->occlusion_strength = uloc(r->prog_main, "u_occlusion_strength");
-    m->uv_transform = uloc(r->prog_main, "u_uv_transform");
-    m->env_active = uloc(r->prog_main, "u_env_active");
-    m->env_map = uloc(r->prog_main, "u_env_map");
-    m->brdf_lut = uloc(r->prog_main, "u_brdf_lut");
-    m->albedo_map = uloc(r->prog_main, "u_albedo_map");
-    m->metal_rough_map = uloc(r->prog_main, "u_metal_rough_map");
-    m->normal_map = uloc(r->prog_main, "u_normal_map");
-    m->occlusion_map = uloc(r->prog_main, "u_occlusion_map");
-    m->emissive_map = uloc(r->prog_main, "u_emissive_map");
-    m->fog_mode = uloc(r->prog_main, "u_fog_mode");
-    m->fog_color = uloc(r->prog_main, "u_fog_color");
-    m->fog_density = uloc(r->prog_main, "u_fog_density");
-    m->fog_near = uloc(r->prog_main, "u_fog_near");
-    m->fog_far = uloc(r->prog_main, "u_fog_far");
+    collect_main_uniforms(r->prog_main, &r->u_main);
+    collect_main_uniforms(r->prog_batch, &r->u_batch);
 
     r->u_line.view_proj = uloc(r->prog_line, "u_view_proj");
     r->u_line.color = uloc(r->prog_line, "u_color");
@@ -1025,6 +1132,380 @@ static GLuint map_tex(BsGlRenderer *r, int enabled, int id) {
     return r->white_tex;
 }
 
+
+static void sync_batches(BsGlRenderer *r, const struct bloodstone_World *world, const float *frame) {
+    uint32_t rev = bs_api.instancer_revision(world);
+    if (rev == r->instancer_revision && r->batch_count == (int)frame[BSG_HDR_BATCH_COUNT]) return;
+    r->instancer_revision = rev;
+    int desc_base = (int)frame[BSG_HDR_BATCH_OFFSET];
+    int desc_count = (int)frame[BSG_HDR_BATCH_COUNT];
+    if (desc_count < 0) desc_count = 0;
+    if (desc_count > BSG_MAX_BATCHES) desc_count = BSG_MAX_BATCHES;
+    int mat_off = (int)frame[BSG_HDR_BATCH_MATRIX_OFFSET];
+    int mat_count = (int)frame[BSG_HDR_BATCH_MATRIX_COUNT];
+    if (mat_count < 0) mat_count = 0;
+    if (mat_count > BSG_MAX_BATCH_INSTANCES) mat_count = BSG_MAX_BATCH_INSTANCES;
+    r->batch_count = desc_count;
+    for (int i = 0; i < desc_count; i++) {
+        const float *d = frame + desc_base + i * BSG_FRAME_BATCH_WORDS;
+        r->batch_mesh[i] = (int)d[0];
+        r->batch_mat[i] = (int)d[1];
+        r->batch_count_arr[i] = (int)d[2];
+        r->batch_off[i] = (int)d[3];
+        r->batch_cast[i] = (int)d[4];
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, r->batch_instance_buf);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)mat_count * 16 * sizeof(float)), frame + mat_off, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    for (int i = 0; i < MAX_MESHES; i++) {
+        if (r->batch_vao[i]) { glDeleteVertexArrays(1, &r->batch_vao[i]); r->batch_vao[i] = 0; }
+    }
+    r->shadow_cache_valid = 0;
+}
+
+static GLuint batch_vao(BsGlRenderer *r, int mesh_idx) {
+    if (mesh_idx < 0 || mesh_idx >= MAX_MESHES) return 0;
+    if (r->batch_vao[mesh_idx]) return r->batch_vao[mesh_idx];
+    if (!r->meshes[mesh_idx].vao) return 0;
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->meshes[mesh_idx].ibo);
+    glBindBuffer(GL_ARRAY_BUFFER, r->meshes[mesh_idx].vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 64, (const void *)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 64, (const void *)12);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 64, (const void *)24);
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 64, (const void *)32);
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 64, (const void *)48);
+    glBindBuffer(GL_ARRAY_BUFFER, r->batch_instance_buf);
+    for (int a = 5; a < 9; a++) {
+        glEnableVertexAttribArray(a);
+        glVertexAttribPointer(a, 4, GL_FLOAT, GL_FALSE, 64, (const void *)(uintptr_t)((a - 5) * 16));
+        glVertexAttribDivisor(a, 1);
+    }
+    glBindVertexArray(0);
+    r->batch_vao[mesh_idx] = vao;
+    return vao;
+}
+
+static void ensure_post(BsGlRenderer *r, int w, int h) {
+    if (r->post_w == w && r->post_h == h && r->post_fbo[0]) return;
+    for (int i = 0; i < 2; i++) {
+        if (r->post_fbo[i]) glDeleteFramebuffers(1, &r->post_fbo[i]);
+        if (r->post_tex[i]) glDeleteTextures(1, &r->post_tex[i]);
+        if (r->post_depth[i]) glDeleteRenderbuffers(1, &r->post_depth[i]);
+        glGenTextures(1, &r->post_tex[i]);
+        glBindTexture(GL_TEXTURE_2D, r->post_tex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenRenderbuffers(1, &r->post_depth[i]);
+        glBindRenderbuffer(GL_RENDERBUFFER, r->post_depth[i]);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        glGenFramebuffers(1, &r->post_fbo[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->post_fbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->post_tex[i], 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->post_depth[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    r->post_w = w;
+    r->post_h = h;
+    memset(r->bound_2d, 0, sizeof(r->bound_2d));
+    r->active_unit = -1;
+}
+
+
+static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int width, int height) {
+    int light_base = (int)frame[BSG_HDR_SECTION_TABLE + 0];
+    int light_count = (int)frame[BSG_HDR_SECTION_TABLE + 1];
+    if (light_count > 32) light_count = 32;
+    int shadow_base = (int)frame[BSG_HDR_SECTION_TABLE + 6];
+    int shadow_count = (int)frame[BSG_HDR_SECTION_TABLE + 7];
+    if (shadow_count > BSG_FRAME_MAX_SHADOWS) shadow_count = BSG_FRAME_MAX_SHADOWS;
+    glUniform3f(u->camera_pos, frame[8], frame[9], frame[10]);
+    glUniform3f(u->ambient_sky, frame[11], frame[12], frame[13]);
+    glUniform3f(u->ambient_ground, frame[14], frame[15], frame[16]);
+    glUniform1f(u->ambient_intensity, frame[17]);
+    glUniform1i(u->shadow_count, shadow_count);
+    float vp[BSG_FRAME_MAX_SHADOWS * 16];
+    float texel[BSG_FRAME_MAX_SHADOWS * 4];
+    memset(vp, 0, sizeof(vp));
+    memset(texel, 0, sizeof(texel));
+    for (int s = 0; s < shadow_count; s++) {
+        int soff = shadow_base + s * BSG_FRAME_SHADOW_STRIDE;
+        for (int k = 0; k < 4; k++) texel[s * 4 + k] = frame[soff + 1 + k];
+        for (int k = 0; k < 16; k++) vp[s * 16 + k] = frame[soff + 8 + k];
+    }
+    glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS, GL_FALSE, vp);
+    glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, texel);
+    float dir_dir[12], dir_col[12], dir_int[4]; int dir_sh[4];
+    float pt_pos[24], pt_col[24], pt_int[8], pt_range[8];
+    float sp_pos[24], sp_dir[24], sp_col[24], sp_int[8], sp_range[8], sp_inner[8], sp_outer[8]; int sp_sh[8];
+    float hm_sky[6], hm_ground[6], hm_int[2];
+    memset(dir_dir, 0, sizeof(dir_dir)); memset(dir_col, 0, sizeof(dir_col)); memset(dir_int, 0, sizeof(dir_int)); memset(dir_sh, 0, sizeof(dir_sh));
+    memset(pt_pos, 0, sizeof(pt_pos)); memset(pt_col, 0, sizeof(pt_col)); memset(pt_int, 0, sizeof(pt_int)); memset(pt_range, 0, sizeof(pt_range));
+    memset(sp_pos, 0, sizeof(sp_pos)); memset(sp_dir, 0, sizeof(sp_dir)); memset(sp_col, 0, sizeof(sp_col)); memset(sp_int, 0, sizeof(sp_int));
+    memset(sp_range, 0, sizeof(sp_range)); memset(sp_inner, 0, sizeof(sp_inner)); memset(sp_outer, 0, sizeof(sp_outer)); memset(sp_sh, 0, sizeof(sp_sh));
+    memset(hm_sky, 0, sizeof(hm_sky)); memset(hm_ground, 0, sizeof(hm_ground)); memset(hm_int, 0, sizeof(hm_int));
+    int dn = 0, pn = 0, sn = 0, hn = 0;
+    for (int i = 0; i < light_count; i++) {
+        int off = light_base + i * BSG_FRAME_LIGHT_STRIDE;
+        int kind = (int)frame[off];
+        int slot = (int)frame[off + 16];
+        if (kind == 0 && dn < 4) {
+            int k = dn++;
+            for (int j = 0; j < 3; j++) { dir_dir[k * 3 + j] = frame[off + 6 + j]; dir_col[k * 3 + j] = frame[off + 9 + j]; }
+            dir_int[k] = frame[off + 12]; dir_sh[k] = slot;
+        } else if (kind == 1 && pn < 8) {
+            int k = pn++;
+            for (int j = 0; j < 3; j++) { pt_pos[k * 3 + j] = frame[off + 3 + j]; pt_col[k * 3 + j] = frame[off + 9 + j]; }
+            pt_int[k] = frame[off + 12]; pt_range[k] = frame[off + 13];
+        } else if (kind == 2 && sn < 8) {
+            int k = sn++;
+            for (int j = 0; j < 3; j++) { sp_pos[k * 3 + j] = frame[off + 3 + j]; sp_dir[k * 3 + j] = frame[off + 6 + j]; sp_col[k * 3 + j] = frame[off + 9 + j]; }
+            sp_int[k] = frame[off + 12]; sp_range[k] = frame[off + 13]; sp_inner[k] = frame[off + 14]; sp_outer[k] = frame[off + 15]; sp_sh[k] = slot;
+        } else if (kind == 3 && hn < 2) {
+            int k = hn++;
+            for (int j = 0; j < 3; j++) { hm_ground[k * 3 + j] = frame[off + 6 + j]; hm_sky[k * 3 + j] = frame[off + 9 + j]; }
+            hm_int[k] = frame[off + 12];
+        }
+    }
+    glUniform1i(u->dir_count, dn);
+    glUniform3fv(u->dir_direction, 4, dir_dir);
+    glUniform3fv(u->dir_color, 4, dir_col);
+    glUniform1fv(u->dir_intensity, 4, dir_int);
+    glUniform1iv(u->dir_shadow, 4, dir_sh);
+    glUniform1i(u->point_count, pn);
+    glUniform3fv(u->point_pos, 8, pt_pos);
+    glUniform3fv(u->point_color, 8, pt_col);
+    glUniform1fv(u->point_intensity, 8, pt_int);
+    glUniform1fv(u->point_range, 8, pt_range);
+    glUniform1i(u->spot_count, sn);
+    glUniform3fv(u->spot_pos, 8, sp_pos);
+    glUniform3fv(u->spot_dir, 8, sp_dir);
+    glUniform3fv(u->spot_color, 8, sp_col);
+    glUniform1fv(u->spot_intensity, 8, sp_int);
+    glUniform1fv(u->spot_range, 8, sp_range);
+    glUniform1fv(u->spot_inner, 8, sp_inner);
+    glUniform1fv(u->spot_outer, 8, sp_outer);
+    glUniform1iv(u->spot_shadow, 8, sp_sh);
+    glUniform1i(u->hemi_count, hn);
+    glUniform3fv(u->hemi_sky, 2, hm_sky);
+    glUniform3fv(u->hemi_ground, 2, hm_ground);
+    glUniform1fv(u->hemi_intensity, 2, hm_int);
+    glUniform1i(u->view_mode, (int)frame[7]);
+    glUniform1f(u->time, frame[6]);
+    glUniform1i(u->env_active, (int)frame[84]);
+    glUniform1i(u->fog_mode, (int)frame[85]);
+    glUniform3f(u->fog_color, frame[18], frame[19], frame[20]);
+    glUniform1f(u->fog_density, frame[21]);
+    glUniform1f(u->fog_near, frame[22]);
+    glUniform1f(u->fog_far, frame[23]);
+    (void)width; (void)height;
+}
+
+static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int mat_base, int mat_idx) {
+    int flags = 0;
+    float bc[4] = {1,1,1,1}; float met = 0, rough = 0.5f; float em[3] = {0,0,0}; float ems = 0;
+    float params[4] = {0,0,0,0}; int kind = 0; float cutoff = 0.5f, ns = 1, os = 1; float uvt[4] = {0,0,1,1};
+    int maps[5] = {0,0,0,0,0};
+    if (mat_idx >= 0) {
+        const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
+        kind = (int)M[0];
+        for (int j = 0; j < 4; j++) bc[j] = M[1 + j];
+        met = M[5]; rough = M[6];
+        for (int j = 0; j < 3; j++) em[j] = M[7 + j];
+        ems = M[10];
+        for (int j = 0; j < 4; j++) params[j] = M[11 + j];
+        flags = (int)M[15];
+        for (int j = 0; j < 5; j++) maps[j] = (int)M[16 + j];
+        cutoff = M[21]; ns = M[22]; os = M[23];
+        for (int j = 0; j < 4; j++) uvt[j] = M[24 + j];
+    }
+    glUniform1i(u->mat_kind, kind);
+    glUniform1i(u->mat_flags, flags);
+    glUniform4f(u->base_color, bc[0], bc[1], bc[2], bc[3]);
+    glUniform1f(u->metallic, met);
+    glUniform1f(u->roughness, rough);
+    glUniform3f(u->emissive, em[0], em[1], em[2]);
+    glUniform1f(u->emissive_strength, ems);
+    glUniform4f(u->params, params[0], params[1], params[2], params[3]);
+    glUniform1f(u->alpha_cutoff, cutoff);
+    glUniform1f(u->normal_scale, ns);
+    glUniform1f(u->occlusion_strength, os);
+    glUniform4f(u->uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+    for (int j = 0; j < 5; j++) {
+        GLuint tex = r->white_tex;
+        if ((flags & (16 << j)) && maps[j] > 0 && maps[j] < MAX_TEXTURES && r->tex[maps[j]]) tex = r->tex[maps[j]];
+        bind_2d(r, 4 + j, tex);
+    }
+    return flags;
+}
+
+static void apply_state_gl(int flags) {
+    int want_blend = (flags & 2) && !(flags & 1);
+    if (want_blend) {
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    glDepthMask(want_blend ? GL_FALSE : GL_TRUE);
+    if (flags & 4) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); glFrontFace(GL_CCW); }
+    else glDisable(GL_CULL_FACE);
+}
+
+static void draw_batches_gl(BsGlRenderer *r, const float *frame, int mat_base, int mat_count, int width, int height, int linear_out) {
+    if (r->batch_count == 0) return;
+    glUseProgram(r->prog_batch);
+    set_frame_uniforms_gl(r, &r->u_batch, frame, width, height);
+    glUniform1i(r->u_batch.linear_out, linear_out);
+    glUniformMatrix4fv(r->u_batch.view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
+    glUniform1i(r->u_batch.shadow_map0, 0);
+    glUniform1i(r->u_batch.shadow_map1, 1);
+    glUniform1i(r->u_batch.env_map, 2);
+    glUniform1i(r->u_batch.brdf_lut, 3);
+    glUniform1i(r->u_batch.albedo_map, 4);
+    glUniform1i(r->u_batch.metal_rough_map, 5);
+    glUniform1i(r->u_batch.normal_map, 6);
+    glUniform1i(r->u_batch.occlusion_map, 7);
+    glUniform1i(r->u_batch.emissive_map, 8);
+    for (int i = 0; i < r->batch_count; i++) {
+        int mesh = r->batch_mesh[i];
+        int count = r->batch_count_arr[i];
+        if (mesh < 0 || mesh >= MAX_MESHES || !r->meshes[mesh].vao || count <= 0) continue;
+        GLuint vao = batch_vao(r, mesh);
+        if (!vao) continue;
+        int mat_idx = r->batch_mat[i];
+        if (mat_count > 0) { if (mat_idx < 0 || mat_idx >= mat_count) mat_idx = 0; } else mat_idx = -1;
+        int flags = set_mat_uniforms_gl(r, &r->u_batch, frame, mat_base, mat_idx);
+        apply_state_gl(flags);
+        glBindVertexArray(vao);
+        glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)r->meshes[mesh].index_count, GL_UNSIGNED_INT, (const void *)0, (GLsizei)count);
+    }
+}
+
+static void draw_sprites_points_lines_gl(BsGlRenderer *r, const struct bloodstone_World *world, const float *frame, int width, int height) {
+    float fx = frame[8], fy = frame[9], fz = frame[10];
+    float cam[20];
+    memset(cam, 0, sizeof(cam));
+    bs_api.camera_info(world, (int32_t)bs_api.camera_active(world), cam, 20);
+    (void)fx; (void)fy; (void)fz;
+    float fwd[3] = {cam[14], cam[15], cam[16]};
+    float fl = sqrtf(fwd[0]*fwd[0]+fwd[1]*fwd[1]+fwd[2]*fwd[2]);
+    if (fl < 1e-6f) fl = 1;
+    fwd[0]/=fl; fwd[1]/=fl; fwd[2]/=fl;
+    float upref[3] = {0,1,0};
+    if (fabsf(fwd[1]) > 0.999f) { upref[0]=0; upref[1]=0; upref[2]=-1; }
+    float right[3] = { fwd[1]*upref[2]-fwd[2]*upref[1], fwd[2]*upref[0]-fwd[0]*upref[2], fwd[0]*upref[1]-fwd[1]*upref[0] };
+    float rl = sqrtf(right[0]*right[0]+right[1]*right[1]+right[2]*right[2]);
+    if (rl < 1e-6f) rl = 1;
+    right[0]/=rl; right[1]/=rl; right[2]/=rl;
+    float up[3] = { right[1]*fwd[2]-right[2]*fwd[1], right[2]*fwd[0]-right[0]*fwd[2], right[0]*fwd[1]-right[1]*fwd[0] };
+    int spr_base = (int)frame[BSG_HDR_SPRITE_OFFSET];
+    int spr_count = (int)frame[BSG_HDR_SPRITE_COUNT];
+    if (spr_count > BSG_MAX_SPRITES) spr_count = BSG_MAX_SPRITES;
+    if (spr_count > 0) {
+        glUseProgram(r->prog_sprite);
+        glUniformMatrix4fv(r->sp_view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
+        glUniform3f(r->sp_cam_right, right[0], right[1], right[2]);
+        glUniform3f(r->sp_cam_up, up[0], up[1], up[2]);
+        glUniform1i(r->sp_map, 4);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        glBindVertexArray(r->empty_vao);
+        for (int i = 0; i < spr_count; i++) {
+            const float *sp = frame + spr_base + i * BSG_FRAME_SPRITE_WORDS;
+            glUniform3f(r->sp_pos, sp[0], sp[1], sp[2]);
+            glUniform1f(r->sp_size, sp[3]);
+            glUniform1f(r->sp_rot, sp[4]);
+            glUniform4f(r->sp_color, sp[5], sp[6], sp[7], sp[8]);
+            int texid = (int)sp[9];
+            GLuint tex = r->white_tex; int has = 0;
+            if (texid > 0 && texid < MAX_TEXTURES && r->tex[texid]) { tex = r->tex[texid]; has = 1; }
+            glUniform1i(r->sp_has_map, has);
+            bind_2d(r, 4, tex);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
+    }
+    int pt_base = (int)frame[BSG_HDR_POINT_OFFSET];
+    int pt_count = (int)frame[BSG_HDR_POINT_COUNT];
+    if (pt_count > BSG_MAX_POINTS) pt_count = BSG_MAX_POINTS;
+    if (pt_count > 0) {
+        glBindBuffer(GL_ARRAY_BUFFER, r->point_vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)pt_count * 5 * sizeof(float)), frame + pt_base, GL_DYNAMIC_DRAW);
+        glUseProgram(r->prog_point);
+        glUniformMatrix4fv(r->pt_view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
+        glUniform3f(r->pt_camera_pos, frame[8], frame[9], frame[10]);
+        glUniform1f(r->pt_scale, (float)height / (2.0f * tanf(cam[10] * 0.5f)));
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glBindVertexArray(r->point_vao);
+        glEnable(GL_PROGRAM_POINT_SIZE);
+        glDrawArrays(GL_POINTS, 0, pt_count);
+        glDisable(GL_PROGRAM_POINT_SIZE);
+    }
+    int ln_base = (int)frame[BSG_HDR_LINE_OFFSET];
+    int ln_count = (int)frame[BSG_HDR_LINE_COUNT];
+    if (ln_count > BSG_MAX_LINE_VERTS) ln_count = BSG_MAX_LINE_VERTS;
+    if (ln_count > 0) {
+        glBindBuffer(GL_ARRAY_BUFFER, r->line2_vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)ln_count * 4 * sizeof(float)), frame + ln_base, GL_DYNAMIC_DRAW);
+        glUseProgram(r->prog_line2);
+        glUniformMatrix4fv(r->u_line.view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+        glBindVertexArray(r->line2_vao);
+        glDrawArrays(GL_LINES, 0, ln_count);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
+    }
+}
+
+static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int post_count, int width, int height, GLuint final_fbo) {
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(r->prog_post);
+    glUniform1i(r->po_src, 0);
+    glUniform2f(r->po_texel, 1.0f / (float)width, 1.0f / (float)height);
+    glBindVertexArray(r->empty_vao);
+    GLuint src = r->post_tex[0];
+    for (int i = 0; i < post_count; i++) {
+        const float *pp = frame + post_base + i * BSG_FRAME_POST_WORDS;
+        int last = (i == post_count - 1);
+        GLuint dst = last ? final_fbo : r->post_fbo[1 - (i % 2)];
+        glBindFramebuffer(GL_FRAMEBUFFER, dst);
+        glViewport(0, 0, width, height);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, src);
+        r->bound_2d[0] = src;
+        r->active_unit = 0;
+        glUniform1i(r->po_op, (int)pp[0]);
+        glUniform1i(r->po_mode, (int)pp[1]);
+        glUniform4f(r->po_p0, pp[2], pp[3], pp[4], pp[5]);
+        glUniform4f(r->po_p1, pp[6], pp[7], 0, 0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (!last) src = r->post_tex[1 - (i % 2)];
+    }
+    glDepthMask(GL_TRUE);
+}
+
 int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, const float *frame, int selection,
                         int width, int height) {
     if (width <= 0 || height <= 0) {
@@ -1058,6 +1539,14 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
 
     sync_textures(r, world);
     sync_environment(r, world);
+    sync_batches(r, world, frame);
+    int post_count = (int)frame[BSG_HDR_POST_COUNT];
+    int post_base = (int)frame[BSG_HDR_POST_OFFSET];
+    if (post_count < 0) post_count = 0;
+    if (post_count > BSG_MAX_POST) post_count = BSG_MAX_POST;
+    int post_active = post_count > 0 && view_mode == 0;
+    if (post_active) ensure_post(r, width, height);
+    int linear_out = post_active ? 1 : 0;
     GLuint env_cube = env_cube_for_frame(r, frame);
     float cam_info[20];
     memset(cam_info, 0, sizeof(cam_info));
@@ -1266,6 +1755,32 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     glDrawElements(GL_TRIANGLES, (GLsizei)r->meshes[mesh].index_count, GL_UNSIGNED_INT,
                                    (const void *)0);
                 }
+                for (int bi = 0; bi < r->batch_count; bi++) {
+                    if (!r->batch_cast[bi]) continue;
+                    int bm = r->batch_mesh[bi];
+                    if (bm < 0 || bm >= MAX_MESHES || !r->meshes[bm].vao) continue;
+                    GLuint bvao = batch_vao(r, bm);
+                    if (!bvao) continue;
+                    int bmat = r->batch_mat[bi];
+                    if (bmat < 0 || bmat >= mat_count) bmat = 0;
+                    const float *BM = frame + mat_base + bmat * BSG_FRAME_MATERIAL_STRIDE;
+                    int bflags = (int)BM[BSG_MAT_FLAGS];
+                    glUseProgram(r->prog_shadow_batch);
+                    glUniform1i(r->u_shadow_batch.mask_enabled, (bflags & 1) ? 1 : 0);
+                    glUniform1f(r->u_shadow_batch.base_alpha, BM[4]);
+                    glUniform1f(r->u_shadow_batch.mat_cutoff, BM[21]);
+                    glUniform4f(r->u_shadow_batch.uv_transform, BM[24], BM[25], BM[26], BM[27]);
+                    glUniform1i(r->u_shadow_batch.albedo_map, 2);
+                    GLuint balbedo = r->white_tex;
+                    if ((bflags & 1) && (bflags & 16)) {
+                        int aid = (int)BM[16];
+                        if (aid > 0 && aid < MAX_TEXTURES && r->tex[aid]) balbedo = r->tex[aid];
+                    }
+                    bind_2d(r, 2, balbedo);
+                    glUniformMatrix4fv(r->u_shadow_batch.light_view_proj, 1, GL_FALSE, shadow_vp + s * 16);
+                    glBindVertexArray(bvao);
+                    glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)r->meshes[bm].index_count, GL_UNSIGNED_INT, (const void *)0, (GLsizei)r->batch_count_arr[bi]);
+                }
                 glDisable(GL_POLYGON_OFFSET_FILL);
             }
             r->shadow_cache_valid = 1;
@@ -1292,7 +1807,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, r->target_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, post_active ? r->post_fbo[0] : r->target_fbo);
     glViewport(0, 0, width, height);
 
     glDisable(GL_DEPTH_TEST);
@@ -1303,6 +1818,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     {
         SkyUniforms *su = &r->u_sky;
         glUniform1i(su->bg_mode, bg_mode);
+        glUniform1i(su->linear_out, linear_out);
         glUniform3f(su->bg_color, frame[BSG_HDR_BG_COLOR], frame[BSG_HDR_BG_COLOR + 1], frame[BSG_HDR_BG_COLOR + 2]);
         glUniform1i(su->env_map, 2);
         glUniform1i(su->fog_mode, fog_mode);
@@ -1374,6 +1890,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         glUniform1fv(u->hemi_intensity, hm_n, hm_int);
     }
     glUniform1i(u->view_mode, view_mode);
+    glUniform1i(u->linear_out, linear_out);
     glUniform1f(u->time, time);
     glUniformMatrix4fv(u->view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
     glUniform1i(u->env_active, env_active);
@@ -1505,6 +2022,8 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             glDrawElements(GL_TRIANGLES, (GLsizei)r->meshes[mesh_idx].index_count, GL_UNSIGNED_INT, (const void *)0);
         }
     }
+    draw_batches_gl(r, frame, mat_base, mat_count, width, height, linear_out);
+    draw_sprites_points_lines_gl(r, world, frame, width, height);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
     glDepthMask(GL_TRUE);
@@ -1527,6 +2046,9 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
+    if (post_active) {
+        run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo);
+    }
     glBindVertexArray(0);
     return 0;
 }

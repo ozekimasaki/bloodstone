@@ -76,6 +76,7 @@ typedef void (*PFNGLBUFFERSUBDATAPROC)(GLenum, GLintptr, GLsizeiptr, const void 
 typedef void (*PFNGLDELETEBUFFERSPROC)(GLsizei, const GLuint *);
 typedef void (*PFNGLENABLEVERTEXATTRIBARRAYPROC)(GLuint);
 typedef void (*PFNGLVERTEXATTRIBPOINTERPROC)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
+typedef void (*PFNGLVERTEXATTRIBIPOINTERPROC)(GLuint, GLint, GLenum, GLsizei, const void *);
 typedef void (*PFNGLGENTEXTURESPROC)(GLsizei, GLuint *);
 typedef void (*PFNGLBINDTEXTUREPROC)(GLenum, GLuint);
 typedef void (*PFNGLTEXIMAGE2DPROC)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
@@ -96,6 +97,8 @@ typedef void (*PFNGLDELETEFRAMEBUFFERSPROC)(GLsizei, const GLuint *);
 typedef void (*PFNGLDELETERENDERBUFFERSPROC)(GLsizei, const GLuint *);
 typedef void (*PFNGLDRAWARRAYSPROC)(GLenum, GLint, GLsizei);
 typedef void (*PFNGLDRAWELEMENTSPROC)(GLenum, GLsizei, GLenum, const void *);
+typedef void (*PFNGLDRAWELEMENTSINSTANCEDPROC)(GLenum, GLsizei, GLenum, const void *, GLsizei);
+typedef void (*PFNGLVERTEXATTRIBDIVISORPROC)(GLuint, GLuint);
 typedef void (*PFNGLREADPIXELSPROC)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
 typedef void (*PFNGLFINISHPROC)(void);
 
@@ -155,6 +158,7 @@ typedef void (*PFNGLFINISHPROC)(void);
     X(PFNGLDELETEBUFFERSPROC, glDeleteBuffers) \
     X(PFNGLENABLEVERTEXATTRIBARRAYPROC, glEnableVertexAttribArray) \
     X(PFNGLVERTEXATTRIBPOINTERPROC, glVertexAttribPointer) \
+    X(PFNGLVERTEXATTRIBIPOINTERPROC, glVertexAttribIPointer) \
     X(PFNGLGENTEXTURESPROC, glGenTextures) \
     X(PFNGLBINDTEXTUREPROC, glBindTexture) \
     X(PFNGLTEXIMAGE2DPROC, glTexImage2D) \
@@ -175,6 +179,8 @@ typedef void (*PFNGLFINISHPROC)(void);
     X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) \
     X(PFNGLDRAWARRAYSPROC, glDrawArrays) \
     X(PFNGLDRAWELEMENTSPROC, glDrawElements) \
+    X(PFNGLDRAWELEMENTSINSTANCEDPROC, glDrawElementsInstanced) \
+    X(PFNGLVERTEXATTRIBDIVISORPROC, glVertexAttribDivisor) \
     X(PFNGLREADPIXELSPROC, glReadPixels) \
     X(PFNGLFINISHPROC, glFinish)
 
@@ -205,6 +211,8 @@ enum {
     GL_BACK = 0x0405,
     GL_CCW = 0x0901,
     GL_TRIANGLES = 0x0004,
+    GL_POINTS = 0x0000,
+    GL_PROGRAM_POINT_SIZE = 0x8642,
     GL_LINES = 0x0001,
     GL_UNSIGNED_BYTE = 0x1401,
     GL_UNSIGNED_SHORT = 0x1403,

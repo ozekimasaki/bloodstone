@@ -94,6 +94,35 @@ static MTLVertexDescriptor *bs_main_vertex_descriptor(void) {
     return vd;
 }
 
+static MTLVertexDescriptor *bs_point_vertex_descriptor(void) {
+    MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat3;
+    vd.attributes[0].offset = 0;
+    vd.attributes[0].bufferIndex = 0;
+    vd.attributes[1].format = MTLVertexFormatFloat;
+    vd.attributes[1].offset = 12;
+    vd.attributes[1].bufferIndex = 0;
+    vd.attributes[2].format = MTLVertexFormatUInt;
+    vd.attributes[2].offset = 16;
+    vd.attributes[2].bufferIndex = 0;
+    vd.layouts[0].stride = 20;
+    vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    return vd;
+}
+
+static MTLVertexDescriptor *bs_line2_vertex_descriptor(void) {
+    MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat3;
+    vd.attributes[0].offset = 0;
+    vd.attributes[0].bufferIndex = 0;
+    vd.attributes[1].format = MTLVertexFormatUInt;
+    vd.attributes[1].offset = 12;
+    vd.attributes[1].bufferIndex = 0;
+    vd.layouts[0].stride = 16;
+    vd.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    return vd;
+}
+
 static MTLVertexDescriptor *bs_line_vertex_descriptor(void) {
     MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
     vd.attributes[0].format = MTLVertexFormatFloat3;
@@ -293,6 +322,27 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint64_t _shadowSkips;
     uint8_t *_vertexStage;
     uint32_t *_indexStage;
+
+    id<MTLRenderPipelineState> _batchPipeline;
+    id<MTLRenderPipelineState> _batchBlendPipeline;
+    id<MTLRenderPipelineState> _shadowBatchPipeline;
+    id<MTLRenderPipelineState> _spritePipeline;
+    id<MTLRenderPipelineState> _pointPipeline;
+    id<MTLRenderPipelineState> _line2Pipeline;
+    id<MTLRenderPipelineState> _postPipeline1;
+    id<MTLRenderPipelineState> _postPipelineN;
+    id<MTLBuffer> _batchInstanceBuf;
+    struct { int mesh; int mat; int count; int off; int cast; } _batchDescs[BS_MAX_BATCHES];
+    int _batchCount;
+    uint32_t _instancerRevision;
+    id<MTLBuffer> _pointBuf;
+    id<MTLBuffer> _line2Buf;
+    id<MTLTexture> _sceneTex;
+    id<MTLTexture> _sceneResolve;
+    id<MTLTexture> _sceneDepth;
+    id<MTLTexture> _postTex[2];
+    int _postW;
+    int _postH;
 }
 
 + (instancetype)rendererWithDevice:(id<MTLDevice>)device
@@ -373,6 +423,41 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (!_linePipeline) {
         return nil;
     }
+    MTLVertexDescriptor *batchVD = bs_main_vertex_descriptor();
+    MTLVertexDescriptor *pointVD = bs_point_vertex_descriptor();
+    MTLVertexDescriptor *line2VD = bs_line2_vertex_descriptor();
+    _batchPipeline = bs_pipeline(device, _library, @"batch_vertex", @"main_fragment",
+                                 colorFormat, batchVD, sampleCount, NO, outError);
+    if (!_batchPipeline) { return nil; }
+    _batchBlendPipeline = bs_pipeline(device, _library, @"batch_vertex", @"main_fragment",
+                                      colorFormat, batchVD, sampleCount, YES, outError);
+    if (!_batchBlendPipeline) { return nil; }
+    _shadowBatchPipeline = bs_pipeline(device, _library, @"shadow_batch_vertex", @"shadow_fragment",
+                                       MTLPixelFormatInvalid, batchVD, 1, NO, outError);
+    if (!_shadowBatchPipeline) { return nil; }
+    _spritePipeline = bs_pipeline(device, _library, @"sprite_vertex", @"sprite_fragment",
+                                  colorFormat, nil, sampleCount, YES, outError);
+    if (!_spritePipeline) { return nil; }
+    _pointPipeline = bs_pipeline(device, _library, @"point_vertex", @"point_fragment",
+                                 colorFormat, pointVD, sampleCount, YES, outError);
+    if (!_pointPipeline) { return nil; }
+    _line2Pipeline = bs_pipeline(device, _library, @"line2_vertex", @"line2_fragment",
+                                 colorFormat, line2VD, sampleCount, NO, outError);
+    if (!_line2Pipeline) { return nil; }
+    _postPipeline1 = bs_pipeline(device, _library, @"post_vertex", @"post_fragment",
+                                 colorFormat, nil, 1, NO, outError);
+    if (!_postPipeline1) { return nil; }
+    _postPipelineN = bs_pipeline(device, _library, @"post_vertex", @"post_fragment",
+                                 colorFormat, nil, sampleCount, NO, outError);
+    if (!_postPipelineN) { return nil; }
+    _batchInstanceBuf = [device newBufferWithLength:BS_MAX_BATCH_INSTANCES * 16 * sizeof(float)
+                                            options:MTLResourceStorageModeShared];
+    _pointBuf = [device newBufferWithLength:BS_MAX_POINTS * 5 * sizeof(float) options:MTLResourceStorageModeShared];
+    _line2Buf = [device newBufferWithLength:BS_MAX_LINE_VERTS * 4 * sizeof(float) options:MTLResourceStorageModeShared];
+    _batchCount = 0;
+    _instancerRevision = 0;
+    _postW = 0;
+    _postH = 0;
 
     _depthSky = bs_depth_state(device, MTLCompareFunctionAlways, NO);
     _depthShadow = bs_depth_state(device, MTLCompareFunctionLess, YES);
@@ -608,10 +693,12 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                        sceneRev:(uint32_t)sceneRev
                         meshRev:(uint32_t)meshRev
                          matRev:(uint32_t)matRev
-                         texRev:(uint32_t)texRev {
+                         texRev:(uint32_t)texRev
+                         instRev:(uint32_t)instRev {
     if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
         _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
-        _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev) {
+        _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev ||
+        _instancerRevision != instRev) {
         return NO;
     }
     for (int s = 0; s < shadowCount; s++) {
@@ -660,8 +747,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                         sceneRev:(uint32_t)sceneRev
                          meshRev:(uint32_t)meshRev
                           matRev:(uint32_t)matRev
-                          texRev:(uint32_t)texRev {
+                          texRev:(uint32_t)texRev
+                          instRev:(uint32_t)instRev {
     _shadowCacheValid = YES;
+    _instancerRevision = instRev;
     _shadowCacheCount = shadowCount;
     _shadowCacheSceneRevision = sceneRev;
     _shadowCacheMeshRevision = meshRev;
@@ -722,7 +811,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t meshRev = bs_mesh_revision(world);
     uint32_t matRev = bs_material_revision(world);
     uint32_t texRev = bs_texture_revision(world);
-    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev]) {
+    uint32_t instRev = bs_instancer_revision(world);
+    [self syncBatchesWithFrame:frame];
+    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev]) {
         _shadowSkips++;
         return YES;
     }
@@ -790,9 +881,42 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                            indexBuffer:_meshIB[mesh]
                      indexBufferOffset:0];
         }
+        for (int bi = 0; bi < _batchCount; bi++) {
+            if (!_batchDescs[bi].cast) continue;
+            int bmesh = _batchDescs[bi].mesh;
+            if (bmesh < 0 || (uint32_t)bmesh >= _meshCount || !_meshVB[bmesh] || !_meshIB[bmesh]) continue;
+            int bmat = _batchDescs[bi].mat;
+            if (bmat < 0 || bmat >= matTotal) bmat = 0;
+            const float *BM = frame + matBase + bmat * BS_FRAME_MATERIAL_STRIDE;
+            int bflags = (int)BM[BS_MAT_FLAGS];
+            ShadowFragmentUniforms bsf;
+            bsf.u_mask_t = simd_make_float4((bflags & BS_MAT_FLAG_ALPHA_MASK) ? 1.0f : 0.0f,
+                                            BM[BS_MAT_BASE_COLOR + 3], BM[BS_MAT_ALPHA_CUTOFF], 0.0f);
+            [enc setFragmentBytes:&bsf length:sizeof(bsf) atIndex:0];
+            id<MTLTexture> balbedo = _whiteTex;
+            if ((bflags & BS_MAT_FLAG_ALPHA_MASK) && (bflags & BS_MAT_FLAG_MAP_ALBEDO)) {
+                balbedo = [self mapTexture:(int)BM[BS_MAT_MAP_ALBEDO]];
+            }
+            [enc setFragmentTexture:balbedo atIndex:2];
+            ShadowVertexUniforms bsu;
+            bsu.u_model = bs_mat4_from_cols(frame + instBase);
+            bsu.u_light_view_proj = lightViewProj;
+            bsu.u_uv_transform = simd_make_float4(BM[BS_MAT_UV_TRANSFORM], BM[BS_MAT_UV_TRANSFORM + 1],
+                                                  BM[BS_MAT_UV_TRANSFORM + 2], BM[BS_MAT_UV_TRANSFORM + 3]);
+            [enc setRenderPipelineState:_shadowBatchPipeline];
+            [enc setVertexBuffer:_meshVB[bmesh] offset:0 atIndex:0];
+            [enc setVertexBuffer:_batchInstanceBuf offset:(NSUInteger)(_batchDescs[bi].off * 16 * sizeof(float)) atIndex:2];
+            [enc setVertexBytes:&bsu length:sizeof(bsu) atIndex:1];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                            indexCount:_meshIndexCount[bmesh]
+                             indexType:MTLIndexTypeUInt32
+                           indexBuffer:_meshIB[bmesh]
+                     indexBufferOffset:0
+                        instanceCount:(NSUInteger)_batchDescs[bi].count];
+        }
         [enc endEncoding];
     }
-    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev];
+    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev];
     return YES;
 }
 
@@ -891,6 +1015,24 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                                      options:MTLResourceStorageModeShared];
     }
 
+    int postCount = (int)frame[BS_HDR_POST_COUNT];
+    int postBase = (int)frame[BS_HDR_POST_OFFSET];
+    if (postCount < 0) postCount = 0;
+    if (postCount > BS_MAX_POST) postCount = BS_MAX_POST;
+    BOOL postActive = postCount > 0 && viewMode == 0;
+    u.u_linear_out = simd_make_float4(postActive ? 1.0f : 0.0f, 0, 0, 0);
+    id<MTLTexture> origColor = pass.colorAttachments[0].texture;
+    id<MTLTexture> origDepth = pass.depthAttachment.texture;
+    if (postActive) {
+        [self ensurePostTargetsWithWidth:(int)width height:(int)height];
+        pass.colorAttachments[0].texture = _sceneTex;
+        pass.colorAttachments[0].resolveTexture = _sceneResolve;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+        pass.depthAttachment.texture = _sceneDepth;
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+    }
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
         if (error) {
@@ -901,6 +1043,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     enc.label = @"Scene";
     MTLViewport vp = { 0.0, 0.0, (double)width, (double)height, 0.0, 1.0 };
     [enc setViewport:vp];
+    (void)postActive;
 
     // 1. 空（全画面三角形、深度テストなし、深度書き込みなし）
     [enc setRenderPipelineState:_skyPipeline];
@@ -911,6 +1054,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     bs_camera_info(world, (int32_t)bs_camera_active(world), camInfo, 20);
     SkyFragmentUniforms skyU;
     skyU.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
+    skyU.u_linear_out = simd_make_float4(postActive ? 1.0f : 0.0f, 0, 0, 0);
     skyU.u_bg_t = simd_make_float4(frame[BS_HDR_BG_MODE], camInfo[0], camInfo[10], height > 0.0f ? width / height : 1.0f);
     skyU.u_bg_color_t = simd_make_float4(frame[BS_HDR_BG_COLOR], frame[BS_HDR_BG_COLOR + 1], frame[BS_HDR_BG_COLOR + 2], 0.0f);
     skyU.u_cam_forward_t = simd_make_float4(camInfo[14], camInfo[15], camInfo[16], 0.0f);
@@ -981,6 +1125,12 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
     }
 
+    [self drawBatchesInEncoder:enc frame:frame matBase:matBase matTotal:matTotal viewProj:viewProj time:time frameUniforms:&u];
+    float camInfoM3[20];
+    memset(camInfoM3, 0, sizeof(camInfoM3));
+    bs_camera_info(world, (int32_t)bs_camera_active(world), camInfoM3, 20);
+    [self drawSpritesPointsLinesInEncoder:enc frame:frame viewProj:viewProj width:width height:height camInfo:camInfoM3];
+
     // 3. 選択枠線（深度テスト LessEqual、深度書き込みなし）
     if (selection >= 0) {
         float lines[24 * 3];
@@ -999,7 +1149,234 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
     }
     [enc endEncoding];
+    if (postActive) {
+        id<MTLTexture> src = _sceneResolve;
+        for (int i = 0; i < postCount; i++) {
+            const float *pp = frame + postBase + i * BS_FRAME_POST_WORDS;
+            BOOL last = (i == postCount - 1);
+            id<MTLTexture> dst = last ? origColor : _postTex[1 - (i % 2)];
+            MTLRenderPassDescriptor *pd = [MTLRenderPassDescriptor renderPassDescriptor];
+            pd.colorAttachments[0].texture = dst;
+            pd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            pd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            pd.renderTargetWidth = (NSUInteger)width;
+            pd.renderTargetHeight = (NSUInteger)height;
+            id<MTLRenderCommandEncoder> pe = [cmd renderCommandEncoderWithDescriptor:pd];
+            if (!pe) break;
+            [pe setViewport:vp];
+            [pe setRenderPipelineState:(dst.sampleCount > 1 ? _postPipelineN : _postPipeline1)];
+            [pe setDepthStencilState:_depthSky];
+            [pe setCullMode:MTLCullModeNone];
+            PostUniforms pu;
+            pu.u_p0 = simd_make_float4(pp[2], pp[3], pp[4], pp[5]);
+            pu.u_p1 = simd_make_float4(pp[6], pp[7], 0, 0);
+            pu.u_meta = simd_make_float4(pp[0], pp[1], 1.0f / width, 1.0f / height);
+            [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
+            [pe setFragmentTexture:src atIndex:0];
+            [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [pe endEncoding];
+            if (!last) src = dst;
+        }
+        pass.colorAttachments[0].texture = origColor;
+        pass.colorAttachments[0].resolveTexture = nil;
+        pass.depthAttachment.texture = origDepth;
+    }
     return YES;
+}
+
+- (void)syncBatchesWithFrame:(const float *)frame {
+    int descBase = (int)frame[BS_HDR_BATCH_OFFSET];
+    int descCount = (int)frame[BS_HDR_BATCH_COUNT];
+    if (descCount < 0) descCount = 0;
+    if (descCount > BS_MAX_BATCHES) descCount = BS_MAX_BATCHES;
+    int matOff = (int)frame[BS_HDR_BATCH_MATRIX_OFFSET];
+    int matCount = (int)frame[BS_HDR_BATCH_MATRIX_COUNT];
+    if (matCount < 0) matCount = 0;
+    if (matCount > BS_MAX_BATCH_INSTANCES) matCount = BS_MAX_BATCH_INSTANCES;
+    _batchCount = descCount;
+    for (int i = 0; i < descCount; i++) {
+        const float *d = frame + descBase + i * BS_FRAME_BATCH_WORDS;
+        _batchDescs[i].mesh = (int)d[0];
+        _batchDescs[i].mat = (int)d[1];
+        _batchDescs[i].count = (int)d[2];
+        _batchDescs[i].off = (int)d[3];
+        _batchDescs[i].cast = (int)d[4];
+    }
+    if (matCount > 0) {
+        memcpy(_batchInstanceBuf.contents, frame + matOff, (size_t)matCount * 16 * sizeof(float));
+    }
+}
+
+- (void)drawBatchesInEncoder:(id<MTLRenderCommandEncoder>)enc
+                       frame:(const float *)frame
+                    matBase:(int)matBase
+                   matTotal:(int)matTotal
+                 viewProj:(simd_float4x4)viewProj
+                     time:(float)time
+                 frameUniforms:(const MainFrameUniforms *)fu {
+    if (_batchCount == 0) return;
+    [enc setRenderPipelineState:_batchPipeline];
+    [enc setFragmentBytes:fu length:sizeof(MainFrameUniforms) atIndex:0];
+    MainVertexUniforms bvu;
+    bvu.u_model = matrix_identity_float4x4;
+    bvu.u_view_proj = viewProj;
+    bvu.u_normal_matrix = matrix_identity_float3x3;
+    [enc setVertexBytes:&bvu length:sizeof(bvu) atIndex:1];
+    [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
+    [enc setFragmentTexture:_shadowTexture[1] atIndex:1];
+    [enc setFragmentTexture:[self envCubeForFrame:frame] atIndex:2];
+    [enc setFragmentTexture:_brdfTex atIndex:3];
+    for (int bi = 0; bi < _batchCount; bi++) {
+        int mesh = _batchDescs[bi].mesh;
+        int count = _batchDescs[bi].count;
+        if (mesh < 0 || (uint32_t)mesh >= _meshCount || !_meshVB[mesh] || !_meshIB[mesh] || count <= 0) continue;
+        int matIdx = _batchDescs[bi].mat;
+        if (matTotal > 0) { if (matIdx < 0 || matIdx >= matTotal) matIdx = 0; } else matIdx = -1;
+        const float *M = matIdx >= 0 ? frame + matBase + matIdx * BS_FRAME_MATERIAL_STRIDE : NULL;
+        int flags = M ? (int)M[BS_MAT_FLAGS] : 0;
+        BOOL blend = (flags & BS_MAT_FLAG_ALPHA_BLEND) && !(flags & BS_MAT_FLAG_ALPHA_MASK);
+        [enc setRenderPipelineState:blend ? _batchBlendPipeline : _batchPipeline];
+        [enc setDepthStencilState:blend ? _depthBlend : _depthMain];
+        [enc setCullMode:(flags & BS_MAT_FLAG_CULL_BACK) ? MTLCullModeBack : MTLCullModeNone];
+        [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_ALBEDO)) ? (int)M[BS_MAT_MAP_ALBEDO] : 0] atIndex:4];
+        [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_METAL_ROUGH)) ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0] atIndex:5];
+        [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_NORMAL)) ? (int)M[BS_MAT_MAP_NORMAL] : 0] atIndex:6];
+        [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_OCCLUSION)) ? (int)M[BS_MAT_MAP_OCCLUSION] : 0] atIndex:7];
+        [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_EMISSIVE)) ? (int)M[BS_MAT_MAP_EMISSIVE] : 0] atIndex:8];
+        MainInstanceUniforms iu;
+        memset(&iu, 0, sizeof(iu));
+        if (M) {
+            iu.u_base_color_t = simd_make_float4(M[1], M[2], M[3], M[4]);
+            iu.u_emissive_t = simd_make_float4(M[7], M[8], M[9], M[10]);
+            iu.u_material_t = simd_make_float4(M[5], M[6], (float)matIdx, time);
+            iu.u_params_t = simd_make_float4(M[11], M[12], M[13], M[14]);
+        } else {
+            iu.u_base_color_t = simd_make_float4(1, 1, 1, 1);
+            iu.u_material_t = simd_make_float4(0, 0.5f, 0, time);
+        }
+        [enc setFragmentBytes:&iu length:sizeof(iu) atIndex:1];
+        [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
+        [enc setVertexBuffer:_batchInstanceBuf offset:(NSUInteger)(_batchDescs[bi].off * 16 * sizeof(float)) atIndex:2];
+        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                        indexCount:_meshIndexCount[mesh]
+                         indexType:MTLIndexTypeUInt32
+                       indexBuffer:_meshIB[mesh]
+                 indexBufferOffset:0
+                     instanceCount:(NSUInteger)count];
+    }
+}
+
+- (void)drawSpritesPointsLinesInEncoder:(id<MTLRenderCommandEncoder>)enc
+                                  frame:(const float *)frame
+                               viewProj:(simd_float4x4)viewProj
+                                  width:(float)width
+                                 height:(float)height
+                                camInfo:(const float *)camInfo {
+    float fx = camInfo[14], fy = camInfo[15], fz = camInfo[16];
+    float fl = sqrtf(fx * fx + fy * fy + fz * fz);
+    if (fl < 1e-6f) fl = 1.0f;
+    simd_float3 fwd = simd_make_float3(fx / fl, fy / fl, fz / fl);
+    simd_float3 upRef = fabsf(fwd.y) > 0.999f ? simd_make_float3(0, 0, -1) : simd_make_float3(0, 1, 0);
+    simd_float3 right = simd_normalize(simd_cross(fwd, upRef));
+    simd_float3 up = simd_cross(right, fwd);
+    simd_float3 eye = simd_make_float3(frame[8], frame[9], frame[10]);
+
+    int sprBase = (int)frame[BS_HDR_SPRITE_OFFSET];
+    int sprCount = (int)frame[BS_HDR_SPRITE_COUNT];
+    if (sprCount < 0) sprCount = 0;
+    if (sprCount > BS_MAX_SPRITES) sprCount = BS_MAX_SPRITES;
+    if (sprCount > 0) {
+        [enc setRenderPipelineState:_spritePipeline];
+        [enc setDepthStencilState:_depthBlend];
+        [enc setCullMode:MTLCullModeNone];
+        [enc setVertexBuffer:_batchInstanceBuf offset:0 atIndex:0];
+        for (int i = 0; i < sprCount; i++) {
+            const float *sp = frame + sprBase + i * BS_FRAME_SPRITE_WORDS;
+            SpriteUniforms su;
+            su.u_view_proj = viewProj;
+            su.u_cam_right = simd_make_float4(right, 0);
+            su.u_cam_up = simd_make_float4(up, 0);
+            su.u_pos_size = simd_make_float4(sp[0], sp[1], sp[2], sp[3]);
+            su.u_color = simd_make_float4(sp[5], sp[6], sp[7], sp[8]);
+            su.u_rot = sp[4];
+            int texId = (int)sp[9];
+            id<MTLTexture> tex = _whiteTex;
+            float has = 0;
+            if (texId > 0 && texId < BS_MAX_TEXTURES && _tex[texId]) { tex = _tex[texId]; has = 1; }
+            su.u_has_map = has;
+            su.pad0 = 0; su.pad1 = 0;
+            [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
+            [enc setFragmentBytes:&su length:sizeof(su) atIndex:0];
+            [enc setFragmentTexture:tex atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+        }
+    }
+
+    int ptBase = (int)frame[BS_HDR_POINT_OFFSET];
+    int ptCount = (int)frame[BS_HDR_POINT_COUNT];
+    if (ptCount < 0) ptCount = 0;
+    if (ptCount > BS_MAX_POINTS) ptCount = BS_MAX_POINTS;
+    if (ptCount > 0) {
+        memcpy(_pointBuf.contents, frame + ptBase, (size_t)ptCount * 5 * sizeof(float));
+        PointUniforms pu;
+        pu.u_view_proj = viewProj;
+        pu.u_camera_pos = simd_make_float4(eye, 0);
+        pu.u_params = simd_make_float4(height / (2.0f * tanf(camInfo[10] * 0.5f)), 0, 0, 0);
+        [enc setRenderPipelineState:_pointPipeline];
+        [enc setDepthStencilState:_depthBlend];
+        [enc setCullMode:MTLCullModeNone];
+        [enc setVertexBuffer:_pointBuf offset:0 atIndex:0];
+        [enc setVertexBytes:&pu length:sizeof(pu) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:(NSUInteger)ptCount];
+    }
+
+    int lnBase = (int)frame[BS_HDR_LINE_OFFSET];
+    int lnCount = (int)frame[BS_HDR_LINE_COUNT];
+    if (lnCount < 0) lnCount = 0;
+    if (lnCount > BS_MAX_LINE_VERTS) lnCount = BS_MAX_LINE_VERTS;
+    if (lnCount > 0) {
+        memcpy(_line2Buf.contents, frame + lnBase, (size_t)lnCount * 4 * sizeof(float));
+        LineVertexUniforms lu;
+        lu.u_view_proj = viewProj;
+        [enc setRenderPipelineState:_line2Pipeline];
+        [enc setDepthStencilState:_depthLine];
+        [enc setCullMode:MTLCullModeNone];
+        [enc setVertexBuffer:_line2Buf offset:0 atIndex:0];
+        [enc setVertexBytes:&lu length:sizeof(lu) atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeLine vertexStart:0 vertexCount:(NSUInteger)lnCount];
+    }
+}
+
+- (void)ensurePostTargetsWithWidth:(int)w height:(int)h {
+    if (_postW == w && _postH == h && _sceneTex) return;
+    MTLTextureDescriptor *cd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
+                                                                                  width:w height:h mipmapped:NO];
+    cd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    cd.storageMode = MTLStorageModePrivate;
+    cd.sampleCount = _sampleCount;
+    _sceneTex = [_device newTextureWithDescriptor:cd];
+    MTLTextureDescriptor *rd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
+                                                                                  width:w height:h mipmapped:NO];
+    rd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    rd.storageMode = MTLStorageModePrivate;
+    rd.sampleCount = 1;
+    _sceneResolve = [_device newTextureWithDescriptor:rd];
+    MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                                                  width:w height:h mipmapped:NO];
+    dd.usage = MTLTextureUsageRenderTarget;
+    dd.storageMode = MTLStorageModePrivate;
+    dd.sampleCount = _sampleCount;
+    _sceneDepth = [_device newTextureWithDescriptor:dd];
+    for (int i = 0; i < 2; i++) {
+        MTLTextureDescriptor *pd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
+                                                                                      width:w height:h mipmapped:NO];
+        pd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        pd.storageMode = MTLStorageModePrivate;
+        pd.sampleCount = 1;
+        _postTex[i] = [_device newTextureWithDescriptor:pd];
+    }
+    _postW = w;
+    _postH = h;
 }
 
 @end

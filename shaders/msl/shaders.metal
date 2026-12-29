@@ -64,14 +64,15 @@ struct LineFragmentUniforms {
 static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 
 struct SkyFragmentUniforms {
-    float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    float4 u_viewport_t;
+    float4 u_linear_out;             // xy: レンダーターゲットの画素サイズ
     float4 u_bg_t;                   // x: bg モード, y: カメラ種別, z: fov, w: アスペクト
     float4 u_bg_color_t;             // xyz: 単色背景（リニア）
     float4 u_cam_forward_t;          // xyz: カメラ前方向
     float4 u_fog_t;                  // x: fog モード, y: 密度, z: far
     float4 u_fog_color_t;            // xyz: fog 色（リニア）
 };
-static_assert(sizeof(SkyFragmentUniforms) == 96, "SkyFragmentUniforms size mismatch");
+static_assert(sizeof(SkyFragmentUniforms) == 112, "SkyFragmentUniforms size mismatch");
 
 struct MainFrameUniforms {
     float4 u_camera_pos_t;           // xyz: カメラ位置
@@ -97,11 +98,12 @@ struct MainFrameUniforms {
     float4 u_hemi_sky_t[2];          // xyz: スカイ色
     float4 u_hemi_ground_t[2];       // xyz: グラウンド色, w: 強度
     float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
+    float4 u_linear_out;           // x: 1 = リニア出力（ポスト前）
     float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
     float4 u_fog_color_t;            // xyz: fog 色（リニア）
     float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
 };
-static_assert(sizeof(MainFrameUniforms) == 1456, "MainFrameUniforms size mismatch");
+static_assert(sizeof(MainFrameUniforms) == 1472, "MainFrameUniforms size mismatch");
 
 struct MainInstanceUniforms {
     float4 u_base_color_t;
@@ -249,7 +251,7 @@ fragment float4 sky_fragment(SkyVertexOut in [[stage_in]],
     }
     linear_color = apply_sky_fog(F, linear_color);
     float2 pixel_coord = float2(in.position.x, F.u_viewport_t.y - in.position.y);
-    return float4(finalize_lit(linear_color, pixel_coord), 1.0);
+    return float4(F.u_linear_out.x > 0.5 ? linear_color : finalize_lit(linear_color, pixel_coord), 1.0);
 }
 
 // ---- シャドウ（深度のみ） ----
@@ -573,7 +575,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     float2 pixel_coord = float2(in.position.x, U.u_viewport_t.y - in.position.y);
     if (is_unlit) {
         float3 linear_color = apply_fog(U, base_color, world_pos);
-        return float4(finalize_lit(linear_color, pixel_coord), out_alpha);
+        return float4(U.u_linear_out.x > 0.5 ? linear_color : finalize_lit(linear_color, pixel_coord), out_alpha);
     }
 
     float metallic = clamp(I.u_material_t.x, 0.0, 1.0);
@@ -637,7 +639,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     ambient *= ao;
     ambient += eval_hemi_lights(U, N, V, f0, base_color, metallic, rough);
     float3 linear_color = apply_fog(U, direct + ambient + emissive_term, world_pos);
-    return float4(finalize_lit(linear_color, pixel_coord), out_alpha);
+    return float4(U.u_linear_out.x > 0.5 ? linear_color : finalize_lit(linear_color, pixel_coord), out_alpha);
 }
 
 // ---- 選択枠線 ----
@@ -649,4 +651,226 @@ vertex float4 line_vertex(LineVertexIn in [[stage_in]],
 
 fragment float4 line_fragment(constant LineFragmentUniforms &F [[buffer(0)]]) {
     return float4(F.u_color.xyz, 1.0);
+}
+// ---- M3: インスタンス / スプライト / ポイント / ライン / ポスト ----
+
+vertex MainVertexOut batch_vertex(MainVertexIn in [[stage_in]],
+                                  constant MainVertexUniforms &V [[buffer(1)]],
+                                  constant float4x4 *u_models [[buffer(2)]],
+                                  uint iid [[instance_id]]) {
+    float4x4 model = u_models[iid];
+    float4 world = model * float4(in.a_position, 1.0);
+    MainVertexOut out;
+    out.v_world_pos = world.xyz;
+    out.v_normal_world = normalize(float3x3(model[0].xyz, model[1].xyz, model[2].xyz) * in.a_normal);
+    out.v_uv = in.a_uv;
+    out.v_tangent_world = float3x3(model[0].xyz, model[1].xyz, model[2].xyz) * in.a_tangent.xyz;
+    out.v_tangent_sign = in.a_tangent.w;
+    out.v_color = in.a_color;
+    out.position = V.u_view_proj * world;
+    return out;
+}
+
+vertex ShadowVertexOut shadow_batch_vertex(MainVertexIn in [[stage_in]],
+                                           constant ShadowVertexUniforms &V [[buffer(1)]],
+                                           constant float4x4 *u_models [[buffer(2)]],
+                                           uint iid [[instance_id]]) {
+    float4x4 model = u_models[iid];
+    ShadowVertexOut out;
+    out.v_uv = in.a_uv * V.u_uv_transform.zw + V.u_uv_transform.xy;
+    out.position = V.u_light_view_proj * model * float4(in.a_position, 1.0);
+    return out;
+}
+
+struct SpriteUniforms {
+    float4x4 u_view_proj;
+    float4 u_cam_right;
+    float4 u_cam_up;
+    float4 u_pos_size;   // xyz pos, w size
+    float4 u_color;
+    float u_rot;
+    float u_has_map;
+    float2 _pad;
+};
+static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");
+
+struct SpriteOut {
+    float4 position [[position]];
+    float2 v_uv;
+};
+
+vertex SpriteOut sprite_vertex(uint vid [[vertex_id]],
+                               constant SpriteUniforms &U [[buffer(0)]]) {
+    const float2 CORNERS[6] = {
+        float2(-0.5, -0.5), float2(0.5, -0.5), float2(0.5, 0.5),
+        float2(-0.5, -0.5), float2(0.5, 0.5), float2(-0.5, 0.5)
+    };
+    float2 c = CORNERS[vid];
+    float cs = cos(U.u_rot);
+    float sn = sin(U.u_rot);
+    float2 r = float2(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
+    float3 world = U.u_pos_size.xyz + (U.u_cam_right.xyz * r.x + U.u_cam_up.xyz * r.y) * U.u_pos_size.w;
+    SpriteOut out;
+    out.v_uv = c + float2(0.5);
+    out.position = U.u_view_proj * float4(world, 1.0);
+    return out;
+}
+
+fragment float4 sprite_fragment(SpriteOut in [[stage_in]],
+                                constant SpriteUniforms &U [[buffer(0)]],
+                                texture2d<float> u_map [[texture(0)]]) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float4 c = U.u_color;
+    if (U.u_has_map > 0.5) {
+        c *= u_map.sample(s, in.v_uv);
+    }
+    if (c.a <= 0.0) {
+        discard_fragment();
+    }
+    return float4(c.rgb, c.a);
+}
+
+struct PointVertexIn {
+    float3 a_position [[attribute(0)]];
+    float a_size [[attribute(1)]];
+    uint a_color [[attribute(2)]];
+};
+
+struct PointOut {
+    float4 position [[position]];
+    uint v_color [[flat]];
+    float point_size [[point_size]];
+};
+
+struct PointUniforms {
+    float4x4 u_view_proj;
+    float4 u_camera_pos;
+    float4 u_params;   // x: point_scale
+};
+static_assert(sizeof(PointUniforms) == 96, "PointUniforms size mismatch");
+
+vertex PointOut point_vertex(PointVertexIn in [[stage_in]],
+                             constant PointUniforms &U [[buffer(1)]]) {
+    PointOut out;
+    out.v_color = in.a_color;
+    float dist = max(length(in.a_position - U.u_camera_pos.xyz), 0.001);
+    out.point_size = clamp(in.a_size * U.u_params.x / dist, 1.0, 64.0);
+    out.position = U.u_view_proj * float4(in.a_position, 1.0);
+    return out;
+}
+
+fragment float4 point_fragment(PointOut in [[stage_in]],
+                               float2 point_coord [[point_coord]]) {
+    float4 c = float4(float(in.v_color & 255u), float((in.v_color >> 8u) & 255u), float((in.v_color >> 16u) & 255u), float((in.v_color >> 24u) & 255u)) / 255.0;
+    float2 d = point_coord - float2(0.5);
+    float r = length(d);
+    if (r > 0.5) {
+        discard_fragment();
+    }
+    float a = c.a * smoothstep(0.5, 0.35, r);
+    if (a <= 0.0) {
+        discard_fragment();
+    }
+    return float4(c.rgb, a);
+}
+
+struct Line2VertexIn {
+    float3 a_position [[attribute(0)]];
+    uint a_color [[attribute(1)]];
+};
+
+struct Line2Out {
+    float4 position [[position]];
+    uint v_color [[flat]];
+};
+
+vertex Line2Out line2_vertex(Line2VertexIn in [[stage_in]],
+                             constant LineVertexUniforms &V [[buffer(1)]]) {
+    Line2Out out;
+    out.v_color = in.a_color;
+    out.position = V.u_view_proj * float4(in.a_position, 1.0);
+    return out;
+}
+
+fragment float4 line2_fragment(Line2Out in [[stage_in]]) {
+    return float4(float3(float(in.v_color & 255u), float((in.v_color >> 8u) & 255u), float((in.v_color >> 16u) & 255u)) / 255.0, 1.0);
+}
+
+struct PostUniforms {
+    float4 u_p0;
+    float4 u_p1;
+    float4 u_meta;   // x op, y mode, z texel_x, w texel_y
+};
+static_assert(sizeof(PostUniforms) == 48, "PostUniforms size mismatch");
+
+vertex SkyVertexOut post_vertex(uint vid [[vertex_id]]) {
+    const float2 FULLSCREEN_TRI[3] = {
+        float2(-1.0, -1.0),
+        float2(3.0, -1.0),
+        float2(-1.0, 3.0),
+    };
+    float2 p = FULLSCREEN_TRI[vid];
+    SkyVertexOut out;
+    out.v_ndc = p;
+    out.position = float4(p, 0.0, 1.0);
+    return out;
+}
+
+static inline float3 post_tonemap(float3 c, int mode) {
+    if (mode == 1) return c / (c + float3(1.0));
+    if (mode == 2) return clamp(c, 0.0, 1.0);
+    if (mode == 3) return c;
+    return aces_tonemap(c);
+}
+
+fragment float4 post_fragment(SkyVertexOut in [[stage_in]],
+                              constant PostUniforms &U [[buffer(0)]],
+                              texture2d<float> u_src [[texture(0)]]) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    // Metal のテクスチャ原点は左上なので Y を反転してサンプルする
+    float2 uv = float2(in.v_ndc.x * 0.5 + 0.5, 0.5 - in.v_ndc.y * 0.5);
+    float2 texel = U.u_meta.zw;
+    int op = int(U.u_meta.x);
+    int mode = int(U.u_meta.y);
+    float3 c = u_src.sample(s, uv).rgb;
+    if (op == 0) {
+        c = post_tonemap(c * U.u_p0.x, mode);
+        c = pow(c, float3(1.0 / max(U.u_p0.y, 0.01)));
+        if (U.u_p0.z > 0.5) {
+            float2 pc = float2(in.position.x, in.position.y);
+            c += float3((dither_noise(pc) - 0.5) / 255.0);
+        }
+    } else if (op == 1) {
+        float3 sum = float3(0.0);
+        for (int i = -2; i <= 2; i++) {
+            for (int j = -2; j <= 2; j++) {
+                float3 sm = u_src.sample(s, uv + float2(float(i), float(j)) * texel * U.u_p0.z).rgb;
+                float l = dot(sm, float3(0.2126, 0.7152, 0.0722));
+                sum += sm * max(l - U.u_p0.x, 0.0);
+            }
+        }
+        c += sum * (U.u_p0.y / 25.0);
+    } else if (op == 2) {
+        float3 nw = u_src.sample(s, uv + float2(-1.0, -1.0) * texel).rgb;
+        float3 ne = u_src.sample(s, uv + float2(1.0, -1.0) * texel).rgb;
+        float3 sw = u_src.sample(s, uv + float2(-1.0, 1.0) * texel).rgb;
+        float3 se = u_src.sample(s, uv + float2(1.0, 1.0) * texel).rgb;
+        float3 luma = float3(0.299, 0.587, 0.114);
+        float lnw = dot(nw, luma), lne = dot(ne, luma), lsw = dot(sw, luma), lse = dot(se, luma), lm = dot(c, luma);
+        float lmin = min(lm, min(min(lnw, lne), min(lsw, lse)));
+        float lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
+        float2 dir = float2(-((lnw + lne) - (lsw + lse)), ((lnw + lsw) - (lne + lse)));
+        float reduce = max((lnw + lne + lsw + lse) * 0.03125, 0.0078125);
+        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+        dir = clamp(dir * rcp, float2(-8.0), float2(8.0)) * texel;
+        float3 a = 0.5 * (u_src.sample(s, uv + dir * (1.0 / 3.0 - 0.5)).rgb + u_src.sample(s, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+        float3 b = a * 0.5 + 0.25 * (u_src.sample(s, uv + dir * -0.5).rgb + u_src.sample(s, uv + dir * 0.5).rgb);
+        float lb = dot(b, luma);
+        c = (lb < lmin || lb > lmax) ? a : b;
+    } else if (op == 3) {
+        float2 d = uv - float2(0.5);
+        float v = smoothstep(U.u_p0.y, U.u_p0.y - max(U.u_p0.z, 0.001), length(d));
+        c *= mix(1.0 - U.u_p0.x, 1.0, v);
+    }
+    return float4(c, 1.0);
 }

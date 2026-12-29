@@ -884,6 +884,7 @@ pub fn World.physics_step(mut w: World, dt: f32) -> i32 {
     while w.accumulator >= FIXED_STEP && mut_steps < 6 {
         w.accumulator -= FIXED_STEP
         w.physics_substep()
+        w.particle_step(FIXED_STEP)
         mut_steps += 1
     }
     if w.accumulator >= FIXED_STEP { w.accumulator = 0.0 }
@@ -892,6 +893,7 @@ pub fn World.physics_step(mut w: World, dt: f32) -> i32 {
 
 pub fn World.physics_step_once(mut w: World) -> i32 {
     w.physics_substep()
+    w.particle_step(FIXED_STEP)
     1
 }
 

@@ -80,6 +80,7 @@ typedef struct BsApi {
                                uint32_t idx, uint8_t *out_ptr, size_t out_len);
     int32_t (*gltf_import_tex)(struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len,
                                const uint32_t *tex_ids_ptr, size_t tex_ids_len);
+    uint32_t (*instancer_revision)(const struct bloodstone_World *w);
 } BsApi;
 
 extern BsApi bs_api;
