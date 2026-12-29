@@ -235,12 +235,13 @@ pub fn mat_parse_body(src: [u8], p: u64, mut name_out: [u8], mut name_len_out: [
 }
 
 pub fn World.material_clear_all(mut w: World) {
-    for i in 0..32 {
+    for i in 0..MAX_MATERIALS {
         w.mat_name_len[i] = 0
-        for j in 0..48 { w.mat_names[i * 48 + j] = 0 }
+        for j in 0..MAX_NAME_BYTES { w.mat_names[i * MAX_NAME_BYTES + j] = 0 }
         for j in 0..16 { w.mat_spec[i * 16 + j] = 0.0 }
     }
     w.mat_count = 0
+    bump_material_revision(mut w)
 }
 
 pub fn World.material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
@@ -254,7 +255,7 @@ pub fn World.material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
     for i in 0..16 { w.mat_spec[slot * 16 + i] = tmp[i] }
     let mut_nrc = 0
     if name.len() == 0 {
-        let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let nb: [u8; 64] = [0u8; 64]
         let n = default_name_into(mut nb, "Material ", slot + 1u64)
         mut_nrc = name_slot_set_n(mut w.mat_names, slot, mut w.mat_name_len, nb, n)
     } else {
@@ -263,6 +264,7 @@ pub fn World.material_add(mut w: World, spec: [f32], name: [u8]) -> i32 {
     if mut_nrc != BS_OK { return mut_nrc }
     w.mat_count += 1
     bump_revision(mut w)
+    bump_material_revision(mut w)
     slot.to_i32()
 }
 
@@ -274,6 +276,7 @@ pub fn World.material_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
     if rc != BS_OK { return rc }
     let slot = idx.to_u32().to_u64()
     for i in 0..16 { w.mat_spec[slot * 16 + i] = tmp[i] }
+    bump_material_revision(mut w)
     BS_OK
 }
 
@@ -301,7 +304,7 @@ pub fn World.material_find(w: World, name: [u8]) -> i32 {
 pub fn World.material_name_used(w: World, buf: [u8], n: u64) -> bool {
     for i in 0..w.mat_count.to_u64() {
         if w.mat_name_len[i].to_u64() == n {
-            let base = i * 48
+            let base = i * MAX_NAME_BYTES
             let mut_same = true
             for j in 0..n {
                 if w.mat_names[base + j] != buf[j] { mut_same = false }
@@ -315,7 +318,7 @@ pub fn World.material_name_used(w: World, buf: [u8], n: u64) -> bool {
 /// 既存名と重複しない名前を out へ書く。成功時はバイト数。
 pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 {
     if base.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
-    let cand: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let cand: [u8; 64] = [0u8; 64]
     if base.len() > 0 {
         for i in 0..base.len() { cand[i] = base[i] }
         if !w.material_name_used(cand, base.len()) {
@@ -332,11 +335,11 @@ pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 
         let suf_len = digits_end
         let mut_plen = base.len()
         if base.len() == 0 {
-            let pfx: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            let pfx: [u8; 64] = [0u8; 64]
             mut_plen = default_name_into(mut pfx, "Material", 0)
             // 空 base は "Material k" にする
             let pl = 8u64
-            if mut_plen < 48u64 { pl = mut_plen }
+            if mut_plen < 64u64 { pl = mut_plen }
             for i in 0..pl { cand[i] = pfx[i] }
             mut_plen = pl
         }
@@ -361,9 +364,9 @@ pub fn World.material_generate_name(w: World, base: [u8], mut out: [u8]) -> i32 
 
 pub fn mat_write_body(w: World, slot: u64, mut wr: Wr, mut out: [u8]) {
     wr_put(mut wr, mut out, "\"name\":")
-    let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let nb: [u8; 64] = [0u8; 64]
     let n = w.mat_name_len[slot].to_u64()
-    let base = slot * 48u64
+    let base = slot * MAX_NAME_BYTES
     for i in 0..n { nb[i] = w.mat_names[base + i] }
     wr_str_n(mut wr, mut out, nb, n)
     wr_put(mut wr, mut out, ",\"kind\":\"")
@@ -473,7 +476,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
     // 同名があれば更新
     for i in 0..w.mat_count.to_u64() {
         if w.mat_name_len[i].to_u64() == n {
-            let base = i * 48
+            let base = i * MAX_NAME_BYTES
             let mut_same = true
             for j in 0..n {
                 if w.mat_names[base + j] != mp.name_buf[j] { mut_same = false }
@@ -481,6 +484,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
             if mut_same {
                 for k in 0..16 { w.mat_spec[i * 16 + k] = tmp[k] }
                 bump_revision(mut w)
+                bump_material_revision(mut w)
                 return i.to_i32()
             }
         }
@@ -492,5 +496,6 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
     if rc2 != BS_OK { return rc2 }
     w.mat_count += 1
     bump_revision(mut w)
+    bump_material_revision(mut w)
     slot.to_i32()
 }

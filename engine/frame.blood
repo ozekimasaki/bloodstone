@@ -3,35 +3,128 @@ namespace bloodstone
 pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
     if width == 0u32 || height == 0u32 { return BS_ERR_RANGE }
     if out.len() < FRAME_MAX_WORDS { return BS_ERR_BUFFER_TOO_SMALL }
-    for i in 0..80u64 { out[i] = 0.0 }
+    for i in 0..FRAME_HEADER_WORDS { out[i] = 0.0 }
     let wf = width.to_f32()
     let hf = height.to_f32()
+    let cam_layers = w.cam_active_layers()
 
-    let mut_li: [i32; 9] = [-1, -1, -1, -1, -1, -1, -1, -1, -1]
-    let mut_ls: [f32; 144] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut_li: [i32; 32] = [-1i32; 32]
+    let mut_ls: [f32; 768] = [0.0; 768]
     let lc = w.light_compact(mut mut_li, mut mut_ls)
 
-    let mut_shadow_compact: i32 = -1
-    let mut_shadow_dir = math.Vec3.new(0.0, 1.0, 0.0)
+    // ライトをカメラレイヤで絞り込み、フレームセクションへ書く
+    let mut_emitted: u64 = 0
+    let mut_shadow_count: u64 = 0
     for k in 0..lc {
-        if mut_shadow_compact >= 0 { break }
-        let base = k * 16u64
-        if mut_ls[base] == 0.0 && mut_ls[base + 9] != 0.0 {
-            mut_shadow_compact = k.to_i32()
-            mut_shadow_dir = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
+        let base = k * 24u64
+        let kind = mut_ls[base].to_i32()
+        let mut_layer = mut_ls[base + 10].to_i32().to_u32()
+        if mut_layer == 0u32 { mut_layer = LAYER_ALL }
+        if (mut_layer & cam_layers) == 0u32 { continue }
+        if mut_emitted >= FRAME_MAX_LIGHTS { break }
+        let ob = FRAME_LIGHT_OFFSET + mut_emitted * 24u64
+        out[ob] = mut_ls[base]
+        out[ob + 1] = 0.0
+        out[ob + 2] = mut_layer.to_f32()
+        for j in 3..19u64 { out[ob + j] = 0.0 }
+        // 位置・向き
+        if kind == 0 {
+            out[ob + 6] = mut_ls[base + 1]
+            out[ob + 7] = mut_ls[base + 2]
+            out[ob + 8] = mut_ls[base + 3]
+        } else if kind == 1 {
+            out[ob + 3] = mut_ls[base + 1]
+            out[ob + 4] = mut_ls[base + 2]
+            out[ob + 5] = mut_ls[base + 3]
+        } else if kind == 2 {
+            out[ob + 3] = mut_ls[base + 1]
+            out[ob + 4] = mut_ls[base + 2]
+            out[ob + 5] = mut_ls[base + 3]
+            out[ob + 6] = mut_ls[base + 11]
+            out[ob + 7] = mut_ls[base + 12]
+            out[ob + 8] = mut_ls[base + 13]
+        } else if kind == 3 {
+            out[ob + 6] = mut_ls[base + 11]
+            out[ob + 7] = mut_ls[base + 12]
+            out[ob + 8] = mut_ls[base + 13]
         }
+        out[ob + 9] = mut_ls[base + 4]
+        out[ob + 10] = mut_ls[base + 5]
+        out[ob + 11] = mut_ls[base + 6]
+        out[ob + 12] = mut_ls[base + 7]
+        out[ob + 13] = mut_ls[base + 8]
+        out[ob + 14] = mut_ls[base + 14]
+        out[ob + 15] = mut_ls[base + 15]
+        out[ob + 16] = -1.0
+        let wants_shadow = mut_ls[base + 9] != 0.0 && (kind == 0 || kind == 2)
+        if wants_shadow && mut_shadow_count < FRAME_MAX_SHADOWS {
+            let sh = mut_shadow_count
+            out[ob + 1] = 1.0
+            out[ob + 16] = sh.to_f32()
+            let sb = FRAME_SHADOW_OFFSET + sh * 24u64
+            for j in 0..24u64 { out[sb + j] = 0.0 }
+            out[sb] = mut_emitted.to_f32()
+            out[sb + 1] = SHADOW_TEXEL
+            out[sb + 2] = SHADOW_TEXEL
+            out[sb + 3] = SHADOW_NORMAL_BIAS
+            out[sb + 4] = SHADOW_DEPTH_BIAS
+            let mut_svp = math.Mat4.IDENTITY
+            if kind == 0 {
+                let d = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
+                let focus = math.Vec3.new(0.0, 0.5, 0.0)
+                let light_pos = focus.add(d.scale(30.0))
+                let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
+                if std.f32.abs(d.x) < 0.0001 && std.f32.abs(d.z) < 0.0001 {
+                    mut_up = math.Vec3.new(0.0, 0.0, 1.0)
+                }
+                let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
+                let mut_sp = math.Mat4.IDENTITY
+                if clip_zero_to_one != 0u32 {
+                    mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                } else {
+                    mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                }
+                mut_svp = math.Mat4.mul(mut_sp, sv)
+            } else {
+                let lp = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
+                let mut_d = math.Vec3.new(mut_ls[base + 11], mut_ls[base + 12], mut_ls[base + 13]).normalize_or_zero()
+                if mut_d.length_sq() < 1.0e-12 { mut_d = math.Vec3.new(0.0, -1.0, 0.0) }
+                let tgt = lp.add(mut_d.scale(10.0))
+                let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
+                if std.f32.abs(mut_d.y) > 0.999 { mut_up = math.Vec3.new(0.0, 0.0, 1.0) }
+                let sv = math.Mat4.look_at_rh(lp, tgt, mut_up)
+                let mut_range = mut_ls[base + 8]
+                if mut_range < 0.2 { mut_range = 0.2 }
+                let mut_outer = mut_ls[base + 15]
+                if mut_outer < 0.001 { mut_outer = 0.001 }
+                if mut_outer > 1.0 { mut_outer = 1.0 }
+                let fov = 2.0 * std.f32.acos(mut_outer)
+                let mut_sp = math.Mat4.IDENTITY
+                if clip_zero_to_one != 0u32 {
+                    mut_sp = math.Mat4.perspective_rh_zo(fov, 1.0, 0.1, mut_range)
+                } else {
+                    mut_sp = math.Mat4.perspective_rh_no(fov, 1.0, 0.1, mut_range)
+                }
+                mut_svp = math.Mat4.mul(mut_sp, sv)
+            }
+            mat4_write(mut_svp, mut out, sb + 8u64)
+            mut_shadow_count += 1
+        }
+        mut_emitted += 1
     }
 
-    let mut_ic = 0u64
+    let mut_ic: u64 = 0
     for i in 0..w.entity_count.to_u64() {
-        if w.ent_active[i] != 0 && w.ent_visible[i] != 0 { mut_ic += 1 }
+        if w.ent_active[i] == 0 || w.ent_visible[i] == 0 || w.ent_has_mesh[i] == 0 { continue }
+        if (w.ent_layer[i] & cam_layers) == 0u32 { continue }
+        mut_ic += 1
     }
 
     let eye = w.cam_eye()
     out[0] = FRAME_VERSION.to_f32()
     out[1] = mut_ic.to_f32()
-    out[2] = lc.to_f32()
-    out[3] = mut_shadow_compact.to_f32()
+    out[2] = mut_emitted.to_f32()
+    out[3] = mut_shadow_count.to_f32()
     out[4] = wf
     out[5] = hf
     out[6] = w.time
@@ -46,64 +139,63 @@ pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u3
     out[15] = w.amb_ground.y
     out[16] = w.amb_ground.z
     out[17] = w.amb_intensity
-
     let vp = w.cam_view_proj(wf, hf, clip_zero_to_one)
     mat4_write(vp, mut out, 32)
-
-    if mut_shadow_compact >= 0 {
-        let d = mut_shadow_dir
-        let focus = math.Vec3.new(0.0, 0.5, 0.0)
-        let light_pos = focus.add(d.scale(30.0))
-        let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
-        if std.f32.abs(d.x) < 0.0001 && std.f32.abs(d.z) < 0.0001 {
-            mut_up = math.Vec3.new(0.0, 0.0, 1.0)
-        }
-        let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
-        let mut_sp = math.Mat4.IDENTITY
-        if clip_zero_to_one != 0u32 {
-            mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
-        } else {
-            mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
-        }
-        let svp = math.Mat4.mul(mut_sp, sv)
-        mat4_write(svp, mut out, 48)
-    } else {
-        mat4_write(math.Mat4.IDENTITY, mut out, 48)
+    out[80] = mut_ic.to_f32()
+    out[81] = 0.0
+    out[82] = mut_shadow_count.to_f32()
+    out[83] = 1.0
+    out[84] = -1.0
+    out[85] = 0.0
+    // セクションテーブル
+    for i in 0..FRAME_SECTION_COUNT {
+        out[96u64 + i * 2u64] = 0.0
+        out[96u64 + i * 2u64 + 1u64] = 0.0
     }
-    out[64] = SHADOW_TEXEL
-    out[65] = SHADOW_TEXEL
-    out[66] = SHADOW_NORMAL_BIAS
-    out[67] = SHADOW_DEPTH_BIAS
-    for i in 68..80u64 { out[i] = 0.0 }
+    out[96] = FRAME_LIGHT_OFFSET.to_f32()
+    out[97] = mut_emitted.to_f32()
+    out[98] = FRAME_MATERIAL_OFFSET.to_f32()
+    out[99] = w.mat_count.to_f32()
+    out[100] = FRAME_INSTANCE_OFFSET.to_f32()
+    out[101] = mut_ic.to_f32()
+    out[102] = FRAME_SHADOW_OFFSET.to_f32()
+    out[103] = mut_shadow_count.to_f32()
 
-    for i in 0..(lc * 16u64) {
-        out[80u64 + i] = mut_ls[i]
+    // マテリアル表（32 語 × mat_count）
+    let mut_mn = w.mat_count.to_u64()
+    if mut_mn > FRAME_MAX_MATERIALS { mut_mn = FRAME_MAX_MATERIALS }
+    for m in 0..mut_mn {
+        let db = FRAME_MATERIAL_OFFSET + m * FRAME_MATERIAL_WORDS
+        let sb = m * 16u64
+        for j in 0..16u64 { out[db + j] = w.mat_spec[sb + j] }
+        for j in 16..32u64 { out[db + j] = 0.0 }
     }
 
-    let mut_w = 224u64
+    // インスタンス
+    let mut_iw = FRAME_INSTANCE_OFFSET
     for i in 0..w.entity_count.to_u64() {
-        if w.ent_active[i] == 0 || w.ent_visible[i] == 0 { continue }
-        let model = math.Mat4.from_scale_rotation_translation(w.ent_scale[i], w.ent_rot[i], w.ent_pos[i])
-        mat4_write(model, mut out, mut_w)
-        let m = w.ent_mat[i].to_u64()
-        let base = m * 16u64
-        out[mut_w + 16] = w.mat_spec[base + 1]
-        out[mut_w + 17] = w.mat_spec[base + 2]
-        out[mut_w + 18] = w.mat_spec[base + 3]
-        out[mut_w + 19] = w.mat_spec[base + 4]
-        out[mut_w + 20] = w.mat_spec[base + 5]
-        out[mut_w + 21] = w.mat_spec[base + 6]
-        out[mut_w + 22] = w.mat_spec[base + 7]
-        out[mut_w + 23] = w.mat_spec[base + 8]
-        out[mut_w + 24] = w.mat_spec[base + 9]
-        out[mut_w + 25] = w.mat_spec[base + 10]
-        out[mut_w + 26] = w.mat_spec[base + 0]
-        out[mut_w + 27] = w.ent_mesh[i].to_f32()
-        out[mut_w + 28] = w.mat_spec[base + 11]
-        out[mut_w + 29] = w.mat_spec[base + 12]
-        out[mut_w + 30] = w.mat_spec[base + 13]
-        out[mut_w + 31] = w.mat_spec[base + 14]
-        mut_w += 32
+        if w.ent_active[i] == 0 || w.ent_visible[i] == 0 || w.ent_has_mesh[i] == 0 { continue }
+        if (w.ent_layer[i] & cam_layers) == 0u32 { continue }
+        let model = w.ent_world_matrix_slot(i)
+        mat4_write(model, mut out, mut_iw)
+        out[mut_iw + 16] = w.ent_mat[i].to_f32()
+        out[mut_iw + 17] = w.ent_mesh[i].to_f32()
+        out[mut_iw + 18] = w.ent_layer[i].to_f32()
+        out[mut_iw + 19] = 0.0
+        if w.ent_cast_shadow[i] != 0 { out[mut_iw + 19] = 1.0 }
+        out[mut_iw + 20] = 0.0
+        out[mut_iw + 21] = 0.0
+        out[mut_iw + 22] = 0.0
+        out[mut_iw + 23] = 0.0
+        out[mut_iw + 24] = 1.0
+        out[mut_iw + 25] = 1.0
+        out[mut_iw + 26] = 1.0
+        out[mut_iw + 27] = 1.0
+        out[mut_iw + 28] = 0.0
+        out[mut_iw + 29] = 0.0
+        out[mut_iw + 30] = 0.0
+        out[mut_iw + 31] = 0.0
+        mut_iw += 32
     }
-    (224u64 + 32u64 * mut_ic).to_i32()
+    (FRAME_INSTANCE_OFFSET + 32u64 * mut_ic).to_i32()
 }

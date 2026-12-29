@@ -5,16 +5,24 @@
 #include <stdint.h>
 #include <simd/simd.h>
 
-// フレームパケットのオフセット（docs/SPEC.md 6.5）
+// フレームパケット v2 のオフセット（docs/SPEC.md 6.5）
 enum {
-    BS_FRAME_HDR_WORDS = 80,
-    BS_FRAME_LIGHT_OFFSET = 80,
-    BS_FRAME_LIGHT_STRIDE = 16,
-    BS_FRAME_MAX_LIGHTS = 9,
-    BS_FRAME_INSTANCE_OFFSET = 224,
+    BS_FRAME_VERSION = 2,
+    BS_FRAME_HDR_WORDS = 128,
+    BS_FRAME_LIGHT_OFFSET = 128,
+    BS_FRAME_LIGHT_STRIDE = 24,
+    BS_FRAME_MAX_LIGHTS = 32,
+    BS_FRAME_MATERIAL_OFFSET = 896,
+    BS_FRAME_MATERIAL_STRIDE = 32,
+    BS_FRAME_MAX_MATERIALS = 256,
+    BS_FRAME_INSTANCE_OFFSET = 9088,
     BS_FRAME_INSTANCE_STRIDE = 32,
-    BS_FRAME_MAX_INSTANCES = 256,
-    BS_FRAME_MAX_WORDS = 8416,
+    BS_FRAME_MAX_INSTANCES = 1024,
+    BS_FRAME_SHADOW_OFFSET = 41856,
+    BS_FRAME_SHADOW_STRIDE = 24,
+    BS_FRAME_MAX_SHADOWS = 2,
+    BS_FRAME_SECTION_COUNT = 16,
+    BS_FRAME_MAX_WORDS = 131072,
     BS_SHADOW_SIZE = 2048,
 };
 
@@ -23,7 +31,7 @@ enum {
     BS_HDR_VERSION = 0,
     BS_HDR_INSTANCE_COUNT = 1,
     BS_HDR_LIGHT_COUNT = 2,
-    BS_HDR_SHADOW_LIGHT_INDEX = 3,
+    BS_HDR_SHADOW_COUNT = 3,
     BS_HDR_WIDTH = 4,
     BS_HDR_HEIGHT = 5,
     BS_HDR_TIME = 6,
@@ -33,38 +41,82 @@ enum {
     BS_HDR_AMBIENT_GROUND = 14,
     BS_HDR_AMBIENT_INTENSITY = 17,
     BS_HDR_VIEW_PROJ = 32,
-    BS_HDR_SHADOW_VIEW_PROJ = 48,
-    BS_HDR_SHADOW_TEXEL_X = 64,
-    BS_HDR_SHADOW_TEXEL_Y = 65,
-    BS_HDR_SHADOW_NORMAL_BIAS = 66,
-    BS_HDR_SHADOW_DEPTH_BIAS = 67,
+    BS_HDR_OPAQUE_COUNT = 80,
+    BS_HDR_TRANSPARENT_COUNT = 81,
+    BS_HDR_SHADOW_COUNT_MIRROR = 82,
+    BS_HDR_EXPOSURE = 83,
+    BS_HDR_ENV_MAP = 84,
+    BS_HDR_FOG = 85,
+    BS_HDR_SECTION_TABLE = 96,
+};
+
+// ヘッダのセクションテーブル（0/1 ライト, 2/3 マテリアル, 4/5 インスタンス, 6/7 シャドウ）
+enum {
+    BS_SEC_LIGHT_OFFSET = 0,
+    BS_SEC_LIGHT_COUNT = 1,
+    BS_SEC_MATERIAL_OFFSET = 2,
+    BS_SEC_MATERIAL_COUNT = 3,
+    BS_SEC_INSTANCE_OFFSET = 4,
+    BS_SEC_INSTANCE_COUNT = 5,
+    BS_SEC_SHADOW_OFFSET = 6,
+    BS_SEC_SHADOW_COUNT = 7,
+};
+
+// ライト種別
+enum {
+    BS_LIGHT_KIND_DIR = 0,
+    BS_LIGHT_KIND_POINT = 1,
+    BS_LIGHT_KIND_SPOT = 2,
+    BS_LIGHT_KIND_HEMI = 3,
 };
 
 // ライトの相対語番号（SPEC 6.5.2）
 enum {
     BS_LIGHT_KIND = 0,
-    BS_LIGHT_VEC = 1,
-    BS_LIGHT_COLOR = 4,
-    BS_LIGHT_INTENSITY = 7,
-    BS_LIGHT_RANGE = 8,
-    BS_LIGHT_CASTS_SHADOW = 9,
+    BS_LIGHT_SHADOW_FLAG = 1,
+    BS_LIGHT_LAYER = 2,
+    BS_LIGHT_POS = 3,
+    BS_LIGHT_DIR = 6,
+    BS_LIGHT_COLOR = 9,
+    BS_LIGHT_INTENSITY = 12,
+    BS_LIGHT_RANGE = 13,
+    BS_LIGHT_INNER_COS = 14,
+    BS_LIGHT_OUTER_COS = 15,
+    BS_LIGHT_SHADOW_SLOT = 16,
 };
 
-// インスタンスの相対語番号（SPEC 6.5.3）
+// マテリアル表の相対語番号（SPEC 6.5.3）
+enum {
+    BS_MAT_KIND = 0,
+    BS_MAT_BASE_COLOR = 1,
+    BS_MAT_METALLIC = 5,
+    BS_MAT_ROUGHNESS = 6,
+    BS_MAT_EMISSIVE = 7,
+    BS_MAT_EMISSIVE_STRENGTH = 10,
+    BS_MAT_PARAMS = 11,
+};
+
+// インスタンスの相対語番号（SPEC 6.5.4）
 enum {
     BS_INST_MODEL = 0,
-    BS_INST_BASE_COLOR = 16,
-    BS_INST_METALLIC = 20,
-    BS_INST_ROUGHNESS = 21,
-    BS_INST_EMISSIVE = 22,
-    BS_INST_EMISSIVE_STRENGTH = 25,
-    BS_INST_MAT_KIND = 26,
-    BS_INST_MESH = 27,
-    BS_INST_PARAMS = 28,
+    BS_INST_MATERIAL = 16,
+    BS_INST_MESH = 17,
+    BS_INST_LAYER = 18,
+    BS_INST_CAST_SHADOW = 19,
+};
+
+// シャドウの相対語番号（SPEC 6.5.5）
+enum {
+    BS_SHADOW_LIGHT_INDEX = 0,
+    BS_SHADOW_TEXEL_X = 1,
+    BS_SHADOW_TEXEL_Y = 2,
+    BS_SHADOW_NORMAL_BIAS = 3,
+    BS_SHADOW_DEPTH_BIAS = 4,
+    BS_SHADOW_VIEW_PROJ = 8,
 };
 
 // ユニフォーム構造体。shaders/msl/shaders.metal の同名構造体とバイト配置を一致させる。
-// メインのフラグメントユニフォームは全メンバーを float4 にして配置を自明にしている。
+// メインのフレームユニフォームは全メンバーを float4 にして配置を自明にしている。
 
 typedef struct {
     simd_float4x4 u_model;
@@ -93,26 +145,35 @@ typedef struct {
 } SkyFragmentUniforms;
 
 typedef struct {
-    simd_float4 u_camera_pos_t;        // xyz: カメラ位置
-    simd_float4 u_ambient_sky_t;       // xyz: 半球光スカイ色
-    simd_float4 u_ambient_ground_t;    // xyz: 半球光グラウンド色
-    simd_float4 u_ambient_intensity_t; // x: 半球光強度
-    simd_float4 u_shadow_texel_t;      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
-    simd_float4 u_shadow_params_t;     // x: シャドウライト番号, y: 平行光シャドウ, z: 平行光あり, w: 表示モード
-    simd_float4 u_dir_direction_t;     // xyz: 平行光の向き（光源へ）
-    simd_float4 u_dir_color_t;         // xyz: 色, w: 強度
-    simd_float4 u_point_count_t;       // x: 点ライト数
-    simd_float4 u_point_pos_t[8];      // xyz: 位置
-    simd_float4 u_point_color_t[8];    // xyz: 色, w: 強度
-    simd_float4 u_point_range_t[8];    // x: 到達距離
-    simd_float4 u_shadow_view_proj_t[4]; // 列
-    simd_float4 u_viewport_t;          // xy: レンダーターゲットの画素サイズ
+    simd_float4 u_camera_pos_t;           // xyz: カメラ位置
+    simd_float4 u_ambient_sky_t;          // xyz: 半球光スカイ色
+    simd_float4 u_ambient_ground_t;       // xyz: 半球光グラウンド色
+    simd_float4 u_ambient_intensity_t;    // x: 半球光強度
+    simd_float4 u_shadow_info_t;          // x: シャドウ数, y: 表示モード
+    simd_float4 u_shadow_texel_t[2];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
+    simd_float4 u_shadow_vp_t[2][4];      // [スロット][列]
+    simd_float4 u_dir_count_t;            // x: 平行光数
+    simd_float4 u_dir_direction_t[4];     // xyz: 向き（光源へ）, w: シャドウスロット + 1（0 = なし）
+    simd_float4 u_dir_color_t[4];         // xyz: 色, w: 強度
+    simd_float4 u_point_count_t;          // x: 点ライト数
+    simd_float4 u_point_pos_t[8];         // xyz: 位置
+    simd_float4 u_point_color_t[8];       // xyz: 色, w: 強度
+    simd_float4 u_point_range_t[8];       // x: 到達距離
+    simd_float4 u_spot_count_t;           // x: スポットライト数
+    simd_float4 u_spot_pos_t[8];          // xyz: 位置
+    simd_float4 u_spot_dir_t[8];          // xyz: 向き, w: シャドウスロット + 1（0 = なし）
+    simd_float4 u_spot_color_t[8];        // xyz: 色, w: 強度
+    simd_float4 u_spot_params_t[8];       // x: 到達距離, y: 内側コサイン, z: 外側コサイン
+    simd_float4 u_hemi_count_t;           // x: 半球ライト数
+    simd_float4 u_hemi_sky_t[2];          // xyz: スカイ色
+    simd_float4 u_hemi_ground_t[2];       // xyz: グラウンド色, w: 強度
+    simd_float4 u_viewport_t;             // xy: レンダーターゲットの画素サイズ
 } MainFrameUniforms;
 
 typedef struct {
     simd_float4 u_base_color_t;
-    simd_float4 u_emissive_t;          // xyz: 自己発光色, w: 強度
-    simd_float4 u_material_t;          // x: metallic, y: roughness, z: マテリアル種別, w: 時間
+    simd_float4 u_emissive_t;             // xyz: 自己発光色, w: 強度
+    simd_float4 u_material_t;             // x: metallic, y: roughness, z: マテリアル種別, w: 時間
     simd_float4 u_params_t;
 } MainInstanceUniforms;
 
@@ -121,7 +182,7 @@ _Static_assert(sizeof(ShadowVertexUniforms) == 128, "ShadowVertexUniforms size m
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 _Static_assert(sizeof(SkyFragmentUniforms) == 16, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFrameUniforms) == 608, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 1408, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 
 static inline simd_float4x4 bs_mat4_from_cols(const float *m) {

@@ -1018,7 +1018,7 @@ pub fn World.world_state(w: World, mut out: [f32]) -> i32 {
     out[7] = w.pulse_enabled.to_f32()
     out[8] = w.view_mode.to_f32()
     out[9] = w.accumulator
-    out[10] = w.cam_auto.to_f32()
+    out[10] = w.cam_auto[w.cam_active_slot()].to_f32()
     out[11] = w.scene_revision.to_f32()
     out[12] = w.entity_count.to_f32()
     let mut_active_e: u32 = 0

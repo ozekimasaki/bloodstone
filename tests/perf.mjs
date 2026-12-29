@@ -481,6 +481,217 @@ check(
   stress.movingDraws,
 );
 
+// ---- 5. M1: 影 2 スロットとライト容量 ----
+
+const m1 = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  eng.sceneClear();
+  const rcDefault = eng.sceneDefault();
+  const baseLights = eng.lightCount();
+  const mesh = eng.meshAddPrimitive(1, 0, 0, "m1-box");
+  const mat = Math.max(0, eng.materialFind("default"));
+  const ent = eng.entityAdd(mesh, mat);
+  const trc = ent < 0 ? ent : eng.entitySetTransform(ent, new Float32Array([0, 1, 0, 0, 0, 0, 1, 1, 1, 1]));
+  if (ent >= 0) eng.entitySetFlags(ent, true, true);
+
+  const spotSpec = new Float32Array(24);
+  spotSpec[0] = 2;
+  spotSpec[1] = 2.5;
+  spotSpec[2] = 4.0;
+  spotSpec[3] = 2.5;
+  spotSpec[4] = 1.0;
+  spotSpec[5] = 0.95;
+  spotSpec[6] = 0.85;
+  spotSpec[7] = 30.0;
+  spotSpec[8] = 14.0;
+  spotSpec[9] = 1.0;
+  spotSpec[11] = -2.5;
+  spotSpec[12] = -3.0;
+  spotSpec[13] = -2.5;
+  spotSpec[14] = Math.cos((18 * Math.PI) / 180);
+  spotSpec[15] = Math.cos((32 * Math.PI) / 180);
+  const spotIdx = eng.lightAdd(spotSpec);
+  const lightsAfterAdd = eng.lightCount();
+
+  eng.setPaused(true);
+  const passesBefore = renderer.shadowPasses;
+  renderer.render(-1);
+  const firstPasses = renderer.shadowPasses - passesBefore;
+  const firstDraws = { ...renderer.lastDraws };
+
+  const frame = eng.buildFrameView(1440, 900, false);
+  const version = frame[0] | 0;
+  const headerShadowCount = frame[82] | 0;
+  const emittedLights = frame[2] | 0;
+  const sectionLightOffset = frame[96] | 0;
+  const sectionLightCount = frame[97] | 0;
+  const sectionShadowOffset = frame[102] | 0;
+  const sectionShadowCount = frame[103] | 0;
+  let vpDiffer = false;
+  let vpFinite = false;
+  if (sectionShadowCount === 2) {
+    const s0 = sectionShadowOffset + 8;
+    const s1 = sectionShadowOffset + 24 + 8;
+    vpFinite = true;
+    for (let k = 0; k < 16; k++) {
+      if (!Number.isFinite(frame[s0 + k]) || !Number.isFinite(frame[s1 + k])) vpFinite = false;
+      if (Math.abs(frame[s0 + k] - frame[s1 + k]) > 1e-4) vpDiffer = true;
+    }
+  }
+  const shadowLightIdx = [];
+  for (let s = 0; s < sectionShadowCount; s++) shadowLightIdx.push(frame[sectionShadowOffset + s * 24] | 0);
+
+  const skipsBefore = renderer.shadowSkips;
+  renderer.render(-1);
+  const staticSkips = renderer.shadowSkips - skipsBefore;
+  const staticPasses = renderer.lastDraws.shadowPass;
+
+  eng.sceneClear();
+  eng.sceneDefault();
+  function makeSpec(kind) {
+    const s = new Float32Array(24);
+    s[0] = kind;
+    s[4] = 1;
+    s[5] = 1;
+    s[6] = 1;
+    s[7] = 1;
+    if (kind === 0) {
+      s[1] = 0.3;
+      s[2] = 1;
+      s[3] = 0.2;
+    } else if (kind === 1) {
+      s[1] = 1;
+      s[2] = 2;
+      s[3] = 1;
+      s[8] = 8;
+    } else if (kind === 2) {
+      s[1] = 1;
+      s[2] = 3;
+      s[3] = 1;
+      s[8] = 12;
+      s[11] = -0.3;
+      s[12] = -1;
+      s[13] = -0.3;
+      s[14] = 0.9;
+      s[15] = 0.8;
+    } else {
+      s[4] = 0.5;
+      s[5] = 0.6;
+      s[6] = 0.9;
+      s[7] = 0.5;
+      s[11] = 0.2;
+      s[12] = 0.2;
+      s[13] = 0.15;
+    }
+    return s;
+  }
+  function fillKind(kind) {
+    let ok = 0;
+    let err = 0;
+    for (let i = 0; i < 40; i++) {
+      const r = eng.lightAdd(makeSpec(kind));
+      if (r >= 0) ok += 1;
+      else {
+        err = r;
+        break;
+      }
+    }
+    return { ok, err };
+  }
+  const dirFill = fillKind(0);
+  const pointFill = fillKind(1);
+  const spotFill = fillKind(2);
+  const hemiFill = fillKind(3);
+  const kindCounts = [0, 0, 0, 0];
+  for (let i = 0; i < eng.lightCount(); i++) {
+    const ls = eng.lightRead(i);
+    if (!ls) continue;
+    const k = ls[0] | 0;
+    if (k >= 0 && k < 4) kindCounts[k] += 1;
+  }
+  const totalLights = eng.lightCount();
+  const removed = eng.lightRemove(0);
+  const refill = eng.lightAdd(makeSpec(0));
+
+  return {
+    rcDefault,
+    baseLights,
+    trc,
+    spotIdx,
+    lightsAfterAdd,
+    firstPasses,
+    firstDraws,
+    version,
+    headerShadowCount,
+    emittedLights,
+    sectionLightOffset,
+    sectionLightCount,
+    sectionShadowOffset,
+    sectionShadowCount,
+    vpDiffer,
+    vpFinite,
+    shadowLightIdx,
+    staticSkips,
+    staticPasses,
+    dirFill,
+    pointFill,
+    spotFill,
+    hemiFill,
+    kindCounts,
+    totalLights,
+    removed,
+    refill,
+  };
+});
+summary.m1 = m1;
+console.log(
+  `m1 shadow slots: firstPasses=${m1.firstPasses} firstDraws=${JSON.stringify(m1.firstDraws)} slots=${m1.sectionShadowCount} shadowLights=${JSON.stringify(m1.shadowLightIdx)} staticSkips=${m1.staticSkips}`,
+);
+console.log(
+  `m1 light caps: dir=${m1.dirFill.ok}+err${m1.dirFill.err} point=${m1.pointFill.ok}+err${m1.pointFill.err} spot=${m1.spotFill.ok}+err${m1.spotFill.err} hemi=${m1.hemiFill.ok}+err${m1.hemiFill.err} total=${m1.totalLights} kinds=${JSON.stringify(m1.kindCounts)}`,
+);
+check(
+  "5a. 影 2 スロット: frame v2 のセクション表に 2 シャドウ、別々の VP、描画は 1 キャスター × 2 スロット",
+  m1.rcDefault === 0 &&
+    m1.baseLights === 1 &&
+    m1.trc === 0 &&
+    m1.spotIdx >= 0 &&
+    m1.lightsAfterAdd === 2 &&
+    m1.version === 2 &&
+    m1.headerShadowCount === 2 &&
+    m1.emittedLights === 2 &&
+    m1.sectionLightCount === 2 &&
+    m1.sectionShadowCount === 2 &&
+    m1.vpFinite &&
+    m1.vpDiffer &&
+    m1.firstPasses === 1 &&
+    m1.firstDraws.shadowDraws === 2 &&
+    m1.firstDraws.sceneDraws === 2 &&
+    m1.staticPasses === 0 &&
+    m1.staticSkips === 1,
+  m1,
+);
+check(
+  "5b. ライト容量: 方向 4 / 点 8 / スポット 8 / 半球 2（超過は BS_ERR_CAPACITY）、計 22、削除で枠が空く",
+  m1.dirFill.ok === 3 &&
+    m1.dirFill.err === -3 &&
+    m1.pointFill.ok === 8 &&
+    m1.pointFill.err === -3 &&
+    m1.spotFill.ok === 8 &&
+    m1.spotFill.err === -3 &&
+    m1.hemiFill.ok === 2 &&
+    m1.hemiFill.err === -3 &&
+    m1.totalLights === 22 &&
+    m1.kindCounts[0] === 4 &&
+    m1.kindCounts[1] === 8 &&
+    m1.kindCounts[2] === 8 &&
+    m1.kindCounts[3] === 2 &&
+    m1.removed === 0 &&
+    m1.refill >= 0,
+  m1,
+);
+
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

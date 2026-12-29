@@ -5,23 +5,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// フレームパケットの語番号。native/frame.h と engine/frame.blood（SPEC 6.5）に対応する。
+// フレームパケット v2 の語番号。native/frame.h と engine/frame.blood（SPEC 6.5）に対応する。
 enum {
-    BSG_FRAME_HDR_WORDS = 80,
-    BSG_FRAME_LIGHT_OFFSET = 80,
-    BSG_FRAME_LIGHT_STRIDE = 16,
-    BSG_FRAME_MAX_LIGHTS = 9,
-    BSG_FRAME_INSTANCE_OFFSET = 224,
+    BSG_FRAME_HDR_WORDS = 128,
+    BSG_FRAME_LIGHT_OFFSET = 128,
+    BSG_FRAME_LIGHT_STRIDE = 24,
+    BSG_FRAME_MAX_LIGHTS = 32,
+    BSG_FRAME_MATERIAL_OFFSET = 896,
+    BSG_FRAME_MATERIAL_STRIDE = 32,
+    BSG_FRAME_MAX_MATERIALS = 256,
+    BSG_FRAME_INSTANCE_OFFSET = 9088,
     BSG_FRAME_INSTANCE_STRIDE = 32,
-    BSG_FRAME_MAX_INSTANCES = 256,
-    BSG_FRAME_MAX_WORDS = 8416,
+    BSG_FRAME_MAX_INSTANCES = 1024,
+    BSG_FRAME_SHADOW_OFFSET = 41856,
+    BSG_FRAME_SHADOW_STRIDE = 24,
+    BSG_FRAME_MAX_SHADOWS = 2,
+    BSG_FRAME_SECTION_COUNT = 16,
+    BSG_FRAME_MAX_WORDS = 131072,
     BSG_SHADOW_SIZE = 2048,
 };
 
 enum {
+    BSG_HDR_VERSION = 0,
     BSG_HDR_INSTANCE_COUNT = 1,
     BSG_HDR_LIGHT_COUNT = 2,
-    BSG_HDR_SHADOW_LIGHT_INDEX = 3,
+    BSG_HDR_SHADOW_COUNT = 3,
     BSG_HDR_WIDTH = 4,
     BSG_HDR_HEIGHT = 5,
     BSG_HDR_TIME = 6,
@@ -31,71 +39,73 @@ enum {
     BSG_HDR_AMBIENT_GROUND = 14,
     BSG_HDR_AMBIENT_INTENSITY = 17,
     BSG_HDR_VIEW_PROJ = 32,
-    BSG_HDR_SHADOW_VIEW_PROJ = 48,
-    BSG_HDR_SHADOW_TEXEL_X = 64,
-    BSG_HDR_SHADOW_TEXEL_Y = 65,
-    BSG_HDR_SHADOW_NORMAL_BIAS = 66,
-    BSG_HDR_SHADOW_DEPTH_BIAS = 67,
+    BSG_HDR_OPAQUE_COUNT = 80,
+    BSG_HDR_TRANSPARENT_COUNT = 81,
+    BSG_HDR_SHADOW_COUNT_MIRROR = 82,
+    BSG_HDR_EXPOSURE = 83,
+    BSG_HDR_ENV_MAP = 84,
+    BSG_HDR_FOG = 85,
+    BSG_HDR_SECTION_TABLE = 96,
+};
+
+enum {
+    BSG_SEC_LIGHT_OFFSET = 0,
+    BSG_SEC_LIGHT_COUNT = 1,
+    BSG_SEC_MATERIAL_OFFSET = 2,
+    BSG_SEC_MATERIAL_COUNT = 3,
+    BSG_SEC_INSTANCE_OFFSET = 4,
+    BSG_SEC_INSTANCE_COUNT = 5,
+    BSG_SEC_SHADOW_OFFSET = 6,
+    BSG_SEC_SHADOW_COUNT = 7,
+};
+
+enum {
+    BSG_LIGHT_KIND_DIR = 0,
+    BSG_LIGHT_KIND_POINT = 1,
+    BSG_LIGHT_KIND_SPOT = 2,
+    BSG_LIGHT_KIND_HEMI = 3,
 };
 
 enum {
     BSG_LIGHT_KIND = 0,
-    BSG_LIGHT_VEC = 1,
-    BSG_LIGHT_COLOR = 4,
-    BSG_LIGHT_INTENSITY = 7,
-    BSG_LIGHT_RANGE = 8,
+    BSG_LIGHT_SHADOW_FLAG = 1,
+    BSG_LIGHT_LAYER = 2,
+    BSG_LIGHT_POS = 3,
+    BSG_LIGHT_DIR = 6,
+    BSG_LIGHT_COLOR = 9,
+    BSG_LIGHT_INTENSITY = 12,
+    BSG_LIGHT_RANGE = 13,
+    BSG_LIGHT_INNER_COS = 14,
+    BSG_LIGHT_OUTER_COS = 15,
+    BSG_LIGHT_SHADOW_SLOT = 16,
+};
+
+enum {
+    BSG_MAT_KIND = 0,
+    BSG_MAT_BASE_COLOR = 1,
+    BSG_MAT_METALLIC = 5,
+    BSG_MAT_ROUGHNESS = 6,
+    BSG_MAT_EMISSIVE = 7,
+    BSG_MAT_EMISSIVE_STRENGTH = 10,
+    BSG_MAT_PARAMS = 11,
 };
 
 enum {
     BSG_INST_MODEL = 0,
-    BSG_INST_BASE_COLOR = 16,
-    BSG_INST_METALLIC = 20,
-    BSG_INST_ROUGHNESS = 21,
-    BSG_INST_EMISSIVE = 22,
-    BSG_INST_EMISSIVE_STRENGTH = 25,
-    BSG_INST_MAT_KIND = 26,
-    BSG_INST_MESH = 27,
-    BSG_INST_PARAMS = 28,
+    BSG_INST_MATERIAL = 16,
+    BSG_INST_MESH = 17,
+    BSG_INST_LAYER = 18,
+    BSG_INST_CAST_SHADOW = 19,
 };
 
-// web/gl.js の trsToModel と同じ列優先のモデル行列を作る。
-static inline void bsg_model_from_trs(const float *pos, const float *quat, const float *scale, float *m) {
-    float x = quat[0], y = quat[1], z = quat[2], w = quat[3];
-    float len = sqrtf(x * x + y * y + z * z + w * w);
-    if (len > 1e-8f) {
-        x /= len;
-        y /= len;
-        z /= len;
-        w /= len;
-    } else {
-        x = 0.0f;
-        y = 0.0f;
-        z = 0.0f;
-        w = 1.0f;
-    }
-    float xx = x * x, yy = y * y, zz = z * z;
-    float xy = x * y, xz = x * z, yz = y * z;
-    float wx = w * x, wy = w * y, wz = w * z;
-    float r00 = 1.0f - 2.0f * (yy + zz), r01 = 2.0f * (xy - wz), r02 = 2.0f * (xz + wy);
-    float r10 = 2.0f * (xy + wz), r11 = 1.0f - 2.0f * (xx + zz), r12 = 2.0f * (yz - wx);
-    float r20 = 2.0f * (xz - wy), r21 = 2.0f * (yz + wx), r22 = 1.0f - 2.0f * (xx + yy);
-    m[0] = r00 * scale[0];
-    m[1] = r10 * scale[0];
-    m[2] = r20 * scale[0];
-    m[3] = 0.0f;
-    m[4] = r01 * scale[1];
-    m[5] = r11 * scale[1];
-    m[6] = r21 * scale[1];
-    m[7] = 0.0f;
-    m[8] = r02 * scale[2];
-    m[9] = r12 * scale[2];
-    m[10] = r22 * scale[2];
-    m[11] = 0.0f;
-    m[12] = pos[0];
-    m[13] = pos[1];
-    m[14] = pos[2];
-    m[15] = 1.0f;
-}
+enum {
+    BSG_SHADOW_LIGHT_INDEX = 0,
+    BSG_SHADOW_TEXEL_X = 1,
+    BSG_SHADOW_TEXEL_Y = 2,
+    BSG_SHADOW_NORMAL_BIAS = 3,
+    BSG_SHADOW_DEPTH_BIAS = 4,
+    BSG_SHADOW_VIEW_PROJ = 8,
+};
 
 // web/gl.js の normalFromModel と同じ逆転置 3×3 を作る。
 static inline void bsg_normal_from_model(const float *m, float *out) {

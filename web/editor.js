@@ -17,6 +17,9 @@ const PRIMITIVES = [
   { kind: 3, id: 'btn-add-torus', label: 'Torus' },
 ];
 const MATERIAL_KIND_LABELS = ['PBR', 'Grid', 'Plasma'];
+const CAMERA_KIND_LABELS = ['Orbit', 'Perspective', 'Orthographic'];
+const LIGHT_KIND_LABELS = ['Directional', 'Point', 'Spot', 'Hemisphere'];
+const MAX_CAMERA_SLOTS = 8;
 
 function fmt(v, digits = 4) {
   const n = Number(v);
@@ -406,12 +409,30 @@ export function initEditor(app) {
   function listEntities() {
     const total = engine.entityCount();
     const items = [];
+    const parents = new Map();
     for (let i = 0; i < total; i++) {
       const e = engine.entityRead(i);
       if (e && e[0] === 1) {
         const name = engine.entityName(i);
-        items.push({ index: i, name: typeof name === 'string' ? name : `Entity ${i + 1}` });
+        const parent = Math.round(e[34]);
+        parents.set(i, parent);
+        items.push({
+          index: i,
+          name: typeof name === 'string' ? name : `Entity ${i + 1}`,
+          group: e[33] < 0.5,
+          parent,
+          depth: 0,
+        });
       }
+    }
+    for (const it of items) {
+      let cur = it.parent;
+      let depth = 0;
+      while (cur >= 0 && depth < 64) {
+        depth++;
+        cur = parents.has(cur) ? parents.get(cur) : -1;
+      }
+      it.depth = depth;
     }
     return items;
   }
@@ -464,6 +485,15 @@ export function initEditor(app) {
     });
   }
 
+  function spawnGroup() {
+    runOp(() => {
+      const idx = check(engine.entityAddGroup());
+      buildSceneList();
+      app.setSelection(idx, 'add');
+      app.notify('Group added.');
+    });
+  }
+
   function deleteEntity(index) {
     runOp(() => {
       check(engine.entityRemove(index));
@@ -491,6 +521,12 @@ export function initEditor(app) {
       });
       addMenu.append(item);
     }
+    const groupItem = elem('button', { type: 'button', id: 'btn-add-group', class: 'menu-item', role: 'menuitem' }, 'Group');
+    groupItem.addEventListener('click', () => {
+      closeAddMenu();
+      spawnGroup();
+    });
+    addMenu.append(groupItem);
     const addBtn = elem(
       'button',
       {
@@ -499,7 +535,7 @@ export function initEditor(app) {
         class: 'btn btn-small',
         'aria-haspopup': 'menu',
         'aria-expanded': 'false',
-        title: 'Add primitive',
+        title: 'Add entity',
       },
     );
     addBtn.append(iconSpan('plus', 14), elem('span', {}, 'Add'), iconSpan('chevron-down', 14));
@@ -582,11 +618,19 @@ export function initEditor(app) {
         deleteEntity(it.index);
       });
 
+      let rowMark = null;
+      if (it.group) {
+        rowMark = elem('span', { class: 'row-mark', title: 'Group', 'aria-hidden': 'true' });
+        rowMark.innerHTML = icon('folder', 13);
+      }
+      const indent = Math.min(it.depth, 6) * 10;
       const row = elem('div', {
-        class: `entity-row${selected ? ' selected' : ''}`,
+        class: `entity-row${selected ? ' selected' : ''}${it.group ? ' entity-row-group' : ''}`,
         role: 'listitem',
         'data-index': String(it.index),
-      }, visBtn, nameBtn, delBtn);
+        'data-group': it.group ? 'true' : null,
+        style: indent > 0 ? `padding-left:${2 + indent}px` : null,
+      }, visBtn, rowMark, nameBtn, delBtn);
       row.addEventListener('click', () => app.setSelection(it.index, 'list'));
       list.append(row);
     }
@@ -635,6 +679,80 @@ export function initEditor(app) {
         id: 'insp-scale', label: 'Scale', unit: 'x (0.01 or more)', step: 0.05, min: 0.01, values: trs.scale,
         onInput: (i, v) => { trs.scale[i] = v; push(); },
       }),
+    );
+  }
+
+  function buildHierarchySection(sel, e) {
+    const all = listEntities();
+    const parentOf = new Map(all.map((it) => [it.index, it.parent]));
+    const candidates = all.filter((it) => {
+      if (it.index === sel) return false;
+      let cur = it.index;
+      let steps = 0;
+      while (cur >= 0 && steps < 64) {
+        if (cur === sel) return false;
+        cur = parentOf.has(cur) ? parentOf.get(cur) : -1;
+        steps++;
+      }
+      return true;
+    });
+    const parent = Math.round(e[34]);
+    const parentSelect = elem('select', { id: 'insp-parent', class: 'input' });
+    parentSelect.append(elem('option', { value: '-1' }, 'None (root)'));
+    for (const it of candidates) {
+      parentSelect.append(elem('option', { value: String(it.index) }, it.group ? `${it.name} (group)` : it.name));
+    }
+    parentSelect.value = String(parent >= 0 ? parent : -1);
+    parentSelect.addEventListener('change', () => {
+      runOp(() => {
+        const rc = engine.entitySetParent(sel, Number(parentSelect.value));
+        if (rc < 0) {
+          parentSelect.value = String(engine.entityParent(sel));
+          throw new EngineError(rc);
+        }
+        flushNow();
+        buildSceneList();
+        buildInspector();
+        app.notify('Parent updated.');
+      });
+    });
+
+    const layer = Math.round(e[35]);
+    const layerInput = elem('input', {
+      type: 'number',
+      id: 'insp-layer',
+      class: 'input',
+      min: 1,
+      max: 65535,
+      step: 1,
+      value: String(layer),
+      'aria-label': 'Layer (1 to 65535)',
+    });
+    function commitLayer() {
+      const cur = engine.entityLayer(sel);
+      if (cur < 0) return;
+      const raw = Math.round(Number(layerInput.value));
+      if (layerInput.value === '' || !Number.isFinite(raw) || raw < 1 || raw > 65535) {
+        layerInput.value = String(cur);
+        app.notify('Layer must be between 1 and 65535.', 'error');
+        return;
+      }
+      if (raw === cur) return;
+      schedule(`layer:${sel}`, () => check(engine.entitySetLayer(sel, raw)));
+    }
+    layerInput.addEventListener('change', () => { commitLayer(); flushNow(); });
+
+    return elem(
+      'section',
+      { class: 'insp-section' },
+      elem('h3', { class: 'insp-title' }, 'Hierarchy'),
+      elem('div', { class: 'field' }, elem('label', { for: 'insp-parent', class: 'field-label' }, 'Parent'), parentSelect),
+      elem(
+        'div',
+        { class: 'field' },
+        elem('div', { class: 'field-head' }, elem('label', { for: 'insp-layer', class: 'field-label' }, 'Layer'), elem('span', { class: 'field-unit' }, 'bit mask (1–65535)')),
+        layerInput,
+      ),
     );
   }
 
@@ -986,6 +1104,239 @@ export function initEditor(app) {
     );
   }
 
+  function orbitViewInfo() {
+    for (let i = 0; i < MAX_CAMERA_SLOTS; i++) {
+      const info = engine.cameraInfo(i);
+      if (info && Math.round(info[0]) === 0) return info;
+    }
+    return null;
+  }
+
+  function addCamera(kind) {
+    const view = orbitViewInfo();
+    const idx = check(engine.cameraAdd(kind, 0));
+    if (view) {
+      const info = engine.cameraInfo(idx);
+      const rc = engine.cameraSetTransform(
+        idx,
+        view[4], view[5], view[6],
+        view[7], view[8], view[9],
+        view[10], view[11], view[12],
+        info ? info[13] : 6,
+      );
+      if (rc < 0) throw new EngineError(rc);
+    }
+    check(engine.cameraSetActive(idx));
+    flushNow();
+    buildInspector();
+    app.notify(`${CAMERA_KIND_LABELS[kind]} camera added.`);
+  }
+
+  function matchOrbitView(idx) {
+    const view = orbitViewInfo();
+    const info = engine.cameraInfo(idx);
+    if (!view || !info) return;
+    check(engine.cameraSetTransform(
+      idx,
+      view[4], view[5], view[6],
+      view[7], view[8], view[9],
+      view[10], view[11], view[12],
+      info[13],
+    ));
+    flushNow();
+    buildInspector();
+    app.notify('Camera matched the orbit view.');
+  }
+
+  function buildCamerasSection() {
+    const count = engine.cameraCount();
+    const sec = elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, `Cameras (${count})`));
+    const list = elem('div', { class: 'item-list' });
+    for (let i = 0; i < MAX_CAMERA_SLOTS; i++) {
+      const info = engine.cameraInfo(i);
+      if (!info) continue;
+      const kind = Math.round(info[0]);
+      const isActive = info[2] >= 0.5;
+      const useBtn = button({
+        id: `btn-cam-use-${i}`,
+        label: isActive ? 'Active' : 'Use',
+        title: isActive ? 'Active camera' : 'Make this the active camera',
+        onClick: () => {
+          check(engine.cameraSetActive(i));
+          flushNow();
+          buildInspector();
+          app.notify(`Active camera: ${CAMERA_KIND_LABELS[kind]} #${i}.`);
+        },
+      });
+      useBtn.disabled = isActive;
+      const delBtn = button({
+        id: `btn-cam-remove-${i}`,
+        label: 'Remove',
+        icon: 'trash-2',
+        danger: true,
+        title: count > 1 ? 'Remove this camera' : 'The last camera cannot be removed',
+        onClick: () => {
+          check(engine.cameraRemove(i));
+          flushNow();
+          buildInspector();
+          app.notify('Camera removed.');
+        },
+      });
+      delBtn.disabled = count <= 1;
+      list.append(elem(
+        'div',
+        { class: `item-row${isActive ? ' item-row-active' : ''}` },
+        elem('span', { class: 'item-label' }, `${CAMERA_KIND_LABELS[kind]} #${i}`),
+        useBtn,
+        delBtn,
+      ));
+      if (isActive && kind === 2) {
+        list.append(sliderField({
+          id: `insp-cam-${i}-ortho`, label: 'Ortho height', unit: 'm (0.5–40)', min: 0.5, max: 40, step: 0.1, value: info[13],
+          onInput: (v) => schedule(`cam:${i}`, () => check(engine.cameraSetOrtho(i, v, info[11], info[12]))),
+        }));
+      } else if (isActive && kind === 1) {
+        const fovDeg = (info[10] * 180) / Math.PI;
+        list.append(sliderField({
+          id: `insp-cam-${i}-fov`, label: 'Field of view', unit: 'deg (10–150)', min: 10, max: 150, step: 1, value: fovDeg,
+          onInput: (v) => schedule(`cam:${i}`, () => check(engine.cameraSetTransform(
+            i, info[4], info[5], info[6], info[7], info[8], info[9], (v * Math.PI) / 180, info[11], info[12], info[13],
+          ))),
+        }));
+      } else if (isActive && kind === 0) {
+        list.append(elem('p', { class: 'insp-note' }, 'Use the viewport to orbit, pan, and zoom.'));
+      }
+      if (isActive && kind !== 0 && orbitViewInfo()) {
+        list.append(elem(
+          'div',
+          { class: 'btn-row' },
+          button({ id: `btn-cam-match-${i}`, label: 'Match orbit view', icon: 'orbit', title: 'Copy the orbit camera position and angles', onClick: () => matchOrbitView(i) }),
+        ));
+      }
+    }
+    sec.append(
+      list,
+      elem(
+        'div',
+        { class: 'btn-row' },
+        button({ id: 'btn-cam-add-persp', label: 'Add perspective', icon: 'plus', title: 'Add a perspective camera', onClick: () => addCamera(1) }),
+        button({ id: 'btn-cam-add-ortho', label: 'Add orthographic', icon: 'plus', title: 'Add an orthographic camera', onClick: () => addCamera(2) }),
+      ),
+    );
+    return sec;
+  }
+
+  function addSpotLight() {
+    const spec = new Float32Array(24);
+    spec[0] = 2;
+    spec[1] = 2.5; spec[2] = 4.0; spec[3] = 2.5;
+    spec[4] = 1.0; spec[5] = 0.95; spec[6] = 0.85;
+    spec[7] = 30.0;
+    spec[8] = 14.0;
+    spec[11] = -2.5; spec[12] = -3.0; spec[13] = -2.5;
+    spec[14] = Math.cos((18 * Math.PI) / 180);
+    spec[15] = Math.cos((32 * Math.PI) / 180);
+    check(engine.lightAdd(spec));
+    flushNow();
+    buildInspector();
+    app.notify('Spot light added.');
+  }
+
+  function addHemiLight() {
+    const spec = new Float32Array(24);
+    spec[0] = 3;
+    spec[4] = 0.5; spec[5] = 0.65; spec[6] = 0.9;
+    spec[7] = 0.6;
+    spec[11] = 0.25; spec[12] = 0.2; spec[13] = 0.15;
+    check(engine.lightAdd(spec));
+    flushNow();
+    buildInspector();
+    app.notify('Hemisphere light added.');
+  }
+
+  function buildLightsSection() {
+    const count = engine.lightCount();
+    const sec = elem('section', { class: 'insp-section' }, elem('h3', { class: 'insp-title' }, 'Lights'));
+    let activeCount = 0;
+    for (let i = 0; i < count; i++) {
+      const spec = engine.lightRead(i);
+      if (!spec) continue;
+      activeCount++;
+      const kind = Math.round(spec[0]);
+      const draft = Float32Array.from(spec);
+      function push() {
+        schedule(`light:${i}`, () => check(engine.lightSet(i, draft)));
+      }
+      const card = elem('div', { class: 'item-card' });
+      card.append(
+        elem(
+          'div',
+          { class: 'item-row' },
+          elem('span', { class: 'item-label' }, `${LIGHT_KIND_LABELS[kind]} #${i}`),
+          button({
+            id: `btn-light-remove-${i}`,
+            label: 'Remove',
+            icon: 'trash-2',
+            danger: true,
+            title: 'Remove this light',
+            onClick: () => {
+              check(engine.lightRemove(i));
+              flushNow();
+              buildInspector();
+              app.notify('Light removed.');
+            },
+          }),
+        ),
+      );
+      const color = [draft[4], draft[5], draft[6]];
+      card.append(colorField({
+        id: `insp-light-${i}-color`,
+        label: kind === 3 ? 'Sky color' : 'Color',
+        rgb: color,
+        onRgb: () => { draft[4] = color[0]; draft[5] = color[1]; draft[6] = color[2]; push(); },
+      }));
+      if (kind === 3) {
+        const ground = [draft[11], draft[12], draft[13]];
+        card.append(colorField({
+          id: `insp-light-${i}-ground`,
+          label: 'Ground color',
+          rgb: ground,
+          onRgb: () => { draft[11] = ground[0]; draft[12] = ground[1]; draft[13] = ground[2]; push(); },
+        }));
+      }
+      const maxIntensity = kind === 0 || kind === 3 ? 10 : 100;
+      card.append(sliderField({
+        id: `insp-light-${i}-intensity`,
+        label: 'Intensity',
+        unit: `0–${maxIntensity}`,
+        min: 0,
+        max: maxIntensity,
+        step: kind === 0 || kind === 3 ? 0.05 : 0.5,
+        value: draft[7],
+        onInput: (v) => { draft[7] = v; push(); },
+      }));
+      if (kind === 0 || kind === 2) {
+        card.append(checkField({
+          id: `insp-light-${i}-shadow`,
+          label: 'Cast shadow',
+          checked: draft[9] >= 0.5,
+          onChange: (v) => { draft[9] = v ? 1 : 0; push(); },
+        }));
+      }
+      sec.append(card);
+    }
+    if (activeCount === 0) sec.append(elem('p', { class: 'insp-note' }, 'No lights.'));
+    sec.append(
+      elem(
+        'div',
+        { class: 'btn-row' },
+        button({ id: 'btn-light-add-spot', label: 'Add spot', icon: 'plus', title: 'Add a spot light', onClick: () => addSpotLight() }),
+        button({ id: 'btn-light-add-hemi', label: 'Add hemisphere', icon: 'plus', title: 'Add a hemisphere light', onClick: () => addHemiLight() }),
+      ),
+    );
+    return sec;
+  }
+
   function buildInspector(resetScroll = false) {
     if (!inspectorBody) return;
     state.trs = null;
@@ -1002,7 +1353,7 @@ export function initEditor(app) {
           id: 'insp-name',
           class: 'input',
           value: typeof name === 'string' ? name : '',
-          maxlength: '48',
+          maxlength: '64',
           autocomplete: 'off',
           spellcheck: 'false',
         });
@@ -1030,9 +1381,11 @@ export function initEditor(app) {
           }
         });
         nameInput.addEventListener('change', commitName);
-        inspectorBody.append(
+        const hasMesh = e[33] >= 0.5;
+        const entitySections = [
           elem('section', { class: 'insp-section' }, elem('div', { class: 'field' }, elem('label', { for: 'insp-name', class: 'field-label' }, 'Name'), nameInput)),
           buildTransformSection(selection, e),
+          buildHierarchySection(selection, e),
           elem(
             'section',
             { class: 'insp-section' },
@@ -1046,7 +1399,7 @@ export function initEditor(app) {
                 applyFlags(selection, v, cur[4] !== 0);
               }),
             }),
-            checkField({
+            hasMesh ? checkField({
               id: 'insp-shadow', label: 'Cast shadow', checked: e[4] !== 0,
               onChange: (v) => schedule(`flags:${selection}`, () => {
                 const cur = engine.entityRead(selection);
@@ -1054,19 +1407,27 @@ export function initEditor(app) {
                 check(engine.entitySetFlags(selection, cur[3] !== 0, v));
                 applyFlags(selection, cur[3] !== 0, v);
               }),
-            }),
+            }) : null,
           ),
-          buildRenderingSection(selection, e),
-          buildMaterialSection(selection, e),
-          buildPhysicsSection(selection, e),
-        );
+        ];
+        if (hasMesh) {
+          entitySections.push(buildRenderingSection(selection, e), buildMaterialSection(selection, e), buildPhysicsSection(selection, e));
+        } else {
+          entitySections.push(elem(
+            'section',
+            { class: 'insp-section' },
+            elem('h3', { class: 'insp-title' }, 'Group'),
+            elem('p', { class: 'insp-note' }, 'Group nodes have no mesh. Transforms and visibility apply to child entities.'),
+          ));
+        }
+        inspectorBody.append(...entitySections);
       } else {
         inspectorBody.append(elem('p', { class: 'insp-empty' }, 'Select an entity'));
       }
     } else {
       inspectorBody.append(elem('p', { class: 'insp-empty' }, 'Select an entity'));
     }
-    inspectorBody.append(buildSimulationSection());
+    inspectorBody.append(buildSimulationSection(), buildCamerasSection(), buildLightsSection());
     inspectorBody.scrollTop = scrollTop;
   }
 

@@ -69,14 +69,14 @@ struct GvCount {
     verts: u64 = 0
     indices: u64 = 0
     mat_n: u64 = 0
-    mat_ids: [u32; 32] = [0u32; 32]
+    mat_ids: [u32; 256] = [0u32; 256]
     needs_default: u8 = 0
     err: i32 = 0
 }
 
 struct GvApply {
-    mat_ids: [u32; 32] = [0u32; 32]
-    mat_slots: [i32; 32] = [0i32; 32]
+    mat_ids: [u32; 256] = [0u32; 256]
+    mat_slots: [i32; 256] = [0i32; 256]
     mat_used: u64 = 0
     default_slot: i32 = -1
     err: i32 = 0
@@ -1207,21 +1207,22 @@ priv fn gv_parse_prim(src: [u8], p: u64, end: u64, mut out: GvPrim) -> u64 {
 
 // ---- 検証パス ----
 
-priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, parent: math.Mat4, depth: u64, mut visited: [u8], mut c: GvCount) {
+priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, depth: u64, mut visited: [u8], mut c: GvCount) {
     if c.err != 0 { return }
     if depth > GV_NODE_DEPTH { c.err = BS_ERR_FORMAT; return }
     if visited[node_idx] != 0u8 { c.err = BS_ERR_FORMAT; return }
     visited[node_idx] = 1u8
-    let base = node_idx * 10u64
-    let pos = math.Vec3.new(g.node_trs[base], g.node_trs[base + 1u64], g.node_trs[base + 2u64])
-    let rot = math.Quat.from_xyzw(g.node_trs[base + 3u64], g.node_trs[base + 4u64], g.node_trs[base + 5u64], g.node_trs[base + 6u64])
-    let scl = math.Vec3.new(g.node_trs[base + 7u64], g.node_trs[base + 8u64], g.node_trs[base + 9u64])
-    let local = math.Mat4.from_scale_rotation_translation(scl, rot, pos)
-    let world = math.Mat4.mul(parent, local)
+    // ノードごとに 1 エンティティ（空ノード/複数プリミティブは Group）
+    if c.entities + 1u64 > MAX_ENTITIES { c.err = BS_ERR_CAPACITY; return }
+    c.entities += 1u64
     if g.node_has_mesh[node_idx] != 0u8 {
         let mi = g.node_mesh[node_idx].to_u64()
         if mi >= g.mesh_count { c.err = BS_ERR_FORMAT; return }
         let pcount = g.mesh_prim_count[mi]
+        if pcount > 1u64 {
+            if c.entities + pcount > MAX_ENTITIES { c.err = BS_ERR_CAPACITY; return }
+            c.entities += pcount
+        }
         if pcount > 0u64 {
             let mut_pq = json_skip_ws(src, g.mesh_prims_pos[mi] + 1u64)
             let mut_pi: u64 = 0
@@ -1285,11 +1286,9 @@ priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, parent: ma
                 } else {
                     c.needs_default = 1u8
                 }
-                if c.entities + 1u64 > MAX_ENTITIES { c.err = BS_ERR_CAPACITY; return }
                 if c.meshes + 1u64 > MAX_MESHES { c.err = BS_ERR_CAPACITY; return }
                 if c.verts + nv > MAX_VERTICES { c.err = BS_ERR_CAPACITY; return }
                 if c.indices + mut_ni > MAX_INDICES { c.err = BS_ERR_CAPACITY; return }
-                c.entities += 1u64
                 c.meshes += 1u64
                 c.verts += nv
                 c.indices += mut_ni
@@ -1312,7 +1311,7 @@ priv fn gv_dfs_count(src: [u8], end: u64, g: GvTables, node_idx: u64, parent: ma
             if cn == JSON_ERR || cn > end { c.err = BS_ERR_FORMAT; return }
             let child = mut_iv[0].to_u64()
             if child >= g.node_count { c.err = BS_ERR_FORMAT; return }
-            gv_dfs_count(src, end, g, child, world, depth + 1u64, mut visited, mut c)
+            gv_dfs_count(src, end, g, child, depth + 1u64, mut visited, mut c)
             if c.err != 0 { return }
             let q2 = json_skip_ws(src, cn)
             if q2 >= end { c.err = BS_ERR_FORMAT; return }
@@ -1444,7 +1443,72 @@ priv fn gv_decode_prim(src: [u8], g: GvTables, mut w: World, vo: u64, io: u64, p
     BS_OK
 }
 
-priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u64, parent: math.Mat4, depth: u64, mut visited: [u8], mut a: GvApply) {
+priv fn gv_add_prim_entity(src: [u8], end: u64, mut w: World, g: GvTables, mut pr: GvPrim, nv: u64, ni: u64, trs: [f32; 10], name: [u8], mname: [u8], parent_ent: i32, mut a: GvApply) -> i32 {
+    let rsv: [u32; 3] = [0u32, 0u32, 0u32]
+    let rcR = w.mesh_reserve(nv, ni, mut rsv)
+    if rcR != BS_OK { return rcR }
+    let slot = rsv[0].to_u64()
+    let vo = rsv[1].to_u64()
+    let io = rsv[2].to_u64()
+    let rcD = gv_decode_prim(src, g, mut w, vo, io, pr, nv, ni)
+    if rcD != BS_OK { return rcD }
+    let rcC = w.mesh_commit(slot, vo, io, nv, ni, mname)
+    if rcC < 0 { return rcC }
+    if rcC != slot.to_i32() { return BS_ERR_STATE }
+    let mut_mslot: i32 = 0i32
+    if pr.mat >= 0 {
+        let mid = pr.mat.to_u32().to_u64()
+        let mut_found = false
+        let mut_mk: u64 = 0
+        while mut_mk < a.mat_used {
+            if a.mat_ids[mut_mk].to_u64() == mid {
+                mut_mslot = a.mat_slots[mut_mk]
+                mut_found = true
+                break
+            }
+            mut_mk += 1u64
+        }
+        if !mut_found {
+            let mm = GvMat {}
+            gv_parse_material(src, end, g, mid, mut mm)
+            if mm.err != 0 { return mm.err }
+            let cut = gv_trunc_len(mm.name_buf, mm.name_len, MAX_NAME_BYTES)
+            let rcM = w.material_add(mm.spec, mm.name_buf[0..cut])
+            if rcM < 0 { return rcM }
+            mut_mslot = rcM
+            a.mat_ids[a.mat_used] = mid.to_u32()
+            a.mat_slots[a.mat_used] = rcM
+            a.mat_used += 1u64
+        }
+    } else {
+        if a.default_slot < 0 {
+            let mut_fd = w.material_find("glTF Default")
+            if mut_fd < 0 {
+                let dspec: [f32; 16] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                mut_fd = w.material_add(dspec, "glTF Default")
+            }
+            if mut_fd < 0 { return mut_fd }
+            a.default_slot = mut_fd
+        }
+        mut_mslot = a.default_slot
+    }
+    let erc = w.entity_add(slot.to_i32(), mut_mslot)
+    if erc < 0 { return erc }
+    let rcT = w.entity_set_transform(erc, trs)
+    if rcT != BS_OK { return rcT }
+    let rcF = w.entity_set_flags(erc, 1u32, 1u32)
+    if rcF != BS_OK { return rcF }
+    let rcN = w.entity_set_name(erc, name)
+    if rcN != BS_OK { return rcN }
+    if parent_ent >= 0 {
+        let rcP = w.entity_set_parent(erc, parent_ent)
+        if rcP != BS_OK { return rcP }
+    }
+    a.added += 1
+    erc
+}
+
+priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u64, parent_ent: i32, depth: u64, mut visited: [u8], mut a: GvApply) {
     if a.err != 0 { return }
     if depth > GV_NODE_DEPTH { a.err = BS_ERR_FORMAT; return }
     if visited[node_idx] != 0u8 { a.err = BS_ERR_FORMAT; return }
@@ -1453,22 +1517,64 @@ priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u
     let pos = math.Vec3.new(g.node_trs[base], g.node_trs[base + 1u64], g.node_trs[base + 2u64])
     let rot = math.Quat.from_xyzw(g.node_trs[base + 3u64], g.node_trs[base + 4u64], g.node_trs[base + 5u64], g.node_trs[base + 6u64])
     let scl = math.Vec3.new(g.node_trs[base + 7u64], g.node_trs[base + 8u64], g.node_trs[base + 9u64])
-    let local = math.Mat4.from_scale_rotation_translation(scl, rot, pos)
-    let world = math.Mat4.mul(parent, local)
+    let ltrs: [f32; 10] = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, scl.x, scl.y, scl.z]
+    let nb: [u8; 64] = [0u8; 64]
+    let nl_rc = gv_node_name(src, g, node_idx, mut nb)
+    if nl_rc < 0i64 { a.err = nl_rc.to_i32(); return }
+    let mut_nl = nl_rc.to_u64()
+    if mut_nl > MAX_NAME_BYTES { mut_nl = MAX_NAME_BYTES }
+    let nl = mut_nl
+    let mut_pcount: u64 = 0
+    let mut_mi: u64 = 0
     if g.node_has_mesh[node_idx] != 0u8 {
-        let mi = g.node_mesh[node_idx].to_u64()
-        if mi >= g.mesh_count { a.err = BS_ERR_FORMAT; return }
-        let pcount = g.mesh_prim_count[mi]
-        if pcount > 0u64 {
-            let nb: [u8; 256] = [0u8; 256]
-            let nl_rc = gv_node_name(src, g, node_idx, mut nb)
-            if nl_rc < 0i64 { a.err = nl_rc.to_i32(); return }
-            let nl = nl_rc.to_u64()
-            let wtrs: [f32; 10] = [0.0; 10]
-            gv_decompose(world, mut wtrs)
-            let mut_pq = json_skip_ws(src, g.mesh_prims_pos[mi] + 1u64)
+        mut_mi = g.node_mesh[node_idx].to_u64()
+        if mut_mi >= g.mesh_count { a.err = BS_ERR_FORMAT; return }
+        mut_pcount = g.mesh_prim_count[mut_mi]
+    }
+    let mut_node_ent: i32 = -1
+    if mut_pcount == 1u64 && g.node_has_mesh[node_idx] != 0u8 {
+        let mut_pq = json_skip_ws(src, g.mesh_prims_pos[mut_mi] + 1u64)
+        let mut_pr = GvPrim {}
+        let mut_nx = gv_parse_prim(src, mut_pq, end, mut mut_pr)
+        if mut_pr.err != 0 { a.err = mut_pr.err; return }
+        if mut_nx == JSON_ERR { a.err = BS_ERR_FORMAT; return }
+        let pa = mut_pr.pos_acc.to_u32().to_u64()
+        let nv = g.acc_num[pa]
+        let mut_ni = nv
+        if mut_pr.idx_acc >= 0 {
+            let ia = mut_pr.idx_acc.to_u32().to_u64()
+            mut_ni = g.acc_num[ia]
+        }
+        let mut_mn: [u8; 80] = [0u8; 80]
+        for k in 0..nl { mut_mn[k] = nb[k] }
+        let mut_mne = nl
+        mut_mn[mut_mne] = 58u8
+        mut_mne += 1u64
+        mut_mne = write_u64(mut mut_mn, mut_mne, 0u64)
+        let erc = gv_add_prim_entity(src, end, mut w, g, mut mut_pr, nv, mut_ni, ltrs, nb[0..nl], mut_mn[0..mut_mne], parent_ent, mut a)
+        if erc < 0 { a.err = erc; return }
+        mut_node_ent = erc
+    } else {
+        // 空ノードまたは複数プリミティブの親: Group
+        let eg = w.entity_add_group()
+        if eg < 0 { a.err = eg; return }
+        let rcT = w.entity_set_transform(eg, ltrs)
+        if rcT != BS_OK { a.err = rcT; return }
+        let rcF = w.entity_set_flags(eg, 1u32, 0u32)
+        if rcF != BS_OK { a.err = rcF; return }
+        let rcN = w.entity_set_name(eg, nb[0..nl])
+        if rcN != BS_OK { a.err = rcN; return }
+        if parent_ent >= 0 {
+            let rcP = w.entity_set_parent(eg, parent_ent)
+            if rcP != BS_OK { a.err = rcP; return }
+        }
+        a.added += 1
+        mut_node_ent = eg
+        if mut_pcount > 1u64 {
+            let idt: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+            let mut_pq = json_skip_ws(src, g.mesh_prims_pos[mut_mi] + 1u64)
             let mut_pi: u64 = 0
-            while mut_pi < pcount {
+            while mut_pi < mut_pcount {
                 let mut_pr = GvPrim {}
                 let mut_nx = gv_parse_prim(src, mut_pq, end, mut mut_pr)
                 if mut_pr.err != 0 { a.err = mut_pr.err; return }
@@ -1480,74 +1586,19 @@ priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u
                     let ia = mut_pr.idx_acc.to_u32().to_u64()
                     mut_ni = g.acc_num[ia]
                 }
-                // メッシュ名: "ノード名:プリミティブ番号"
-                let mnbuf: [u8; 80] = [0u8; 80]
-                for k in 0..nl { mnbuf[k] = nb[k] }
-                let mut_mne = nl
-                mnbuf[mut_mne] = 58u8
-                mut_mne += 1u64
-                mut_mne = write_u64(mut mnbuf, mut_mne, mut_pi)
-                let rsv: [u32; 3] = [0u32, 0u32, 0u32]
-                let rcR = w.mesh_reserve(nv, mut_ni, mut rsv)
-                if rcR != BS_OK { a.err = rcR; return }
-                let slot = rsv[0].to_u64()
-                let vo = rsv[1].to_u64()
-                let io = rsv[2].to_u64()
-                let rcD = gv_decode_prim(src, g, mut w, vo, io, mut_pr, nv, mut_ni)
-                if rcD != BS_OK { a.err = rcD; return }
-                let rcC = w.mesh_commit(slot, vo, io, nv, mut_ni, mnbuf[0..mut_mne])
-                if rcC < 0 { a.err = rcC; return }
-                if rcC != slot.to_i32() { a.err = BS_ERR_STATE; return }
-                // マテリアル解決（初回使用時に取り込む）
-                let mut_mslot: i32 = 0i32
-                if mut_pr.mat >= 0 {
-                    let mid = mut_pr.mat.to_u32().to_u64()
-                    let mut_found = false
-                    let mut_mk: u64 = 0
-                    while mut_mk < a.mat_used {
-                        if a.mat_ids[mut_mk].to_u64() == mid {
-                            mut_mslot = a.mat_slots[mut_mk]
-                            mut_found = true
-                            break
-                        }
-                        mut_mk += 1u64
-                    }
-                    if !mut_found {
-                        let mm = GvMat {}
-                        gv_parse_material(src, end, g, mid, mut mm)
-                        if mm.err != 0 { a.err = mm.err; return }
-                        let cut = gv_trunc_len(mm.name_buf, mm.name_len, MAX_NAME_BYTES)
-                        let rcM = w.material_add(mm.spec, mm.name_buf[0..cut])
-                        if rcM < 0 { a.err = rcM; return }
-                        mut_mslot = rcM
-                        a.mat_ids[a.mat_used] = mid.to_u32()
-                        a.mat_slots[a.mat_used] = rcM
-                        a.mat_used += 1u64
-                    }
-                } else {
-                    if a.default_slot < 0 {
-                        let mut_fd = w.material_find("glTF Default")
-                        if mut_fd < 0 {
-                            let dspec: [f32; 16] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-                            mut_fd = w.material_add(dspec, "glTF Default")
-                        }
-                        if mut_fd < 0 { a.err = mut_fd; return }
-                        a.default_slot = mut_fd
-                    }
-                    mut_mslot = a.default_slot
-                }
-                let erc = w.entity_add(slot.to_i32(), mut_mslot)
+                let mut_cn: [u8; 64] = [0u8; 64]
+                for k in 0..nl { mut_cn[k] = nb[k] }
+                let mut_cne = nl
+                mut_cn[mut_cne] = 58u8
+                mut_cne += 1u64
+                mut_cne = write_u64(mut mut_cn, mut_cne, mut_pi)
+                let mut_mn: [u8; 80] = [0u8; 80]
+                for k in 0..mut_cne { mut_mn[k] = mut_cn[k] }
+                let erc = gv_add_prim_entity(src, end, mut w, g, mut mut_pr, nv, mut_ni, idt, mut_cn[0..mut_cne], mut_mn[0..mut_cne], mut_node_ent, mut a)
                 if erc < 0 { a.err = erc; return }
-                let rcT = w.entity_set_transform(erc, wtrs)
-                if rcT != BS_OK { a.err = rcT; return }
-                let rcF = w.entity_set_flags(erc, 1u32, 1u32)
-                if rcF != BS_OK { a.err = rcF; return }
-                let rcN = w.entity_set_name(erc, nb[0..nl])
-                if rcN != BS_OK { a.err = rcN; return }
-                a.added += 1
                 mut_pi += 1u64
                 mut_pq = json_skip_ws(src, mut_nx)
-                if mut_pi < pcount {
+                if mut_pi < mut_pcount {
                     if mut_pq >= end || src[mut_pq] != 44u8 { a.err = BS_ERR_FORMAT; return }
                     mut_pq = json_skip_ws(src, mut_pq + 1u64)
                 }
@@ -1564,7 +1615,7 @@ priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u
             if cn == JSON_ERR || cn > end { a.err = BS_ERR_FORMAT; return }
             let child = mut_iv[0].to_u64()
             if child >= g.node_count { a.err = BS_ERR_FORMAT; return }
-            gv_dfs_apply(src, end, mut w, g, child, world, depth + 1u64, mut visited, mut a)
+            gv_dfs_apply(src, end, mut w, g, child, mut_node_ent, depth + 1u64, mut visited, mut a)
             if a.err != 0 { return }
             let q2 = json_skip_ws(src, cn)
             if q2 >= end { a.err = BS_ERR_FORMAT; return }
@@ -1577,13 +1628,13 @@ priv fn gv_dfs_apply(src: [u8], end: u64, mut w: World, g: GvTables, node_idx: u
     }
 }
 
-priv fn gv_rollback(mut w: World, snap_mesh: u64, snap_vt: u64, snap_it: u64, snap_mat: u64, snap_ent: u64, snap_act: [u8; 256]) {
+priv fn gv_rollback(mut w: World, snap_mesh: u64, snap_vt: u64, snap_it: u64, snap_mat: u64, snap_ent: u64, snap_act: [u8; 1024]) {
     w.mesh_count = snap_mesh.to_u32()
     w.vert_total = snap_vt.to_u32()
     w.index_total = snap_it.to_u32()
     w.mat_count = snap_mat.to_u32()
     w.entity_count = snap_ent.to_u32()
-    for i in 0..256u64 { w.ent_active[i] = snap_act[i] }
+    for i in 0..MAX_ENTITIES { w.ent_active[i] = snap_act[i] }
     bump_revision(mut w)
     bump_mesh_revision(mut w)
 }
@@ -1723,7 +1774,7 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
         let rn = gv_int(bytes, mut_rq, mut mut_iv)
         if rn == JSON_ERR || rn > end { mut_c.err = BS_ERR_FORMAT; break }
         if mut_iv[0] < 0i64 || mut_iv[0].to_u64() >= mut_g.node_count { mut_c.err = BS_ERR_FORMAT; break }
-        gv_dfs_count(bytes, end, mut_g, mut_iv[0].to_u64(), math.Mat4.IDENTITY, 0u64, mut visited_a, mut mut_c)
+        gv_dfs_count(bytes, end, mut_g, mut_iv[0].to_u64(), 0u64, mut visited_a, mut mut_c)
         if mut_c.err != 0 { break }
         let q2 = json_skip_ws(bytes, rn)
         mut_ri += 1u64
@@ -1737,7 +1788,7 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
 
     // エンジン容量の事前確認
     let mut_active: u64 = 0
-    for i in 0..256u64 {
+    for i in 0..MAX_ENTITIES {
         if w.ent_active[i] != 0u8 { mut_active += 1u64 }
     }
     let mut_need_mats = mut_c.mat_n
@@ -1754,8 +1805,8 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
     let snap_it = w.index_total.to_u64()
     let snap_mat = w.mat_count.to_u64()
     let snap_ent = w.entity_count.to_u64()
-    let snap_act: [u8; 256] = [0u8; 256]
-    for i in 0..256u64 { snap_act[i] = w.ent_active[i] }
+    let snap_act: [u8; 1024] = [0u8; 1024]
+    for i in 0..MAX_ENTITIES { snap_act[i] = w.ent_active[i] }
 
     // パス C: 適用
     let visited_c: [u8; 256] = [0u8; 256]
@@ -1767,7 +1818,7 @@ pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {
         let rn2 = gv_int(bytes, mut_rq2, mut mut_iv2)
         if rn2 == JSON_ERR || rn2 > end { mut_a.err = BS_ERR_FORMAT; break }
         if mut_iv2[0] < 0i64 || mut_iv2[0].to_u64() >= mut_g.node_count { mut_a.err = BS_ERR_FORMAT; break }
-        gv_dfs_apply(bytes, end, mut w, mut_g, mut_iv2[0].to_u64(), math.Mat4.IDENTITY, 0u64, mut visited_c, mut mut_a)
+        gv_dfs_apply(bytes, end, mut w, mut_g, mut_iv2[0].to_u64(), -1, 0u64, mut visited_c, mut mut_a)
         if mut_a.err != 0 { break }
         let q2 = json_skip_ws(bytes, rn2)
         mut_ri2 += 1u64

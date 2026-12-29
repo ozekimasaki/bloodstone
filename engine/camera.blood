@@ -1,26 +1,49 @@
 namespace bloodstone
 
+pub fn World.cam_slot_eye(w: World, slot: u64) -> math.Vec3 {
+    if w.cam_kind[slot] == 0u8 {
+        let cp = std.f32.cos(w.cam_pitch[slot])
+        let sp = std.f32.sin(w.cam_pitch[slot])
+        let cy = std.f32.cos(w.cam_yaw[slot])
+        let sy = std.f32.sin(w.cam_yaw[slot])
+        let t = w.cam_targets[slot]
+        return math.Vec3.new(
+            t.x + w.cam_distance[slot] * sy * cp,
+            t.y + w.cam_distance[slot] * sp,
+            t.z + w.cam_distance[slot] * cy * cp,
+        )
+    }
+    w.cam_pos[slot]
+}
+
+pub fn World.cam_active_slot(w: World) -> u64 {
+    let mut_i = w.cam_active_idx.to_u64()
+    if mut_i >= MAX_CAMERAS { mut_i = 0 }
+    mut_i
+}
+
 pub fn World.cam_eye(w: World) -> math.Vec3 {
-    let cp = std.f32.cos(w.cam_pitch)
-    let sp = std.f32.sin(w.cam_pitch)
-    let cy = std.f32.cos(w.cam_yaw)
-    let sy = std.f32.sin(w.cam_yaw)
-    math.Vec3.new(
-        w.cam_target.x + w.cam_distance * sy * cp,
-        w.cam_target.y + w.cam_distance * sp,
-        w.cam_target.z + w.cam_distance * cy * cp,
-    )
+    w.cam_slot_eye(w.cam_active_slot())
+}
+
+pub fn World.cam_slot_forward(w: World, slot: u64) -> math.Vec3 {
+    let eye = w.cam_slot_eye(slot)
+    math.Vec3.sub(w.cam_targets[slot], eye).normalize_or_zero()
 }
 
 pub fn World.cam_forward(w: World) -> math.Vec3 {
-    let eye = w.cam_eye()
-    math.Vec3.sub(w.cam_target, eye).normalize_or_zero()
+    w.cam_slot_forward(w.cam_active_slot())
+}
+
+pub fn World.cam_right_from(w: World, f: math.Vec3) -> math.Vec3 {
+    let mut_r = math.Vec3.cross(f, math.Vec3.Y)
+    if mut_r.length_sq() < 1.0e-12 { mut_r = math.Vec3.cross(f, math.Vec3.Z) }
+    mut_r.normalize_or_zero()
 }
 
 /// カメラのワールド右方向（forward × up）。
 pub fn World.cam_right(w: World) -> math.Vec3 {
-    let f = w.cam_forward()
-    math.Vec3.cross(f, math.Vec3.Y).normalize_or_zero()
+    w.cam_right_from(w.cam_forward())
 }
 
 /// カメラのワールド上方向（right × forward）。
@@ -30,80 +53,289 @@ pub fn World.cam_up(w: World) -> math.Vec3 {
     math.Vec3.cross(r, f)
 }
 
+pub fn World.cam_active_target(w: World) -> math.Vec3 {
+    w.cam_targets[w.cam_active_slot()]
+}
+
+pub fn World.cam_active_layers(w: World) -> u32 {
+    w.cam_layers[w.cam_active_slot()]
+}
+
+priv fn cam_active_orbit(w: World, mut out: [u64]) -> i32 {
+    let s = w.cam_active_slot()
+    if w.cam_used[s] == 0 || w.cam_kind[s] != 0u8 { return BS_ERR_STATE }
+    out[0] = s
+    BS_OK
+}
+
 pub fn World.camera_orbit(mut w: World, dx: f32, dy: f32) -> i32 {
     if std.f32.is_nan(dx) || std.f32.is_nan(dy) { return BS_ERR_RANGE }
+    let mut_sl: [u64; 1] = [0u64]
+    let rc = cam_active_orbit(w, mut mut_sl)
+    if rc != BS_OK { return rc }
+    let s = mut_sl[0]
     let mut_dx = clampf(dx, -100000.0, 100000.0)
     let mut_dy = clampf(dy, -100000.0, 100000.0)
-    w.cam_yaw -= mut_dx * 0.005
-    w.cam_pitch = clampf(w.cam_pitch - mut_dy * 0.005, -0.10, 1.45)
+    w.cam_yaw[s] -= mut_dx * 0.005
+    w.cam_pitch[s] = clampf(w.cam_pitch[s] - mut_dy * 0.005, -0.10, 1.45)
+    bump_revision(mut w)
     BS_OK
 }
 
 pub fn World.camera_pan(mut w: World, dx: f32, dy: f32) -> i32 {
     if std.f32.is_nan(dx) || std.f32.is_nan(dy) { return BS_ERR_RANGE }
+    let mut_sl: [u64; 1] = [0u64]
+    let rc = cam_active_orbit(w, mut mut_sl)
+    if rc != BS_OK { return rc }
+    let s = mut_sl[0]
     let mut_dx = clampf(dx, -100000.0, 100000.0)
     let mut_dy = clampf(dy, -100000.0, 100000.0)
     let r = w.cam_right()
     let u = w.cam_up()
-    let delta = math.Vec3.add(r.scale(-mut_dx), u.scale(mut_dy)).scale(w.cam_distance * 0.0015)
-    let t = math.Vec3.add(w.cam_target, delta)
-    w.cam_target = math.Vec3.new(clampf(t.x, -15.0, 15.0), clampf(t.y, -2.0, 12.0), clampf(t.z, -15.0, 15.0))
+    let delta = math.Vec3.add(r.scale(-mut_dx), u.scale(mut_dy)).scale(w.cam_distance[s] * 0.0015)
+    let t = math.Vec3.add(w.cam_targets[s], delta)
+    w.cam_targets[s] = math.Vec3.new(clampf(t.x, -15.0, 15.0), clampf(t.y, -2.0, 12.0), clampf(t.z, -15.0, 15.0))
+    bump_revision(mut w)
     BS_OK
 }
 
 pub fn World.camera_zoom(mut w: World, delta: f32) -> i32 {
     if std.f32.is_nan(delta) { return BS_ERR_RANGE }
+    let mut_sl: [u64; 1] = [0u64]
+    let rc = cam_active_orbit(w, mut mut_sl)
+    if rc != BS_OK { return rc }
+    let s = mut_sl[0]
     let mut_d = clampf(delta, -500.0, 500.0)
     let f = std.f32.exp(mut_d * 0.0012)
-    w.cam_distance = clampf(w.cam_distance * f, 3.0, 40.0)
+    w.cam_distance[s] = clampf(w.cam_distance[s] * f, 3.0, 40.0)
+    bump_revision(mut w)
     BS_OK
 }
 
 pub fn World.camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32 {
     if std.f32.is_nan(dt) { return BS_ERR_RANGE }
-    if w.cam_auto != 0 && input_hold == 0u32 {
-        w.cam_yaw += 0.12 * clampf(dt, -1.0, 1.0)
+    let mut_sl: [u64; 1] = [0u64]
+    let rc = cam_active_orbit(w, mut mut_sl)
+    if rc != BS_OK { return rc }
+    let s = mut_sl[0]
+    if w.cam_auto[s] != 0 && input_hold == 0u32 {
+        w.cam_yaw[s] += 0.12 * clampf(dt, -1.0, 1.0)
+        bump_revision(mut w)
     }
     BS_OK
 }
 
 pub fn World.camera_reset(mut w: World) -> i32 {
-    w.camera_defaults()
+    let s = w.cam_active_slot()
+    if w.cam_used[s] == 0 { return BS_ERR_STATE }
+    if w.cam_kind[s] == 0u8 {
+        w.cam_targets[s] = math.Vec3.new(CAM_DEFAULT_TARGET_X, CAM_DEFAULT_TARGET_Y, CAM_DEFAULT_TARGET_Z)
+        w.cam_yaw[s] = CAM_DEFAULT_YAW
+        w.cam_pitch[s] = CAM_DEFAULT_PITCH
+        w.cam_distance[s] = CAM_DEFAULT_DISTANCE
+        w.cam_fov[s] = CAM_FOV
+        w.cam_near[s] = CAM_NEAR
+        w.cam_far[s] = CAM_FAR
+    } else {
+        w.cam_fov[s] = CAM_FOV
+        w.cam_near[s] = CAM_NEAR
+        w.cam_far[s] = CAM_FAR
+        w.cam_ortho_h[s] = CAM_ORTHO_DEFAULT_HEIGHT
+    }
+    bump_revision(mut w)
     BS_OK
 }
 
 pub fn World.camera_set_auto(mut w: World, enabled: u32) -> i32 {
-    w.cam_auto = 0
-    if enabled != 0u32 { w.cam_auto = 1 }
+    let mut_sl: [u64; 1] = [0u64]
+    let rc = cam_active_orbit(w, mut mut_sl)
+    if rc != BS_OK { return rc }
+    let s = mut_sl[0]
+    w.cam_auto[s] = 0
+    if enabled != 0u32 { w.cam_auto[s] = 1 }
     BS_OK
 }
 
 pub fn World.camera_read(w: World, mut out: [f32]) -> i32 {
     if out.len() < 12u64 { return BS_ERR_BUFFER_TOO_SMALL }
-    out[0] = w.cam_target.x
-    out[1] = w.cam_target.y
-    out[2] = w.cam_target.z
-    out[3] = w.cam_yaw
-    out[4] = w.cam_pitch
-    out[5] = w.cam_distance
-    out[6] = w.cam_fov
-    out[7] = w.cam_near
-    out[8] = w.cam_far
-    out[9] = w.cam_auto.to_f32()
-    out[10] = 0.0
-    out[11] = 0.0
+    let s = w.cam_active_slot()
+    let t = w.cam_targets[s]
+    out[0] = t.x
+    out[1] = t.y
+    out[2] = t.z
+    out[3] = w.cam_yaw[s]
+    out[4] = w.cam_pitch[s]
+    out[5] = w.cam_distance[s]
+    out[6] = w.cam_fov[s]
+    out[7] = w.cam_near[s]
+    out[8] = w.cam_far[s]
+    out[9] = w.cam_auto[s].to_f32()
+    out[10] = w.cam_kind[s].to_f32()
+    out[11] = w.cam_active_idx.to_f32()
+    BS_OK
+}
+
+// ---- カメラプール ----
+
+pub fn World.camera_add(mut w: World, kind: u32, layers: u32) -> i32 {
+    if kind > 2u32 { return BS_ERR_RANGE }
+    let mut_slot: i64 = -1
+    for i in 0..MAX_CAMERAS {
+        if w.cam_used[i] == 0 && mut_slot < 0 { mut_slot = i.to_i64() }
+    }
+    if mut_slot < 0 { return BS_ERR_CAPACITY }
+    let s = mut_slot.to_u64()
+    w.cam_slot_defaults(s)
+    w.cam_kind[s] = kind.to_u8()
+    let mut_l = layers & 0xFFFFu32
+    if mut_l == 0u32 { mut_l = LAYER_ALL }
+    w.cam_layers[s] = mut_l
+    if kind != 0u32 {
+        let eye = w.cam_slot_eye(s)
+        w.cam_pos[s] = eye
+        if kind == 2u32 { w.cam_ortho_h[s] = CAM_ORTHO_DEFAULT_HEIGHT }
+    }
+    w.cam_count += 1
+    bump_revision(mut w)
+    mut_slot.to_i32()
+}
+
+pub fn World.camera_remove(mut w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    if w.cam_count <= 1u32 { return BS_ERR_STATE }
+    w.cam_used[s] = 0
+    w.cam_count -= 1
+    if w.cam_active_idx == idx.to_u32() {
+        let mut_next: i64 = -1
+        for i in 0..MAX_CAMERAS {
+            if w.cam_used[i] != 0 && mut_next < 0 { mut_next = i.to_i64() }
+        }
+        if mut_next < 0 { return BS_ERR_STATE }
+        w.cam_active_idx = mut_next.to_u32()
+    }
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.camera_set_active(mut w: World, idx: i32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    w.cam_active_idx = idx.to_u32()
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.camera_active(w: World) -> u32 {
+    w.cam_active_idx
+}
+
+pub fn World.camera_count(w: World) -> u32 {
+    w.cam_count
+}
+
+pub fn World.camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    let mut_l = layers & 0xFFFFu32
+    if mut_l == 0u32 { mut_l = LAYER_ALL }
+    w.cam_layers[s] = mut_l
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    if w.cam_kind[s] == 0u8 { return BS_ERR_STATE }
+    let vals: [f32; 11] = [px, py, pz, tx, ty, tz, fov, near, far, ortho_h, 0.0]
+    for i in 0..10u64 {
+        if std.f32.is_nan(vals[i]) { return BS_ERR_RANGE }
+    }
+    if !(near > 0.0) || !(far > near) { return BS_ERR_RANGE }
+    if !(fov > 0.01) || !(fov < 3.14159) { return BS_ERR_RANGE }
+    if !(ortho_h > 0.001) { return BS_ERR_RANGE }
+    w.cam_pos[s] = math.Vec3.new(clampf(px, -1000000.0, 1000000.0), clampf(py, -1000000.0, 1000000.0), clampf(pz, -1000000.0, 1000000.0))
+    w.cam_targets[s] = math.Vec3.new(clampf(tx, -1000000.0, 1000000.0), clampf(ty, -1000000.0, 1000000.0), clampf(tz, -1000000.0, 1000000.0))
+    w.cam_fov[s] = fov
+    w.cam_near[s] = near
+    w.cam_far[s] = far
+    w.cam_ortho_h[s] = ortho_h
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32 {
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    if w.cam_kind[s] != 2u8 { return BS_ERR_STATE }
+    if std.f32.is_nan(height) || std.f32.is_nan(near) || std.f32.is_nan(far) { return BS_ERR_RANGE }
+    if !(height > 0.001) || !(near > 0.0) || !(far > near) { return BS_ERR_RANGE }
+    w.cam_ortho_h[s] = height
+    w.cam_near[s] = near
+    w.cam_far[s] = far
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.camera_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 20u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if idx < 0 || idx.to_u32().to_u64() >= MAX_CAMERAS { return BS_ERR_RANGE }
+    let s = idx.to_u32().to_u64()
+    for i in 0..20u64 { out[i] = 0.0 }
+    if w.cam_used[s] == 0 { return BS_ERR_RANGE }
+    let eye = w.cam_slot_eye(s)
+    let t = w.cam_targets[s]
+    let f = w.cam_slot_forward(s)
+    out[0] = w.cam_kind[s].to_f32()
+    out[1] = 1.0
+    if w.cam_active_idx == idx.to_u32() { out[2] = 1.0 }
+    out[3] = w.cam_layers[s].to_f32()
+    out[4] = eye.x
+    out[5] = eye.y
+    out[6] = eye.z
+    out[7] = t.x
+    out[8] = t.y
+    out[9] = t.z
+    out[10] = w.cam_fov[s]
+    out[11] = w.cam_near[s]
+    out[12] = w.cam_far[s]
+    out[13] = w.cam_ortho_h[s]
+    out[14] = f.x
+    out[15] = f.y
+    out[16] = f.z
+    out[17] = w.cam_auto[s].to_f32()
     BS_OK
 }
 
 pub fn World.cam_view_proj(w: World, width: f32, height: f32, clip_zero_to_one: u32) -> math.Mat4 {
-    let eye = w.cam_eye()
-    let view = math.Mat4.look_at_rh(eye, w.cam_target, math.Vec3.Y)
+    let s = w.cam_active_slot()
+    let eye = w.cam_slot_eye(s)
+    let target = w.cam_targets[s]
+    let mut_f = math.Vec3.sub(target, eye).normalize_or_zero()
+    if mut_f.length_sq() < 1.0e-12 { mut_f = math.Vec3.new(0.0, 0.0, -1.0) }
+    let mut_up = math.Vec3.Y
+    if std.f32.abs(mut_f.y) > 0.999 { mut_up = math.Vec3.new(0.0, 0.0, -1.0) }
+    let view = math.Mat4.look_at_rh(eye, target, mut_up)
     let aspect = width / height
     let mut_proj = math.Mat4.IDENTITY
-    if clip_zero_to_one != 0u32 {
-        mut_proj = math.Mat4.perspective_rh_zo(w.cam_fov, aspect, w.cam_near, w.cam_far)
+    if w.cam_kind[s] == 2u8 {
+        let half_h = w.cam_ortho_h[s] * 0.5
+        let half_w = half_h * aspect
+        if clip_zero_to_one != 0u32 {
+            mut_proj = math.Mat4.orthographic_rh_zo(-half_w, half_w, -half_h, half_h, w.cam_near[s], w.cam_far[s])
+        } else {
+            mut_proj = math.Mat4.orthographic_rh_no(-half_w, half_w, -half_h, half_h, w.cam_near[s], w.cam_far[s])
+        }
+    } else if clip_zero_to_one != 0u32 {
+        mut_proj = math.Mat4.perspective_rh_zo(w.cam_fov[s], aspect, w.cam_near[s], w.cam_far[s])
     } else {
-        mut_proj = math.Mat4.perspective_rh_no(w.cam_fov, aspect, w.cam_near, w.cam_far)
+        mut_proj = math.Mat4.perspective_rh_no(w.cam_fov[s], aspect, w.cam_near[s], w.cam_far[s])
     }
     math.Mat4.mul(mut_proj, view)
 }
@@ -127,97 +359,197 @@ pub fn mat4_write(m: math.Mat4, mut out: [f32], at: u64) {
     out[at + 15] = m.w_axis.w
 }
 
-@derive(Copy)
-priv struct SlabHit {
-    hit: u8
-    tmin: f32
-    tmax: f32
+pub fn mat4_read_cols(mut out: [f32; 16], src: [f32], at: u64) {
+    for i in 0..16u64 { out[i] = src[at + i] }
 }
 
-priv fn ray_aabb_slab(ol: math.Vec3, dl: math.Vec3, mn: math.Vec3, mx: math.Vec3) -> SlabHit {
-    let mut_tmin = -1.0e30
-    let mut_tmax = 1.0e30
-    let mut_ok = true
-    if std.f32.abs(dl.x) < 1.0e-12 {
-        if ol.x < mn.x || ol.x > mx.x { mut_ok = false }
-    } else {
-        let inv = 1.0 / dl.x
-        let mut_ta = (mn.x - ol.x) * inv
-        let mut_tb = (mx.x - ol.x) * inv
-        if mut_ta > mut_tb {
-            let tmp = mut_ta
-            mut_ta = mut_tb
-            mut_tb = tmp
+// ---- 三角形レイキャスト ----
+
+priv fn ray_invert_trs(p: math.Vec3, d: math.Vec3, pos: math.Vec3, rot: math.Quat, scale: math.Vec3, mut po: [math.Vec3; 2]) {
+    let qc = math.Quat.conjugate(rot)
+    if std.f32.abs(scale.x) < 1.0e-9 || std.f32.abs(scale.y) < 1.0e-9 || std.f32.abs(scale.z) < 1.0e-9 {
+        po[0] = math.Vec3.ZERO
+        po[1] = math.Vec3.ZERO
+        return
+    }
+    let ps = math.Quat.mul_vec3(qc, p.sub(pos))
+    let ds = math.Quat.mul_vec3(qc, d)
+    po[0] = math.Vec3.new(ps.x / scale.x, ps.y / scale.y, ps.z / scale.z)
+    po[1] = math.Vec3.new(ds.x / scale.x, ds.y / scale.y, ds.z / scale.z)
+}
+
+priv fn ray_mesh_nearest(w: World, m: u64, ol: math.Vec3, dl: math.Vec3) -> f32 {
+    let vc = w.mesh_v_count[m].to_u64()
+    let ic = w.mesh_i_count[m].to_u64()
+    if vc == 0u64 || ic < 3u64 { return -1.0 }
+    let vo = w.mesh_v_off[m].to_u64()
+    let io = w.mesh_i_off[m].to_u64()
+    let mut_best = 1.0e30
+    let mut_ti: u64 = 0
+    while mut_ti + 2u64 < ic {
+        let ia = w.indices[io + mut_ti].to_u64()
+        let ib = w.indices[io + mut_ti + 1u64].to_u64()
+        let icn = w.indices[io + mut_ti + 2u64].to_u64()
+        if ia < vc && ib < vc && icn < vc {
+            let va = w.verts[vo + ia]
+            let vb = w.verts[vo + ib]
+            let vcx = w.verts[vo + icn]
+            let a = math.Vec3.new(va.px, va.py, va.pz)
+            let b = math.Vec3.new(vb.px, vb.py, vb.pz)
+            let c = math.Vec3.new(vcx.px, vcx.py, vcx.pz)
+            let e1 = b.sub(a)
+            let e2 = c.sub(a)
+            let pvec = math.Vec3.cross(dl, e2)
+            let det = math.Vec3.dot(e1, pvec)
+            if std.f32.abs(det) > 1.0e-12 {
+                let inv = 1.0 / det
+                let tvec = ol.sub(a)
+                let u = math.Vec3.dot(tvec, pvec) * inv
+                if u >= 0.0 && u <= 1.0 {
+                    let qvec = math.Vec3.cross(tvec, e1)
+                    let v = math.Vec3.dot(dl, qvec) * inv
+                    if v >= 0.0 && u + v <= 1.0 {
+                        let t = math.Vec3.dot(e2, qvec) * inv
+                        if t > 1.0e-6 && t < mut_best { mut_best = t }
+                    }
+                }
+            }
         }
-        if mut_ta > mut_tmin { mut_tmin = mut_ta }
-        if mut_tb < mut_tmax { mut_tmax = mut_tb }
+        mut_ti += 3u64
     }
-    if std.f32.abs(dl.y) < 1.0e-12 {
-        if ol.y < mn.y || ol.y > mx.y { mut_ok = false }
-    } else {
-        let inv = 1.0 / dl.y
-        let mut_ta = (mn.y - ol.y) * inv
-        let mut_tb = (mx.y - ol.y) * inv
-        if mut_ta > mut_tb {
-            let tmp = mut_ta
-            mut_ta = mut_tb
-            mut_tb = tmp
+    if mut_best >= 1.0e29 { return -1.0 }
+    mut_best
+}
+
+priv fn ray_entity_nearest(w: World, slot: u64, origin: math.Vec3, dir: math.Vec3) -> f32 {
+    let m = w.ent_mesh[slot].to_u64()
+    if m >= w.mesh_count.to_u64() { return -1.0 }
+    let mut_chain: [i32; 64] = [0i32; 64]
+    let mut_n: u64 = 0
+    let mut_cur: i32 = slot.to_i32()
+    while mut_cur >= 0 && mut_n < 64u64 {
+        mut_chain[mut_n] = mut_cur
+        mut_n += 1
+        let cs = mut_cur.to_u32().to_u64()
+        if cs >= w.entity_count.to_u64() { break }
+        mut_cur = w.ent_parent[cs]
+    }
+    let mut_ol = origin
+    let mut_dl = dir
+    let io: [math.Vec3; 2] = [math.Vec3.ZERO, math.Vec3.ZERO]
+    let mut_k = mut_n
+    while mut_k > 0u64 {
+        mut_k -= 1
+        let cs = mut_chain[mut_k].to_u32().to_u64()
+        ray_invert_trs(mut_ol, mut_dl, w.ent_pos[cs], w.ent_rot[cs], w.ent_scale[cs], mut io)
+        mut_ol = io[0]
+        mut_dl = io[1]
+    }
+    mut_ol = io[0]
+    mut_dl = io[1]
+    ray_mesh_nearest(w, m, mut_ol, mut_dl)
+}
+
+pub fn World.raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32 {
+    if std.f32.is_nan(ox) || std.f32.is_nan(oy) || std.f32.is_nan(oz) || std.f32.is_nan(dx) || std.f32.is_nan(dy) || std.f32.is_nan(dz) { return BS_ERR_RANGE }
+    if std.f32.is_nan(max_dist) { return BS_ERR_RANGE }
+    let dirv = math.Vec3.new(dx, dy, dz)
+    if dirv.length_sq() < 1.0e-12 { return BS_ERR_RANGE }
+    let dir = dirv.normalize_or_zero()
+    let origin = math.Vec3.new(ox, oy, oz)
+    let mut_mh = max_hits.to_u64()
+    if mut_mh < 1u64 { mut_mh = 1u64 }
+    let cap = out.len() / 2u64
+    if cap < 1u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if mut_mh > cap { mut_mh = cap }
+    if mut_mh > 16u64 { mut_mh = 16u64 }
+    let mut_mask = mask & 0xFFFFu32
+    if mut_mask == 0u32 { mut_mask = LAYER_ALL }
+    let mut_ids: [i32; 16] = [0i32; 16]
+    let mut_ts: [f32; 16] = [0.0; 16]
+    let mut_n: u64 = 0
+    for i in 0..w.entity_count.to_u64() {
+        if w.ent_active[i] == 0 || w.ent_visible[i] == 0 || w.ent_has_mesh[i] == 0 { continue }
+        if (w.ent_layer[i] & mut_mask) == 0u32 { continue }
+        let t = ray_entity_nearest(w, i, origin, dir)
+        if t <= 0.0 { continue }
+        if max_dist > 0.0 && t > max_dist { continue }
+        if mut_n >= mut_mh && t >= mut_ts[mut_mh - 1u64] { continue }
+        let mut_pos: u64 = mut_n
+        if mut_pos > mut_mh { mut_pos = mut_mh }
+        if mut_pos >= mut_mh { mut_pos = mut_mh - 1u64 }
+        // 挿入位置を探す
+        let mut_ins: i32 = -1
+        let mut_j: u64 = 0
+        while mut_j < mut_n {
+            if t < mut_ts[mut_j] || (t == mut_ts[mut_j] && i.to_i32() < mut_ids[mut_j]) {
+                mut_ins = mut_j.to_i32()
+                break
+            }
+            mut_j += 1u64
         }
-        if mut_ta > mut_tmin { mut_tmin = mut_ta }
-        if mut_tb < mut_tmax { mut_tmax = mut_tb }
-    }
-    if std.f32.abs(dl.z) < 1.0e-12 {
-        if ol.z < mn.z || ol.z > mx.z { mut_ok = false }
-    } else {
-        let inv = 1.0 / dl.z
-        let mut_ta = (mn.z - ol.z) * inv
-        let mut_tb = (mx.z - ol.z) * inv
-        if mut_ta > mut_tb {
-            let tmp = mut_ta
-            mut_ta = mut_tb
-            mut_tb = tmp
+        if mut_ins < 0 {
+            if mut_n < mut_mh { mut_ins = mut_n.to_i32() } else { continue }
         }
-        if mut_ta > mut_tmin { mut_tmin = mut_ta }
-        if mut_tb < mut_tmax { mut_tmax = mut_tb }
+        let ins = mut_ins.to_u64()
+        let mut_lim = mut_n
+        if mut_lim >= mut_mh { mut_lim = mut_mh - 1u64 }
+        let mut_k = mut_lim
+        while mut_k > ins {
+            mut_ts[mut_k] = mut_ts[mut_k - 1u64]
+            mut_ids[mut_k] = mut_ids[mut_k - 1u64]
+            mut_k -= 1u64
+        }
+        mut_ts[ins] = t
+        mut_ids[ins] = i.to_i32()
+        if mut_n < mut_mh { mut_n += 1u64 }
     }
-    if mut_ok && mut_tmax >= mut_tmin && mut_tmax > 0.0 {
-        return SlabHit { hit: 1, tmin: mut_tmin, tmax: mut_tmax }
+    for i in 0..mut_n {
+        out[i * 2u64] = mut_ids[i].to_f32()
+        out[i * 2u64 + 1u64] = mut_ts[i]
     }
-    SlabHit { hit: 0, tmin: 0.0, tmax: 0.0 }
+    mut_n.to_i32()
+}
+
+pub fn World.cam_ray(w: World, ndc_x: f32, ndc_y: f32, mut out: [f32]) {
+    let s = w.cam_active_slot()
+    let eye = w.cam_slot_eye(s)
+    let forward = w.cam_slot_forward(s)
+    let right = w.cam_right_from(forward)
+    let up = math.Vec3.cross(right, forward)
+    let aspect = w.viewport_w.to_f32() / w.viewport_h.to_f32()
+    if w.cam_kind[s] == 2u8 {
+        let half_h = w.cam_ortho_h[s] * 0.5
+        let half_w = half_h * aspect
+        let o = eye.add(right.scale(ndc_x * half_w)).add(up.scale(ndc_y * half_h))
+        out[0] = o.x
+        out[1] = o.y
+        out[2] = o.z
+        out[3] = forward.x
+        out[4] = forward.y
+        out[5] = forward.z
+    } else {
+        let th = std.f32.tan(w.cam_fov[s] * 0.5)
+        let d = forward.add(right.scale(ndc_x * aspect * th)).add(up.scale(ndc_y * th)).normalize_or_zero()
+        out[0] = eye.x
+        out[1] = eye.y
+        out[2] = eye.z
+        out[3] = d.x
+        out[4] = d.y
+        out[5] = d.z
+    }
 }
 
 pub fn World.pick(w: World, ndc_x: f32, ndc_y: f32) -> i32 {
     if std.f32.is_nan(ndc_x) || std.f32.is_nan(ndc_y) { return BS_ERR_RANGE }
     let mut_ndc_x = clampf(ndc_x, -1000.0, 1000.0)
     let mut_ndc_y = clampf(ndc_y, -1000.0, 1000.0)
-    let eye = w.cam_eye()
-    let forward = w.cam_forward()
-    let right = w.cam_right()
-    let up = math.Vec3.cross(right, forward)
-    let aspect = w.viewport_w.to_f32() / w.viewport_h.to_f32()
-    let th = std.f32.tan(w.cam_fov * 0.5)
-    let dir = forward.add(right.scale(mut_ndc_x * aspect * th)).add(up.scale(mut_ndc_y * th)).normalize_or_zero()
-    let mut_best_t = 1.0e30
-    let mut_best: i32 = -1
-    for i in 0..w.entity_count.to_u64() {
-        if w.ent_active[i] == 0 || w.ent_visible[i] == 0 { continue }
-        let m = w.ent_mesh[i].to_u64()
-        if m >= w.mesh_count.to_u64() { continue }
-        let s = w.ent_scale[i]
-        if std.f32.abs(s.x) < 1.0e-9 || std.f32.abs(s.y) < 1.0e-9 || std.f32.abs(s.z) < 1.0e-9 { continue }
-        let qc = math.Quat.conjugate(w.ent_rot[i])
-        let o_world = math.Quat.mul_vec3(qc, eye.sub(w.ent_pos[i]))
-        let d_world = math.Quat.mul_vec3(qc, dir)
-        let ol = math.Vec3.new(o_world.x / s.x, o_world.y / s.y, o_world.z / s.z)
-        let dl = math.Vec3.new(d_world.x / s.x, d_world.y / s.y, d_world.z / s.z)
-        let slab = ray_aabb_slab(ol, dl, w.mesh_min[m], w.mesh_max[m])
-        if slab.hit == 0 { continue }
-        let mut_t = slab.tmin
-        if mut_t <= 0.0 { mut_t = slab.tmax }
-        if mut_t > 0.0 && mut_t < mut_best_t {
-            mut_best_t = mut_t
-            mut_best = i.to_i32()
-        }
-    }
-    mut_best
+    let ray: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, -1.0]
+    w.cam_ray(mut_ndc_x, mut_ndc_y, mut ray)
+    let hits: [f32; 2] = [0.0, 0.0]
+    let mask = w.cam_active_layers()
+    let rc = w.raycast(ray[0], ray[1], ray[2], ray[3], ray[4], ray[5], 0.0, mask, 1u32, mut hits)
+    if rc < 0 { return rc }
+    if rc == 0 { return -1 }
+    hits[0].to_i32()
 }

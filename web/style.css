@@ -745,6 +745,61 @@ body[data-mode="editor"] .hint {
   color: var(--danger);
 }
 
+.row-mark {
+  flex: none;
+  width: 18px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  background: #0f1218;
+}
+
+.item-row-active {
+  border-left-color: var(--accent);
+}
+
+.item-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #0d1016;
+}
+
+.item-card .item-row {
+  padding: 0 0 0 4px;
+  background: transparent;
+}
+
 /* ---- 描画専用モード ---- */
 
 body[data-mode="plain"] {

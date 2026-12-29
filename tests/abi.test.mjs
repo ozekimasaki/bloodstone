@@ -1,4 +1,4 @@
-// SPEC 17.2 Node ABI テスト。
+// SPEC 17.2 Node ABI テスト（ABI 2 / frame v2）。
 // dist/bloodstone.wasm を node --test で直接検証する。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,9 +10,11 @@ import {
   BS_OK,
   BS_ERR_FORMAT,
   BS_ERR_VERSION,
+  BS_ERR_CAPACITY,
   BS_ERR_RANGE,
   BS_ERR_BUFFER_TOO_SMALL,
   BS_ERR_UNSUPPORTED,
+  BS_ERR_STATE,
 } from "../web/wasm.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,12 +22,17 @@ const WASM_BYTES = fs.readFileSync(path.join(ROOT, "dist", "bloodstone.wasm"));
 const GLB_BYTES = fs.readFileSync(path.join(ROOT, "assets", "sample.glb"));
 const MATERIALS_DIR = path.join(ROOT, "materials");
 
-const FRAME_MAX_WORDS = 8416;
-const SCENE_MAX_BYTES = 4194304;
-const HEADER_WORDS = 80;
-const LIGHT_WORDS = 16;
-const INSTANCE_OFFSET = 224;
+const FRAME_MAX_WORDS = 131072;
+const SCENE_MAX_BYTES = 8388608;
+const LIGHT_OFFSET = 128;
+const LIGHT_WORDS = 24;
+const MATERIAL_OFFSET = 896;
+const MATERIAL_WORDS = 32;
+const INSTANCE_OFFSET = 9088;
 const INSTANCE_WORDS = 32;
+const SHADOW_OFFSET = 41856;
+const SHADOW_WORDS = 24;
+const LAYER_ALL = 0xffff;
 
 async function freshEngine() {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
@@ -93,26 +100,40 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
   const names = WebAssembly.Module.exports(mod).map((e) => e.name);
   for (const required of [
     "blood_alloc", "blood_free",
-    "bs_abi_version", "bs_world_size", "bs_frame_max_words", "bs_scene_max_bytes",
+    "bs_abi_version", "bs_abi_info", "bs_world_size", "bs_frame_max_words", "bs_scene_max_bytes",
     "bs_world_init", "bs_demo_build", "bs_world_state", "bs_build_frame",
     "bs_physics_step_once", "bs_mesh_info", "bs_mesh_read",
     "bs_scene_save", "bs_scene_load", "bs_gltf_import",
-    "bs_material_export", "bs_material_import", "bs_entity_read", "bs_pick",
+    "bs_material_export", "bs_material_import", "bs_material_revision",
+    "bs_entity_read", "bs_pick", "bs_raycast",
+    "bs_entity_add_group", "bs_entity_set_parent", "bs_entity_parent",
+    "bs_entity_set_layer", "bs_entity_layer", "bs_entity_world_matrix",
+    "bs_camera_add", "bs_camera_remove", "bs_camera_set_active", "bs_camera_active",
+    "bs_camera_count", "bs_camera_set_layers", "bs_camera_set_transform",
+    "bs_camera_set_ortho", "bs_camera_info",
+    "bs_light_add", "bs_light_set", "bs_light_read", "bs_light_remove", "bs_light_count",
   ]) {
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 1);
+  assert.equal(instance.exports.bs_abi_version(), 2);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 1);
-  const worldSize = ex.bs_world_size();
-  assert.ok(Number.isInteger(worldSize) && worldSize > 1024, `world_size=${worldSize}`);
+  assert.equal(ex.bs_abi_version(), 2);
+  assert.equal(ex.bs_world_size(), 3473224, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
+  const engine = await freshEngine();
+  arrayNearly(engine.abiInfo(), [
+    2, 2, 2, 1,
+    65536, 262144, 128, 256, 1024, 128, 32, 64,
+    8, 2, 8388608, 131072,
+    128, 128, 24, 32, 896, 32, 256,
+    9088, 32, 1024, 41856, 24, 2, 16, 2048, 0,
+  ], 0, "abi info");
 });
 
 test("3. blood_alloc が別領域を返し、World とバッファが重ならない", async () => {
@@ -128,8 +149,8 @@ test("3. blood_alloc が別領域を返し、World とバッファが重なら�
     [engine.world, engine.worldSize],
     [engine.framePtr, engine.frameMaxWords * 4],
     [engine.scenePtr, engine.sceneMaxBytes],
-    [engine.vPtr, 32768 * 32],
-    [engine.iPtr, 131072 * 4],
+    [engine.vPtr, 65536 * 32],
+    [engine.iPtr, 262144 * 4],
     [engine.scratch, 8192],
   );
   for (const [ptr, size] of ranges) {
@@ -153,7 +174,7 @@ test("3. blood_alloc が別領域を返し、World とバッファが重なら�
   }
 });
 
-test("4. demo_build とフレームパケットの内容", async () => {
+test("4. demo_build とフレームパケット v2 の内容", async () => {
   const engine = await freshEngine();
   const initState = engine.worldState();
   assert.equal(initState[0], 0);
@@ -181,47 +202,101 @@ test("4. demo_build とフレームパケットの内容", async () => {
 
   const frame = engine.buildFrame(800, 600, 0);
   assert.equal(frame.length, INSTANCE_OFFSET + 34 * INSTANCE_WORDS);
-  assert.equal(frame[0], 1, "packet version");
+  const full = engine.buildFrameView(800, 600, 0);
+  assert.equal(full.length, FRAME_MAX_WORDS);
+  assert.equal(frame[0], 2, "packet version");
   assert.equal(frame[1], 34, "instance_count");
   assert.equal(frame[2], 2, "light_count");
-  assert.equal(frame[3], 0, "shadow_light_index");
+  assert.equal(frame[3], 1, "shadow_count");
   assert.equal(frame[4], 800);
   assert.equal(frame[5], 600);
   assert.equal(frame[6], 0);
   assert.equal(frame[7], 0);
-  for (let i = 18; i < 32; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
-  allFinite(frame.subarray(8, 18), "header camera/ambient");
-  allFinite(frame.subarray(32, 64), "view_proj/shadow_view_proj");
-  nearly(frame[64], 1 / 2048, 1e-7, "shadow_texel_x");
-  nearly(frame[65], 1 / 2048, 1e-7, "shadow_texel_y");
-  nearly(frame[66], 0.02, 1e-6, "shadow_normal_bias");
-  nearly(frame[67], 0.0015, 1e-6, "shadow_depth_bias");
-  for (let i = 68; i < 80; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  arrayNearly(frame.slice(8, 11), [7.4599514, 7.1047659, 9.8130865], 1e-4, "eye");
+  arrayNearly(frame.slice(11, 18), [0.055, 0.07, 0.1, 0.02, 0.018, 0.015, 1], 1e-5, "ambient");
+  for (let i = 18; i <= 31; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  allFinite(frame.subarray(32, 48), "view_proj");
+  assert.ok(frame.subarray(32, 48).some((v) => v !== 0), "view_proj nonzero");
+  for (let i = 48; i < 80; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  assert.equal(frame[80], 34, "opaque_count");
+  assert.equal(frame[81], 0, "transparent_count");
+  assert.equal(frame[82], 1, "shadow_count dup");
+  assert.equal(frame[83], 1, "exposure");
+  assert.equal(frame[84], -1, "env_map");
+  assert.equal(frame[85], 0, "fog");
+  for (let i = 86; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
 
-  const dir = Array.from(frame.subarray(HEADER_WORDS, HEADER_WORDS + LIGHT_WORDS));
+  arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 9088, 34, 41856, 1], 0, "section table");
+  for (let i = 8; i < 16; i++) {
+    assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
+    assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
+  }
+
+  const dir = Array.from(full.subarray(LIGHT_OFFSET, LIGHT_OFFSET + LIGHT_WORDS));
   assert.equal(dir[0], 0, "directional kind");
-  nearly(Math.hypot(dir[1], dir[2], dir[3]), 1, 1e-5, "directional dir length");
-  arrayNearly(dir.slice(1, 4), [-0.44943854, 0.79900187, 0.39950094], 1e-4, "directional dir");
-  arrayNearly(dir.slice(4, 7), [1.0, 0.94, 0.86], 1e-5, "directional color");
-  nearly(dir[7], 3.2, 1e-5, "directional intensity");
-  assert.equal(dir[8], 0);
-  assert.equal(dir[9], 1);
-  for (let i = 10; i < 16; i++) assert.equal(dir[i], 0, `reserved dir light[${i}]`);
+  assert.equal(dir[1], 1, "directional casts shadow");
+  assert.equal(dir[2], LAYER_ALL, "directional layer");
+  arrayNearly(dir.slice(3, 6), [0, 0, 0], 0, "directional position");
+  nearly(Math.hypot(dir[6], dir[7], dir[8]), 1, 1e-5, "directional dir length");
+  arrayNearly(dir.slice(6, 9), [-0.44943854, 0.79900187, 0.39950094], 1e-4, "directional dir");
+  arrayNearly(dir.slice(9, 12), [1.0, 0.94, 0.86], 1e-5, "directional color");
+  nearly(dir[12], 3.2, 1e-5, "directional intensity");
+  assert.equal(dir[13], 0);
+  assert.equal(dir[14], 0);
+  assert.equal(dir[15], 0);
+  assert.equal(dir[16], 0, "directional shadow slot");
+  for (let i = 17; i < 24; i++) assert.equal(dir[i], 0, `reserved dir light[${i}]`);
 
-  const point = Array.from(frame.subarray(HEADER_WORDS + LIGHT_WORDS, HEADER_WORDS + 2 * LIGHT_WORDS));
+  const point = Array.from(full.subarray(LIGHT_OFFSET + LIGHT_WORDS, LIGHT_OFFSET + 2 * LIGHT_WORDS));
   assert.equal(point[0], 1, "point kind");
-  arrayNearly(point.slice(1, 4), [0, 2.6, 0], 1e-4, "point position");
-  arrayNearly(point.slice(4, 7), [0.35, 0.85, 1.0], 1e-5, "point color");
-  nearly(point[7], 4.125, 1e-4, "point intensity at t=0 (pulse)");
-  nearly(point[8], 14, 1e-4, "point range");
-  assert.equal(point[9], 0);
-  for (let i = 10; i < 16; i++) assert.equal(point[i], 0, `reserved point light[${i}]`);
+  assert.equal(point[1], 0, "point casts shadow");
+  assert.equal(point[2], LAYER_ALL);
+  arrayNearly(point.slice(3, 6), [0, 2.6, 0], 1e-4, "point position");
+  arrayNearly(point.slice(9, 12), [0.35, 0.85, 1.0], 1e-5, "point color");
+  nearly(point[12], 4.125, 1e-4, "point intensity at t=0 (pulse)");
+  nearly(point[13], 14, 1e-4, "point range");
+  assert.equal(point[16], -1, "point shadow slot");
+  for (let i = 17; i < 24; i++) assert.equal(point[i], 0, `reserved point light[${i}]`);
+
+  const sh0 = Array.from(full.subarray(SHADOW_OFFSET, SHADOW_OFFSET + SHADOW_WORDS));
+  assert.equal(sh0[0], 0, "shadow light index");
+  nearly(sh0[1], 1 / 2048, 1e-7, "shadow_texel_x");
+  nearly(sh0[2], 1 / 2048, 1e-7, "shadow_texel_y");
+  nearly(sh0[3], 0.02, 1e-6, "shadow_normal_bias");
+  nearly(sh0[4], 0.0015, 1e-6, "shadow_depth_bias");
+  for (let i = 5; i < 8; i++) assert.equal(sh0[i], 0, `reserved shadow[${i}]`);
+  allFinite(sh0.slice(8, 24), "shadow view_proj");
+  assert.ok(sh0.slice(8, 24).some((v) => v !== 0), "shadow view_proj nonzero");
+
+  assert.equal(frame[99], 13, "material table count");
+  for (let m = 0; m < 13; m++) {
+    const entry = Array.from(frame.subarray(MATERIAL_OFFSET + m * MATERIAL_WORDS, MATERIAL_OFFSET + (m + 1) * MATERIAL_WORDS));
+    for (let k = 16; k < 32; k++) assert.equal(entry[k], 0, `material ${m} reserved[${k}]`);
+  }
+  arrayNearly(frame.slice(MATERIAL_OFFSET, MATERIAL_OFFSET + 7), [0, 0.7, 0.7, 0.7, 1, 0, 0.6], 1e-5, "default material spec");
+  arrayNearly(
+    frame.slice(MATERIAL_OFFSET + MATERIAL_WORDS, MATERIAL_OFFSET + MATERIAL_WORDS + 16),
+    [1, 0.035, 0.04, 0.05, 1, 0, 0.75, 0.1, 0.42, 0.5, 1, 1.5, 1, 1, 18, 0], 1e-5, "floor material spec",
+  );
+  arrayNearly(
+    frame.slice(MATERIAL_OFFSET + 2 * MATERIAL_WORDS, MATERIAL_OFFSET + 2 * MATERIAL_WORDS + 16),
+    [0, 0.08, 0.09, 0.11, 1, 0.1, 0.85, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1e-5, "wall material spec",
+  );
+  arrayNearly(
+    frame.slice(MATERIAL_OFFSET + 12 * MATERIAL_WORDS, MATERIAL_OFFSET + 12 * MATERIAL_WORDS + 16),
+    [2, 0.05, 0.12, 0.15, 1, 0, 0.3, 0.25, 0.85, 1.0, 6, 1.4, 1.8, 2.2, 0.35, 0], 1e-5, "plasma material spec",
+  );
 
   const inst = frameInstances(frame, 34);
   for (let i = 0; i < inst.length; i++) {
     allFinite(inst[i], `instance ${i}`);
-    const mesh = inst[i][27];
+    const mesh = inst[i][17];
+    const material = inst[i][16];
     assert.ok(Number.isInteger(mesh) && mesh >= 0 && mesh < engine.meshCount(), `instance ${i} mesh`);
+    assert.ok(Number.isInteger(material) && material >= 0 && material < 13, `instance ${i} material`);
+    assert.equal(inst[i][18], 1, `instance ${i} layer`);
+    for (let k = 20; k < 24; k++) assert.equal(inst[i][k], 0, `instance ${i} word ${k}`);
+    arrayNearly(inst[i].slice(24, 32), [1, 1, 1, 1, 0, 0, 0, 0], 0, `instance ${i} reserved`);
   }
   arrayNearly(inst[0].slice(0, 16), [
     25, 0, 0, 0,
@@ -229,14 +304,9 @@ test("4. demo_build とフレームパケットの内容", async () => {
     0, 0, 25, 0,
     0, 0, 0, 1,
   ], 1e-5, "floor model matrix");
-  arrayNearly(inst[0].slice(16, 32), [
-    0.035, 0.04, 0.05, 1,
-    0, 0.75,
-    0.1, 0.42, 0.5,
-    1, 1,
-    0,
-    1.5, 1, 1, 18,
-  ], 1e-5, "floor material");
+  assert.equal(inst[0][16], 1, "floor material index");
+  assert.equal(inst[0][17], 0, "floor mesh index");
+  assert.equal(inst[0][19], 0, "floor castShadow");
 
   arrayNearly(inst[1].slice(0, 16), [
     0.4, 0, 0, 0,
@@ -244,19 +314,18 @@ test("4. demo_build とフレームパケットの内容", async () => {
     0, 0, 24.8, 0,
     12.2, 0.6, 0, 1,
   ], 1e-4, "wall 1 model matrix");
-  arrayNearly(inst[1].slice(16, 22), [0.08, 0.09, 0.11, 1, 0.1, 0.85], 1e-5, "wall material");
+  assert.equal(inst[1][16], 2, "wall material index");
+  assert.equal(inst[1][17], 1, "wall mesh index");
+  assert.equal(inst[1][19], 1, "wall castShadow");
 
-  arrayNearly(inst[31].slice(16, 32), [
-    0.05, 0.12, 0.15, 1,
-    0, 0.3,
-    0.25, 0.85, 1.0,
-    6,
-    2,
-    2,
-    1.4, 1.8, 2.2, 0.35,
-  ], 1e-5, "plasma orb material");
+  assert.equal(inst[31][16], 12, "plasma orb material index");
+  assert.equal(inst[31][17], 2, "plasma orb mesh index");
+  assert.equal(inst[31][19], 0, "plasma orb castShadow");
+  arrayNearly([inst[31][12], inst[31][13], inst[31][14]], [0, 2.6, 0], 1e-4, "plasma orb translation");
 
   for (const idx of [32, 33]) {
+    assert.equal(inst[idx][16], 11, `ring ${idx} material`);
+    assert.equal(inst[idx][17], 3, `ring ${idx} mesh`);
     const m = inst[idx].slice(0, 16);
     const c0 = [m[0], m[1], m[2]];
     const c1 = [m[4], m[5], m[6]];
@@ -285,15 +354,13 @@ test("5. 180 ステップの決定性（2 回実行でビット一致）", async
   const fa = a.buildFrame(800, 600, 0);
   const fb = b.buildFrame(800, 600, 0);
   sameBits(fa, fb);
+  assert.equal(fa.length, INSTANCE_OFFSET + 34 * INSTANCE_WORDS);
   const count = a.entityCount();
   assert.equal(count, 34);
   for (let i = 0; i < count; i++) {
     sameBits(a.entityRead(i), b.entityRead(i));
     assert.equal(a.entityName(i), b.entityName(i));
-  }
-  for (let i = 0; i < 34; i++) {
-    const r = a.entityRead(i);
-    allFinite(r, `entity ${i}`);
+    allFinite(a.entityRead(i), `entity ${i}`);
   }
 });
 
@@ -353,7 +420,7 @@ test("6. メッシュの読み出しと法線", async () => {
   }
 });
 
-test("7. シーン保存と読み込みの往復", async () => {
+test("7. シーン v2 保存と読み込みの往復", async () => {
   const src = await freshEngine();
   src.demoBuild();
   for (let i = 0; i < 180; i++) src.physicsStepOnce();
@@ -370,11 +437,17 @@ test("7. シーン保存と読み込みの往復", async () => {
   assert.ok(saved.length <= SCENE_MAX_BYTES);
   const parsed = JSON.parse(new TextDecoder().decode(saved));
   assert.equal(parsed.format, "bloodstone.scene");
-  assert.equal(parsed.version, 1);
+  assert.equal(parsed.version, 2);
   assert.equal(parsed.entities.length, 34);
   assert.equal(parsed.meshes.length, 4);
   assert.equal(parsed.materials.length, 13);
   assert.equal(parsed.lights.length, 2);
+  assert.equal(parsed.cameras.length, 1);
+  assert.equal(parsed.cameras[0].kind, "orbit");
+  assert.equal(parsed.cameras[0].active, true);
+  assert.equal(parsed.lights[0].kind, "directional");
+  assert.equal(parsed.lights[0].castsShadow, true);
+  assert.equal(parsed.lights[1].kind, "point");
 
   const dst = await freshEngine();
   const rc = dst.sceneLoad(saved);
@@ -395,6 +468,8 @@ test("7. シーン保存と読み込みの往復", async () => {
   assert.equal(dst.meshCount(), 4);
   assert.equal(dst.materialCount(), 13);
   assert.equal(dst.lightCount(), 2);
+  assert.equal(dst.cameraCount(), 1);
+  assert.equal(dst.cameraActive(), 0);
   for (let i = 0; i < 34; i++) {
     const r = dst.entityRead(i);
     const b = entitiesBefore[i];
@@ -415,12 +490,17 @@ test("7. シーン保存と読み込みの往復", async () => {
         nearly(r[k], b.read[k], 1e-5, `kinematic entity ${i} velocity[${k}]`);
       }
     }
+    for (let k = 33; k <= 35; k++) {
+      assert.ok(Object.is(r[k], b.read[k]), `entity ${i} word ${k}`);
+    }
   }
 
   const again = dst.sceneSave();
   assert.ok(again.length > 1024);
   const parsedAgain = JSON.parse(new TextDecoder().decode(again));
+  assert.equal(parsedAgain.version, 2);
   assert.equal(parsedAgain.entities.length, 34);
+  assert.equal(parsedAgain.cameras.length, 1);
   assert.equal(parsedAgain.time, parsed.time);
   assert.equal(parsedAgain.entities[7].position.join(","), parsed.entities[7].position.join(","));
 });
@@ -434,16 +514,42 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
   const namesBefore = Array.from({ length: 34 }, (_, i) => engine.entityName(i));
   const saved = engine.sceneSave();
   const text = new TextDecoder().decode(saved);
+  const enc = new TextEncoder();
+
+  const nineCams = {
+    format: "bloodstone.scene",
+    version: 2,
+    cameras: Array.from({ length: 9 }, () => ({ kind: "perspective" })),
+  };
+  const threeHemi = {
+    format: "bloodstone.scene",
+    version: 2,
+    lights: Array.from({ length: 3 }, () => ({ kind: "hemisphere" })),
+  };
+  const selfParent = {
+    format: "bloodstone.scene",
+    version: 2,
+    entities: [{ name: "a", parent: 0, group: true }],
+  };
+  const missingParent = {
+    format: "bloodstone.scene",
+    version: 2,
+    entities: [{ name: "a", parent: 3, group: true }],
+  };
 
   const cases = [
     ["empty", new Uint8Array(0), BS_ERR_FORMAT],
     ["truncated", saved.subarray(0, saved.length >> 1), BS_ERR_FORMAT],
-    ["not json", new TextEncoder().encode("not a scene"), BS_ERR_FORMAT],
-    ["wrong version", new TextEncoder().encode(text.replace('"version":1', '"version":2')), BS_ERR_VERSION],
-    ["wrong format", new TextEncoder().encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
-    ["broken tail", new TextEncoder().encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
-    ["bad reference", new TextEncoder().encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],
-    ["bad base64", new TextEncoder().encode(text.replace(/"vertices":"[A-Za-z0-9+/]/, '"vertices":"!!')), BS_ERR_FORMAT],
+    ["not json", enc.encode("not a scene"), BS_ERR_FORMAT],
+    ["wrong version", enc.encode(text.replace('"version":2', '"version":3')), BS_ERR_VERSION],
+    ["wrong format", enc.encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
+    ["broken tail", enc.encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
+    ["bad reference", enc.encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],
+    ["bad base64", enc.encode(text.replace(/"vertices":"[A-Za-z0-9+/]/, '"vertices":"!!')), BS_ERR_FORMAT],
+    ["nine cameras", enc.encode(JSON.stringify(nineCams)), BS_ERR_CAPACITY],
+    ["three hemispheres", enc.encode(JSON.stringify(threeHemi)), BS_ERR_CAPACITY],
+    ["self parent", enc.encode(JSON.stringify(selfParent)), BS_ERR_STATE],
+    ["missing parent", enc.encode(JSON.stringify(missingParent)), BS_ERR_RANGE],
   ];
   for (const [label, bytes, code] of cases) {
     const rc = engine.sceneLoad(bytes);
@@ -457,11 +563,11 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
   }
 });
 
-test("9. assets/sample.glb の取り込み", async () => {
+test("9. assets/sample.glb の取り込みと階層保持", async () => {
   const engine = await freshEngine();
   const rc = engine.gltfImport(GLB_BYTES);
-  assert.equal(rc, 4, "added entity count");
-  assert.equal(engine.entityCount(), 4);
+  assert.equal(rc, 6, "added entity count (Stage + PanelNode groups included)");
+  assert.equal(engine.entityCount(), 6);
   assert.equal(engine.meshCount(), 4);
   assert.equal(engine.materialCount(), 3);
 
@@ -474,42 +580,69 @@ test("9. assets/sample.glb の取り込み", async () => {
     parsed.materials.map((m) => m.name),
     ["Copper", "Glow", "glTF Default"],
   );
-  assert.equal(parsed.entities.length, 4);
-  assert.equal(parsed.entities[0].name, "CubeNode");
-  assert.equal(parsed.entities[1].name, "PanelNode");
-  assert.equal(parsed.entities[2].name, "PanelNode");
-  assert.equal(parsed.entities[3].name, "Mirror");
+  assert.deepEqual(parsed.entities.map((e) => e.name), [
+    "Stage", "CubeNode", "PanelNode", "PanelNode:0", "PanelNode:1", "Mirror",
+  ]);
+  assert.deepEqual(parsed.entities.map((e) => e.parent), [-1, 0, 0, 2, 2, 0]);
+  assert.equal(parsed.entities[0].group, true);
+  assert.equal(parsed.entities[2].group, true);
 
-  const e0 = engine.entityRead(0);
-  assert.equal(e0[0], 1, "active");
-  assert.equal(e0[1], 0, "mesh");
-  assert.equal(e0[2], 0, "material");
-  assert.equal(e0[3], 1, "visible");
-  assert.equal(e0[4], 1, "castShadow");
-  assert.equal(e0[5], 0, "hasBody");
-  arrayNearly(e0.slice(8, 11), [0, 0.75, -2], 1e-5, "CubeNode position");
-  arrayNearly(e0.slice(11, 15), [0, 0.3826834, 0, 0.9238795], 1e-5, "CubeNode rotation");
-  nearly(Math.hypot(e0[11], e0[12], e0[13], e0[14]), 1, 1e-5, "CubeNode rotation normalized");
-  arrayNearly(e0.slice(15, 18), [1, 1, 1], 1e-5, "CubeNode scale");
+  const stage = engine.entityRead(0);
+  assert.equal(stage[0], 1, "active");
+  assert.equal(stage[33], 0, "Stage has no mesh");
+  assert.equal(stage[4], 0, "Stage castShadow");
+  assert.equal(engine.entityParent(0), -1);
+  assert.equal(engine.entityLayer(0), 1);
+  arrayNearly(stage.slice(8, 11), [0, 0, -2], 1e-5, "Stage position");
+  const wmStage = engine.entityWorldMatrix(0);
+  arrayNearly([wmStage[12], wmStage[13], wmStage[14]], [0, 0, -2], 1e-5, "Stage world");
 
-  for (const idx of [1, 2]) {
+  const cube = engine.entityRead(1);
+  assert.equal(cube[0], 1);
+  assert.equal(cube[1], 0, "CubeNode mesh");
+  assert.equal(cube[2], 0, "CubeNode material");
+  assert.equal(cube[3], 1, "visible");
+  assert.equal(cube[4], 1, "castShadow");
+  assert.equal(cube[5], 0, "hasBody");
+  assert.equal(cube[33], 1, "hasMesh");
+  assert.equal(cube[34], 0, "CubeNode parent");
+  assert.equal(cube[35], 1, "CubeNode layer");
+  arrayNearly(cube.slice(8, 11), [0, 0.75, 0], 1e-5, "CubeNode local position");
+  arrayNearly(cube.slice(11, 15), [0, 0.3826834, 0, 0.9238795], 1e-5, "CubeNode rotation");
+  nearly(Math.hypot(cube[11], cube[12], cube[13], cube[14]), 1, 1e-5, "CubeNode rotation normalized");
+  arrayNearly(cube.slice(15, 18), [1, 1, 1], 1e-5, "CubeNode scale");
+  const wmCube = engine.entityWorldMatrix(1);
+  arrayNearly([wmCube[12], wmCube[13], wmCube[14]], [0, 0.75, -2], 1e-5, "CubeNode world translation");
+  nearly(wmCube[0], 0.70710677, 1e-5, "CubeNode world rotation cos");
+  nearly(wmCube[2], -0.70710677, 1e-5, "CubeNode world rotation -sin");
+
+  const panelGroup = engine.entityRead(2);
+  assert.equal(panelGroup[33], 0, "PanelNode group has no mesh");
+  arrayNearly(panelGroup.slice(8, 11), [-1.2, 0.8, 0], 1e-5, "PanelNode local position");
+  arrayNearly(panelGroup.slice(15, 18), [1.6, 1, 1], 1e-5, "PanelNode scale");
+  for (const idx of [3, 4]) {
     const e = engine.entityRead(idx);
     assert.equal(e[0], 1);
-    assert.equal(e[1], idx, `PanelNode mesh ${idx}`);
-    assert.equal(e[2], idx, `PanelNode material ${idx}`);
-    assert.equal(e[5], 0);
-    arrayNearly(e.slice(8, 11), [-1.2, 0.8, -2], 1e-5, "PanelNode position");
-    arrayNearly(e.slice(11, 15), [0, 0, 0, 1], 1e-5, "PanelNode rotation");
-    arrayNearly(e.slice(15, 18), [1.6, 1, 1], 1e-5, "PanelNode scale");
+    assert.equal(e[1], idx - 2, `PanelNode:${idx - 3} mesh`);
+    assert.equal(e[2], idx - 2, `PanelNode:${idx - 3} material`);
+    assert.equal(e[33], 1, "hasMesh");
+    assert.equal(e[34], 2, "parent PanelNode group");
+    arrayNearly(e.slice(8, 11), [0, 0, 0], 1e-5, "child local position");
+    arrayNearly(e.slice(15, 18), [1, 1, 1], 1e-5, "child local scale");
+    const wm = engine.entityWorldMatrix(idx);
+    arrayNearly([wm[12], wm[13], wm[14]], [-1.2, 0.8, -2], 1e-5, `PanelNode:${idx - 3} world translation`);
+    nearly(wm[0], 1.6, 1e-5, `PanelNode:${idx - 3} world scale x`);
   }
 
-  const e3 = engine.entityRead(3);
-  assert.equal(e3[0], 1);
-  assert.equal(e3[1], 3, "Mirror mesh");
-  assert.equal(e3[2], 0, "Mirror material Copper");
-  arrayNearly(e3.slice(8, 11), [1.2, 0.75, -2], 1e-5, "Mirror position");
-  arrayNearly(e3.slice(11, 15), [0, 0, 0, 1], 1e-5, "Mirror rotation");
-  arrayNearly(e3.slice(15, 18), [-0.6, 0.6, 0.6], 1e-5, "Mirror scale");
+  const mirror = engine.entityRead(5);
+  assert.equal(mirror[0], 1);
+  assert.equal(mirror[1], 3, "Mirror mesh");
+  assert.equal(mirror[2], 0, "Mirror material Copper");
+  assert.equal(mirror[34], 0, "Mirror parent Stage");
+  arrayNearly(mirror.slice(8, 11), [1.2, 0.75, 0], 1e-5, "Mirror local position");
+  arrayNearly(mirror.slice(15, 18), [-0.6, 0.6, 0.6], 1e-5, "Mirror scale");
+  const wmMirror = engine.entityWorldMatrix(5);
+  arrayNearly([wmMirror[12], wmMirror[13], wmMirror[14]], [1.2, 0.75, -2], 1e-5, "Mirror world translation");
 
   const expectedMeshes = [[24, 36], [6, 6], [3, 3], [24, 36]];
   for (let m = 0; m < 4; m++) {
@@ -545,15 +678,26 @@ test("9. assets/sample.glb の取り込み", async () => {
     );
   }
 
-  const frame = engine.buildFrame(800, 600, 0);
-  assert.equal(frame[1], 4, "frame instance_count after import");
-  assert.equal(frame[2], 0, "no lights");
+  const full = engine.buildFrameView(800, 600, 0);
+  assert.equal(full[1], 4, "frame instance_count after import (groups excluded)");
+  assert.equal(full[2], 0, "no lights");
+  assert.equal(full[99], 3, "material table count");
+  const inst = frameInstances(full, 4);
+  assert.deepEqual(inst.map((i) => [i[16], i[17], i[18], i[19]]), [
+    [0, 0, 1, 1],
+    [1, 1, 1, 1],
+    [2, 2, 1, 1],
+    [0, 3, 1, 1],
+  ]);
+  arrayNearly([inst[0][12], inst[0][13], inst[0][14]], [0, 0.75, -2], 1e-5, "CubeNode instance world translation");
+  arrayNearly([inst[1][12], inst[1][13], inst[1][14]], [-1.2, 0.8, -2], 1e-5, "PanelNode:0 instance world translation");
+  arrayNearly([inst[3][12], inst[3][13], inst[3][14]], [1.2, 0.75, -2], 1e-5, "Mirror instance world translation");
 
   const before = engine.worldState();
   const short = engine.gltfImport(GLB_BYTES.subarray(0, 64));
   assert.equal(short, BS_ERR_FORMAT, "truncated GLB must fail");
   sameBits(engine.worldState(), before);
-  assert.equal(engine.entityCount(), 4);
+  assert.equal(engine.entityCount(), 6);
   assert.equal(engine.meshCount(), 4);
   assert.equal(engine.materialCount(), 3);
 });
@@ -625,9 +769,9 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   const w = engine.world;
   const scratch = engine._alloc(8192, 16);
   const scratch2 = engine._alloc(4096, 16);
-  const name49 = engine._alloc(64, 16);
-  new Uint8Array(ex.memory.buffer, name49, 49).fill(0x41);
+  const name65 = engine._alloc(80, 16);
   const f32Buf = engine._alloc(64, 16);
+  new Uint8Array(ex.memory.buffer, name65, 65).fill(0x41);
 
   const snapshot = () => ({
     state: engine.worldState(),
@@ -660,25 +804,40 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.equal(ex.bs_entity_remove(w, -1), BS_ERR_RANGE);
   assert.equal(ex.bs_entity_set_flags(w, 999, 1, 1), BS_ERR_RANGE);
   assert.equal(ex.bs_entity_set_transform(w, 999, f32Buf, 10), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_set_parent(w, 999, 0), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_parent(w, 999), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_set_layer(w, 999, 1), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_layer(w, 999), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_world_matrix(w, 999, scratch, 16), BS_ERR_RANGE);
   assert.equal(engine.materialRead(-1), null);
   assert.equal(engine.materialRead(999), null);
-  assert.equal(ex.bs_light_read(w, 99, scratch, 16), BS_ERR_RANGE);
+  assert.equal(ex.bs_light_read(w, 99, scratch, 24), BS_ERR_RANGE);
+  assert.equal(ex.bs_light_remove(w, 99), BS_ERR_RANGE);
   assert.equal(ex.bs_set_view_mode(w, 4), BS_ERR_RANGE);
+  assert.equal(ex.bs_camera_info(w, 9, scratch, 20), BS_ERR_RANGE);
+  assert.equal(ex.bs_camera_set_active(w, 99), BS_ERR_RANGE);
+  assert.equal(ex.bs_camera_set_layers(w, 9, 1), BS_ERR_RANGE);
   checkIntact("invalid index");
 
   // 短いバッファ
+  assert.equal(ex.bs_abi_info(scratch, 31), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_world_state(w, scratch, 39), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_camera_read(w, scratch, 11), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_camera_info(w, 0, scratch, 19), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_mesh_info(w, 0, scratch, 7), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_material_read(w, 0, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_entity_read(w, 0, scratch, 39), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_entity_world_matrix(w, 0, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_light_add(w, scratch, 15), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_light_read(w, 0, scratch, 23), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_raycast(w, 0, 0, 10, 0, 0, -1, 0, 0, 1, scratch, 1), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_scene_save(w, scratch, 16), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_material_export(w, 0, scratch, 8), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_build_frame(w, 800, 600, 0, scratch, 16), BS_ERR_BUFFER_TOO_SMALL);
   assert.equal(ex.bs_entity_name(w, 0, scratch, 2), BS_ERR_BUFFER_TOO_SMALL);
   checkIntact("short buffer");
 
-  // NaN
+  // NaN と状態エラー
   assert.equal(ex.bs_physics_step(w, NaN), BS_ERR_RANGE);
   assert.equal(ex.bs_pick(w, NaN, 0), BS_ERR_RANGE);
   assert.equal(ex.bs_pick(w, 0, NaN), BS_ERR_RANGE);
@@ -691,16 +850,19 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.equal(ex.bs_entity_set_transform(w, 0, f32Buf, 10), BS_ERR_RANGE);
   new Float32Array(ex.memory.buffer, f32Buf, 16).set([0, NaN, 1, 1, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   assert.equal(ex.bs_material_set(w, 0, f32Buf, 16), BS_ERR_RANGE);
+  assert.equal(ex.bs_raycast(w, NaN, 0, 10, 0, 0, -1, 0, 0, 1, scratch, 32), BS_ERR_RANGE);
+  assert.equal(ex.bs_raycast(w, 0, 0, 10, 0, 0, 0, 0, 0, 1, scratch, 32), BS_ERR_RANGE);
+  assert.equal(ex.bs_camera_set_transform(w, 0, 0, 0, 5, 0, 0, 0, 0.8, 0.1, 10, 16), BS_ERR_STATE);
   checkIntact("NaN");
 
   // 巨大な名前
-  assert.equal(ex.bs_entity_set_name(w, 0, name49, 49), BS_ERR_RANGE);
+  assert.equal(ex.bs_entity_set_name(w, 0, name65, 65), BS_ERR_RANGE);
   new Float32Array(ex.memory.buffer, f32Buf, 16).set(specFromBmat({
     kind: "pbr", baseColor: [1, 1, 1, 1], metallic: 0, roughness: 0.5,
     emissive: [0, 0, 0], emissiveStrength: 0, params: [0, 0, 0, 0],
   }));
-  assert.equal(ex.bs_material_add(w, f32Buf, 16, name49, 49), BS_ERR_RANGE);
-  assert.equal(ex.bs_scene_generate_material_name(w, name49, 49, scratch2, 128), BS_ERR_RANGE);
+  assert.equal(ex.bs_material_add(w, f32Buf, 16, name65, 65), BS_ERR_RANGE);
+  assert.equal(ex.bs_scene_generate_material_name(w, name65, 65, scratch2, 128), BS_ERR_RANGE);
   checkIntact("huge name");
 
   // 切り詰めたファイル・壊れた GLB
@@ -722,46 +884,262 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.equal(engine.viewMode(), 0);
 });
 
-test("12. ビルド/シーンリビジョンの分離とシャドウキャッシュ無効化", async () => {
+test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無効化", async () => {
   const engine = await freshEngine();
   assert.equal(engine.demoBuild(), BS_OK);
   const sr0 = engine.sceneRevision();
   const mr0 = engine.meshRevision();
+  const matr0 = engine.materialRevision();
 
   assert.equal(engine.entitySetFlags(0, 1, 1), BS_OK);
   const sr1 = engine.sceneRevision();
   assert.ok(sr1 > sr0, "entity_set_flags bumps scene revision");
   assert.equal(engine.meshRevision(), mr0, "entity_set_flags does not bump mesh revision");
+  assert.equal(engine.materialRevision(), matr0, "entity_set_flags does not bump material revision");
+
+  assert.equal(engine.entitySetMaterial(0, 2), BS_OK);
+  const sr2 = engine.sceneRevision();
+  assert.ok(sr2 > sr1, "entity_set_material bumps scene revision");
+  assert.ok(engine.materialRevision() > matr0, "entity_set_material bumps material revision");
+  const matr1 = engine.materialRevision();
 
   assert.equal(engine.entitySetMesh(0, 0), BS_OK);
-  const sr2 = engine.sceneRevision();
-  assert.ok(sr2 > sr1, "entity_set_mesh bumps scene revision");
-  assert.equal(engine.meshRevision(), mr0, "entity_set_mesh does not bump mesh revision");
-
-  const spec = new Float32Array([1, 0, 3, 0.5, 1, 0.8, 0.6, 2, 6, 0, 0, 0, 0, 0, 0, 0]);
-  const li = engine.lightAdd(spec);
-  assert.ok(li >= 0, "light_add succeeds");
   const sr3 = engine.sceneRevision();
-  assert.ok(sr3 > sr2, "light_add bumps scene revision");
+  assert.ok(sr3 > sr2, "entity_set_mesh bumps scene revision");
+  assert.equal(engine.meshRevision(), mr0, "entity_set_mesh does not bump mesh revision");
+  assert.equal(engine.materialRevision(), matr1, "entity_set_mesh does not bump material revision");
 
-  assert.equal(engine.lightSet(li, spec), BS_OK);
+  const pointSpec = new Float32Array([1, 0, 3, 0.5, 1, 0.8, 0.6, 2, 6, 0, 0, 0, 0, 0, 0, 0]);
+  const li = engine.lightAdd(pointSpec);
+  assert.equal(li, 2, "light_add succeeds");
   const sr4 = engine.sceneRevision();
-  assert.ok(sr4 > sr3, "light_set bumps scene revision");
+  assert.ok(sr4 > sr3, "light_add bumps scene revision");
+
+  assert.equal(engine.lightSet(li, pointSpec), BS_OK);
+  const sr5 = engine.sceneRevision();
+  assert.ok(sr5 > sr4, "light_set bumps scene revision");
 
   assert.equal(engine.lightRemove(li), BS_OK);
-  const sr5 = engine.sceneRevision();
-  assert.ok(sr5 > sr4, "light_remove bumps scene revision");
+  const sr6 = engine.sceneRevision();
+  assert.ok(sr6 > sr5, "light_remove bumps scene revision");
 
-  const m = engine.meshAddPrimitive(1, 1, 1, "extra");
-  assert.ok(m >= 0, "mesh_add_primitive succeeds");
+  const cam = engine.cameraAdd(2, 2);
+  assert.equal(cam, 1);
+  const sr7 = engine.sceneRevision();
+  assert.ok(sr7 > sr6, "camera_add bumps scene revision");
+  assert.equal(engine.cameraSetTransform(cam, 0, 4, 10, 0, 1, 0, 1, 0.1, 50, 8), BS_OK);
+  const sr8 = engine.sceneRevision();
+  assert.ok(sr8 > sr7, "camera_set_transform bumps scene revision");
+  assert.equal(engine.cameraSetOrtho(cam, 12, 0.2, 60), BS_OK);
+  const sr9 = engine.sceneRevision();
+  assert.ok(sr9 > sr8, "camera_set_ortho bumps scene revision");
+  assert.equal(engine.cameraSetLayers(cam, 4), BS_OK);
+  const sr10 = engine.sceneRevision();
+  assert.ok(sr10 > sr9, "camera_set_layers bumps scene revision");
+  assert.equal(engine.cameraSetActive(cam), BS_OK);
+  const sr11 = engine.sceneRevision();
+  assert.ok(sr11 > sr10, "camera_set_active bumps scene revision");
+  assert.equal(engine.cameraRemove(cam), BS_OK);
+  const sr12 = engine.sceneRevision();
+  assert.ok(sr12 > sr11, "camera_remove bumps scene revision");
+
+  const extraSpec = new Float32Array([0, 0.2, 0.3, 0.4, 1, 0.5, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const m = engine.materialAdd(extraSpec, "extra");
+  assert.equal(m, 13);
+  const matr2 = engine.materialRevision();
+  assert.ok(matr2 > matr1, "material_add bumps material revision");
+  assert.equal(engine.materialSet(m, extraSpec), BS_OK);
+  const matr3 = engine.materialRevision();
+  assert.ok(matr3 > matr2, "material_set bumps material revision");
+  const sameName = new TextEncoder().encode('{"format":"bloodstone.material","version":1,"name":"extra","kind":"pbr","roughness":0.9}');
+  const imp = engine.materialImport(sameName);
+  assert.equal(imp, m, "material_import updates the same-name material");
+  const matr4 = engine.materialRevision();
+  assert.ok(matr4 > matr3, "material_import update bumps material revision");
+  assert.ok(Math.abs(engine.materialRead(m)[6] - 0.9) < 1e-5, "material_import applies the parsed roughness");
+
+  const mp = engine.meshAddPrimitive(1, 1, 1, "extra");
+  assert.ok(mp >= 0, "mesh_add_primitive succeeds");
   const mr1 = engine.meshRevision();
   assert.ok(mr1 > mr0, "mesh_add_primitive bumps mesh revision");
+  assert.equal(engine.materialRevision(), matr4, "mesh_add_primitive does not bump material revision");
 
   assert.equal(engine.sceneClear(), BS_OK);
   assert.ok(engine.meshRevision() > mr1, "scene_clear bumps mesh revision");
-  assert.ok(engine.sceneRevision() > sr5, "scene_clear bumps scene revision");
+  assert.ok(engine.sceneRevision() > sr12, "scene_clear bumps scene revision");
+  assert.ok(engine.materialRevision() > matr4, "scene_clear bumps material revision");
 
   const frame = engine.buildFrame(800, 600, 0);
   for (let i = 18; i <= 31; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
-  for (let i = 68; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  for (let i = 48; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  for (let i = 86; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  for (let i = 8; i < 16; i++) {
+    assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
+    assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
+  }
 });
+
+test("13. ABI 2 階層・カメラプール・レイキャスト・ライト/影/レイヤ", async () => {
+  const engine = await freshEngine();
+  assert.equal(engine.sceneClear(), BS_OK);
+  assert.equal(engine.setViewport(800, 600), BS_OK);
+
+  const matSpec = new Float32Array([0, 0.5, 0.5, 0.5, 1, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(engine.materialAdd(matSpec, "a"), 0);
+  assert.equal(engine.materialAdd(matSpec, "b"), 1);
+  assert.equal(engine.meshAddPrimitive(1, 0, 0, "box"), 0);
+
+  const g = engine.entityAddGroup();
+  assert.equal(g, 0);
+  assert.equal(engine.entitySetTransform(g, [10, 0, 0, 0, 0, 0, 1, 2, 2, 2]), BS_OK);
+  const child = engine.entityAdd(0, 1);
+  assert.equal(child, 1);
+  assert.equal(engine.entitySetTransform(child, [1, 2, 3, 0, 0, 0, 1, 1, 1, 1]), BS_OK);
+  assert.equal(engine.entitySetParent(child, g), BS_OK);
+  assert.equal(engine.entityParent(child), g);
+  assert.equal(engine.entitySetLayer(child, 4), BS_OK);
+  assert.equal(engine.entityLayer(child), 4);
+  assert.equal(engine.entitySetParent(g, child), BS_ERR_STATE);
+  assert.equal(engine.entitySetParent(g, g), BS_ERR_STATE);
+  assert.equal(engine.entitySetParent(g, 99), BS_ERR_RANGE);
+  const wm = engine.entityWorldMatrix(child);
+  arrayNearly([wm[0], wm[5], wm[10]], [2, 2, 2], 1e-5, "child world scale");
+  arrayNearly([wm[12], wm[13], wm[14]], [12, 4, 6], 1e-5, "child world translation");
+
+  const nearEnt = engine.entityAdd(0, 0);
+  assert.equal(nearEnt, 2);
+  assert.equal(engine.entitySetTransform(nearEnt, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]), BS_OK);
+  const farEnt = engine.entityAdd(0, 0);
+  assert.equal(farEnt, 3);
+  assert.equal(engine.entitySetTransform(farEnt, [0, 0, -3, 0, 0, 0, 1, 1, 1, 1]), BS_OK);
+
+  // 透視カメラ（slot 1、レイヤ 1）
+  assert.equal(engine.cameraCount(), 1);
+  assert.equal(engine.cameraActive(), 0);
+  const cp = engine.cameraAdd(1, 1);
+  assert.equal(cp, 1);
+  assert.equal(engine.cameraCount(), 2);
+  assert.equal(engine.cameraSetTransform(cp, 0, 0, 10, 0, 0, 0, 0.785398, 0.1, 100, 16), BS_OK);
+  assert.equal(engine.cameraSetActive(cp), BS_OK);
+  assert.equal(engine.cameraActive(), 1);
+  assert.equal(engine.cameraOrbit(1, 0), BS_ERR_STATE);
+  const info = engine.cameraInfo(cp);
+  assert.equal(info.length, 20);
+  assert.equal(info[0], 1);
+  assert.equal(info[1], 1);
+  assert.equal(info[2], 1);
+  assert.equal(info[3], 1);
+  arrayNearly([info[4], info[5], info[6]], [0, 0, 10], 1e-5, "camera eye");
+  arrayNearly([info[7], info[8], info[9]], [0, 0, 0], 1e-5, "camera target");
+  arrayNearly([info[14], info[15], info[16]], [0, 0, -1], 1e-5, "camera forward");
+  assert.equal(engine.cameraInfo(9), null);
+
+  assert.equal(engine.pick(0, 0), nearEnt, "center picks nearest layer-1 mesh");
+  const r1 = engine.raycast(0, 0, 10, 0, 0, -1, 0, 0, 4);
+  assert.equal(r1.rc, 2);
+  assert.deepEqual(r1.hits.map((h) => h.entity), [nearEnt, farEnt]);
+  nearly(r1.hits[0].t, 9.5, 1e-4, "near hit t");
+  nearly(r1.hits[1].t, 12.5, 1e-4, "far hit t");
+  const r2 = engine.raycast(0, 0, 10, 0, 0, -1, 11, 0, 4);
+  assert.equal(r2.rc, 1);
+  assert.equal(r2.hits[0].entity, nearEnt);
+  const r3 = engine.raycast(12, 4, 10, 0, 0, -1, 0, 4, 4);
+  assert.equal(r3.rc, 1, "layer 4 mask hits child only");
+  assert.equal(r3.hits[0].entity, child);
+  nearly(r3.hits[0].t, 3, 1e-4, "child world ray t");
+  const r4 = engine.raycast(0, 0, 10, 0, 0, -1, 0, 0, 1);
+  assert.equal(r4.rc, 1);
+  assert.equal(r4.hits[0].entity, nearEnt);
+
+  // カメラレイヤ 1: layer 4 の child はフレームから外れる
+  const full = engine.buildFrameView(800, 600, 0);
+  assert.equal(full[1], 2, "instances filtered by camera layer");
+  assert.equal(full[99], 2, "material table count");
+  assert.equal(readInstance(full, 0, 16), 0);
+  assert.equal(readInstance(full, 0, 18), 1);
+  assert.equal(readInstance(full, 1, 16), 0);
+  arrayNearly(
+    [full[INSTANCE_OFFSET + 12], full[INSTANCE_OFFSET + 13], full[INSTANCE_OFFSET + 14]],
+    [0, 0, 0], 1e-4, "near instance translation",
+  );
+
+  // 正射影カメラ（slot 2、全レイヤ）
+  const co = engine.cameraAdd(2, 0);
+  assert.equal(co, 2);
+  assert.equal(engine.cameraSetTransform(co, 0, 0, 10, 0, 0, 0, 0.8, 0.1, 100, 4), BS_OK);
+  assert.equal(engine.cameraSetOrtho(co, 10, 0.2, 50), BS_OK);
+  assert.equal(engine.cameraSetActive(co), BS_OK);
+  assert.equal(engine.cameraSetOrtho(cp, 10, 0.2, 50), BS_ERR_STATE);
+  const oinfo = engine.cameraInfo(co);
+  assert.equal(oinfo[0], 2);
+  nearly(oinfo[13], 10, 1e-5, "ortho height");
+  assert.equal(engine.pick(0, 0), nearEnt);
+  assert.equal(engine.pick(0.9, 0), -1, "ortho ray misses box");
+  assert.equal(engine.cameraSetActive(0), BS_OK);
+  assert.equal(engine.cameraActive(), 0);
+  assert.equal(engine.cameraSetActive(cp), BS_OK);
+
+  // ライト: spot（影）+ dir（影）+ hemi（カメラ layer 1）
+  const spot = new Float32Array([2, 2, 5, 0, 1, 0.97, 0.92, 6, 20, 1, 1, 0, -1, 0, 0.9, 0.5]);
+  const dirSpec = new Float32Array([0, -0.45, 0.8, 0.4, 1, 0.94, 0.86, 3.2, 0, 1, 1, 0, 0, 0, 0, 0]);
+  const hemi = new Float32Array([3, 0, 0, 0, 0.2, 0.3, 0.4, 1.5, 0, 0, 1, 0.08, 0.05, 0.03, 0, 0]);
+  assert.equal(engine.lightAdd(spot), 0);
+  assert.equal(engine.lightAdd(dirSpec), 1);
+  assert.equal(engine.lightAdd(hemi), 2);
+  assert.equal(engine.lightCount(), 3);
+  const spotRead = engine.lightRead(0);
+  assert.equal(spotRead.length, 24);
+  assert.equal(spotRead[0], 2);
+  assert.equal(spotRead[9], 1);
+  assert.equal(spotRead[10], 1);
+  nearly(spotRead[14], 0.9, 1e-5, "spot inner cos");
+  nearly(spotRead[15], 0.5, 1e-5, "spot outer cos");
+  assert.equal(engine.lightRead(99), null);
+
+  const f = engine.buildFrameView(800, 600, 0);
+  assert.equal(f[2], 3, "emitted light count");
+  assert.equal(f[3], 2, "shadow count");
+  assert.equal(f[82], 2);
+  const l0 = LIGHT_OFFSET;
+  const l1 = LIGHT_OFFSET + LIGHT_WORDS;
+  const l2 = LIGHT_OFFSET + 2 * LIGHT_WORDS;
+  assert.equal(f[l0], 2, "light0 spot");
+  assert.equal(f[l0 + 1], 1, "spot casts shadow");
+  assert.equal(f[l0 + 16], 0, "spot shadow slot 0");
+  arrayNearly([f[l0 + 3], f[l0 + 4], f[l0 + 5]], [2, 5, 0], 1e-5, "spot position");
+  arrayNearly([f[l0 + 6], f[l0 + 7], f[l0 + 8]], [0, -1, 0], 1e-5, "spot direction");
+  nearly(f[l0 + 14], 0.9, 1e-5);
+  nearly(f[l0 + 15], 0.5, 1e-5);
+  assert.equal(f[l1], 0, "light1 directional");
+  assert.equal(f[l1 + 1], 1, "dir casts shadow");
+  assert.equal(f[l1 + 16], 1, "dir shadow slot 1");
+  assert.equal(f[l2], 3, "light2 hemisphere");
+  assert.equal(f[l2 + 1], 0);
+  assert.equal(f[l2 + 16], -1);
+  arrayNearly([f[l2 + 6], f[l2 + 7], f[l2 + 8]], [0.08, 0.05, 0.03], 1e-5, "hemi ground");
+  arrayNearly([f[l2 + 9], f[l2 + 10], f[l2 + 11]], [0.2, 0.3, 0.4], 1e-5, "hemi sky");
+  const sh0 = Array.from(f.subarray(SHADOW_OFFSET, SHADOW_OFFSET + SHADOW_WORDS));
+  const sh1 = Array.from(f.subarray(SHADOW_OFFSET + SHADOW_WORDS, SHADOW_OFFSET + 2 * SHADOW_WORDS));
+  assert.equal(sh0[0], 0, "shadow0 light index (spot)");
+  assert.equal(sh1[0], 1, "shadow1 light index (dir)");
+  allFinite(sh0.slice(8, 24), "spot shadow VP");
+  allFinite(sh1.slice(8, 24), "dir shadow VP");
+  assert.ok(sh0.slice(8, 24).some((v) => v !== 0), "spot shadow VP nonzero");
+  assert.ok(sh1.slice(8, 24).some((v) => v !== 0), "dir shadow VP nonzero");
+  assert.notDeepEqual(sh0.slice(8, 24), sh1.slice(8, 24));
+
+  // ライトのレイヤフィルタ（layer 2 の hemi は layer 1 カメラから外れる）
+  assert.equal(engine.lightSet(2, new Float32Array([3, 0, 0, 0, 0.2, 0.3, 0.4, 1.5, 0, 0, 2, 0.08, 0.05, 0.03, 0, 0])), BS_OK);
+  const f2 = engine.buildFrameView(800, 600, 0);
+  assert.equal(f2[2], 2, "layer-2 hemisphere excluded from layer-1 camera");
+  assert.equal(f2[97], 2);
+  assert.equal(engine.lightRemove(0), BS_OK);
+  assert.equal(engine.lightRead(0), null);
+  assert.equal(engine.lightCount(), 3, "removed slot stays allocated");
+  assert.equal(engine.lightAdd(spot), 0, "re-add reuses removed slot");
+  assert.equal(engine.lightSet(99, spot), BS_ERR_RANGE);
+});
+
+function readInstance(frame, index, word) {
+  return frame[INSTANCE_OFFSET + index * INSTANCE_WORDS + word];
+}

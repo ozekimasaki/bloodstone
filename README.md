@@ -5,11 +5,12 @@
 ![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
-It includes rigid-body physics, PBR-style shaders, shadows, scene save/load, glTF import, an editor UI, and native viewers.
+It includes rigid-body physics, PBR-style shaders, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import, an editor UI, and native viewers.
 
-- The core (ECS, physics, meshes, materials, scenes, glTF, frame generation) is a single Blood module exposed through 65 `bs_*` C ABI functions.
-- Fixed capacity with no dynamic allocation (256 entities, 128 physics bodies). `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
-- WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255).
+- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 84 `bs_*` C ABI functions (ABI version 2, frame packet version 2, scene format version 2).
+- Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 2 shadow slots (directional and spot, 2048²), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
+- M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
+- WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255) for both the physics showcase scene and the M1 scene (hierarchy, spot light, hemisphere light, two shadow slots).
 - A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux has been built and verified; Windows ships source and build scripts only and has not been run.
 
 ## Screenshots
@@ -171,8 +172,8 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 
 - Touch: one-finger drag orbits, two-finger pinch zooms, two-finger drag pans.
 - Shortcuts are disabled while an input field or select list has focus.
-- Editor: scene list (visibility, selection, delete, add sphere / box / plane / torus, glTF import), inspector (name, position / rotation / scale, visibility and shadow casting, material select / duplicate / export / import, material parameters, physics body add / remove / edit, gravity, restitution scale, time scale, pulse), `.bscene` save / load, new scene.
-- Files larger than 4 MiB are rejected on load. Failures appear in the top-center notification area (`role="alert"` for errors) in English.
+- Editor: scene list (visibility, selection, delete, indented hierarchy rows with a group mark, add sphere / box / plane / torus / group, glTF import), inspector (name up to 64 bytes, position / rotation / scale, parent and layer, visibility and shadow casting, material select / duplicate / export / import, material parameters, physics body add / remove / edit, gravity, restitution scale, time scale, pulse, cameras: add perspective / orthographic, use, remove, field of view, orthographic height, match orbit view, lights: add spot / hemisphere, edit color / ground color / intensity / range / cone / shadow, remove), `.bscene` save / load, new scene.
+- Files larger than 4 MiB are rejected by the editor; the core accepts up to 8 MiB. Failures appear in the top-center notification area (`role="alert"` for errors) in English.
 - Below 900px the side panels become drawers; below 520px buttons show icons only. No horizontal scroll down to 360px wide.
 - Under `prefers-reduced-motion: reduce`, auto-orbit starts at 0 and UI transitions are disabled. Physics does not advance until you press play.
 
@@ -184,7 +185,7 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 ./tools/verify.sh
 ```
 
-Results from the 2026-12-29 run (all 10 steps passed, exit code 0):
+Results from the 2026-12-30 run (after M1; all 10 steps passed, exit code 0):
 
 | Step | Result |
 | --- | --- |
@@ -193,28 +194,28 @@ Results from the 2026-12-29 run (all 10 steps passed, exit code 0):
 | 3. Static checks | no `Vec<`, `HashMap`, or `unsafe` in `engine/` |
 | 4. `blood check` | ok |
 | 5. `blood lint` | 0 findings |
-| 6. `blood test` (debug + release) | all 32 passed; the release uncached run reported `executed=32 passed=32 failed=0` |
-| 7. Node ABI tests | 12 passed |
-| 8. Parity (WebGL2 vs Metal) | all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
-| 9. Browser E2E | 27 passed, 0 failed (0 console errors) |
-| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded and printed `perf: frames=300 avg_ms=16.67 p95_ms=17.52 max_ms=23.84 fps=60.0 substeps=2` and `perf-detail: cpu_avg_ms=0.385 cpu_p95_ms=0.890 gpu_avg_ms=0.891 shadow_passes=307 shadow_skips=0` (display at 60 Hz in this run; a 120 Hz run produced avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
+| 6. `blood test` (debug + release) | all 39 passed; the release uncached run reported `executed=39 passed=39 failed=0` |
+| 7. Node ABI tests | 13 passed |
+| 8. Parity (WebGL2 vs Metal) | both scenes (`parity.bscene` and `parity_m1.bscene`), all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
+| 9. Browser E2E | 34 passed, 0 failed (0 console errors) |
+| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded and printed `perf: frames=300 avg_ms=16.94 p95_ms=17.63 max_ms=103.18 fps=59.0 substeps=2` and `perf-detail: cpu_avg_ms=0.360 cpu_p95_ms=0.694 gpu_avg_ms=1.222 shadow_passes=304 shadow_skips=0` (60 Hz display; see the M1 runs in Performance) |
 
 Running checks individually:
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 32 Blood unit tests
+BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 39 Blood unit tests
 node --test tests/abi.test.mjs        # Node ABI tests
 python3 tests/parity.py               # pixel comparison between WebGL2 and Metal
 node tools/e2e.mjs                    # browser E2E (ego-browser)
 ./tools/verify-native.sh              # native verification
-node tests/perf.mjs                   # performance tests (ego-browser, 17 criteria)
+node tests/perf.mjs                   # performance tests (ego-browser, 19 criteria)
 ./tools/verify-gl.sh                  # portable OpenGL host verification (Linux via xvfb-run -a, macOS offscreen only)
 ```
 
 ### Portable OpenGL host (`./tools/verify-gl.sh`)
 
-On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl.sh` (offscreen part only). Results from the 2026-12-28 runs:
+On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl.sh` (offscreen part only). The Linux rows were recorded on 2026-12-28 before M1 and have not been rerun since; the macOS rows were rerun on 2026-12-30:
 
 | Environment | Item | Result |
 | --- | --- | --- |
@@ -225,6 +226,7 @@ On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl
 | | Windowed launch (X11) | 300-frame metrics line `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6` (software rasterization on llvmpipe, so not a performance figure) |
 | | HUD and input | Captured the Xvfb window (`assets/screenshots/linux-opengl-hud.png`): the English HUD (5 buttons `Pause`, `Step`, `Reset`, `Auto-orbit`, `Lighting`; `Selected: none`, `Entities 34 · Bodies 31 · Substeps 6`, `4 fps · p95 250.0 ms`), display-mode switching with key `4` (label `Shadow`), hiding the HUD with `h`, pausing via button click at 800×600 and with Space at 1024×768 (label changes to `Play`, substeps 0), and pressed-state styling |
 | macOS 27.2 (Apple GL, CGL) | Offscreen | 4 display modes succeeded, `image_check: ok`, two renders byte-identical (487036 bytes), exit codes 2 / 7 |
+| | M1 scene parity (`parity_m1.bscene`, vs WebGL2) | lit / albedo / normal: MAE 0.000/255, p99 0, diff > 24 0.00%; shadow: MAE 0.128/255, p99 0, diff > 24 0.13%; all within thresholds |
 | | Windowed launch | Prints the offscreen-only notice and exits with code 3 |
 | Windows | Cross-compile | All sources build with zig cc (x86_64-windows-gnu) and the EXE links (321536 bytes). Not run on real Windows hardware. |
 
@@ -243,10 +245,10 @@ The shadow difference is identical on both OpenGL hosts (Apple GL and Mesa), and
 
 Written to `tests/fixtures/out/` (gitignored).
 
-- Web: `e2e-01-showcase.png`, `e2e-05-editor.png`, `e2e-13-375-inspector.png`, `e2e-13-800-scene.png`, `perf-web-1440.png`, `perf-web-375.png`
+- Web: `e2e-01-showcase.png`, `e2e-05-editor.png`, `e2e-13-375-inspector.png`, `e2e-13-800-scene.png`, `e2e-17-m1-ui.png` (M1 editor: cameras and lights), `e2e-errors.png` (error notifications), `perf-web-1440.png`, `perf-web-375.png`
 - Web material before / after: `e2e-07-mat-before.png`, `e2e-07-mat-after.png`
 - Native: `native-lit.png`, `native-albedo.png`, `native-normal.png`, `native-shadow.png`, `native-window-initial.png` (just after launch, no selection), `native-window-p95.png` (HUD fps and p95)
-- Parity: `parity_web_*.png` and `parity_native_*.png`
+- Parity: `parity_web_*.png`, `parity_native_*.png`, `parity_m1_web_*.png`, `parity_m1_native_*.png`
 
 ### Native interactive checks
 
@@ -265,8 +267,8 @@ The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit enabled) runs
 
 | Condition | Resolution | Display | Avg fps | Avg frame time | p95 | CPU avg / p95 | Canvas |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1440×900 DPR 1 | 1440×900 | 60 Hz | 60 | 16.67 ms | 17.6 ms | 0.357 / 0.8 ms | 1440×828 |
-| 1440×900 DPR 2 (reference) | 1440×900 | 60 Hz | 60 | 16.67 ms | 17.5 ms | 0.233 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1 | 1440×900 | 60 Hz | 60 | 16.67 ms | 17.6 ms | 0.196 / 0.4 ms | 1440×828 |
+| 1440×900 DPR 2 (reference) | 1440×900 | 60 Hz | 60 | 16.77 ms | 17.5 ms | 0.209 / 0.5 ms | 2880×1656 |
 | 1440×900 DPR 1 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
 | 1440×900 DPR 2 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
@@ -277,20 +279,26 @@ Physics step with 128 bodies (1 static plane + 127 dynamic spheres), 300 runs pe
 | Condition | Substeps | Avg | p95 | Max |
 | --- | --- | --- | --- | --- |
 | `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(1/60)` | 2 | 0.100 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)` (clamp limit) | 6 | 0.229 ms | 0.4 ms | 0.6 ms |
+| `physicsStep(1/60)` | 2 | 0.098 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)` (clamp limit) | 6 | 0.227 ms | 0.4 ms | 0.7 ms |
 
-Frame generation + mesh sync (128 entities, 1440×900, 300 runs): avg 0.005 ms, p95 0 ms, max 0.2 ms. The 0 ms p95 comes from the resolution of `performance.now()`.
+Frame generation + mesh sync (128 entities, 1440×900, 300 runs): avg 0.011 ms, p95 0.1 ms, max 0.1 ms.
 
 Stress scenario: 256 entities (floor + 255 primitives), 128 bodies, 9 lights. 90 frames stepping with dt = 0.05 (6 substeps), then 60 paused frames.
 
 | Measurement | Avg | p95 | Max |
 | --- | --- | --- | --- |
-| Physics per frame (6 substeps) | 0.280 ms | 0.6 ms | 1.0 ms |
-| `buildFrame` (256 entities) | 0.002 ms | 0 ms | 0.1 ms |
-| Web draw submission (`renderer.render`) | 0.121 ms | 0.2 ms | 0.7 ms |
+| Physics per frame (6 substeps) | 0.262 ms | 0.5 ms | 0.6 ms |
+| `buildFrame` (256 entities) | 0.010 ms | 0.1 ms | 0.1 ms |
+| Web draw submission (`renderer.render`) | 0.139 ms | 0.2 ms | 3.0 ms |
 
 Shadow cache in the stress scenario: while the scene moves, 29 of 90 frames redraw the shadow map and 61 skip it (bodies fall asleep, so the cache key stops changing); when paused, 0 of 60 frames redraw it (60 skips). Shadow draws on a redraw frame are 255 (the floor has `cast_shadow = 0`), scene draws 256, sky 1; a skipped frame has shadow draws 0, scene draws 256, sky 1.
+
+M1 checks in the same script:
+
+- Two shadow slots (directional + spot, one caster): the first frame has 1 shadow pass with 2 shadow draws and 2 scene draws, the two shadow slots in the frame v2 section table have different finite view-projection matrices, and the following static frame skips the shadow pass (0 passes, 1 skip).
+- Light caps: directional accepts 3 more after the default light (4 total), point 8, spot 8, hemisphere 2 (22 lights total); one more of each kind returns `BS_ERR_CAPACITY`; removing a light frees its slot.
+- `summary` contains `web1440`, `web1440Dpr2`, `stress`, and `m1`.
 
 ### Metal (native viewer)
 
@@ -298,11 +306,13 @@ Window 1280×800 (Retina drawable 2560×1600), showcase. The `perf:` and `perf-d
 
 | Run | Display | Avg frame time | p95 | Max | Avg fps | Substeps | CPU avg / p95 | GPU avg |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tools/verify-native.sh` (latest) | 60 Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| `tools/verify-native.sh` (2026-12-30, M1, run 1) | 60 Hz | 16.94 ms | 17.63 ms | 103.18 ms | 59.0 | 2 | 0.360 / 0.694 ms | 1.222 ms |
+| `tools/verify-native.sh` (2026-12-30, M1, run 2) | 60 Hz | 16.92 ms | 18.75 ms | 92.19 ms | 59.1 | 2 | 0.316 / 0.718 ms | 1.354 ms |
+| `tools/verify-native.sh` (2026-12-29, before M1) | 60 Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
 | Interactive launch (earlier) | 120 Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
 | `tools/verify-native.sh` (earlier) | 120 Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
 
-In the latest run the renderer counted 307 shadow passes (300 measured frames plus startup frames) and 0 skips: the showcase moves every frame, so the shadow cache does not skip. Static or sleeping scenes skip the shadow pass (see the Web stress scenario).
+In the 2026-12-30 runs the renderer counted 304 and 303 shadow passes (300 measured frames plus startup frames) and 0 skips: the showcase moves every frame, so the shadow cache does not skip. Static or sleeping scenes skip the shadow pass (see the Web stress scenario). The average frame time is about 0.25 ms above the 16.67 ms vsync interval because of a startup spike (max 92–103 ms) and a display running at 60 Hz; CPU time did not increase compared with the run before M1 (0.32–0.36 ms vs 0.385 ms). The 18.75 ms p95 in run 2 is slightly above the 17.7 ms allowance; run 1 was 17.63 ms.
 
 The HUD reads `120 fps · p95 9.2 ms` on a 120 Hz display; on a later launch with the display at 60 Hz it read `60 fps · p95 17.5 ms` (`native-window-p95.png`).
 
@@ -312,22 +322,27 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 
 | Target | Measured | Verdict |
 | --- | --- | --- |
-| Web average 60fps or more | 60 fps at 60 Hz (both DPR 1 and DPR 2; vsync-bound); 120 fps on 120 Hz | Met |
-| 95th percentile 16.7 ms or less (17.7 ms allowed at 60 Hz vsync) | Web 17.6 ms, Metal 17.52 ms at 60 Hz; 10.0 ms / 9.18 ms on 120 Hz | Met |
-| Under 1 ms per frame for 128 bodies at up to 6 substeps | avg 0.229 ms, p95 0.4 ms | Met |
-| Frame generation and mesh sync under 0.5 ms | avg 0.005 ms | Met |
-| Stress: physics under 1 ms avg (128 bodies, 6 substeps) | avg 0.280 ms | Met |
-| Stress: `buildFrame` under 0.5 ms avg (256 entities) | avg 0.002 ms | Met |
-| Stress: Web draw submission under 0.5 ms avg | avg 0.121 ms | Met |
+| Web average 60fps or more | 60 fps at 60 Hz (both DPR 1 and DPR 2; vsync-bound) | Met |
+| 95th percentile 16.7 ms or less (17.7 ms allowed at 60 Hz vsync) | Web 17.6 ms at 60 Hz (10.0 ms on 120 Hz) | Met |
+| Web 60 Hz with M1 | 60 fps, 17.6 ms | Met |
+| Metal 60 Hz with M1 | run 1: 59.0 fps, 17.63 ms; run 2: 59.1 fps, 18.75 ms (startup spike 92–103 ms) | Run 1 met; run 2 slightly above the p95 allowance |
+| Under 1 ms per frame for 128 bodies at up to 6 substeps | avg 0.227 ms, p95 0.4 ms | Met |
+| Frame generation and mesh sync under 0.5 ms | avg 0.011 ms | Met |
+| Stress: physics under 1 ms avg (128 bodies, 6 substeps) | avg 0.262 ms | Met |
+| Stress: `buildFrame` under 0.5 ms avg (256 entities) | avg 0.010 ms | Met |
+| Stress: Web draw submission under 0.5 ms avg | avg 0.139 ms | Met |
 | Static scene skips shadow redraws | 0 passes in 60 frames (60 skips) | Met |
+| Two shadow slots (directional + spot) in one frame | 1 pass, 2 shadow draws, 2 scene draws; static frame skips | Met |
+| Light capacity limits | 4 / 8 / 8 / 2 per kind, 22 total, `BS_ERR_CAPACITY` on overflow | Met |
 
 ## Known limitations
 
-- Fixed capacity (256 entities, 128 bodies). Exceeding it is an error.
+- Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
 - No texture images, skinning, or animation. UVs are used for the grid and procedural plasma.
-- Shadows come from a single directional light only.
+- At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
+- Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.
-- No entity parent-child hierarchy. glTF hierarchies are flattened into world transforms on import.
+- Camera operations bump `scene_revision`, so the shadow cache is invalidated while a camera is moving.
 - Physics is single-threaded and checks all pairs.
 - Browser E2E and performance tests require ego-browser.
 - Native window verification requires the display to be awake. While the screen is locked the OS does not deliver mouse input, so interactive checks in that state are limited to keyboard and HUD.

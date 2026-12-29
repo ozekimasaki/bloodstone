@@ -77,13 +77,81 @@ def run_node(args, **kwargs):
     return subprocess.run(["node", "--no-warnings", *args], cwd=str(ROOT), text=True, **kwargs)
 
 
-def make_scene():
+NODE_MAKE_M1 = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) {
+  if (rc < 0) { console.error(what + " failed", rc); process.exit(1); }
+}
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const q40 = [0, Math.sin((20 * Math.PI) / 180), 0, Math.cos((20 * Math.PI) / 180)];
+const q25 = [0, Math.sin((12.5 * Math.PI) / 180), 0, Math.cos((12.5 * Math.PI) / 180)];
+const group = engine.entityAddGroup();
+fail("group", group);
+fail("groupT", engine.entitySetTransform(group, new Float32Array([0.8, 0.5, -0.5, ...q40, 1, 1, 1])));
+const boxMesh = engine.meshAddPrimitive(1, 0, 0, "m1-box");
+const sphMesh = engine.meshAddPrimitive(2, 0, 0, "m1-sphere");
+const mat = Math.max(0, engine.materialFind("default"));
+const box = engine.entityAdd(boxMesh, mat);
+fail("box", box);
+fail("boxT", engine.entitySetTransform(box, new Float32Array([0, 0.6, 0, 0, 0, 0, 1, 1, 1, 1])));
+fail("boxP", engine.entitySetParent(box, group));
+fail("boxF", engine.entitySetFlags(box, true, true));
+const sph = engine.entityAdd(sphMesh, mat);
+fail("sph", sph);
+fail("sphT", engine.entitySetTransform(sph, new Float32Array([1.5, 0.45, 0.3, 0, 0, 0, 1, 0.8, 0.8, 0.8])));
+fail("sphP", engine.entitySetParent(sph, group));
+fail("sphF", engine.entitySetFlags(sph, true, true));
+const cube2 = engine.entityAdd(boxMesh, mat);
+fail("cube2", cube2);
+fail("cube2T", engine.entitySetTransform(cube2, new Float32Array([0, 1.4, 0, ...q25, 0.6, 0.6, 0.6])));
+fail("cube2P", engine.entitySetParent(cube2, box));
+fail("cube2F", engine.entitySetFlags(cube2, true, true));
+const spot = new Float32Array(24);
+spot[0] = 2;
+spot[1] = 2.5;
+spot[2] = 4.0;
+spot[3] = 2.5;
+spot[4] = 1.0;
+spot[5] = 0.9;
+spot[6] = 0.75;
+spot[7] = 28.0;
+spot[8] = 14.0;
+spot[9] = 1.0;
+spot[11] = -2.5;
+spot[12] = -3.0;
+spot[13] = -2.5;
+spot[14] = Math.cos((18 * Math.PI) / 180);
+spot[15] = Math.cos((36 * Math.PI) / 180);
+fail("spot", engine.lightAdd(spot));
+const hemi = new Float32Array(24);
+hemi[0] = 3;
+hemi[4] = 0.45;
+hemi[5] = 0.6;
+hemi[6] = 0.9;
+hemi[7] = 0.7;
+hemi[11] = 0.32;
+hemi[12] = 0.24;
+hemi[13] = 0.18;
+fail("hemi", engine.lightAdd(hemi));
+const scene = engine.sceneSave();
+fs.writeFileSync(%s, scene);
+console.log("parity_m1.bscene bytes=" + scene.length + " entities=" + engine.entityCount() + " lights=" + engine.lightCount());
+""" % repr(str(OUT / "parity_m1.bscene"))
+
+
+def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    res = run_node(["--input-type=module", "-e", NODE_MAKE_SCENE], capture_output=True)
-    if res.returncode != 0:
-        raise RuntimeError("parity.bscene を作成できませんでした:\n" + res.stderr)
-    if res.stdout.strip():
-        print(res.stdout.strip())
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene")):
+        res = run_node(["--input-type=module", "-e", script], capture_output=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
+        if res.stdout.strip():
+            print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -107,6 +175,8 @@ const OUT = __OUT__;
 const PORT = __PORT__;
 const W = __W__;
 const H = __H__;
+const SCENE = __SCENE__;
+const PREFIX = __PREFIX__;
 const NAME = "bloodstone parity";
 const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
 let task;
@@ -130,7 +200,7 @@ try {
 let failed = false;
 const done = [];
 for (const view of ["lit", "albedo", "normal", "shadow"]) {
-  const scene = encodeURIComponent("/tests/fixtures/out/parity.bscene");
+  const scene = encodeURIComponent(SCENE);
   const url = `http://localhost:${PORT}/web/?mode=plain&w=${W}&h=${H}&steps=0&view=${view}&scene=${scene}`;
   await page.goto(url);
   await page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
@@ -144,7 +214,7 @@ for (const view of ["lit", "albedo", "normal", "shadow"]) {
     continue;
   }
   const data = await page.evaluate(() => document.getElementById("view").toDataURL("image/png"));
-  fs.writeFileSync(`${OUT}/parity_web_${view}.png`, Buffer.from(data.split(",")[1], "base64"));
+  fs.writeFileSync(`${OUT}/${PREFIX}_web_${view}.png`, Buffer.from(data.split(",")[1], "base64"));
   done.push(view);
 }
 console.log("WEB_DONE " + done.join(","));
@@ -162,12 +232,14 @@ console.log("parity space finished");
 """
 
 
-def capture_web(port):
+def capture_web(port, scene_url, prefix):
     script = (WEB_SCRIPT
               .replace("__OUT__", repr(str(OUT)))
               .replace("__PORT__", str(port))
               .replace("__W__", str(WIDTH))
-              .replace("__H__", str(HEIGHT)))
+              .replace("__H__", str(HEIGHT))
+              .replace("__SCENE__", repr(scene_url))
+              .replace("__PREFIX__", repr(prefix)))
     res = subprocess.run(["ego-browser", "nodejs"], input=script, text=True, capture_output=True, cwd=str(ROOT), timeout=180)
     sys.stdout.write(res.stdout)
     if res.returncode != 0:
@@ -178,24 +250,24 @@ def capture_web(port):
         sys.stdout.write(fin.stdout)
 
 
-def render_native():
+def render_native(scene, prefix):
     if not VIEWER.exists():
         raise RuntimeError("dist/bloodstone-view がありません。先に ./native/build.sh を実行してください。")
     for mode in MODES:
-        png = OUT / f"parity_native_{mode}.png"
+        png = OUT / f"{prefix}_native_{mode}.png"
         res = subprocess.run(
-            [str(VIEWER), "--offscreen", str(png), "--scene", str(SCENE),
+            [str(VIEWER), "--offscreen", str(png), "--scene", str(scene),
              "--width", str(WIDTH), "--height", str(HEIGHT), "--view", mode],
             cwd=str(ROOT), text=True, capture_output=True,
         )
         if res.returncode != 0:
-            raise RuntimeError(f"ネイティブ描画に失敗しました（{mode}、終了コード {res.returncode}）:\n{res.stderr}")
+            raise RuntimeError(f"ネイティブ描画に失敗しました（{prefix}/{mode}、終了コード {res.returncode}）:\n{res.stderr}")
 
 
-def compare(mode):
-    web_path = OUT / f"parity_web_{mode}.png"
-    native_path = OUT / f"parity_native_{mode}.png"
-    diff_path = OUT / f"parity_diff_{mode}.png"
+def compare(prefix, mode):
+    web_path = OUT / f"{prefix}_web_{mode}.png"
+    native_path = OUT / f"{prefix}_native_{mode}.png"
+    diff_path = OUT / f"{prefix}_diff_{mode}.png"
     web = Image.open(web_path).convert("RGB")
     native = Image.open(native_path).convert("RGB")
     if web.size != (WIDTH, HEIGHT) or native.size != (WIDTH, HEIGHT):
@@ -220,7 +292,7 @@ def compare(mode):
             break
     large = sum(hist[LARGE_DIFF + 1:]) / total
     ok = mae <= MAE_LIMIT and p99 <= P99_LIMIT and large < LARGE_LIMIT
-    print(f"{mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'}")
+    print(f"{prefix:9s} {mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'}")
     if ok:
         if diff_path.exists():
             diff_path.unlink()
@@ -251,10 +323,12 @@ def main():
             server_proc.terminate()
             raise
     try:
-        make_scene()
-        capture_web(port)
-        render_native()
-        results = [compare(mode) for mode in MODES]
+        make_files()
+        results = []
+        for prefix in ("parity", "parity_m1"):
+            capture_web(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
+            render_native(OUT / f"{prefix}.bscene", prefix)
+            results.extend(compare(prefix, mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

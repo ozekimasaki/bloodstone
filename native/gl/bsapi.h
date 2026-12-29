@@ -38,6 +38,29 @@ typedef struct BsApi {
     int32_t (*mesh_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     int32_t (*mesh_read)(const struct bloodstone_World *w, int32_t idx, uint8_t *vout_ptr, size_t vout_len,
                          uint32_t *iout_ptr, size_t iout_len);
+    uint32_t (*abi_version)(void);
+    int32_t (*abi_info)(float *out_ptr, size_t out_len);
+    uint32_t (*material_revision)(const struct bloodstone_World *w);
+    uint32_t (*material_count)(const struct bloodstone_World *w);
+    int32_t (*material_read)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*entity_world_matrix)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*entity_add_group)(struct bloodstone_World *w);
+    int32_t (*entity_set_parent)(struct bloodstone_World *w, int32_t idx, int32_t parent);
+    int32_t (*entity_parent)(const struct bloodstone_World *w, int32_t idx);
+    int32_t (*entity_layer)(const struct bloodstone_World *w, int32_t idx);
+    int32_t (*entity_set_layer)(struct bloodstone_World *w, int32_t idx, uint32_t layer);
+    int32_t (*camera_add)(struct bloodstone_World *w, uint32_t kind, uint32_t layers);
+    int32_t (*camera_remove)(struct bloodstone_World *w, int32_t idx);
+    int32_t (*camera_set_active)(struct bloodstone_World *w, int32_t idx);
+    uint32_t (*camera_active)(const struct bloodstone_World *w);
+    uint32_t (*camera_count)(const struct bloodstone_World *w);
+    int32_t (*camera_set_layers)(struct bloodstone_World *w, int32_t idx, uint32_t layers);
+    int32_t (*camera_set_transform)(struct bloodstone_World *w, int32_t idx, float px, float py, float pz,
+                                    float tx, float ty, float tz, float fov, float near_v, float far_v,
+                                    float ortho_h);
+    int32_t (*camera_set_ortho)(struct bloodstone_World *w, int32_t idx, float height, float near_v, float far_v);
+    int32_t (*camera_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*camera_reset)(struct bloodstone_World *w);
 } BsApi;
 
 extern BsApi bs_api;

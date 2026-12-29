@@ -43,6 +43,49 @@ pub fn bs_mesh_revision(w: World) -> u32 {
     w.mesh_revision
 }
 
+@export("bs_material_revision")
+pub fn bs_material_revision(w: World) -> u32 {
+    w.material_revision
+}
+
+@export("bs_abi_info")
+pub fn bs_abi_info(mut out: [f32]) -> i32 {
+    if out.len() < 32u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    for i in 0..32u64 { out[i] = 0.0 }
+    out[0] = ABI_VERSION.to_f32()
+    out[1] = FRAME_VERSION.to_f32()
+    out[2] = SCENE_FORMAT_VERSION.to_f32()
+    out[3] = MATERIAL_FORMAT_VERSION.to_f32()
+    out[4] = MAX_VERTICES.to_f32()
+    out[5] = MAX_INDICES.to_f32()
+    out[6] = MAX_MESHES.to_f32()
+    out[7] = MAX_MATERIALS.to_f32()
+    out[8] = MAX_ENTITIES.to_f32()
+    out[9] = MAX_BODIES.to_f32()
+    out[10] = MAX_LIGHTS.to_f32()
+    out[11] = MAX_NAME_BYTES.to_f32()
+    out[12] = MAX_CAMERAS.to_f32()
+    out[13] = MAX_SHADOWS.to_f32()
+    out[14] = MAX_SCENE_BYTES.to_f32()
+    out[15] = FRAME_MAX_WORDS.to_f32()
+    out[16] = FRAME_HEADER_WORDS.to_f32()
+    out[17] = FRAME_LIGHT_OFFSET.to_f32()
+    out[18] = FRAME_LIGHT_WORDS.to_f32()
+    out[19] = FRAME_MAX_LIGHTS.to_f32()
+    out[20] = FRAME_MATERIAL_OFFSET.to_f32()
+    out[21] = FRAME_MATERIAL_WORDS.to_f32()
+    out[22] = FRAME_MAX_MATERIALS.to_f32()
+    out[23] = FRAME_INSTANCE_OFFSET.to_f32()
+    out[24] = FRAME_INSTANCE_WORDS.to_f32()
+    out[25] = FRAME_MAX_INSTANCES.to_f32()
+    out[26] = FRAME_SHADOW_OFFSET.to_f32()
+    out[27] = FRAME_SHADOW_WORDS.to_f32()
+    out[28] = FRAME_MAX_SHADOWS.to_f32()
+    out[29] = FRAME_SECTION_COUNT.to_f32()
+    out[30] = SHADOW_SIZE
+    BS_OK
+}
+
 @export("bs_world_state")
 pub fn bs_world_state(w: World, mut out: [f32]) -> i32 {
     w.world_state(mut out)
@@ -145,6 +188,56 @@ pub fn bs_camera_read(w: World, mut out: [f32]) -> i32 {
     w.camera_read(mut out)
 }
 
+@export("bs_camera_add")
+pub fn bs_camera_add(mut w: World, kind: u32, layers: u32) -> i32 {
+    w.camera_add(kind, layers)
+}
+
+@export("bs_camera_remove")
+pub fn bs_camera_remove(mut w: World, idx: i32) -> i32 {
+    w.camera_remove(idx)
+}
+
+@export("bs_camera_set_active")
+pub fn bs_camera_set_active(mut w: World, idx: i32) -> i32 {
+    w.camera_set_active(idx)
+}
+
+@export("bs_camera_active")
+pub fn bs_camera_active(w: World) -> u32 {
+    w.camera_active()
+}
+
+@export("bs_camera_count")
+pub fn bs_camera_count(w: World) -> u32 {
+    w.camera_count()
+}
+
+@export("bs_camera_set_layers")
+pub fn bs_camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32 {
+    w.camera_set_layers(idx, layers)
+}
+
+@export("bs_camera_set_transform")
+pub fn bs_camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32 {
+    w.camera_set_transform(idx, px, py, pz, tx, ty, tz, fov, near, far, ortho_h)
+}
+
+@export("bs_camera_set_ortho")
+pub fn bs_camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32 {
+    w.camera_set_ortho(idx, height, near, far)
+}
+
+@export("bs_camera_info")
+pub fn bs_camera_info(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.camera_info(idx, mut out)
+}
+
+@export("bs_raycast")
+pub fn bs_raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32 {
+    w.raycast(ox, oy, oz, dx, dy, dz, max_dist, mask, max_hits, mut out)
+}
+
 @export("bs_pick")
 pub fn bs_pick(w: World, ndc_x: f32, ndc_y: f32) -> i32 {
     w.pick(ndc_x, ndc_y)
@@ -229,6 +322,36 @@ pub fn bs_entity_count(w: World) -> u32 {
 @export("bs_entity_add")
 pub fn bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32 {
     w.entity_add(mesh, material)
+}
+
+@export("bs_entity_add_group")
+pub fn bs_entity_add_group(mut w: World) -> i32 {
+    w.entity_add_group()
+}
+
+@export("bs_entity_set_parent")
+pub fn bs_entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32 {
+    w.entity_set_parent(idx, parent)
+}
+
+@export("bs_entity_parent")
+pub fn bs_entity_parent(w: World, idx: i32) -> i32 {
+    w.entity_parent(idx)
+}
+
+@export("bs_entity_set_layer")
+pub fn bs_entity_set_layer(mut w: World, idx: i32, layer: u32) -> i32 {
+    w.entity_set_layer(idx, layer)
+}
+
+@export("bs_entity_layer")
+pub fn bs_entity_layer(w: World, idx: i32) -> i32 {
+    w.entity_layer(idx)
+}
+
+@export("bs_entity_world_matrix")
+pub fn bs_entity_world_matrix(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.entity_world_matrix(idx, mut out)
 }
 
 @export("bs_entity_remove")

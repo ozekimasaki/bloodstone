@@ -4,12 +4,15 @@ pub fn World.clear_content(mut w: World) {
     w.mesh_clear_all()
     w.material_clear_all()
     w.light_clear_all()
-    for i in 0..256 {
+    for i in 0..MAX_ENTITIES {
         w.ent_active[i] = 0
         w.ent_visible[i] = 0
         w.ent_cast_shadow[i] = 0
+        w.ent_has_mesh[i] = 0
         w.ent_mesh[i] = 0
         w.ent_mat[i] = 0
+        w.ent_parent[i] = -1
+        w.ent_layer[i] = LAYER_DEFAULT
         w.ent_pos[i] = math.Vec3.ZERO
         w.ent_rot[i] = math.Quat.IDENTITY
         w.ent_scale[i] = math.Vec3.ONE
@@ -70,7 +73,7 @@ pub fn World.scene_default(mut w: World) -> i32 {
     let dir: [f32; 16] = [0.0, -0.45, 0.80, 0.40, 1.0, 0.94, 0.86, 3.2, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let l = w.light_add(dir)
     if l < 0 { return l }
-    w.cam_auto = 0
+    w.cam_auto[w.cam_active_slot()] = 0
     w.paused = 1
     let _ = mat_default
     BS_OK
@@ -104,7 +107,7 @@ priv fn demo_entity_num(mut w: World, mesh: i32, mat: i32, prefix: [u8], num: u6
     let trs: [f32; 10] = [pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w, scale.x, scale.y, scale.z]
     let rc = w.entity_set_transform(e, trs)
     if rc < 0 { return rc }
-    let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let nb: [u8; 64] = [0u8; 64]
     let n = default_name_into(mut nb, prefix, num)
     let rc2 = name_slot_set_n(mut w.ent_names, e.to_u32().to_u64(), mut w.ent_name_len, nb, n)
     if rc2 < 0 { return rc2 }
@@ -125,7 +128,7 @@ pub fn World.demo_build(mut w: World) -> i32 {
     w.view_mode = 0
     w.time = 0.0
     w.accumulator = 0.0
-    w.cam_auto = 1
+    w.cam_auto[w.cam_active_slot()] = 1
 
     let m_plane = w.mesh_add_primitive(PRIM_PLANE, 0.0, 0.0, "plane")
     if m_plane < 0 { return m_plane }
@@ -310,7 +313,7 @@ pub fn World.scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i3
     }
     let e = w.entity_add(mut_m, material)
     if e < 0 { return e }
-    let t = w.cam_target
+    let t = w.cam_active_target()
     let mut_py = t.y
     if kind == 0u32 { mut_py = 0.0 }
     let trs: [f32; 10] = [t.x, mut_py, t.z, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]

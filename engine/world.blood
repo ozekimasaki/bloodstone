@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 1
-pub const FRAME_VERSION: u32 = 1
-pub const SCENE_FORMAT_VERSION: u32 = 1
+pub const ABI_VERSION: u32 = 2
+pub const FRAME_VERSION: u32 = 2
+pub const SCENE_FORMAT_VERSION: u32 = 2
 pub const MATERIAL_FORMAT_VERSION: u32 = 1
 
 pub const BS_OK: i32 = 0
@@ -14,21 +14,36 @@ pub const BS_ERR_BUFFER_TOO_SMALL: i32 = -5
 pub const BS_ERR_UNSUPPORTED: i32 = -6
 pub const BS_ERR_STATE: i32 = -7
 
-pub const MAX_VERTICES: u64 = 32768
-pub const MAX_INDICES: u64 = 131072
-pub const MAX_MESHES: u64 = 32
-pub const MAX_MATERIALS: u64 = 32
-pub const MAX_ENTITIES: u64 = 256
+pub const MAX_VERTICES: u64 = 65536
+pub const MAX_INDICES: u64 = 262144
+pub const MAX_MESHES: u64 = 128
+pub const MAX_MATERIALS: u64 = 256
+pub const MAX_ENTITIES: u64 = 1024
 pub const MAX_BODIES: u64 = 128
-pub const MAX_LIGHTS: u64 = 9
-pub const MAX_NAME_BYTES: u64 = 48
+pub const MAX_LIGHTS: u64 = 32
+pub const MAX_NAME_BYTES: u64 = 64
 pub const MAX_CONTACTS: u64 = 2048
-pub const MAX_SCENE_BYTES: u64 = 4194304
-pub const FRAME_HEADER_WORDS: u64 = 80
-pub const FRAME_LIGHT_OFFSET: u64 = 80
-pub const FRAME_INSTANCE_OFFSET: u64 = 224
+pub const MAX_SCENE_BYTES: u64 = 8388608
+pub const MAX_CAMERAS: u64 = 8
+pub const MAX_SHADOWS: u64 = 2
+pub const LAYER_ALL: u32 = 0xFFFF
+pub const LAYER_DEFAULT: u32 = 1
+
+pub const FRAME_HEADER_WORDS: u64 = 128
+pub const FRAME_LIGHT_OFFSET: u64 = 128
+pub const FRAME_LIGHT_WORDS: u64 = 24
+pub const FRAME_MAX_LIGHTS: u64 = 32
+pub const FRAME_MATERIAL_OFFSET: u64 = 896
+pub const FRAME_MATERIAL_WORDS: u64 = 32
+pub const FRAME_MAX_MATERIALS: u64 = 256
+pub const FRAME_INSTANCE_OFFSET: u64 = 9088
 pub const FRAME_INSTANCE_WORDS: u64 = 32
-pub const FRAME_MAX_WORDS: u64 = 8416
+pub const FRAME_MAX_INSTANCES: u64 = 1024
+pub const FRAME_SHADOW_OFFSET: u64 = 41856
+pub const FRAME_SHADOW_WORDS: u64 = 24
+pub const FRAME_MAX_SHADOWS: u64 = 2
+pub const FRAME_MAX_WORDS: u64 = 131072
+pub const FRAME_SECTION_COUNT: u64 = 16
 
 pub const FIXED_STEP: f32 = 1.0 / 120.0
 pub const SHADOW_SIZE: f32 = 2048.0
@@ -45,6 +60,7 @@ pub const CAM_DEFAULT_DISTANCE: f32 = 13.5
 pub const CAM_FOV: f32 = 0.785398
 pub const CAM_NEAR: f32 = 0.1
 pub const CAM_FAR: f32 = 120.0
+pub const CAM_ORTHO_DEFAULT_HEIGHT: f32 = 16.0
 
 pub const AMB_SKY_X: f32 = 0.055
 pub const AMB_SKY_Y: f32 = 0.070
@@ -72,36 +88,39 @@ pub struct Vtx {
 @repr(C)
 pub struct World {
     // メッシュストア
-    verts: [Vtx; 32768] = [Vtx {}; 32768]
-    indices: [u32; 131072] = [0u32; 131072]
-    mesh_v_off: [u32; 32] = [0u32; 32]
-    mesh_i_off: [u32; 32] = [0u32; 32]
-    mesh_v_count: [u32; 32] = [0u32; 32]
-    mesh_i_count: [u32; 32] = [0u32; 32]
-    mesh_min: [math.Vec3; 32] = [math.Vec3 {}; 32]
-    mesh_max: [math.Vec3; 32] = [math.Vec3 {}; 32]
-    mesh_names: [u8; 1536] = [0u8; 1536]
-    mesh_name_len: [u8; 32] = [0u8; 32]
+    verts: [Vtx; 65536] = [Vtx {}; 65536]
+    indices: [u32; 262144] = [0u32; 262144]
+    mesh_v_off: [u32; 128] = [0u32; 128]
+    mesh_i_off: [u32; 128] = [0u32; 128]
+    mesh_v_count: [u32; 128] = [0u32; 128]
+    mesh_i_count: [u32; 128] = [0u32; 128]
+    mesh_min: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    mesh_max: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    mesh_names: [u8; 8192] = [0u8; 8192]
+    mesh_name_len: [u8; 128] = [0u8; 128]
     mesh_count: u32 = 0u32
     vert_total: u32 = 0u32
     index_total: u32 = 0u32
     // マテリアル表
-    mat_spec: [f32; 512] = [0.0; 512]
-    mat_names: [u8; 1536] = [0u8; 1536]
-    mat_name_len: [u8; 32] = [0u8; 32]
+    mat_spec: [f32; 4096] = [0.0; 4096]
+    mat_names: [u8; 16384] = [0u8; 16384]
+    mat_name_len: [u8; 256] = [0u8; 256]
     mat_count: u32 = 0u32
     // ECS 列
-    ent_active: [u8; 256] = [0u8; 256]
-    ent_visible: [u8; 256] = [0u8; 256]
-    ent_cast_shadow: [u8; 256] = [0u8; 256]
-    ent_mesh: [u32; 256] = [0u32; 256]
-    ent_mat: [u32; 256] = [0u32; 256]
-    ent_pos: [math.Vec3; 256] = [math.Vec3 {}; 256]
-    ent_rot: [math.Quat; 256] = [math.Quat {}; 256]
-    ent_scale: [math.Vec3; 256] = [math.Vec3 {}; 256]
-    ent_body: [i32; 256] = [0i32; 256]
-    ent_names: [u8; 12288] = [0u8; 12288]
-    ent_name_len: [u8; 256] = [0u8; 256]
+    ent_active: [u8; 1024] = [0u8; 1024]
+    ent_visible: [u8; 1024] = [0u8; 1024]
+    ent_cast_shadow: [u8; 1024] = [0u8; 1024]
+    ent_has_mesh: [u8; 1024] = [0u8; 1024]
+    ent_mesh: [u32; 1024] = [0u32; 1024]
+    ent_mat: [u32; 1024] = [0u32; 1024]
+    ent_parent: [i32; 1024] = [0i32; 1024]
+    ent_layer: [u32; 1024] = [0u32; 1024]
+    ent_pos: [math.Vec3; 1024] = [math.Vec3 {}; 1024]
+    ent_rot: [math.Quat; 1024] = [math.Quat {}; 1024]
+    ent_scale: [math.Vec3; 1024] = [math.Vec3 {}; 1024]
+    ent_body: [i32; 1024] = [0i32; 1024]
+    ent_names: [u8; 65536] = [0u8; 65536]
+    ent_name_len: [u8; 1024] = [0u8; 1024]
     entity_count: u32 = 0u32
     // 剛体列
     body_active: [u8; 128] = [0u8; 128]
@@ -144,23 +163,34 @@ pub struct World {
     ct_eff_t2: [f32; 2048] = [0.0; 2048]
     ct_n: u32 = 0u32
     // ライト列
-    light_active: [u8; 9] = [0u8; 9]
-    light_kind: [u8; 9] = [0u8; 9]
-    light_vec: [math.Vec3; 9] = [math.Vec3 {}; 9]
-    light_color: [math.Vec3; 9] = [math.Vec3 {}; 9]
-    light_intensity: [f32; 9] = [0.0; 9]
-    light_range: [f32; 9] = [0.0; 9]
-    light_shadow: [u8; 9] = [0u8; 9]
+    light_active: [u8; 32] = [0u8; 32]
+    light_kind: [u8; 32] = [0u8; 32]
+    light_vec: [math.Vec3; 32] = [math.Vec3 {}; 32]
+    light_color: [math.Vec3; 32] = [math.Vec3 {}; 32]
+    light_aux: [math.Vec3; 32] = [math.Vec3 {}; 32]
+    light_intensity: [f32; 32] = [0.0; 32]
+    light_range: [f32; 32] = [0.0; 32]
+    light_shadow: [u8; 32] = [0u8; 32]
+    light_layer: [u32; 32] = [0u32; 32]
+    light_inner: [f32; 32] = [0.0; 32]
+    light_outer: [f32; 32] = [0.0; 32]
     light_count: u32 = 0u32
-    // カメラ
-    cam_target: math.Vec3 = math.Vec3 {}
-    cam_yaw: f32 = 0.0
-    cam_pitch: f32 = 0.0
-    cam_distance: f32 = 0.0
-    cam_fov: f32 = 0.0
-    cam_near: f32 = 0.0
-    cam_far: f32 = 0.0
-    cam_auto: u8 = 0u8
+    // カメラプール
+    cam_kind: [u8; 8] = [0u8; 8]
+    cam_used: [u8; 8] = [0u8; 8]
+    cam_layers: [u32; 8] = [0u32; 8]
+    cam_pos: [math.Vec3; 8] = [math.Vec3 {}; 8]
+    cam_targets: [math.Vec3; 8] = [math.Vec3 {}; 8]
+    cam_yaw: [f32; 8] = [0.0; 8]
+    cam_pitch: [f32; 8] = [0.0; 8]
+    cam_distance: [f32; 8] = [0.0; 8]
+    cam_fov: [f32; 8] = [0.0; 8]
+    cam_near: [f32; 8] = [0.0; 8]
+    cam_far: [f32; 8] = [0.0; 8]
+    cam_ortho_h: [f32; 8] = [0.0; 8]
+    cam_auto: [u8; 8] = [0u8; 8]
+    cam_active_idx: u32 = 0u32
+    cam_count: u32 = 0u32
     viewport_w: u32 = 0u32
     viewport_h: u32 = 0u32
     // シミュレーション
@@ -182,6 +212,7 @@ pub struct World {
     amb_intensity: f32 = 0.0
     scene_revision: u32 = 0u32
     mesh_revision: u32 = 0u32
+    material_revision: u32 = 0u32
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -200,18 +231,49 @@ pub fn bump_mesh_revision(mut w: World) {
     w.mesh_revision += 1
 }
 
+pub fn bump_material_revision(mut w: World) {
+    w.material_revision += 1
+}
+
 pub fn zero_vtx() -> Vtx {
     Vtx { px: 0.0, py: 0.0, pz: 0.0, nx: 0.0, ny: 0.0, nz: 0.0, u: 0.0, v: 0.0 }
 }
 
+pub fn World.cam_slot_defaults(mut w: World, slot: u64) {
+    w.cam_kind[slot] = 0
+    w.cam_used[slot] = 1
+    w.cam_layers[slot] = LAYER_ALL
+    w.cam_pos[slot] = math.Vec3.ZERO
+    w.cam_targets[slot] = math.Vec3.new(CAM_DEFAULT_TARGET_X, CAM_DEFAULT_TARGET_Y, CAM_DEFAULT_TARGET_Z)
+    w.cam_yaw[slot] = CAM_DEFAULT_YAW
+    w.cam_pitch[slot] = CAM_DEFAULT_PITCH
+    w.cam_distance[slot] = CAM_DEFAULT_DISTANCE
+    w.cam_fov[slot] = CAM_FOV
+    w.cam_near[slot] = CAM_NEAR
+    w.cam_far[slot] = CAM_FAR
+    w.cam_ortho_h[slot] = CAM_ORTHO_DEFAULT_HEIGHT
+    w.cam_auto[slot] = 0
+}
+
 pub fn World.camera_defaults(mut w: World) {
-    w.cam_target = math.Vec3.new(CAM_DEFAULT_TARGET_X, CAM_DEFAULT_TARGET_Y, CAM_DEFAULT_TARGET_Z)
-    w.cam_yaw = CAM_DEFAULT_YAW
-    w.cam_pitch = CAM_DEFAULT_PITCH
-    w.cam_distance = CAM_DEFAULT_DISTANCE
-    w.cam_fov = CAM_FOV
-    w.cam_near = CAM_NEAR
-    w.cam_far = CAM_FAR
+    for i in 0..MAX_CAMERAS {
+        w.cam_kind[i] = 0
+        w.cam_used[i] = 0
+        w.cam_layers[i] = LAYER_ALL
+        w.cam_pos[i] = math.Vec3.ZERO
+        w.cam_targets[i] = math.Vec3.ZERO
+        w.cam_yaw[i] = 0.0
+        w.cam_pitch[i] = 0.0
+        w.cam_distance[i] = 0.0
+        w.cam_fov[i] = 0.0
+        w.cam_near[i] = 0.0
+        w.cam_far[i] = 0.0
+        w.cam_ortho_h[i] = 0.0
+        w.cam_auto[i] = 0
+    }
+    w.cam_slot_defaults(0)
+    w.cam_active_idx = 0
+    w.cam_count = 1
 }
 
 pub fn World.env_defaults(mut w: World) {
@@ -238,9 +300,9 @@ pub fn World.zero_and_default(mut w: World) {
     let zv = math.Vec3.ZERO
     let zq = math.Quat.IDENTITY
     let zvt = zero_vtx()
-    for i in 0..32768 { w.verts[i] = zvt }
-    for i in 0..131072 { w.indices[i] = 0 }
-    for i in 0..32 {
+    for i in 0..65536 { w.verts[i] = zvt }
+    for i in 0..262144 { w.indices[i] = 0 }
+    for i in 0..128 {
         w.mesh_v_off[i] = 0
         w.mesh_i_off[i] = 0
         w.mesh_v_count[i] = 0
@@ -248,27 +310,32 @@ pub fn World.zero_and_default(mut w: World) {
         w.mesh_min[i] = zv
         w.mesh_max[i] = zv
         w.mesh_name_len[i] = 0
+        for j in 0..64 { w.mesh_names[i * 64 + j] = 0 }
+    }
+    for i in 0..256 {
         w.mat_name_len[i] = 0
-        for j in 0..48 { w.mesh_names[i * 48 + j] = 0 }
-        for j in 0..48 { w.mat_names[i * 48 + j] = 0 }
+        for j in 0..64 { w.mat_names[i * 64 + j] = 0 }
         for j in 0..16 { w.mat_spec[i * 16 + j] = 0.0 }
     }
     w.mesh_count = 0
     w.vert_total = 0
     w.index_total = 0
     w.mat_count = 0
-    for i in 0..256 {
+    for i in 0..1024 {
         w.ent_active[i] = 0
         w.ent_visible[i] = 0
         w.ent_cast_shadow[i] = 0
+        w.ent_has_mesh[i] = 0
         w.ent_mesh[i] = 0
         w.ent_mat[i] = 0
+        w.ent_parent[i] = -1
+        w.ent_layer[i] = LAYER_DEFAULT
         w.ent_pos[i] = zv
         w.ent_rot[i] = zq
         w.ent_scale[i] = zv
         w.ent_body[i] = -1
         w.ent_name_len[i] = 0
-        for j in 0..48 { w.ent_names[i * 48 + j] = 0 }
+        for j in 0..64 { w.ent_names[i * 64 + j] = 0 }
     }
     w.entity_count = 0
     for i in 0..128 {
@@ -313,24 +380,28 @@ pub fn World.zero_and_default(mut w: World) {
         w.ct_eff_t2[i] = 0.0
     }
     w.ct_n = 0
-    for i in 0..9 {
+    for i in 0..32 {
         w.light_active[i] = 0
         w.light_kind[i] = 0
         w.light_vec[i] = zv
         w.light_color[i] = zv
+        w.light_aux[i] = zv
         w.light_intensity[i] = 0.0
         w.light_range[i] = 0.0
         w.light_shadow[i] = 0
+        w.light_layer[i] = LAYER_ALL
+        w.light_inner[i] = 0.0
+        w.light_outer[i] = 0.0
     }
     w.light_count = 0
-    w.cam_auto = 0
+    w.camera_defaults()
     w.viewport_w = 800
     w.viewport_h = 600
     w.paused = 0
     w.view_mode = 0
     w.scene_revision = 0
     w.mesh_revision = 0
-    w.camera_defaults()
+    w.material_revision = 0
     w.env_defaults()
     w.sim_defaults()
 }

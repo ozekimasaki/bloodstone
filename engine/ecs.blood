@@ -100,23 +100,45 @@ priv fn ent_alloc(mut w: World) -> i32 {
     s.to_i32()
 }
 
+priv fn ent_init_common(mut w: World, slot: u64, has_mesh: u8) {
+    w.ent_active[slot] = 1
+    w.ent_visible[slot] = 1
+    w.ent_cast_shadow[slot] = has_mesh
+    w.ent_has_mesh[slot] = has_mesh
+    w.ent_mesh[slot] = 0
+    w.ent_mat[slot] = 0
+    w.ent_parent[slot] = -1
+    w.ent_layer[slot] = LAYER_DEFAULT
+    w.ent_pos[slot] = math.Vec3.ZERO
+    w.ent_rot[slot] = math.Quat.IDENTITY
+    w.ent_scale[slot] = math.Vec3.ONE
+    w.ent_body[slot] = -1
+}
+
 pub fn World.entity_add(mut w: World, mesh: i32, material: i32) -> i32 {
     if mesh < 0 || mesh.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
     if material < 0 || material.to_u32() >= w.mat_count { return BS_ERR_RANGE }
     let slot_rc = ent_alloc(mut w)
     if slot_rc < 0 { return slot_rc }
     let slot = slot_rc.to_u32().to_u64()
-    w.ent_active[slot] = 1
-    w.ent_visible[slot] = 1
-    w.ent_cast_shadow[slot] = 1
+    ent_init_common(mut w, slot, 1)
     w.ent_mesh[slot] = mesh.to_u32()
     w.ent_mat[slot] = material.to_u32()
-    w.ent_pos[slot] = math.Vec3.ZERO
-    w.ent_rot[slot] = math.Quat.IDENTITY
-    w.ent_scale[slot] = math.Vec3.ONE
-    w.ent_body[slot] = -1
-    let nb: [u8; 48] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let nb: [u8; 64] = [0u8; 64]
     let n = default_name_into(mut nb, "Entity ", slot + 1u64)
+    let rc = name_slot_set_n(mut w.ent_names, slot, mut w.ent_name_len, nb, n)
+    let _ = rc
+    bump_revision(mut w)
+    slot_rc
+}
+
+pub fn World.entity_add_group(mut w: World) -> i32 {
+    let slot_rc = ent_alloc(mut w)
+    if slot_rc < 0 { return slot_rc }
+    let slot = slot_rc.to_u32().to_u64()
+    ent_init_common(mut w, slot, 0)
+    let nb: [u8; 64] = [0u8; 64]
+    let n = default_name_into(mut nb, "Group ", slot + 1u64)
     let rc = name_slot_set_n(mut w.ent_names, slot, mut w.ent_name_len, nb, n)
     let _ = rc
     bump_revision(mut w)
@@ -127,7 +149,17 @@ pub fn World.entity_remove(mut w: World, idx: i32) -> i32 {
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }
     let slot = idx.to_u32().to_u64()
+    let up = w.ent_parent[slot]
+    for i in 0..w.entity_count.to_u64() {
+        if w.ent_active[i] != 0 && w.ent_parent[i] == idx {
+            w.ent_parent[i] = up
+        }
+    }
     w.ent_active[slot] = 0
+    w.ent_has_mesh[slot] = 0
+    w.ent_parent[slot] = -1
+    w.ent_layer[slot] = LAYER_DEFAULT
+    w.ent_name_len[slot] = 0
     let b = w.ent_body[slot]
     if b >= 0 {
         let bs = b.to_u32().to_u64()
@@ -137,6 +169,7 @@ pub fn World.entity_remove(mut w: World, idx: i32) -> i32 {
         }
         w.ent_body[slot] = -1
     }
+    if w.pulse_light == idx { w.pulse_light = -1 }
     bump_revision(mut w)
     BS_OK
 }
@@ -179,6 +212,7 @@ pub fn World.entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32 {
             w.body_prev_rot[bs] = q
         }
     }
+    bump_revision(mut w)
     BS_OK
 }
 
@@ -186,7 +220,9 @@ pub fn World.entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32 {
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }
     if mesh < 0 || mesh.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
-    w.ent_mesh[idx.to_u32().to_u64()] = mesh.to_u32()
+    let slot = idx.to_u32().to_u64()
+    w.ent_mesh[slot] = mesh.to_u32()
+    w.ent_has_mesh[slot] = 1
     bump_revision(mut w)
     BS_OK
 }
@@ -196,6 +232,8 @@ pub fn World.entity_set_material(mut w: World, idx: i32, material: i32) -> i32 {
     if rc != BS_OK { return rc }
     if material < 0 || material.to_u32() >= w.mat_count { return BS_ERR_RANGE }
     w.ent_mat[idx.to_u32().to_u64()] = material.to_u32()
+    bump_revision(mut w)
+    bump_material_revision(mut w)
     BS_OK
 }
 
@@ -211,17 +249,107 @@ pub fn World.entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow:
     BS_OK
 }
 
+pub fn World.entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if parent < -1 { return BS_ERR_RANGE }
+    let slot = idx.to_u32().to_u64()
+    if parent >= 0 {
+        let prc = ent_active_ok(w, parent)
+        if prc != BS_OK { return BS_ERR_RANGE }
+        if parent == idx { return BS_ERR_STATE }
+        let b = w.ent_body[slot]
+        if b >= 0 && w.body_active[b.to_u32().to_u64()] != 0 { return BS_ERR_STATE }
+        let mut_cur = parent
+        let mut_steps: u64 = 0
+        while mut_cur >= 0 {
+            if mut_cur == idx { return BS_ERR_STATE }
+            mut_steps += 1
+            if mut_steps > 64u64 { return BS_ERR_STATE }
+            mut_cur = w.ent_parent[mut_cur.to_u32().to_u64()]
+        }
+        w.ent_parent[slot] = parent
+    } else {
+        w.ent_parent[slot] = -1
+    }
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.entity_parent(w: World, idx: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    w.ent_parent[idx.to_u32().to_u64()]
+}
+
+pub fn World.entity_set_layer(mut w: World, idx: i32, layer: u32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    w.ent_layer[idx.to_u32().to_u64()] = layer & 0xFFFFu32
+    bump_revision(mut w)
+    BS_OK
+}
+
+pub fn World.entity_layer(w: World, idx: i32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    w.ent_layer[idx.to_u32().to_u64()].to_i32()
+}
+
 pub fn World.entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32 {
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }
     if name.len() > MAX_NAME_BYTES { return BS_ERR_RANGE }
-    name_slot_set(mut w.ent_names, idx.to_u32().to_u64(), mut w.ent_name_len, name)
+    let rc2 = name_slot_set(mut w.ent_names, idx.to_u32().to_u64(), mut w.ent_name_len, name)
+    if rc2 == BS_OK { bump_revision(mut w) }
+    rc2
 }
 
 pub fn World.entity_name(w: World, idx: i32, mut out: [u8]) -> i32 {
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }
     name_slot_get(w.ent_names, idx.to_u32().to_u64(), w.ent_name_len, mut out)
+}
+
+pub fn World.ent_local_matrix(w: World, slot: u64) -> math.Mat4 {
+    math.Mat4.from_scale_rotation_translation(w.ent_scale[slot], w.ent_rot[slot], w.ent_pos[slot])
+}
+
+pub fn World.ent_world_matrix_slot(w: World, slot: u64) -> math.Mat4 {
+    let mut_chain: [i32; 64] = [0i32; 64]
+    let mut_n: u64 = 0
+    let mut_cur: i32 = slot.to_i32()
+    while mut_cur >= 0 && mut_n < 64u64 {
+        mut_chain[mut_n] = mut_cur
+        mut_n += 1
+        let cs = mut_cur.to_u32().to_u64()
+        if cs >= w.entity_count.to_u64() { break }
+        mut_cur = w.ent_parent[cs]
+    }
+    let mut_m = math.Mat4.IDENTITY
+    let mut_k = mut_n
+    while mut_k > 0u64 {
+        mut_k -= 1
+        let cs = mut_chain[mut_k].to_u32().to_u64()
+        mut_m = math.Mat4.mul(mut_m, w.ent_local_matrix(cs))
+    }
+    mut_m
+}
+
+pub fn World.ent_world_matrix(w: World, idx: i32) -> math.Mat4 {
+    if ent_slot_ok(w, idx) != BS_OK { return math.Mat4.IDENTITY }
+    let slot = idx.to_u32().to_u64()
+    if w.ent_active[slot] == 0 { return math.Mat4.IDENTITY }
+    w.ent_world_matrix_slot(slot)
+}
+
+pub fn World.entity_world_matrix(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let m = w.ent_world_matrix(idx)
+    mat4_write(m, mut out, 0)
+    BS_OK
 }
 
 pub fn World.entity_read(w: World, idx: i32, mut out: [f32]) -> i32 {
@@ -269,6 +397,9 @@ pub fn World.entity_read(w: World, idx: i32, mut out: [f32]) -> i32 {
     out[15] = w.ent_scale[slot].x
     out[16] = w.ent_scale[slot].y
     out[17] = w.ent_scale[slot].z
+    out[33] = w.ent_has_mesh[slot].to_f32()
+    out[34] = w.ent_parent[slot].to_f32()
+    out[35] = w.ent_layer[slot].to_f32()
     BS_OK
 }
 
@@ -280,6 +411,7 @@ pub fn World.entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
     let prc = body_prepare(spec, mut tmp)
     if prc != BS_OK { return prc }
     let slot = idx.to_u32().to_u64()
+    if w.ent_parent[slot] >= 0 { return BS_ERR_STATE }
     let mut_b: i32 = w.ent_body[slot]
     if mut_b < 0 {
         let mut_found: i32 = -1
@@ -331,6 +463,7 @@ pub fn World.entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
         w.body_inv_mass[bs] = 0.0
     }
     w.body_inv_inertia[bs] = body_inv_inertia_local(kind, shape, mass, radius, half)
+    bump_revision(mut w)
     BS_OK
 }
 
@@ -346,5 +479,6 @@ pub fn World.entity_clear_body(mut w: World, idx: i32) -> i32 {
         w.body_entity[bs] = -1
     }
     w.ent_body[slot] = -1
+    bump_revision(mut w)
     BS_OK
 }

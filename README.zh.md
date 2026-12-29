@@ -5,11 +5,12 @@
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
 使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux 和 Windows 的 OpenGL 3.3。
-支持物理演算、PBR 风格着色器、阴影、场景保存与读取、glTF 导入、编辑器 UI 和原生查看器。
+支持物理演算、PBR 风格着色器、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、glTF 导入、编辑器 UI 和原生查看器。
 
-- 核心（ECS、物理、网格、材质、场景、glTF、帧生成）实现为一个 Blood 模块，通过 65 个 `bs_*` C ABI 函数对外提供。
-- 固定容量，不做动态分配（256 个实体、128 个物理刚体）。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
-- WebGL2 与 Metal 渲染相同的帧数据包，在 4 种显示模式下逐像素一致（MAE 0.000/255）。
+- 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 84 个 `bs_*` C ABI 函数对外提供（ABI 版本 2、帧数据包 version 2、场景格式 version 2）。
+- 固定容量，不做动态分配：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽（每类上限为方向光 4、点光源 8、聚光灯 8、半球光 2）、2 个阴影槽（方向光与聚光灯，2048²）、名称 64 字节。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
+- M1 基础：带 Group 节点的父子层级、16 位图层、8 台相机池（orbit / perspective / orthographic）、带图层的 4 种灯光与 2 张阴影贴图、带图层掩码的三角形网格射线检测、仍可读取 v1 的 `.bscene` v2、glTF 节点层级。
+- WebGL2 与 Metal 渲染相同的帧数据包，在物理展示场景和 M1 场景（层级、聚光灯、半球光、2 个阴影槽）的 4 种显示模式下均逐像素一致（MAE 0.000/255）。
 - 为 Linux（X11/GLX）和 Windows（Win32/WGL）提供了仅依赖操作系统标准窗口功能的 OpenGL 3.3 原生宿主（`native/gl/`），使用相同的帧数据包、HUD 和 CLI。Linux 已完成构建和运行验证；Windows 仅提供源码和构建脚本，尚未在实机上运行验证。
 
 ## 截图
@@ -172,8 +173,8 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 
 - 触摸：单指拖动环绕，双指捏合缩放，双指拖动平移。
 - 输入框或选择列表获得焦点时禁用快捷键。
-- 编辑器：场景列表（显示切换、选择、删除、添加（球 / 长方体 / 平面 / 圆环）、glTF 导入）、属性检查器（名称、位置 / 旋转 / 缩放、显示与投射阴影、材质选择 / 复制 / 导出 / 导入、材质参数、物理刚体添加 / 删除 / 编辑、重力 / 反弹系数 / 时间缩放 / 脉冲）、`.bscene` 保存 / 读取、新建场景。
-- 加载时拒绝超过 4 MiB 的文件。失败信息以英文显示在顶部中央的通知区域（错误使用 `role="alert"`）。
+- 编辑器：场景列表（显示切换、选择、删除、带缩进的层级行与 Group 标记、添加（球 / 长方体 / 平面 / 圆环 / Group）、glTF 导入）、属性检查器（名称（最多 64 字节）、位置 / 旋转 / 缩放、父节点与图层、显示与投射阴影、材质选择 / 复制 / 导出 / 导入、材质参数、物理刚体添加 / 删除 / 编辑、重力 / 反弹系数 / 时间缩放 / 脉冲、相机：添加透视 / 正交、使用、删除、视场角、正交高度、匹配 orbit 视图、灯光：添加聚光 / 半球、编辑颜色 / 地面色 / 强度 / 范围 / 锥角 / 阴影、删除）、`.bscene` 保存 / 读取、新建场景。
+- 编辑器加载时拒绝超过 4 MiB 的文件；核心最多接受 8 MiB。失败信息以英文显示在顶部中央的通知区域（错误使用 `role="alert"`）。
 - 宽度小于 900px 时左右面板变为抽屉，小于 520px 时按钮只显示图标。最窄到 360px 宽度都不会出现横向滚动条。
 - 在 `prefers-reduced-motion: reduce` 下，自动环绕初始值为 0，UI 过渡动画被禁用。按下播放之前物理不会推进。
 
@@ -185,7 +186,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 ./tools/verify.sh
 ```
 
-2026-12-29 的执行结果（全部 10 项成功，退出码 0）：
+2026-12-30 的执行结果（M1 之后，全部 10 项成功，退出码 0）：
 
 | 项目 | 结果 |
 | --- | --- |
@@ -194,28 +195,28 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 | 3. 静态检查 | `engine/` 中没有 `Vec<`、`HashMap`、`unsafe` |
 | 4. `blood check` | ok |
 | 5. `blood lint` | 0 条 |
-| 6. `blood test`（调试 + `--release`） | 32 项全部通过（发布版无缓存执行报告 `executed=32 passed=32 failed=0`） |
-| 7. Node ABI 测试 | 12 项通过 |
-| 8. 一致性（WebGL2 vs Metal） | 4 种显示模式均为 MAE 0.000/255、p99 0/255、差值超过 24/255 的像素 0.00% |
-| 9. 浏览器 E2E | 27 项通过，0 项失败（控制台错误 0） |
-| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功并输出 `perf: frames=300 avg_ms=16.67 p95_ms=17.52 max_ms=23.84 fps=60.0 substeps=2` 与 `perf-detail: cpu_avg_ms=0.385 cpu_p95_ms=0.890 gpu_avg_ms=0.891 shadow_passes=307 shadow_skips=0`（本次运行显示器为 60Hz；120Hz 运行时为平均 8.33 ms、p95 9.18 ms、120.0 fps） |
+| 6. `blood test`（调试 + `--release`） | 39 项全部通过（发布版无缓存执行报告 `executed=39 passed=39 failed=0`） |
+| 7. Node ABI 测试 | 13 项通过 |
+| 8. 一致性（WebGL2 vs Metal） | 2 个场景（`parity.bscene` 与 `parity_m1.bscene`）的 4 种显示模式均为 MAE 0.000/255、p99 0/255、差值超过 24/255 的像素 0.00% |
+| 9. 浏览器 E2E | 34 项通过，0 项失败（控制台错误 0） |
+| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功并输出 `perf: frames=300 avg_ms=16.94 p95_ms=17.63 max_ms=103.18 fps=59.0 substeps=2` 与 `perf-detail: cpu_avg_ms=0.360 cpu_p95_ms=0.694 gpu_avg_ms=1.222 shadow_passes=304 shadow_skips=0`（显示器 60Hz；M1 之后的两次运行见性能测试一节） |
 
 单独执行时：
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 32 个 Blood 单元测试
+BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 39 个 Blood 单元测试
 node --test tests/abi.test.mjs        # Node ABI 测试
 python3 tests/parity.py               # WebGL2 与 Metal 的像素比较
 node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
 ./tools/verify-native.sh              # 原生验证
-node tests/perf.mjs                   # 性能测试（ego-browser、17 项判定）
+node tests/perf.mjs                   # 性能测试（ego-browser、19 项判定）
 ./tools/verify-gl.sh                  # 便携式 OpenGL 宿主验证（Linux 通过 xvfb-run -a，macOS 仅离屏）
 ```
 
 ### 便携式 OpenGL 宿主（`./tools/verify-gl.sh`）
 
-在 Linux 上执行 `xvfb-run -a ./tools/verify-gl.sh`，在 macOS 上执行 `./tools/verify-gl.sh`（仅离屏部分）。2026-12-28 的执行结果：
+在 Linux 上执行 `xvfb-run -a ./tools/verify-gl.sh`，在 macOS 上执行 `./tools/verify-gl.sh`（仅离屏部分）。Linux 的行是 M1 之前 2026-12-28 的测量结果，M1 之后尚未在 Linux 上重新运行；macOS 的行是 2026-12-30 重新运行的结果：
 
 | 环境 | 项目 | 结果 |
 | --- | --- | --- |
@@ -226,6 +227,7 @@ node tests/perf.mjs                   # 性能测试（ego-browser、17 项判�
 | | 带窗口启动（X11） | 300 帧的计量行 `perf: frames=300 avg_ms=236.72 p95_ms=250.00 max_ms=250.00 fps=4.2 substeps=6`（llvmpipe 软件渲染，不能作为性能数值） |
 | | HUD 与输入 | 抓取 Xvfb 上的窗口（`assets/screenshots/linux-opengl-hud.png`），确认了英文 HUD（5 个按钮 `Pause`、`Step`、`Reset`、`Auto-orbit`、`Lighting`，`Selected: none`，`Entities 34 · Bodies 31 · Substeps 6`，`4 fps · p95 250.0 ms`）、按键 `4` 切换显示模式（标签 `Shadow`）、按键 `h` 隐藏 HUD、在 800×600 下点击按钮与在 1024×768 下按 Space 暂停（标签变为 `Play`，子步数 0）以及按下时的按钮样式 |
 | macOS 27.2（Apple GL、CGL） | 离屏 | 4 种显示模式成功、`image_check: ok`、两次渲染字节一致（487036 字节）、退出码 2 / 7 |
+| | M1 场景一致性（`parity_m1.bscene`，与 WebGL2 比较） | lit / albedo / normal：MAE 0.000/255、p99 0、差值 > 24 0.00%。shadow：MAE 0.128/255、p99 0、差值 > 24 0.13%。4 种显示模式均在阈值内 |
 | | 带窗口启动 | 显示仅支持离屏的提示并以退出码 3 结束 |
 | Windows | 交叉编译 | 用 zig cc（x86_64-windows-gnu）可编译全部源码，并已确认 EXE 链接（321536 字节）。尚未在实机运行验证 |
 
@@ -244,10 +246,10 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 
 输出到 `tests/fixtures/out/`（不纳入 git）。
 
-- Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`perf-web-1440.png`、`perf-web-375.png`
+- Web: `e2e-01-showcase.png`、`e2e-05-editor.png`、`e2e-13-375-inspector.png`、`e2e-13-800-scene.png`、`e2e-17-m1-ui.png`（M1 编辑器：相机与灯光）、`e2e-errors.png`（错误通知）、`perf-web-1440.png`、`perf-web-375.png`
 - Web 材质编辑前后: `e2e-07-mat-before.png`、`e2e-07-mat-after.png`
 - 原生: `native-lit.png`、`native-albedo.png`、`native-normal.png`、`native-shadow.png`、`native-window-initial.png`（启动后、未选择）、`native-window-p95.png`（HUD 的 fps 与 p95）
-- 一致性: `parity_web_*.png` 与 `parity_native_*.png`
+- 一致性: `parity_web_*.png`、`parity_native_*.png`、`parity_m1_web_*.png`、`parity_m1_native_*.png`
 
 ### 原生交互操作确认
 
@@ -266,8 +268,8 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 
 | 条件 | 分辨率 | 显示器 | 平均 fps | 平均帧时间 | p95 | CPU 平均 / p95 | 画布 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1440×900 DPR 1 | 1440×900 | 60Hz | 60 | 16.67 ms | 17.6 ms | 0.357 / 0.8 ms | 1440×828 |
-| 1440×900 DPR 2（参考） | 1440×900 | 60Hz | 60 | 16.67 ms | 17.5 ms | 0.233 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1 | 1440×900 | 60Hz | 60 | 16.67 ms | 17.6 ms | 0.196 / 0.4 ms | 1440×828 |
+| 1440×900 DPR 2（参考） | 1440×900 | 60Hz | 60 | 16.77 ms | 17.5 ms | 0.209 / 0.5 ms | 2880×1656 |
 | 1440×900 DPR 1（早期运行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
 | 1440×900 DPR 2（早期运行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
@@ -278,20 +280,26 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 | 条件 | 子步数 | 平均 | p95 | 最大 |
 | --- | --- | --- | --- | --- |
 | `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(1/60)` | 2 | 0.100 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)`（钳制上限） | 6 | 0.229 ms | 0.4 ms | 0.6 ms |
+| `physicsStep(1/60)` | 2 | 0.098 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)`（钳制上限） | 6 | 0.227 ms | 0.4 ms | 0.7 ms |
 
-帧生成 + 网格同步（128 个实体、1440×900、300 次）：平均 0.005 ms、p95 0 ms、最大 0.2 ms。p95 为 0 ms 是因为 `performance.now()` 的分辨率限制。
+帧生成 + 网格同步（128 个实体、1440×900、300 次）：平均 0.011 ms、p95 0.1 ms、最大 0.1 ms。
 
 压力条件：256 个实体（地板 + 255 个图元）、128 个刚体、9 盏灯。以 dt = 0.05（6 个子步）推进 90 帧，然后暂停 60 帧。
 
 | 测量项 | 平均 | p95 | 最大 |
 | --- | --- | --- | --- |
-| 物理每帧（6 个子步） | 0.280 ms | 0.6 ms | 1.0 ms |
-| `buildFrame`（256 个实体） | 0.002 ms | 0 ms | 0.1 ms |
-| Web 绘制提交（`renderer.render`） | 0.121 ms | 0.2 ms | 0.7 ms |
+| 物理每帧（6 个子步） | 0.262 ms | 0.5 ms | 0.6 ms |
+| `buildFrame`（256 个实体） | 0.010 ms | 0.1 ms | 0.1 ms |
+| Web 绘制提交（`renderer.render`） | 0.139 ms | 0.2 ms | 3.0 ms |
 
 压力条件下的阴影缓存：运动场景中 90 帧里有 29 帧重绘阴影、61 帧跳过（刚体休眠后缓存键不再变化）；暂停时 60 帧全部跳过（重绘 0 次）。重绘帧的绘制调用为阴影 255（地板 `cast_shadow = 0`）、场景 256、天空 1；跳过帧为阴影 0、场景 256、天空 1。
+
+同一脚本中的 M1 检查：
+
+- 2 个阴影槽（方向光 + 聚光灯、1 个投射体）：首帧阴影通道 1 次、阴影绘制 2、场景绘制 2，帧 v2 阴影段中 2 个槽的 VP 互不相同且有限，随后的静止帧跳过阴影通道（通道 0、跳过 1）。
+- 灯光容量：默认灯光之后方向光可再添加 3 盏（共 4 盏）、点光源 8、聚光灯 8、半球光 2（共 22 盏）；每类再多添加一盏返回 `BS_ERR_CAPACITY`，删除后槽位可以复用。
+- `summary` 包含 `web1440`、`web1440Dpr2`、`stress`、`m1`。
 
 ### Metal（原生查看器）
 
@@ -299,11 +307,13 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 
 | 运行 | 显示器 | 平均帧时间 | p95 | 最大 | 平均 fps | 子步数 | CPU 平均 / p95 | GPU 平均 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tools/verify-native.sh`（最新） | 60Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| `tools/verify-native.sh`（2026-12-30，M1 后第 1 次） | 60Hz | 16.94 ms | 17.63 ms | 103.18 ms | 59.0 | 2 | 0.360 / 0.694 ms | 1.222 ms |
+| `tools/verify-native.sh`（2026-12-30，M1 后第 2 次） | 60Hz | 16.92 ms | 18.75 ms | 92.19 ms | 59.1 | 2 | 0.316 / 0.718 ms | 1.354 ms |
+| `tools/verify-native.sh`（2026-12-29，M1 前） | 60Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
 | 交互启动（早期） | 120Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
 | `tools/verify-native.sh`（早期） | 120Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
 
-最新运行中，渲染器的阴影通道计数（含启动帧，共 307 帧）为 307 次，跳过 0 次：展示场景每帧都在运动，因此阴影缓存不会跳过。静止或休眠的场景会跳过阴影通道（参见 Web 压力条件）。
+2026-12-30 的运行中，渲染器的阴影通道计数（含启动帧，共 300 个测量帧）为 304 次和 303 次，跳过 0 次：展示场景每帧都在运动，因此阴影缓存不会跳过。静止或休眠的场景会跳过阴影通道（参见 Web 压力条件）。平均帧时间比 16.67 ms 的 vsync 间隔高约 0.25 ms，原因是启动初期的尖峰（最大 92〜103 ms）以及 60Hz 显示器的抖动；CPU 时间没有比 M1 之前（0.385 ms）增加（0.32〜0.36 ms）。第 2 次的 p95 18.75 ms 略高于 17.7 ms 的容许值，第 1 次为 17.63 ms。
 
 HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示器环境下显示 `60 fps · p95 17.5 ms`（`native-window-p95.png`）。
 
@@ -314,21 +324,26 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 目标 | 实测 | 判定 |
 | --- | --- | --- |
 | Web 平均 60fps 以上 | 60Hz 下 DPR 1 / DPR 2 均为 60 fps（受 vsync 限制）；120Hz 下 120 fps | 达成 |
-| 95 百分位 16.7ms 以下（60Hz vsync 允许至 17.7ms） | 60Hz 下 Web 17.6 ms、Metal 17.52 ms；120Hz 下 10.0 ms / 9.18 ms | 达成 |
-| 128 个刚体、最多 6 个子步时每帧低于 1ms | 平均 0.229 ms、p95 0.4 ms | 达成 |
-| 帧生成与网格同步低于 0.5ms | 平均 0.005 ms | 达成 |
-| 压力：物理（128 刚体、6 子步）平均低于 1ms | 平均 0.280 ms | 达成 |
-| 压力：`buildFrame`（256 实体）平均低于 0.5ms | 平均 0.002 ms | 达成 |
-| 压力：Web 绘制提交平均低于 0.5ms | 平均 0.121 ms | 达成 |
+| 95 百分位 16.7ms 以下（60Hz vsync 允许至 17.7ms） | 60Hz 下 Web 17.6 ms（120Hz 下 10.0 ms） | 达成 |
+| M1 之后的 Web 60Hz | 60 fps、17.6 ms | 达成 |
+| M1 之后的 Metal 60Hz | 第 1 次：59.0 fps、17.63 ms；第 2 次：59.1 fps、18.75 ms（启动初期尖峰 92〜103 ms） | 第 1 次达成，第 2 次 p95 略超容许值 |
+| 128 个刚体、最多 6 个子步时每帧低于 1ms | 平均 0.227 ms、p95 0.4 ms | 达成 |
+| 帧生成与网格同步低于 0.5ms | 平均 0.011 ms | 达成 |
+| 压力：物理（128 刚体、6 子步）平均低于 1ms | 平均 0.262 ms | 达成 |
+| 压力：`buildFrame`（256 实体）平均低于 0.5ms | 平均 0.010 ms | 达成 |
+| 压力：Web 绘制提交平均低于 0.5ms | 平均 0.139 ms | 达成 |
 | 静止场景跳过阴影重绘 | 60 帧中重绘 0 次（跳过 60 次） | 达成 |
+| 一帧内 2 个阴影槽（方向光 + 聚光灯） | 阴影通道 1 次、阴影绘制 2、场景绘制 2，静止帧跳过 | 达成 |
+| 灯光容量上限 | 每类 4 / 8 / 8 / 2，共 22 盏，超出返回 `BS_ERR_CAPACITY` | 达成 |
 
 ## 已知限制
 
-- 容量固定（256 个实体、128 个刚体）。超出即报错。
+- 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、2 个阴影槽）。超出即报错。
 - 不处理纹理图片、蒙皮和动画。UV 用于网格和程序化等离子的生成。
-- 阴影仅支持 1 盏方向光。
+- 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
+- 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入编辑变换，没有 3D 操纵器。旋转仅支持 XYZ 欧拉角。
-- 没有实体的父子层级。glTF 的层级在导入时展平为世界变换。
+- 相机操作会增加 `scene_revision`，因此移动相机期间阴影缓存会被失效。
 - 物理为单线程，采用全对遍历。
 - 浏览器 E2E 与性能测试需要 ego-browser。
 - 原生窗口验证需要显示器处于唤醒状态。屏幕锁定时操作系统不会传递鼠标输入，因此此时的交互确认仅限于键盘和 HUD。

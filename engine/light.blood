@@ -1,73 +1,99 @@
 namespace bloodstone
 
-/// ライト spec（16 語）を検証して正規化する。
+/// ライト spec（16 語以上、24 語まで読む）を検証して正規化する。
+/// 0: kind, 1-3: vec, 4-6: color(sky), 7: intensity, 8: range, 9: castShadow,
+/// 10: layer, 11-13: spot dir / hemi ground, 14: inner cos, 15: outer cos, 16-23: reserved
 pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
-    if spec.len() < 16u64 || out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
-    for i in 0..10u64 {
+    if spec.len() < 16u64 || out.len() < 24u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let muts: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut_n = spec.len()
+    if mut_n > 24u64 { mut_n = 24u64 }
+    for i in 0..mut_n {
         if std.f32.is_nan(spec[i]) { return BS_ERR_RANGE }
+        muts[i] = spec[i]
     }
-    let kind_f = spec[0]
-    if kind_f != 0.0 && kind_f != 1.0 { return BS_ERR_RANGE }
+    let kind_f = muts[0]
+    if kind_f != 0.0 && kind_f != 1.0 && kind_f != 2.0 && kind_f != 3.0 { return BS_ERR_RANGE }
     let kind = kind_f.to_i32()
     let mut_v = math.Vec3.new(0.0, 1.0, 0.0)
+    let mut_aux = math.Vec3.ZERO
+    let mut_color = apply_color(muts)
     let mut_range: f32 = 0.0
     let mut_shadow: f32 = 0.0
+    let mut_inner: f32 = 0.0
+    let mut_outer: f32 = 0.0
     if kind == 0 {
-        let mut_d = math.Vec3.new(clampf(spec[1], -1000.0, 1000.0), clampf(spec[2], -1000.0, 1000.0), clampf(spec[3], -1000.0, 1000.0))
+        let mut_d = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
         let len = mut_d.length()
-        if len > 1.0e-8 {
-            mut_v = mut_d.scale(1.0 / len)
-        }
-        if spec[9] != 0.0 { mut_shadow = 1.0 }
+        if len > 1.0e-8 { mut_v = mut_d.scale(1.0 / len) }
+        if muts[9] != 0.0 { mut_shadow = 1.0 }
+    } else if kind == 1 {
+        mut_v = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
+        if !(muts[8] > 0.0) { return BS_ERR_RANGE }
+        mut_range = clampf(muts[8], 0.001, 1000.0)
+        mut_color = apply_color(muts)
+    } else if kind == 2 {
+        mut_v = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
+        if !(muts[8] > 0.0) { return BS_ERR_RANGE }
+        mut_range = clampf(muts[8], 0.001, 1000.0)
+        let mut_d = math.Vec3.new(muts[11], muts[12], muts[13])
+        if mut_d.length_sq() > 1.0e-12 { mut_aux = mut_d.normalize_or_zero() } else { mut_aux = math.Vec3.new(0.0, -1.0, 0.0) }
+        mut_outer = clampf(muts[15], 0.001, 1.0)
+        mut_inner = clampf(muts[14], mut_outer, 1.0)
+        if muts[9] != 0.0 { mut_shadow = 1.0 }
     } else {
-        mut_v = math.Vec3.new(clampf(spec[1], -1000.0, 1000.0), clampf(spec[2], -1000.0, 1000.0), clampf(spec[3], -1000.0, 1000.0))
-        if !(spec[8] > 0.0) { return BS_ERR_RANGE }
-        mut_range = clampf(spec[8], 0.001, 1000.0)
+        mut_v = math.Vec3.ZERO
+        mut_color = math.Vec3.new(clampf(muts[4], 0.0, 64.0), clampf(muts[5], 0.0, 64.0), clampf(muts[6], 0.0, 64.0))
+        mut_aux = math.Vec3.new(clampf(muts[11], 0.0, 64.0), clampf(muts[12], 0.0, 64.0), clampf(muts[13], 0.0, 64.0))
+    }
+    let mut_layer: u32 = LAYER_ALL
+    if muts[10] > 0.0 {
+        let lv = muts[10].to_i32().to_u32() & 0xFFFFu32
+        if lv != 0u32 { mut_layer = lv }
     }
     out[0] = kind.to_f32()
     out[1] = mut_v.x
     out[2] = mut_v.y
     out[3] = mut_v.z
-    out[4] = clampf(spec[4], 0.0, 64.0)
-    out[5] = clampf(spec[5], 0.0, 64.0)
-    out[6] = clampf(spec[6], 0.0, 64.0)
-    out[7] = clampf(spec[7], 0.0, 1000.0)
+    out[4] = mut_color.x
+    out[5] = mut_color.y
+    out[6] = mut_color.z
+    out[7] = clampf(muts[7], 0.0, 1000.0)
     out[8] = mut_range
     out[9] = mut_shadow
-    out[10] = 0.0
-    out[11] = 0.0
-    out[12] = 0.0
-    out[13] = 0.0
-    out[14] = 0.0
-    out[15] = 0.0
+    out[10] = mut_layer.to_f32()
+    out[11] = mut_aux.x
+    out[12] = mut_aux.y
+    out[13] = mut_aux.z
+    out[14] = mut_inner
+    out[15] = mut_outer
+    for i in 16..24u64 { out[i] = 0.0 }
     BS_OK
 }
 
+priv fn apply_color(src: [f32; 24]) -> math.Vec3 {
+    math.Vec3.new(clampf(src[4], 0.0, 64.0), clampf(src[5], 0.0, 64.0), clampf(src[6], 0.0, 64.0))
+}
+
 priv fn light_counts(w: World, skip: i32, mut out: [u32]) {
-    let mut_dir: u32 = 0
-    let mut_pt: u32 = 0
     for i in 0..w.light_count.to_u64() {
         if w.light_active[i] == 0 { continue }
         if skip >= 0 && i == skip.to_u32().to_u64() { continue }
-        if w.light_kind[i] == 0u8 {
-            mut_dir += 1
-        } else {
-            mut_pt += 1
-        }
+        let k = w.light_kind[i]
+        if k < 4u8 { out[k.to_u64()] += 1u32 }
     }
-    out[0] = mut_dir
-    out[1] = mut_pt
 }
 
 pub fn World.light_add(mut w: World, spec: [f32]) -> i32 {
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tmp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let prc = light_prepare(spec, mut tmp)
     if prc != BS_OK { return prc }
     let kind = tmp[0].to_i32()
-    let mut_cnt: [u32; 2] = [0, 0]
+    let mut_cnt: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
     light_counts(w, -1, mut mut_cnt)
-    if kind == 0 && mut_cnt[0] >= 1u32 { return BS_ERR_CAPACITY }
-    if kind == 1 && mut_cnt[1] >= 8u32 { return BS_ERR_CAPACITY }
+    let ku = kind.to_u64()
+    let caps: [u32; 4] = [4u32, 8u32, 8u32, 2u32]
+    if mut_cnt[ku] >= caps[ku] { return BS_ERR_CAPACITY }
     let mut_slot: i64 = -1
     for i in 0..w.light_count.to_u64() {
         if w.light_active[i] == 0 && mut_slot < 0 { mut_slot = i.to_i64() }
@@ -77,38 +103,41 @@ pub fn World.light_add(mut w: World, spec: [f32]) -> i32 {
         mut_slot = w.light_count.to_i64()
         w.light_count += 1
     }
-    let s = mut_slot.to_u64()
-    w.light_active[s] = 1
-    w.light_kind[s] = kind.to_u8()
-    w.light_vec[s] = math.Vec3.new(tmp[1], tmp[2], tmp[3])
-    w.light_color[s] = math.Vec3.new(tmp[4], tmp[5], tmp[6])
-    w.light_intensity[s] = tmp[7]
-    w.light_range[s] = tmp[8]
-    w.light_shadow[s] = 0
-    if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    let mut_s = mut_slot.to_u64()
+    w.light_active[mut_s] = 1
+    w.light_apply(mut_s, tmp)
     bump_revision(mut w)
     mut_slot.to_i32()
 }
 
-pub fn World.light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
-    if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
-    let s = idx.to_u32().to_u64()
-    if w.light_active[s] == 0 { return BS_ERR_STATE }
-    let tmp: [f32; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    let prc = light_prepare(spec, mut tmp)
-    if prc != BS_OK { return prc }
-    let kind = tmp[0].to_i32()
-    let mut_cnt: [u32; 2] = [0, 0]
-    light_counts(w, idx, mut mut_cnt)
-    if kind == 0 && mut_cnt[0] >= 1u32 { return BS_ERR_CAPACITY }
-    if kind == 1 && mut_cnt[1] >= 8u32 { return BS_ERR_CAPACITY }
-    w.light_kind[s] = kind.to_u8()
+priv fn World.light_apply(mut w: World, s: u64, tmp: [f32; 24]) {
+    w.light_kind[s] = tmp[0].to_u8()
     w.light_vec[s] = math.Vec3.new(tmp[1], tmp[2], tmp[3])
     w.light_color[s] = math.Vec3.new(tmp[4], tmp[5], tmp[6])
     w.light_intensity[s] = tmp[7]
     w.light_range[s] = tmp[8]
     w.light_shadow[s] = 0
     if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    w.light_layer[s] = tmp[10].to_i32().to_u32()
+    w.light_aux[s] = math.Vec3.new(tmp[11], tmp[12], tmp[13])
+    w.light_inner[s] = tmp[14]
+    w.light_outer[s] = tmp[15]
+}
+
+pub fn World.light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
+    if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
+    let mut_s = idx.to_u32().to_u64()
+    if w.light_active[mut_s] == 0 { return BS_ERR_STATE }
+    let tmp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let prc = light_prepare(spec, mut tmp)
+    if prc != BS_OK { return prc }
+    let kind = tmp[0].to_i32()
+    let mut_cnt: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+    light_counts(w, idx, mut mut_cnt)
+    let ku = kind.to_u64()
+    let caps: [u32; 4] = [4u32, 8u32, 8u32, 2u32]
+    if mut_cnt[ku] >= caps[ku] { return BS_ERR_CAPACITY }
+    w.light_apply(mut_s, tmp)
     if w.pulse_light == idx && kind != 1 {
         w.pulse_light = -1
         w.pulse_enabled = 0
@@ -118,12 +147,14 @@ pub fn World.light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
 }
 
 pub fn World.light_read(w: World, idx: i32, mut out: [f32]) -> i32 {
-    if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    if out.len() < 24u64 { return BS_ERR_BUFFER_TOO_SMALL }
     if idx < 0 || idx.to_u32() >= w.light_count { return BS_ERR_RANGE }
     let s = idx.to_u32().to_u64()
     if w.light_active[s] == 0 { return BS_ERR_STATE }
     let v = w.light_vec[s]
     let c = w.light_color[s]
+    let a = w.light_aux[s]
+    for i in 0..24u64 { out[i] = 0.0 }
     out[0] = w.light_kind[s].to_f32()
     out[1] = v.x
     out[2] = v.y
@@ -134,7 +165,12 @@ pub fn World.light_read(w: World, idx: i32, mut out: [f32]) -> i32 {
     out[7] = w.light_intensity[s]
     out[8] = w.light_range[s]
     out[9] = w.light_shadow[s].to_f32()
-    for i in 10..16u64 { out[i] = 0.0 }
+    out[10] = w.light_layer[s].to_f32()
+    out[11] = a.x
+    out[12] = a.y
+    out[13] = a.z
+    out[14] = w.light_inner[s]
+    out[15] = w.light_outer[s]
     BS_OK
 }
 
@@ -146,6 +182,7 @@ pub fn World.light_remove(mut w: World, idx: i32) -> i32 {
     w.light_kind[s] = 0
     w.light_shadow[s] = 0
     w.light_intensity[s] = 0.0
+    w.light_layer[s] = LAYER_ALL
     if w.pulse_light == idx {
         w.pulse_light = -1
         w.pulse_enabled = 0
@@ -154,16 +191,18 @@ pub fn World.light_remove(mut w: World, idx: i32) -> i32 {
     BS_OK
 }
 
-/// アクティブなライトだけをライト番号順の配列へ書き出す（シーン保存用）。
+/// アクティブなライトだけをスロット順に 24 語/件で書き出す。
 /// 書いた件数を返す。
 pub fn World.light_compact(w: World, mut idx_out: [i32], mut spec_out: [f32]) -> u64 {
     let mut_n = 0u64
     for i in 0..w.light_count.to_u64() {
         if w.light_active[i] == 0 { continue }
+        if mut_n >= MAX_LIGHTS { break }
         idx_out[mut_n] = i.to_i32()
-        let base = mut_n * 16u64
+        let base = mut_n * 24u64
         let v = w.light_vec[i]
         let c = w.light_color[i]
+        let a = w.light_aux[i]
         spec_out[base] = w.light_kind[i].to_f32()
         spec_out[base + 1] = v.x
         spec_out[base + 2] = v.y
@@ -174,7 +213,13 @@ pub fn World.light_compact(w: World, mut idx_out: [i32], mut spec_out: [f32]) ->
         spec_out[base + 7] = w.light_intensity[i]
         spec_out[base + 8] = w.light_range[i]
         spec_out[base + 9] = w.light_shadow[i].to_f32()
-        for k in 10..16u64 { spec_out[base + k] = 0.0 }
+        spec_out[base + 10] = w.light_layer[i].to_f32()
+        spec_out[base + 11] = a.x
+        spec_out[base + 12] = a.y
+        spec_out[base + 13] = a.z
+        spec_out[base + 14] = w.light_inner[i]
+        spec_out[base + 15] = w.light_outer[i]
+        for k in 16..24u64 { spec_out[base + k] = 0.0 }
         mut_n += 1
     }
     mut_n
@@ -186,9 +231,13 @@ pub fn World.light_clear_all(mut w: World) {
         w.light_kind[i] = 0
         w.light_vec[i] = math.Vec3.ZERO
         w.light_color[i] = math.Vec3.ZERO
+        w.light_aux[i] = math.Vec3.ZERO
         w.light_intensity[i] = 0.0
         w.light_range[i] = 0.0
         w.light_shadow[i] = 0
+        w.light_layer[i] = LAYER_ALL
+        w.light_inner[i] = 0.0
+        w.light_outer[i] = 0.0
     }
     w.light_count = 0
     w.pulse_light = -1

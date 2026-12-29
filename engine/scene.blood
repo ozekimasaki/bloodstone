@@ -423,6 +423,118 @@ pub fn scene_parse_camera(src: [u8], p: u64, mut out: [f32; 10]) -> i64 {
     BS_ERR_FORMAT.to_i64()
 }
 
+/// カメラ v2 オブジェクトを読む。out: [kind, layer, target3, pos3, yaw, pitch, distance, fov, near, far, orthoH, auto, active] (17)。
+pub fn scene_parse_cam_v2(src: [u8], p: u64, mut out: [f32; 17]) -> i64 {
+    for i in 0..17u64 { out[i] = 0.0 }
+    out[0] = 1.0
+    out[1] = LAYER_ALL.to_f32()
+    out[4] = 1.6
+    out[5] = 6.0
+    out[6] = 3.0
+    out[7] = 6.0
+    out[8] = 0.65
+    out[9] = 0.42
+    out[10] = 13.5
+    out[11] = 0.785398
+    out[12] = 0.1
+    out[13] = 120.0
+    out[14] = 16.0
+    out[15] = 0.0
+    out[16] = 0.0
+    let mut_i = json_skip_ws(src, p)
+    if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
+    let mut_q = json_skip_ws(src, mut_i + 1u64)
+    if mut_q >= src.len() { return BS_ERR_FORMAT.to_i64() }
+    if src[mut_q] != 125u8 {
+        let mut_kb: [u8; 128] = [0u8; 128]
+        loop {
+            let kr = json_read_key(src, mut_q, mut mut_kb)
+            if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            let vp = json_skip_ws(src, kr.pos)
+            let mut_nx = 0u64
+            let mut_t1: [f32; 1] = [0.0]
+            let mut_t3: [f32; 3] = [0.0; 3]
+            let mut_ti: [i32; 1] = [0]
+            let mut_tb: [u8; 1] = [0]
+            let mut_sb: [u8; 16] = [0u8; 16]
+            if key_is(mut_kb, kr.val, "kind") {
+                let r = json_read_string(src, vp, mut mut_sb)
+                if r.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                if key_is(mut_sb, r.val, "orbit") { out[0] = 0.0 }
+                else if key_is(mut_sb, r.val, "perspective") { out[0] = 1.0 }
+                else if key_is(mut_sb, r.val, "orthographic") { out[0] = 2.0 }
+                else { return BS_ERR_UNSUPPORTED.to_i64() }
+                mut_nx = r.pos
+            } else if key_is(mut_kb, kr.val, "layer") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR || mut_ti[0] < 0 { return BS_ERR_FORMAT.to_i64() }
+                out[1] = mut_ti[0].to_f32()
+            } else if key_is(mut_kb, kr.val, "target") {
+                mut_nx = json_read_f32_array(src, vp, mut mut_t3, 3)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[2] = mut_t3[0]
+                out[3] = mut_t3[1]
+                out[4] = mut_t3[2]
+            } else if key_is(mut_kb, kr.val, "position") {
+                mut_nx = json_read_f32_array(src, vp, mut mut_t3, 3)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[5] = mut_t3[0]
+                out[6] = mut_t3[1]
+                out[7] = mut_t3[2]
+            } else if key_is(mut_kb, kr.val, "yaw") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[8] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "pitch") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[9] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "distance") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[10] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "fovY") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[11] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "near") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[12] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "far") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[13] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "orthoHeight") {
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[14] = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "auto") {
+                mut_nx = json_read_bool(src, vp, mut mut_tb)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[15] = mut_tb[0].to_f32()
+            } else if key_is(mut_kb, kr.val, "active") {
+                mut_nx = json_read_bool(src, vp, mut mut_tb)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                out[16] = mut_tb[0].to_f32()
+            } else {
+                mut_nx = json_skip_value(src, vp, 3, 32)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            }
+            let q3 = json_skip_ws(src, mut_nx)
+            if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
+            if src[q3] == 44u8 {
+                mut_q = json_skip_ws(src, q3 + 1u64)
+                if mut_q >= src.len() || src[mut_q] == 125u8 { return BS_ERR_FORMAT.to_i64() }
+                continue
+            }
+            if src[q3] == 125u8 { return (q3 + 1u64).to_i64() }
+            return BS_ERR_FORMAT.to_i64()
+        }
+    }
+    (mut_q + 1u64).to_i64()
+}
+
 /// pulse オブジェクトを読む。out: [enabled(0/1) light base depth speed]。
 pub fn scene_parse_pulse(src: [u8], p: u64, lights_count: u32, mut out: [f32; 5]) -> i64 {
     out[0] = 0.0
@@ -625,7 +737,7 @@ pub fn scene_parse_body(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
 }
 
 /// ライトオブジェクトを読む。正規化済み spec を spec_out[0..16) へ書く。
-pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
+pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
     let mut_i = json_skip_ws(src, p)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT.to_i64() }
     let mut_kind: i32 = -1
@@ -635,6 +747,11 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
     let mut_intensity: f32 = 1.0
     let mut_range: f32 = 10.0
     let mut_shadow: u8 = 0
+    let mut_layer: i32 = 0
+    let mut_inner: f32 = 0.5
+    let mut_outer: f32 = 0.7
+    let mut_ground: [f32; 3] = [0.25, 0.25, 0.25]
+    let mut_spot_dir: [f32; 3] = [0.0, -1.0, 0.0]
     let mut_kb: [u8; 128] = [0u8; 128]
     let mut_seen: [u32; 1] = [0u32; 1]
     let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -648,6 +765,7 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
             let mut_t1: [f32; 1] = [0.0]
             let mut_sb: [u8; 16] = [0u8; 16]
             let mut_tb: [u8; 1] = [0]
+            let mut_ti: [i32; 1] = [0]
             if key_is(mut_kb, kr.val, "kind") {
                 if seen_dup(mut mut_seen, 1u32) { return BS_ERR_FORMAT.to_i64() }
                 let r = json_read_string(src, vp, mut mut_sb)
@@ -656,6 +774,10 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
                     mut_kind = 0
                 } else if key_is(mut_sb, r.val, "point") {
                     mut_kind = 1
+                } else if key_is(mut_sb, r.val, "spot") {
+                    mut_kind = 2
+                } else if key_is(mut_sb, r.val, "hemisphere") {
+                    mut_kind = 3
                 } else {
                     return BS_ERR_UNSUPPORTED.to_i64()
                 }
@@ -687,6 +809,29 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
                 mut_nx = json_read_bool(src, vp, mut mut_tb)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
                 mut_shadow = mut_tb[0]
+            } else if key_is(mut_kb, kr.val, "layer") {
+                if seen_dup(mut mut_seen, 128u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_layer = mut_ti[0]
+            } else if key_is(mut_kb, kr.val, "innerCos") {
+                if seen_dup(mut mut_seen, 256u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_inner = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "outerCos") {
+                if seen_dup(mut mut_seen, 512u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_outer = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "spotDirection") {
+                if seen_dup(mut mut_seen, 1024u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_f32_array(src, vp, mut mut_spot_dir, 3)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            } else if key_is(mut_kb, kr.val, "groundColor") {
+                if seen_dup(mut mut_seen, 2048u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_f32_array(src, vp, mut mut_ground, 3)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
             } else {
                 mut_nx = json_skip_value(src, vp, 4, 32)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -708,34 +853,51 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 16]) -> i64 {
         mut_q = mut_q + 1u64
     }
     if mut_kind < 0 { return BS_ERR_FORMAT.to_i64() }
-    let mut_spec: [f32; 16] = [0.0; 16]
+    let mut_spec: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     mut_spec[0] = mut_kind.to_f32()
     if mut_kind == 0 {
         mut_spec[1] = mut_dir[0]
         mut_spec[2] = mut_dir[1]
         mut_spec[3] = mut_dir[2]
+    } else if mut_kind == 3 {
+        mut_spec[4] = mut_color[0]
+        mut_spec[5] = mut_color[1]
+        mut_spec[6] = mut_color[2]
+        mut_spec[11] = mut_ground[0]
+        mut_spec[12] = mut_ground[1]
+        mut_spec[13] = mut_ground[2]
     } else {
         mut_spec[1] = mut_pos[0]
         mut_spec[2] = mut_pos[1]
         mut_spec[3] = mut_pos[2]
         mut_spec[8] = mut_range
     }
-    mut_spec[4] = mut_color[0]
-    mut_spec[5] = mut_color[1]
-    mut_spec[6] = mut_color[2]
+    if mut_kind != 3 {
+        mut_spec[4] = mut_color[0]
+        mut_spec[5] = mut_color[1]
+        mut_spec[6] = mut_color[2]
+    }
     mut_spec[7] = mut_intensity
     mut_spec[9] = mut_shadow.to_f32()
-    let tmp: [f32; 16] = [0.0; 16]
+    mut_spec[10] = mut_layer.to_f32()
+    if mut_kind == 2 {
+        mut_spec[11] = mut_spot_dir[0]
+        mut_spec[12] = mut_spot_dir[1]
+        mut_spec[13] = mut_spot_dir[2]
+        mut_spec[14] = mut_inner
+        mut_spec[15] = mut_outer
+    }
+    let tmp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let rc = light_prepare(mut_spec, mut tmp)
     if rc != BS_OK { return rc.to_i64() }
-    for i in 0..16 { spec_out[i] = tmp[i] }
+    for i in 0..24 { spec_out[i] = tmp[i] }
     mut_q.to_i64()
 }
 
 pub struct EntRec {
     has_name: u8
     name_len: u64
-    name_buf: [u8; 256]
+    name_buf: [u8; 64]
     visible: u8
     cast_shadow: u8
     trs: [f32; 10]
@@ -743,13 +905,16 @@ pub struct EntRec {
     mat: i32
     has_body: u8
     body: [f32; 16]
+    is_group: u8
+    parent: i32
+    layer: u32
 }
 
 pub fn ent_rec_new() -> EntRec {
     EntRec {
         has_name: 0,
         name_len: 0u64,
-        name_buf: [0u8; 256],
+        name_buf: [0u8; 64],
         visible: 1,
         cast_shadow: 1,
         trs: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -757,6 +922,9 @@ pub fn ent_rec_new() -> EntRec {
         mat: -1,
         has_body: 0,
         body: [0.0; 16],
+        is_group: 0,
+        parent: -1,
+        layer: 1u32,
     }
 }
 
@@ -842,6 +1010,22 @@ pub fn scene_parse_entity(src: [u8], p: u64, counts: [u32; 10], mut rec: EntRec)
             for i in 0..16 { rec.body[i] = mut_bs[i] }
             rec.has_body = 1
             mut_nx = br.to_u64()
+        } else if key_is(mut_kb, kr.val, "group") {
+            if seen_dup(mut mut_seen, 512u32) { return BS_ERR_FORMAT.to_i64() }
+            mut_nx = json_read_bool(src, vp, mut mut_tb)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            rec.is_group = mut_tb[0]
+        } else if key_is(mut_kb, kr.val, "parent") {
+            if seen_dup(mut mut_seen, 1024u32) { return BS_ERR_FORMAT.to_i64() }
+            mut_nx = json_int_at(src, vp, mut mut_ti)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            rec.parent = mut_ti[0]
+        } else if key_is(mut_kb, kr.val, "layer") {
+            if seen_dup(mut mut_seen, 2048u32) { return BS_ERR_FORMAT.to_i64() }
+            mut_nx = json_int_at(src, vp, mut mut_ti)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            if mut_ti[0] < 0 { return BS_ERR_RANGE.to_i64() }
+            rec.layer = mut_ti[0].to_u32()
         } else {
             mut_nx = json_skip_value(src, vp, 4, 32)
             if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -859,7 +1043,12 @@ pub fn scene_parse_entity(src: [u8], p: u64, counts: [u32; 10], mut rec: EntRec)
         }
         return BS_ERR_FORMAT.to_i64()
     }
-    if rec.mesh < 0 || rec.mat < 0 { return BS_ERR_FORMAT.to_i64() }
+    if rec.mesh < 0 && rec.mat < 0 {
+        rec.is_group = 1
+        rec.cast_shadow = 0
+    } else if rec.mesh < 0 || rec.mat < 0 {
+        return BS_ERR_FORMAT.to_i64()
+    }
     mut_q.to_i64()
 }
 
@@ -1024,7 +1213,11 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
     if mut_q >= src.len() { return BS_ERR_FORMAT }
     let mut_kb: [u8; 128] = [0u8; 128]
     let mut_seen: [u32; 1] = [0u32; 1]
+    let mut_eparent: [i32; 1024] = [-1i32; 1024]
+    let mut_eidx: u64 = 0
     let mut_acc: [u32; 10] = [0u32; 10]
+    let mut_lkind: [u32; 4] = [0u32; 4]
+    let mut_lcap: [u32; 4] = [4u32, 8u32, 8u32, 2u32]
     mut_acc[0] = counts[0]
     mut_acc[1] = counts[1]
     mut_acc[2] = counts[2]
@@ -1047,7 +1240,9 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 let mut_t1: [f32; 1] = [0.0]
                 mut_nx = json_read_number(src, vp, mut mut_t1)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
-                if mut_t1[0] != 1.0 { return BS_ERR_VERSION }
+                if mut_t1[0] == 1.0 {
+                } else if mut_t1[0] == 2.0 {
+                } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
                 let mut_t1: [f32; 1] = [0.0]
@@ -1069,6 +1264,36 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 let r = scene_parse_camera(src, vp, mut mut_cam)
                 if r < 0 { return r.to_i32() }
                 mut_nx = r.to_u64()
+            } else if key_is(mut_kb, kr.val, "cameras") {
+                if seen_dup(mut mut_seen, 4096u32) { return BS_ERR_FORMAT }
+                let vi = json_skip_ws(src, vp)
+                if vi >= src.len() || src[vi] != 91u8 { return BS_ERR_FORMAT }
+                let mut_q2 = json_skip_ws(src, vi + 1u64)
+                if mut_q2 >= src.len() { return BS_ERR_FORMAT }
+                if src[mut_q2] == 93u8 {
+                    mut_nx = mut_q2 + 1u64
+                } else {
+                    let mut_cn: u32 = 0
+                    loop {
+                        let mut_c2: [f32; 17] = [0.0; 17]
+                        let r = scene_parse_cam_v2(src, mut_q2, mut mut_c2)
+                        if r < 0 { return r.to_i32() }
+                        mut_cn += 1u32
+                        if mut_cn > MAX_CAMERAS { return BS_ERR_CAPACITY }
+                        mut_q2 = json_skip_ws(src, r.to_u64())
+                        if mut_q2 >= src.len() { return BS_ERR_FORMAT }
+                        if src[mut_q2] == 44u8 {
+                            mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                            if mut_q2 >= src.len() || src[mut_q2] == 93u8 { return BS_ERR_FORMAT }
+                            continue
+                        }
+                        if src[mut_q2] == 93u8 {
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                        return BS_ERR_FORMAT
+                    }
+                }
             } else if key_is(mut_kb, kr.val, "pulse") {
                 if seen_dup(mut mut_seen, 64u32) { return BS_ERR_FORMAT }
                 let mut_p: [f32; 5] = [0.0; 5]
@@ -1140,16 +1365,16 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                     mut_nx = mut_q2 + 1u64
                 } else {
                     loop {
-                        let mut_lsp: [f32; 16] = [0.0; 16]
+                        let mut_lsp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
                         let r = scene_parse_light(src, mut_q2, mut mut_lsp)
                         if r < 0 { return r.to_i32() }
-                        if mut_lsp[0] == 0.0 {
-                            mut_acc[7] += 1u32
-                            if mut_acc[7] > 1u32 { return BS_ERR_CAPACITY }
-                        } else {
-                            mut_acc[8] += 1u32
-                            if mut_acc[8] > 8u32 { return BS_ERR_CAPACITY }
+                        let lk = mut_lsp[0].to_i32()
+                        if lk < 0 || lk > 3 {
+                            return BS_ERR_FORMAT
                         }
+                        let lku = lk.to_u32().to_u64()
+                        mut_lkind[lku] += 1u32
+                        if mut_lkind[lku] > mut_lcap[lku] { return BS_ERR_CAPACITY }
                         mut_q2 = json_skip_ws(src, r.to_u64())
                         if mut_q2 >= src.len() { return BS_ERR_FORMAT }
                         if src[mut_q2] == 44u8 {
@@ -1177,6 +1402,13 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                         let mut_rec = ent_rec_new()
                         let r = scene_parse_entity(src, mut_q2, mut_acc, mut mut_rec)
                         if r < 0 { return r.to_i32() }
+                        if mut_eidx >= MAX_ENTITIES { return BS_ERR_CAPACITY }
+                        mut_eparent[mut_eidx] = mut_rec.parent
+                        if mut_rec.parent >= 0 {
+                            if mut_rec.parent == mut_eidx.to_i32() { return BS_ERR_STATE }
+                            if mut_rec.has_body != 0 { return BS_ERR_STATE }
+                        }
+                        mut_eidx += 1u64
                         if mut_rec.has_body != 0 {
                             mut_acc[4] += 1u32
                             if mut_acc[4] > MAX_BODIES { return BS_ERR_CAPACITY }
@@ -1218,6 +1450,18 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
     let tail = json_skip_ws(src, mut_q)
     if tail != src.len() { return BS_ERR_FORMAT }
     if (mut_seen[0] & 1u32) == 0u32 || (mut_seen[0] & 2u32) == 0u32 { return BS_ERR_FORMAT }
+    for i in 0..mut_eidx {
+        let p0 = mut_eparent[i]
+        if p0 < 0 { continue }
+        if p0.to_u32().to_u64() >= mut_eidx { return BS_ERR_RANGE }
+        let mut_cur = p0
+        let mut_steps: u64 = 0
+        while mut_cur >= 0 {
+            mut_steps += 1
+            if mut_steps > 64u64 || mut_cur == i.to_i32() { return BS_ERR_STATE }
+            mut_cur = mut_eparent[mut_cur.to_u32().to_u64()]
+        }
+    }
     BS_OK
 }
 
@@ -1226,7 +1470,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
 /// 検証済みシーンを空の World へ適用する。
 pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
     let mut_kb: [u8; 128] = [0u8; 128]
-    for mut_pass in 0..5u64 {
+    for mut_pass in 0..7u64 {
         let mut_i = json_skip_ws(src, 0)
         if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
         let mut_q = json_skip_ws(src, mut_i + 1u64)
@@ -1257,16 +1501,66 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                     let mut_cam: [f32; 10] = [0.0; 10]
                     let r = scene_parse_camera(src, vp, mut mut_cam)
                     if r < 0 { return r.to_i32() }
-                    w.cam_target = math.Vec3.new(clampf(mut_cam[0], -1000.0, 1000.0), clampf(mut_cam[1], -1000.0, 1000.0), clampf(mut_cam[2], -1000.0, 1000.0))
-                    w.cam_yaw = mut_cam[3]
-                    w.cam_pitch = clampf(mut_cam[4], -1.5, 1.5)
-                    w.cam_distance = clampf(mut_cam[5], 0.1, 1000.0)
-                    w.cam_fov = clampf(mut_cam[6], 0.05, 3.0)
-                    w.cam_near = clampf(mut_cam[7], 0.001, 100.0)
-                    w.cam_far = clampf(mut_cam[8], w.cam_near + 0.001, 10000.0)
-                    w.cam_auto = 0
-                    if mut_cam[9] != 0.0 { w.cam_auto = 1 }
+                    let cs = w.cam_active_slot()
+                    w.cam_targets[cs] = math.Vec3.new(clampf(mut_cam[0], -1000.0, 1000.0), clampf(mut_cam[1], -1000.0, 1000.0), clampf(mut_cam[2], -1000.0, 1000.0))
+                    w.cam_yaw[cs] = mut_cam[3]
+                    w.cam_pitch[cs] = clampf(mut_cam[4], -1.5, 1.5)
+                    w.cam_distance[cs] = clampf(mut_cam[5], 0.1, 1000.0)
+                    w.cam_fov[cs] = clampf(mut_cam[6], 0.05, 3.0)
+                    w.cam_near[cs] = clampf(mut_cam[7], 0.001, 100.0)
+                    w.cam_far[cs] = clampf(mut_cam[8], w.cam_near[cs] + 0.001, 10000.0)
+                    w.cam_auto[cs] = 0
+                    if mut_cam[9] != 0.0 { w.cam_auto[cs] = 1 }
                     mut_nx = r.to_u64()
+                } else if key_is(mut_kb, kr.val, "cameras") {
+                    for i in 0..MAX_CAMERAS { w.cam_used[i] = 0 }
+                    w.cam_count = 0
+                    w.cam_active_idx = 0
+                    let vi = json_skip_ws(src, vp)
+                    let mut_q2 = json_skip_ws(src, vi + 1u64)
+                    if src[mut_q2] == 93u8 {
+                        w.camera_defaults()
+                        mut_nx = mut_q2 + 1u64
+                    } else {
+                        let mut_last: i32 = 0
+                        let mut_first = true
+                        loop {
+                            let mut_c2: [f32; 17] = [0.0; 17]
+                            let r = scene_parse_cam_v2(src, mut_q2, mut mut_c2)
+                            if r < 0 { return r.to_i32() }
+                            let ck = mut_c2[0].to_i32()
+                            let cl = mut_c2[1].to_i32().to_u32()
+                            let s2 = w.camera_add(ck.to_u32(), cl)
+                            if s2 < 0 { return s2 }
+                            let su = s2.to_u32().to_u64()
+                            if ck == 0 {
+                                w.cam_targets[su] = math.Vec3.new(mut_c2[2], mut_c2[3], mut_c2[4])
+                                w.cam_yaw[su] = mut_c2[8]
+                                w.cam_pitch[su] = mut_c2[9]
+                                w.cam_distance[su] = mut_c2[10]
+                                w.cam_fov[su] = mut_c2[11]
+                                w.cam_near[su] = mut_c2[12]
+                                w.cam_far[su] = mut_c2[13]
+                                w.cam_auto[su] = 0
+                                if mut_c2[15] != 0.0 { w.cam_auto[su] = 1 }
+                            } else {
+                                let rc_t = w.camera_set_transform(s2, mut_c2[5], mut_c2[6], mut_c2[7], mut_c2[2], mut_c2[3], mut_c2[4], mut_c2[11], mut_c2[12], mut_c2[13], mut_c2[14])
+                                if rc_t < 0 { return rc_t }
+                            }
+                            if mut_first { mut_last = s2 }
+                            if mut_c2[16] != 0.0 { mut_last = s2 }
+                            mut_first = false
+                            mut_q2 = json_skip_ws(src, r.to_u64())
+                            if src[mut_q2] == 44u8 {
+                                mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                                continue
+                            }
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                        let rc_a = w.camera_set_active(mut_last)
+                        if rc_a < 0 { return rc_a }
+                    }
                 } else if key_is(mut_kb, kr.val, "pulse") {
                     let mut_p: [f32; 5] = [0.0; 5]
                     let r = scene_parse_pulse(src, vp, counts[2], mut mut_p)
@@ -1339,11 +1633,84 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                         mut_nx = mut_q2 + 1u64
                     } else {
                         loop {
-                            let mut_lsp: [f32; 16] = [0.0; 16]
+                            let mut_lsp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
                             let r = scene_parse_light(src, mut_q2, mut mut_lsp)
                             if r < 0 { return r.to_i32() }
                             let rc = w.light_add(mut_lsp)
                             if rc < 0 { return rc }
+                            mut_q2 = json_skip_ws(src, r.to_u64())
+                            if src[mut_q2] == 44u8 {
+                                mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                                continue
+                            }
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                    }
+                } else {
+                    mut_nx = json_skip_value(src, vp, 1, 32)
+                }
+            } else if mut_pass == 4u64 {
+                if key_is(mut_kb, kr.val, "entities") {
+                    let vi = json_skip_ws(src, vp)
+                    let mut_q2 = json_skip_ws(src, vi + 1u64)
+                    if src[mut_q2] == 93u8 {
+                        mut_nx = mut_q2 + 1u64
+                    } else {
+                        loop {
+                            let mut_rec = ent_rec_new()
+                            let r = scene_parse_entity(src, mut_q2, counts, mut mut_rec)
+                            if r < 0 { return r.to_i32() }
+                            let mut_ent = 0
+                            if mut_rec.is_group != 0 {
+                                mut_ent = w.entity_add_group()
+                            } else {
+                                mut_ent = w.entity_add(mut_rec.mesh, mut_rec.mat)
+                            }
+                            let e = mut_ent
+                            if e < 0 { return e }
+                            let rc = w.entity_set_transform(e, mut_rec.trs)
+                            if rc < 0 { return rc }
+                            let mut_cs = mut_rec.cast_shadow
+                            if mut_rec.is_group != 0 { mut_cs = 0 }
+                            let rc_f = w.entity_set_flags(e, mut_rec.visible.to_u32(), mut_cs.to_u32())
+                            if rc_f < 0 { return rc_f }
+                            let rc_l = w.entity_set_layer(e, mut_rec.layer)
+                            if rc_l < 0 { return rc_l }
+                            if mut_rec.has_name != 0 {
+                                let mut_tn = utf8_truncate_len(mut_rec.name_buf, mut_rec.name_len)
+                                let rc_n = w.entity_set_name(e, mut_rec.name_buf[0..mut_tn])
+                                if rc_n < 0 { return rc_n }
+                            }
+                            mut_q2 = json_skip_ws(src, r.to_u64())
+                            if src[mut_q2] == 44u8 {
+                                mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
+                                continue
+                            }
+                            mut_nx = mut_q2 + 1u64
+                            break
+                        }
+                    }
+                } else {
+                    mut_nx = json_skip_value(src, vp, 1, 32)
+                }
+            } else if mut_pass == 5u64 {
+                if key_is(mut_kb, kr.val, "entities") {
+                    let vi = json_skip_ws(src, vp)
+                    let mut_q2 = json_skip_ws(src, vi + 1u64)
+                    if src[mut_q2] == 93u8 {
+                        mut_nx = mut_q2 + 1u64
+                    } else {
+                        let mut_ei: i32 = 0
+                        loop {
+                            let mut_rec = ent_rec_new()
+                            let r = scene_parse_entity(src, mut_q2, counts, mut mut_rec)
+                            if r < 0 { return r.to_i32() }
+                            if mut_rec.parent >= 0 {
+                                let rc_p = w.entity_set_parent(mut_ei, mut_rec.parent)
+                                if rc_p < 0 { return rc_p }
+                            }
+                            mut_ei += 1
                             mut_q2 = json_skip_ws(src, r.to_u64())
                             if src[mut_q2] == 44u8 {
                                 mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
@@ -1363,25 +1730,16 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                     if src[mut_q2] == 93u8 {
                         mut_nx = mut_q2 + 1u64
                     } else {
+                        let mut_ei: i32 = 0
                         loop {
                             let mut_rec = ent_rec_new()
                             let r = scene_parse_entity(src, mut_q2, counts, mut mut_rec)
                             if r < 0 { return r.to_i32() }
-                            let e = w.entity_add(mut_rec.mesh, mut_rec.mat)
-                            if e < 0 { return e }
-                            let rc = w.entity_set_transform(e, mut_rec.trs)
-                            if rc < 0 { return rc }
-                            let rc_f = w.entity_set_flags(e, mut_rec.visible.to_u32(), mut_rec.cast_shadow.to_u32())
-                            if rc_f < 0 { return rc_f }
-                            if mut_rec.has_name != 0 {
-                                let mut_tn = utf8_truncate_len(mut_rec.name_buf, mut_rec.name_len)
-                                let rc_n = w.entity_set_name(e, mut_rec.name_buf[0..mut_tn])
-                                if rc_n < 0 { return rc_n }
-                            }
                             if mut_rec.has_body != 0 {
-                                let rc_b = w.entity_set_body(e, mut_rec.body)
+                                let rc_b = w.entity_set_body(mut_ei, mut_rec.body)
                                 if rc_b < 0 { return rc_b }
                             }
+                            mut_ei += 1
                             mut_q2 = json_skip_ws(src, r.to_u64())
                             if src[mut_q2] == 44u8 {
                                 mut_q2 = json_skip_ws(src, mut_q2 + 1u64)
@@ -1481,7 +1839,15 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
     let mut_cap = out.len()
     if mut_cap > MAX_SCENE_BYTES { mut_cap = MAX_SCENE_BYTES }
     let wr = wr_new(mut_cap)
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":1")
+    let mut_map: [i32; 1024] = [-1i32; 1024]
+    let mut_saved: u64 = 0
+    for i in 0..w.entity_count.to_u64() {
+        if w.ent_active[i] != 0 {
+            mut_map[i] = mut_saved.to_i32()
+            mut_saved += 1u64
+        }
+    }
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":2")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")
@@ -1493,27 +1859,74 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
     wr_put(mut wr, mut out, "],\"restitutionScale\":")
     wr_f32(mut wr, mut out, w.restitution_scale)
 
+    let cs0 = w.cam_active_slot()
     wr_put(mut wr, mut out, ",\"camera\":{\"target\":[")
-    wr_f32(mut wr, mut out, w.cam_target.x)
+    wr_f32(mut wr, mut out, w.cam_targets[cs0].x)
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.cam_target.y)
+    wr_f32(mut wr, mut out, w.cam_targets[cs0].y)
     wr_put(mut wr, mut out, ",")
-    wr_f32(mut wr, mut out, w.cam_target.z)
+    wr_f32(mut wr, mut out, w.cam_targets[cs0].z)
     wr_put(mut wr, mut out, "],\"yaw\":")
-    wr_f32(mut wr, mut out, w.cam_yaw)
+    wr_f32(mut wr, mut out, w.cam_yaw[cs0])
     wr_put(mut wr, mut out, ",\"pitch\":")
-    wr_f32(mut wr, mut out, w.cam_pitch)
+    wr_f32(mut wr, mut out, w.cam_pitch[cs0])
     wr_put(mut wr, mut out, ",\"distance\":")
-    wr_f32(mut wr, mut out, w.cam_distance)
+    wr_f32(mut wr, mut out, w.cam_distance[cs0])
     wr_put(mut wr, mut out, ",\"fovY\":")
-    wr_f32(mut wr, mut out, w.cam_fov)
+    wr_f32(mut wr, mut out, w.cam_fov[cs0])
     wr_put(mut wr, mut out, ",\"near\":")
-    wr_f32(mut wr, mut out, w.cam_near)
+    wr_f32(mut wr, mut out, w.cam_near[cs0])
     wr_put(mut wr, mut out, ",\"far\":")
-    wr_f32(mut wr, mut out, w.cam_far)
+    wr_f32(mut wr, mut out, w.cam_far[cs0])
     wr_put(mut wr, mut out, ",\"auto\":")
-    wr_bool(mut wr, mut out, w.cam_auto != 0)
-    wr_put(mut wr, mut out, "}")
+    wr_bool(mut wr, mut out, w.cam_auto[cs0] != 0)
+    wr_put(mut wr, mut out, "},\"cameras\":[")
+    let mut_cfirst = true
+    for i in 0..MAX_CAMERAS {
+        if w.cam_used[i] == 0 { continue }
+        if !mut_cfirst { wr_put(mut wr, mut out, ",") }
+        mut_cfirst = false
+        let kd = w.cam_kind[i]
+        wr_put(mut wr, mut out, "{\"kind\":\"")
+        if kd == 0u8 { wr_put(mut wr, mut out, "orbit") }
+        else if kd == 1u8 { wr_put(mut wr, mut out, "perspective") }
+        else { wr_put(mut wr, mut out, "orthographic") }
+        wr_put(mut wr, mut out, "\",\"layer\":")
+        wr_u64(mut wr, mut out, w.cam_layers[i].to_u64())
+        wr_put(mut wr, mut out, ",\"target\":[")
+        wr_f32(mut wr, mut out, w.cam_targets[i].x)
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, w.cam_targets[i].y)
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, w.cam_targets[i].z)
+        wr_put(mut wr, mut out, "],\"position\":[")
+        let ce = w.cam_slot_eye(i)
+        wr_f32(mut wr, mut out, ce.x)
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, ce.y)
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, ce.z)
+        wr_put(mut wr, mut out, "],\"yaw\":")
+        wr_f32(mut wr, mut out, w.cam_yaw[i])
+        wr_put(mut wr, mut out, ",\"pitch\":")
+        wr_f32(mut wr, mut out, w.cam_pitch[i])
+        wr_put(mut wr, mut out, ",\"distance\":")
+        wr_f32(mut wr, mut out, w.cam_distance[i])
+        wr_put(mut wr, mut out, ",\"fovY\":")
+        wr_f32(mut wr, mut out, w.cam_fov[i])
+        wr_put(mut wr, mut out, ",\"near\":")
+        wr_f32(mut wr, mut out, w.cam_near[i])
+        wr_put(mut wr, mut out, ",\"far\":")
+        wr_f32(mut wr, mut out, w.cam_far[i])
+        wr_put(mut wr, mut out, ",\"orthoHeight\":")
+        wr_f32(mut wr, mut out, w.cam_ortho_h[i])
+        wr_put(mut wr, mut out, ",\"auto\":")
+        wr_bool(mut wr, mut out, w.cam_auto[i] != 0)
+        wr_put(mut wr, mut out, ",\"active\":")
+        wr_bool(mut wr, mut out, w.cam_active_idx == i.to_u32())
+        wr_put(mut wr, mut out, "}")
+    }
+    wr_put(mut wr, mut out, "]")
 
     let mut_saved_pulse: i64 = -1
     let mut_k = 0u64
@@ -1548,7 +1961,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         if i > 0u64 { wr_put(mut wr, mut out, ",") }
         wr_put(mut wr, mut out, "{\"name\":")
         let n = w.mesh_name_len[i].to_u64()
-        let base = i * 48u64
+        let base = i * MAX_NAME_BYTES
         wr_str_n(mut wr, mut out, w.mesh_names[base..base + n], n)
         wr_put(mut wr, mut out, ",\"vertices\":\"")
         let mut_enc = b64e_new()
@@ -1586,22 +1999,48 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         mut_lfirst = false
         let v = w.light_vec[i]
         let c = w.light_color[i]
-        if w.light_kind[i] == 0u8 {
-            wr_put(mut wr, mut out, "{\"kind\":\"directional\",\"direction\":[")
+        let kd = w.light_kind[i]
+        wr_put(mut wr, mut out, "{\"kind\":\"")
+        if kd == 0u8 {
+            wr_put(mut wr, mut out, "directional\",\"direction\":[")
             wr_f32(mut wr, mut out, v.x)
             wr_put(mut wr, mut out, ",")
             wr_f32(mut wr, mut out, v.y)
             wr_put(mut wr, mut out, ",")
             wr_f32(mut wr, mut out, v.z)
+            wr_put(mut wr, mut out, "]")
+        } else if kd == 1u8 {
+            wr_put(mut wr, mut out, "point\",\"position\":[")
+            wr_f32(mut wr, mut out, v.x)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, v.y)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, v.z)
+            wr_put(mut wr, mut out, "]")
+        } else if kd == 2u8 {
+            wr_put(mut wr, mut out, "spot\",\"position\":[")
+            wr_f32(mut wr, mut out, v.x)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, v.y)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, v.z)
+            wr_put(mut wr, mut out, "],\"spotDirection\":[")
+            wr_f32(mut wr, mut out, w.light_aux[i].x)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, w.light_aux[i].y)
+            wr_put(mut wr, mut out, ",")
+            wr_f32(mut wr, mut out, w.light_aux[i].z)
+            wr_put(mut wr, mut out, "]")
         } else {
-            wr_put(mut wr, mut out, "{\"kind\":\"point\",\"position\":[")
-            wr_f32(mut wr, mut out, v.x)
+            wr_put(mut wr, mut out, "hemisphere\",\"groundColor\":[")
+            wr_f32(mut wr, mut out, w.light_aux[i].x)
             wr_put(mut wr, mut out, ",")
-            wr_f32(mut wr, mut out, v.y)
+            wr_f32(mut wr, mut out, w.light_aux[i].y)
             wr_put(mut wr, mut out, ",")
-            wr_f32(mut wr, mut out, v.z)
+            wr_f32(mut wr, mut out, w.light_aux[i].z)
+            wr_put(mut wr, mut out, "]")
         }
-        wr_put(mut wr, mut out, "],\"color\":[")
+        wr_put(mut wr, mut out, ",\"color\":[")
         wr_f32(mut wr, mut out, c.x)
         wr_put(mut wr, mut out, ",")
         wr_f32(mut wr, mut out, c.y)
@@ -1613,6 +2052,12 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         wr_f32(mut wr, mut out, w.light_range[i])
         wr_put(mut wr, mut out, ",\"castsShadow\":")
         wr_bool(mut wr, mut out, w.light_shadow[i] != 0)
+        wr_put(mut wr, mut out, ",\"layer\":")
+        wr_u64(mut wr, mut out, w.light_layer[i].to_u64())
+        wr_put(mut wr, mut out, ",\"innerCos\":")
+        wr_f32(mut wr, mut out, w.light_inner[i])
+        wr_put(mut wr, mut out, ",\"outerCos\":")
+        wr_f32(mut wr, mut out, w.light_outer[i])
         wr_put(mut wr, mut out, "}")
     }
     wr_put(mut wr, mut out, "]")
@@ -1625,7 +2070,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         mut_efirst = false
         wr_put(mut wr, mut out, "{\"name\":")
         let n = w.ent_name_len[i].to_u64()
-        let base = i * 48u64
+        let base = i * MAX_NAME_BYTES
         wr_str_n(mut wr, mut out, w.ent_names[base..base + n], n)
         wr_put(mut wr, mut out, ",\"visible\":")
         wr_bool(mut wr, mut out, w.ent_visible[i] != 0)
@@ -1651,10 +2096,23 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         wr_f32(mut wr, mut out, w.ent_scale[i].y)
         wr_put(mut wr, mut out, ",")
         wr_f32(mut wr, mut out, w.ent_scale[i].z)
-        wr_put(mut wr, mut out, "],\"mesh\":")
-        wr_u64(mut wr, mut out, w.ent_mesh[i].to_u64())
-        wr_put(mut wr, mut out, ",\"material\":")
-        wr_u64(mut wr, mut out, w.ent_mat[i].to_u64())
+        wr_put(mut wr, mut out, "],\"layer\":")
+        wr_u64(mut wr, mut out, w.ent_layer[i].to_u64())
+        wr_put(mut wr, mut out, ",\"parent\":")
+        let pv = w.ent_parent[i]
+        if pv < 0 {
+            wr_i64(mut wr, mut out, -1)
+        } else {
+            wr_i64(mut wr, mut out, mut_map[pv.to_u32().to_u64()].to_i64())
+        }
+        if w.ent_has_mesh[i] == 0 {
+            wr_put(mut wr, mut out, ",\"group\":true")
+        } else {
+            wr_put(mut wr, mut out, ",\"mesh\":")
+            wr_u64(mut wr, mut out, w.ent_mesh[i].to_u64())
+            wr_put(mut wr, mut out, ",\"material\":")
+            wr_u64(mut wr, mut out, w.ent_mat[i].to_u64())
+        }
         let b = w.ent_body[i]
         if b >= 0 {
             let bs = b.to_u32().to_u64()

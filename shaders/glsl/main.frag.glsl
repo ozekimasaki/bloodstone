@@ -27,24 +27,38 @@ uniform vec3 u_ambient_sky;
 uniform vec3 u_ambient_ground;
 uniform float u_ambient_intensity;
 
-uniform mat4 u_shadow_view_proj;
-uniform sampler2D u_shadow_map;
-uniform vec2 u_shadow_texel;
-uniform float u_shadow_normal_bias;
-uniform float u_shadow_depth_bias;
-uniform int u_shadow_light;
+uniform int u_shadow_count;
+uniform mat4 u_shadow_vp[2];
+uniform vec4 u_shadow_texel[2];
+uniform sampler2D u_shadow_map0;
+uniform sampler2D u_shadow_map1;
 
-uniform int u_dir_shadow;
-uniform int u_has_dir;
-uniform vec3 u_dir_direction;
-uniform vec3 u_dir_color;
-uniform float u_dir_intensity;
+uniform int u_dir_count;
+uniform vec3 u_dir_direction[4];
+uniform vec3 u_dir_color[4];
+uniform float u_dir_intensity[4];
+uniform int u_dir_shadow[4];
 
 uniform int u_point_count;
 uniform vec3 u_point_pos[8];
 uniform vec3 u_point_color[8];
 uniform float u_point_intensity[8];
 uniform float u_point_range[8];
+
+uniform int u_spot_count;
+uniform vec3 u_spot_pos[8];
+uniform vec3 u_spot_dir[8];
+uniform vec3 u_spot_color[8];
+uniform float u_spot_intensity[8];
+uniform float u_spot_range[8];
+uniform float u_spot_inner[8];
+uniform float u_spot_outer[8];
+uniform int u_spot_shadow[8];
+
+uniform int u_hemi_count;
+uniform vec3 u_hemi_sky[2];
+uniform vec3 u_hemi_ground[2];
+uniform float u_hemi_intensity[2];
 
 uniform int u_view_mode;
 uniform int u_mat_kind;
@@ -70,11 +84,13 @@ vec3 finalize_lit(vec3 linear_color, vec2 pixel_coord) {
     return color;
 }
 
-float eval_shadow(vec3 world_pos, vec3 N) {
-    if (u_shadow_light < 0) {
+float eval_shadow(int slot, vec3 world_pos, vec3 N) {
+    if (slot < 0 || slot >= u_shadow_count || slot >= 2) {
         return 1.0;
     }
-    vec4 sp = u_shadow_view_proj * vec4(world_pos + N * u_shadow_normal_bias, 1.0);
+    mat4 svp = u_shadow_vp[slot];
+    vec4 texel = u_shadow_texel[slot];
+    vec4 sp = svp * vec4(world_pos + N * texel.z, 1.0);
     vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
     if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
         return 1.0;
@@ -82,9 +98,9 @@ float eval_shadow(vec3 world_pos, vec3 N) {
     float sum = 0.0;
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
-            vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * u_shadow_texel;
-            float stored = texture(u_shadow_map, sample_uv).r;
-            sum += (stored + u_shadow_depth_bias < uvz.z) ? 0.0 : 1.0;
+            vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * texel.xy;
+            float stored = slot == 0 ? texture(u_shadow_map0, sample_uv).r : texture(u_shadow_map1, sample_uv).r;
+            sum += (stored + texel.w < uvz.z) ? 0.0 : 1.0;
         }
     }
     return sum / 9.0;
@@ -147,6 +163,46 @@ vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color,
     return sum;
 }
 
+vec3 eval_spot_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        if (i >= u_spot_count) {
+            break;
+        }
+        vec3 to_light = u_spot_pos[i] - world_pos;
+        float dist = length(to_light);
+        float range = u_spot_range[i];
+        float atten = 0.0;
+        if (dist < range) {
+            float ratio = dist / range;
+            float ratio2 = ratio * ratio;
+            float falloff = 1.0 - ratio2 * ratio2;
+            atten = falloff * falloff / (dist * dist + 0.25);
+        }
+        if (atten <= 0.0) {
+            continue;
+        }
+        vec3 L = to_light / max(dist, 1e-6);
+        float c = dot(-L, u_spot_dir[i]);
+        float inner = u_spot_inner[i];
+        float outer = u_spot_outer[i];
+        float t = clamp((c - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
+        float cone = t * t * (3.0 - 2.0 * t);
+        if (cone <= 0.0) {
+            continue;
+        }
+        float ndl = clamp(dot(N, L), 0.0, 1.0);
+        if (ndl <= 0.0) {
+            continue;
+        }
+        vec3 H = half_vector(L, V, N);
+        float shadow = eval_shadow(u_spot_shadow[i], world_pos, N);
+        vec3 radiance = u_spot_color[i] * u_spot_intensity[i] * atten * cone * shadow;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+    }
+    return sum;
+}
+
 vec3 eval_ambient(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, float rough) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     vec3 hemi = mix(u_ambient_ground, u_ambient_sky, 0.5 + 0.5 * N.y) * u_ambient_intensity;
@@ -154,6 +210,22 @@ vec3 eval_ambient(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, floa
     vec3 ambient_diff = (1.0 - f_amb) * (1.0 - metallic) * base_color * hemi;
     vec3 ambient_spec = f_amb * hemi * (1.0 - rough * 0.7);
     return ambient_diff + ambient_spec;
+}
+
+vec3 eval_hemi_lights(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, float rough) {
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 2; i++) {
+        if (i >= u_hemi_count) {
+            break;
+        }
+        vec3 hemi = mix(u_hemi_ground[i], u_hemi_sky[i], 0.5 + 0.5 * N.y) * u_hemi_intensity[i];
+        vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+        vec3 ambient_diff = (1.0 - f_amb) * (1.0 - metallic) * base_color * hemi;
+        vec3 ambient_spec = f_amb * hemi * (1.0 - rough * 0.7);
+        sum += ambient_diff + ambient_spec;
+    }
+    return sum;
 }
 
 void eval_material_kind(int kind, vec3 world_pos, vec3 N, vec3 V, inout vec3 base_color, out vec3 emissive_term) {
@@ -209,12 +281,12 @@ void main() {
         frag_color = vec4(N * 0.5 + 0.5, 1.0);
         return;
     }
-    float shadow = 1.0;
-    if (u_dir_shadow == 1) {
-        shadow = eval_shadow(world_pos, N);
-    }
     if (u_view_mode == 3) {
-        frag_color = vec4(vec3(shadow), 1.0);
+        float s0 = 1.0;
+        if (u_shadow_count > 0) {
+            s0 = eval_shadow(0, world_pos, N);
+        }
+        frag_color = vec4(vec3(s0), 1.0);
         return;
     }
 
@@ -227,17 +299,23 @@ void main() {
     vec3 f0 = mix(vec3(F0_DIELECTRIC), base_color, metallic);
 
     vec3 direct = vec3(0.0);
-    if (u_has_dir == 1) {
-        vec3 L = u_dir_direction;
+    for (int i = 0; i < 4; i++) {
+        if (i >= u_dir_count) {
+            break;
+        }
+        vec3 L = u_dir_direction[i];
         float ndl = clamp(dot(N, L), 0.0, 1.0);
         if (ndl > 0.0) {
             vec3 H = half_vector(L, V, N);
-            vec3 radiance = u_dir_color * u_dir_intensity * shadow;
+            float shadow = eval_shadow(u_dir_shadow[i], world_pos, N);
+            vec3 radiance = u_dir_color[i] * u_dir_intensity[i] * shadow;
             direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
         }
     }
     direct += eval_point_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha);
+    direct += eval_spot_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha);
     vec3 ambient = eval_ambient(N, V, f0, base_color, metallic, rough);
+    ambient += eval_hemi_lights(N, V, f0, base_color, metallic, rough);
     vec3 linear_color = direct + ambient + emissive_term;
     frag_color = vec4(finalize_lit(linear_color, gl_FragCoord.xy), 1.0);
 }

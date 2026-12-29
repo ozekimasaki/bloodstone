@@ -292,7 +292,7 @@ pub fn World.mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name:
 
 /// メッシュ表と頂点・インデックスを空にする。
 pub fn World.mesh_clear_all(mut w: World) {
-    for i in 0..32 {
+    for i in 0..MAX_MESHES {
         w.mesh_v_off[i] = 0
         w.mesh_i_off[i] = 0
         w.mesh_v_count[i] = 0
@@ -300,7 +300,7 @@ pub fn World.mesh_clear_all(mut w: World) {
         w.mesh_min[i] = math.Vec3.ZERO
         w.mesh_max[i] = math.Vec3.ZERO
         w.mesh_name_len[i] = 0
-        for j in 0..48 { w.mesh_names[i * 48 + j] = 0 }
+        for j in 0..MAX_NAME_BYTES { w.mesh_names[i * MAX_NAME_BYTES + j] = 0 }
     }
     w.mesh_count = 0
     w.vert_total = 0

@@ -34,5 +34,26 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.mesh_count = bs_mesh_count;
     bs_api.mesh_info = bs_mesh_info;
     bs_api.mesh_read = bs_mesh_read;
+    bs_api.abi_version = bs_abi_version;
+    bs_api.abi_info = bs_abi_info;
+    bs_api.material_revision = bs_material_revision;
+    bs_api.material_count = bs_material_count;
+    bs_api.material_read = bs_material_read;
+    bs_api.entity_world_matrix = bs_entity_world_matrix;
+    bs_api.entity_add_group = bs_entity_add_group;
+    bs_api.entity_set_parent = bs_entity_set_parent;
+    bs_api.entity_parent = bs_entity_parent;
+    bs_api.entity_layer = bs_entity_layer;
+    bs_api.entity_set_layer = bs_entity_set_layer;
+    bs_api.camera_add = bs_camera_add;
+    bs_api.camera_remove = bs_camera_remove;
+    bs_api.camera_set_active = bs_camera_set_active;
+    bs_api.camera_active = bs_camera_active;
+    bs_api.camera_count = bs_camera_count;
+    bs_api.camera_set_layers = bs_camera_set_layers;
+    bs_api.camera_set_transform = bs_camera_set_transform;
+    bs_api.camera_set_ortho = bs_camera_set_ortho;
+    bs_api.camera_info = bs_camera_info;
+    bs_api.camera_reset = bs_camera_reset;
     return 0;
 }

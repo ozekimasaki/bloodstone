@@ -4,6 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.blood/bin:$PATH"
+# debug テストは World (約 3.5MB) の値渡しコピーが積層するため、スタック上限を引き上げる
+ulimit -s 65520 2>/dev/null || true
 EXPECTED_BLOOD="0.0.22"
 
 step() { printf '\n==================== %s ====================\n' "$1"; }

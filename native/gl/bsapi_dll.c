@@ -86,6 +86,27 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(mesh_count, bs_mesh_count);
     BSG_DLL_LOAD(mesh_info, bs_mesh_info);
     BSG_DLL_LOAD(mesh_read, bs_mesh_read);
+    BSG_DLL_LOAD(abi_version, bs_abi_version);
+    BSG_DLL_LOAD(abi_info, bs_abi_info);
+    BSG_DLL_LOAD(material_revision, bs_material_revision);
+    BSG_DLL_LOAD(material_count, bs_material_count);
+    BSG_DLL_LOAD(material_read, bs_material_read);
+    BSG_DLL_LOAD(entity_world_matrix, bs_entity_world_matrix);
+    BSG_DLL_LOAD(entity_add_group, bs_entity_add_group);
+    BSG_DLL_LOAD(entity_set_parent, bs_entity_set_parent);
+    BSG_DLL_LOAD(entity_parent, bs_entity_parent);
+    BSG_DLL_LOAD(entity_layer, bs_entity_layer);
+    BSG_DLL_LOAD(entity_set_layer, bs_entity_set_layer);
+    BSG_DLL_LOAD(camera_add, bs_camera_add);
+    BSG_DLL_LOAD(camera_remove, bs_camera_remove);
+    BSG_DLL_LOAD(camera_set_active, bs_camera_set_active);
+    BSG_DLL_LOAD(camera_active, bs_camera_active);
+    BSG_DLL_LOAD(camera_count, bs_camera_count);
+    BSG_DLL_LOAD(camera_set_layers, bs_camera_set_layers);
+    BSG_DLL_LOAD(camera_set_transform, bs_camera_set_transform);
+    BSG_DLL_LOAD(camera_set_ortho, bs_camera_set_ortho);
+    BSG_DLL_LOAD(camera_info, bs_camera_info);
+    BSG_DLL_LOAD(camera_reset, bs_camera_reset);
 #undef BSG_DLL_LOAD
     return 0;
 }

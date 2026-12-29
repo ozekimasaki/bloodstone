@@ -135,14 +135,18 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (bs_entity_read(world, selection, e, sizeof(e) / sizeof(e[0])) != 0) {
         return false;
     }
-    if (e[0] < 0.5f) {
+    if (e[0] < 0.5f || e[33] < 0.5f) {
         return false;
     }
     float info[8];
     if (bs_mesh_info(world, (int32_t)e[1], info, 8) != 0) {
         return false;
     }
-    simd_float4x4 model = bs_model_from_trs(e + 8, e + 11, e + 15);
+    float modelCols[16];
+    if (bs_entity_world_matrix(world, selection, modelCols, 16) != 0) {
+        return false;
+    }
+    simd_float4x4 model = bs_mat4_from_cols(modelCols);
     float minv[3] = { INFINITY, INFINITY, INFINITY };
     float maxv[3] = { -INFINITY, -INFINITY, -INFINITY };
     for (int c = 0; c < 8; c++) {
@@ -190,7 +194,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLDepthStencilState> _depthShadow;
     id<MTLDepthStencilState> _depthMain;
     id<MTLDepthStencilState> _depthLine;
-    id<MTLTexture> _shadowTexture;
+    id<MTLTexture> _shadowTexture[BS_FRAME_MAX_SHADOWS];
     MTLPixelFormat _colorPixelFormat;
     NSUInteger _sampleCount;
 
@@ -200,14 +204,18 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t _meshCount;
     uint32_t _meshRevision;
     BOOL _meshesValid;
-    MTLRenderPassDescriptor *_shadowPass;
+    MTLRenderPassDescriptor *_shadowPass[BS_FRAME_MAX_SHADOWS];
     BOOL _shadowCacheValid;
-    int _shadowCacheIndex;
+    int _shadowCacheCount;
     uint32_t _shadowCacheSceneRevision;
     uint32_t _shadowCacheMeshRevision;
-    int _shadowCacheInstanceCount;
-    float _shadowCacheVP[16];
-    int _shadowCacheMesh[BS_FRAME_MAX_INSTANCES];
+    uint32_t _shadowCacheMaterialRevision;
+    float _shadowCacheVP[BS_FRAME_MAX_SHADOWS * 16];
+    float _shadowCacheTexel[BS_FRAME_MAX_SHADOWS * 4];
+    int _shadowCacheCasterCount;
+    int _shadowCacheCasterMesh[BS_FRAME_MAX_INSTANCES];
+    int _shadowCacheCasterMat[BS_FRAME_MAX_INSTANCES];
+    int _shadowCacheCasterFlag[BS_FRAME_MAX_INSTANCES];
     float _shadowCacheModels[BS_FRAME_MAX_INSTANCES * 16];
     uint64_t _shadowPasses;
     uint64_t _shadowSkips;
@@ -306,20 +314,22 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                                                        mipmapped:NO];
     shadowDesc.storageMode = MTLStorageModePrivate;
     shadowDesc.usage = MTLTextureUsageRenderTarget;
-    _shadowTexture = [device newTextureWithDescriptor:shadowDesc];
-    if (!_shadowTexture) {
-        if (outError) {
-            *outError = bs_error(BSRendererErrorMetal, @"Could not create the shadow texture.");
+    for (int s = 0; s < BS_FRAME_MAX_SHADOWS; s++) {
+        _shadowTexture[s] = [device newTextureWithDescriptor:shadowDesc];
+        if (!_shadowTexture[s]) {
+            if (outError) {
+                *outError = bs_error(BSRendererErrorMetal, @"Could not create the shadow texture.");
+            }
+            return nil;
         }
-        return nil;
+        _shadowPass[s] = [MTLRenderPassDescriptor renderPassDescriptor];
+        _shadowPass[s].depthAttachment.texture = _shadowTexture[s];
+        _shadowPass[s].depthAttachment.loadAction = MTLLoadActionClear;
+        _shadowPass[s].depthAttachment.clearDepth = 1.0;
+        _shadowPass[s].depthAttachment.storeAction = MTLStoreActionStore;
+        _shadowPass[s].renderTargetWidth = BS_SHADOW_SIZE;
+        _shadowPass[s].renderTargetHeight = BS_SHADOW_SIZE;
     }
-    _shadowPass = [MTLRenderPassDescriptor renderPassDescriptor];
-    _shadowPass.depthAttachment.texture = _shadowTexture;
-    _shadowPass.depthAttachment.loadAction = MTLLoadActionClear;
-    _shadowPass.depthAttachment.clearDepth = 1.0;
-    _shadowPass.depthAttachment.storeAction = MTLStoreActionStore;
-    _shadowPass.renderTargetWidth = BS_SHADOW_SIZE;
-    _shadowPass.renderTargetHeight = BS_SHADOW_SIZE;
     _shadowCacheValid = NO;
     _meshesValid = NO;
     _meshRevision = 0;
@@ -387,114 +397,169 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _meshCount = count;
 }
 
+- (BOOL)shadowCacheMatchesFrame:(const float *)frame
+                     shadowBase:(int)shadowBase
+                    shadowCount:(int)shadowCount
+                       instBase:(int)instBase
+                      instTotal:(int)instTotal
+                       sceneRev:(uint32_t)sceneRev
+                        meshRev:(uint32_t)meshRev
+                         matRev:(uint32_t)matRev {
+    if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
+        _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
+        _shadowCacheMaterialRevision != matRev) {
+        return NO;
+    }
+    for (int s = 0; s < shadowCount; s++) {
+        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
+        for (int k = 0; k < 16; k++) {
+            if (sh[BS_SHADOW_VIEW_PROJ + k] != _shadowCacheVP[s * 16 + k]) {
+                return NO;
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            if (sh[BS_SHADOW_TEXEL_X + k] != _shadowCacheTexel[s * 4 + k]) {
+                return NO;
+            }
+        }
+    }
+    int ci = 0;
+    for (int i = 0; i < instTotal; i++) {
+        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
+        int cast = inst[BS_INST_CAST_SHADOW] >= 0.5f ? 1 : 0;
+        if (cast == 0) {
+            continue;
+        }
+        if (ci >= _shadowCacheCasterCount) {
+            return NO;
+        }
+        if ((int)inst[BS_INST_MESH] != _shadowCacheCasterMesh[ci] ||
+            (int)inst[BS_INST_MATERIAL] != _shadowCacheCasterMat[ci] ||
+            cast != _shadowCacheCasterFlag[ci]) {
+            return NO;
+        }
+        for (int j = 0; j < 16; j++) {
+            if (inst[j] != _shadowCacheModels[ci * 16 + j]) {
+                return NO;
+            }
+        }
+        ci++;
+    }
+    return ci == _shadowCacheCasterCount;
+}
+
+- (void)storeShadowCacheForFrame:(const float *)frame
+                      shadowBase:(int)shadowBase
+                     shadowCount:(int)shadowCount
+                        instBase:(int)instBase
+                       instTotal:(int)instTotal
+                        sceneRev:(uint32_t)sceneRev
+                         meshRev:(uint32_t)meshRev
+                          matRev:(uint32_t)matRev {
+    _shadowCacheValid = YES;
+    _shadowCacheCount = shadowCount;
+    _shadowCacheSceneRevision = sceneRev;
+    _shadowCacheMeshRevision = meshRev;
+    _shadowCacheMaterialRevision = matRev;
+    for (int s = 0; s < shadowCount; s++) {
+        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
+        for (int k = 0; k < 16; k++) {
+            _shadowCacheVP[s * 16 + k] = sh[BS_SHADOW_VIEW_PROJ + k];
+        }
+        for (int k = 0; k < 4; k++) {
+            _shadowCacheTexel[s * 4 + k] = sh[BS_SHADOW_TEXEL_X + k];
+        }
+    }
+    int ci = 0;
+    for (int i = 0; i < instTotal; i++) {
+        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
+        int cast = inst[BS_INST_CAST_SHADOW] >= 0.5f ? 1 : 0;
+        if (cast == 0) {
+            continue;
+        }
+        if (ci >= BS_FRAME_MAX_INSTANCES) {
+            break;
+        }
+        _shadowCacheCasterMesh[ci] = (int)inst[BS_INST_MESH];
+        _shadowCacheCasterMat[ci] = (int)inst[BS_INST_MATERIAL];
+        _shadowCacheCasterFlag[ci] = cast;
+        for (int j = 0; j < 16; j++) {
+            _shadowCacheModels[ci * 16 + j] = inst[j];
+        }
+        ci++;
+    }
+    _shadowCacheCasterCount = ci;
+}
+
 - (BOOL)encodeShadowPassForFrame:(const float *)frame
                            world:(bloodstone_World *)world
                    commandBuffer:(id<MTLCommandBuffer>)cmd
                            error:(NSError **)error {
-    int shadowIndex = (int)frame[BS_HDR_SHADOW_LIGHT_INDEX];
-    if (shadowIndex < 0) {
+    const float *sec = frame + BS_HDR_SECTION_TABLE;
+    int shadowBase = (int)sec[BS_SEC_SHADOW_OFFSET];
+    int shadowCount = (int)sec[BS_SEC_SHADOW_COUNT];
+    if (shadowCount < 0) shadowCount = 0;
+    if (shadowCount > BS_FRAME_MAX_SHADOWS) shadowCount = BS_FRAME_MAX_SHADOWS;
+    if (shadowCount == 0) {
         return YES;
     }
-    int instanceCount = (int)frame[BS_HDR_INSTANCE_COUNT];
-    if (instanceCount < 0) instanceCount = 0;
-    if (instanceCount > BS_FRAME_MAX_INSTANCES) instanceCount = BS_FRAME_MAX_INSTANCES;
-    uint32_t sceneRevision = bs_scene_revision(world);
-    uint32_t meshRevision = bs_mesh_revision(world);
-    BOOL hit = _shadowCacheValid && _shadowCacheIndex == shadowIndex &&
-               _shadowCacheSceneRevision == sceneRevision && _shadowCacheMeshRevision == meshRevision &&
-               _shadowCacheInstanceCount == instanceCount;
-    if (hit) {
-        for (int k = 0; k < 16; k++) {
-            if (frame[BS_HDR_SHADOW_VIEW_PROJ + k] != _shadowCacheVP[k]) {
-                hit = NO;
-                break;
-            }
-        }
-    }
-    if (hit) {
-        for (int i = 0; i < instanceCount; i++) {
-            const float *inst = frame + BS_FRAME_INSTANCE_OFFSET + i * BS_FRAME_INSTANCE_STRIDE;
-            if ((int)inst[BS_INST_MESH] != _shadowCacheMesh[i]) {
-                hit = NO;
-                break;
-            }
-            for (int j = 0; j < 16; j++) {
-                if (inst[j] != _shadowCacheModels[i * 16 + j]) {
-                    hit = NO;
-                    break;
-                }
-            }
-            if (!hit) {
-                break;
-            }
-        }
-    }
-    if (hit) {
+    int instBase = (int)sec[BS_SEC_INSTANCE_OFFSET];
+    int instTotal = (int)sec[BS_SEC_INSTANCE_COUNT];
+    if (instTotal < 0) instTotal = 0;
+    if (instTotal > BS_FRAME_MAX_INSTANCES) instTotal = BS_FRAME_MAX_INSTANCES;
+
+    uint32_t sceneRev = bs_scene_revision(world);
+    uint32_t meshRev = bs_mesh_revision(world);
+    uint32_t matRev = bs_material_revision(world);
+    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev]) {
         _shadowSkips++;
         return YES;
     }
     _shadowPasses++;
-    _shadowCacheValid = YES;
-    _shadowCacheIndex = shadowIndex;
-    _shadowCacheSceneRevision = sceneRevision;
-    _shadowCacheMeshRevision = meshRevision;
-    _shadowCacheInstanceCount = instanceCount;
-    for (int k = 0; k < 16; k++) {
-        _shadowCacheVP[k] = frame[BS_HDR_SHADOW_VIEW_PROJ + k];
-    }
-    for (int i = 0; i < instanceCount; i++) {
-        const float *inst = frame + BS_FRAME_INSTANCE_OFFSET + i * BS_FRAME_INSTANCE_STRIDE;
-        _shadowCacheMesh[i] = (int)inst[BS_INST_MESH];
-        for (int j = 0; j < 16; j++) {
-            _shadowCacheModels[i * 16 + j] = inst[j];
+    for (int s = 0; s < shadowCount; s++) {
+        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
+        id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:_shadowPass[s]];
+        if (!enc) {
+            if (error) {
+                *error = bs_error(BSRendererErrorMetal, @"Could not create the shadow pass encoder.");
+            }
+            return NO;
         }
-    }
-    MTLRenderPassDescriptor *pass = _shadowPass;
+        enc.label = @"Shadow";
+        MTLViewport vp = { 0.0, 0.0, BS_SHADOW_SIZE, BS_SHADOW_SIZE, 0.0, 1.0 };
+        [enc setViewport:vp];
+        [enc setRenderPipelineState:_shadowPipeline];
+        [enc setDepthStencilState:_depthShadow];
+        [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
+        [enc setCullMode:MTLCullModeNone];
 
-    id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
-    if (!enc) {
-        if (error) {
-            *error = bs_error(BSRendererErrorMetal, @"Could not create the shadow pass encoder.");
+        simd_float4x4 lightViewProj = bs_mat4_from_cols(sh + BS_SHADOW_VIEW_PROJ);
+        for (int i = 0; i < instTotal; i++) {
+            const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
+            if (inst[BS_INST_CAST_SHADOW] < 0.5f) {
+                continue;
+            }
+            int mesh = (int)inst[BS_INST_MESH];
+            if (mesh < 0 || (uint32_t)mesh >= _meshCount) {
+                continue;
+            }
+            if (!_meshVB[mesh] || !_meshIB[mesh]) {
+                continue;
+            }
+            ShadowVertexUniforms u;
+            u.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
+            u.u_light_view_proj = lightViewProj;
+            [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
+            [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
+            [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                            indexCount:_meshIndexCount[mesh]
+                             indexType:MTLIndexTypeUInt32
+                           indexBuffer:_meshIB[mesh]
+                     indexBufferOffset:0];
         }
-        return NO;
+        [enc endEncoding];
     }
-    enc.label = @"Shadow";
-    MTLViewport vp = { 0.0, 0.0, BS_SHADOW_SIZE, BS_SHADOW_SIZE, 0.0, 1.0 };
-    [enc setViewport:vp];
-    [enc setRenderPipelineState:_shadowPipeline];
-    [enc setDepthStencilState:_depthShadow];
-    [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
-    [enc setCullMode:MTLCullModeNone];
-
-    simd_float4x4 lightViewProj = bs_mat4_from_cols(frame + BS_HDR_SHADOW_VIEW_PROJ);
-    uint32_t slotCount = bs_entity_count(world);
-    for (uint32_t i = 0; i < slotCount; i++) {
-        float e[40];
-        if (bs_entity_read(world, (int32_t)i, e, sizeof(e) / sizeof(e[0])) != 0) {
-            continue;
-        }
-        if (e[0] < 0.5f || e[3] < 0.5f || e[4] < 0.5f) {
-            continue;
-        }
-        int mesh = (int)e[1];
-        if (mesh < 0 || (uint32_t)mesh >= _meshCount) {
-            continue;
-        }
-        if (!_meshVB[mesh] || !_meshIB[mesh]) {
-            continue;
-        }
-        ShadowVertexUniforms u;
-        u.u_model = bs_model_from_trs(e + 8, e + 11, e + 15);
-        u.u_light_view_proj = lightViewProj;
-        [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
-        [enc setVertexBytes:&u length:sizeof(u) atIndex:1];
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                        indexCount:_meshIndexCount[mesh]
-                         indexType:MTLIndexTypeUInt32
-                       indexBuffer:_meshIB[mesh]
-                 indexBufferOffset:0];
-    }
-    [enc endEncoding];
+    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev];
     return YES;
 }
 
@@ -504,35 +569,27 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                   commandBuffer:(id<MTLCommandBuffer>)cmd
                       selection:(int)selection
                           error:(NSError **)error {
-    int instanceCount = (int)frame[BS_HDR_INSTANCE_COUNT];
-    int lightCount = (int)frame[BS_HDR_LIGHT_COUNT];
-    int shadowIndex = (int)frame[BS_HDR_SHADOW_LIGHT_INDEX];
+    const float *sec = frame + BS_HDR_SECTION_TABLE;
+    int lightBase = (int)sec[BS_SEC_LIGHT_OFFSET];
+    int lightCount = (int)sec[BS_SEC_LIGHT_COUNT];
+    int matBase = (int)sec[BS_SEC_MATERIAL_OFFSET];
+    int matTotal = (int)sec[BS_SEC_MATERIAL_COUNT];
+    int instBase = (int)sec[BS_SEC_INSTANCE_OFFSET];
+    int instanceCount = (int)sec[BS_SEC_INSTANCE_COUNT];
+    int shadowBase = (int)sec[BS_SEC_SHADOW_OFFSET];
+    int shadowCount = (int)sec[BS_SEC_SHADOW_COUNT];
     int viewMode = (int)frame[BS_HDR_VIEW_MODE];
     float width = frame[BS_HDR_WIDTH];
     float height = frame[BS_HDR_HEIGHT];
-    if (instanceCount < 0) instanceCount = 0;
-    if (instanceCount > BS_FRAME_MAX_INSTANCES) instanceCount = BS_FRAME_MAX_INSTANCES;
+    float time = frame[BS_HDR_TIME];
     if (lightCount < 0) lightCount = 0;
     if (lightCount > BS_FRAME_MAX_LIGHTS) lightCount = BS_FRAME_MAX_LIGHTS;
-
-    int dirIndex = -1;
-    int pointCount = 0;
-    int pointLight[8];
-    for (int li = 0; li < lightCount; li++) {
-        const float *L = frame + BS_FRAME_LIGHT_OFFSET + li * BS_FRAME_LIGHT_STRIDE;
-        int kind = (int)L[BS_LIGHT_KIND];
-        if (kind == 0) {
-            if (dirIndex < 0) {
-                dirIndex = li;
-            }
-        } else if (kind == 1) {
-            if (pointCount < 8) {
-                pointLight[pointCount++] = li;
-            }
-        }
-    }
-    int hasDir = dirIndex >= 0;
-    int dirShadow = (hasDir && shadowIndex >= 0 && shadowIndex == dirIndex) ? 1 : 0;
+    if (matTotal < 0) matTotal = 0;
+    if (matTotal > BS_FRAME_MAX_MATERIALS) matTotal = BS_FRAME_MAX_MATERIALS;
+    if (instanceCount < 0) instanceCount = 0;
+    if (instanceCount > BS_FRAME_MAX_INSTANCES) instanceCount = BS_FRAME_MAX_INSTANCES;
+    if (shadowCount < 0) shadowCount = 0;
+    if (shadowCount > BS_FRAME_MAX_SHADOWS) shadowCount = BS_FRAME_MAX_SHADOWS;
 
     simd_float4x4 viewProj = bs_mat4_from_cols(frame + BS_HDR_VIEW_PROJ);
 
@@ -542,25 +599,49 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     u.u_ambient_sky_t = simd_make_float4(frame[BS_HDR_AMBIENT_SKY], frame[BS_HDR_AMBIENT_SKY + 1], frame[BS_HDR_AMBIENT_SKY + 2], 0.0f);
     u.u_ambient_ground_t = simd_make_float4(frame[BS_HDR_AMBIENT_GROUND], frame[BS_HDR_AMBIENT_GROUND + 1], frame[BS_HDR_AMBIENT_GROUND + 2], 0.0f);
     u.u_ambient_intensity_t = simd_make_float4(frame[BS_HDR_AMBIENT_INTENSITY], 0.0f, 0.0f, 0.0f);
-    u.u_shadow_texel_t = simd_make_float4(frame[BS_HDR_SHADOW_TEXEL_X], frame[BS_HDR_SHADOW_TEXEL_Y],
-                                          frame[BS_HDR_SHADOW_NORMAL_BIAS], frame[BS_HDR_SHADOW_DEPTH_BIAS]);
-    u.u_shadow_params_t = simd_make_float4((float)shadowIndex, (float)dirShadow, (float)hasDir, (float)viewMode);
-    for (int k = 0; k < 4; k++) {
-        const float *c = frame + BS_HDR_SHADOW_VIEW_PROJ + k * 4;
-        u.u_shadow_view_proj_t[k] = simd_make_float4(c[0], c[1], c[2], c[3]);
+    u.u_shadow_info_t = simd_make_float4((float)shadowCount, (float)viewMode, 0.0f, 0.0f);
+    for (int s = 0; s < shadowCount; s++) {
+        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
+        u.u_shadow_texel_t[s] = simd_make_float4(sh[BS_SHADOW_TEXEL_X], sh[BS_SHADOW_TEXEL_Y],
+                                                 sh[BS_SHADOW_NORMAL_BIAS], sh[BS_SHADOW_DEPTH_BIAS]);
+        for (int k = 0; k < 4; k++) {
+            const float *c = sh + BS_SHADOW_VIEW_PROJ + k * 4;
+            u.u_shadow_vp_t[s][k] = simd_make_float4(c[0], c[1], c[2], c[3]);
+        }
     }
+    int dirCount = 0;
+    int pointCount = 0;
+    int spotCount = 0;
+    int hemiCount = 0;
+    for (int li = 0; li < lightCount; li++) {
+        const float *L = frame + lightBase + li * BS_FRAME_LIGHT_STRIDE;
+        int kind = (int)L[BS_LIGHT_KIND];
+        int slot = (int)L[BS_LIGHT_SHADOW_SLOT];
+        if (kind == BS_LIGHT_KIND_DIR && dirCount < 4) {
+            int k = dirCount++;
+            u.u_dir_direction_t[k] = simd_make_float4(L[BS_LIGHT_DIR], L[BS_LIGHT_DIR + 1], L[BS_LIGHT_DIR + 2], (float)(slot + 1));
+            u.u_dir_color_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
+        } else if (kind == BS_LIGHT_KIND_POINT && pointCount < 8) {
+            int k = pointCount++;
+            u.u_point_pos_t[k] = simd_make_float4(L[BS_LIGHT_POS], L[BS_LIGHT_POS + 1], L[BS_LIGHT_POS + 2], 0.0f);
+            u.u_point_color_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
+            u.u_point_range_t[k] = simd_make_float4(L[BS_LIGHT_RANGE], 0.0f, 0.0f, 0.0f);
+        } else if (kind == BS_LIGHT_KIND_SPOT && spotCount < 8) {
+            int k = spotCount++;
+            u.u_spot_pos_t[k] = simd_make_float4(L[BS_LIGHT_POS], L[BS_LIGHT_POS + 1], L[BS_LIGHT_POS + 2], 0.0f);
+            u.u_spot_dir_t[k] = simd_make_float4(L[BS_LIGHT_DIR], L[BS_LIGHT_DIR + 1], L[BS_LIGHT_DIR + 2], (float)(slot + 1));
+            u.u_spot_color_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
+            u.u_spot_params_t[k] = simd_make_float4(L[BS_LIGHT_RANGE], L[BS_LIGHT_INNER_COS], L[BS_LIGHT_OUTER_COS], 0.0f);
+        } else if (kind == BS_LIGHT_KIND_HEMI && hemiCount < 2) {
+            int k = hemiCount++;
+            u.u_hemi_sky_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], 0.0f);
+            u.u_hemi_ground_t[k] = simd_make_float4(L[BS_LIGHT_DIR], L[BS_LIGHT_DIR + 1], L[BS_LIGHT_DIR + 2], L[BS_LIGHT_INTENSITY]);
+        }
+    }
+    u.u_dir_count_t = simd_make_float4((float)dirCount, 0.0f, 0.0f, 0.0f);
     u.u_point_count_t = simd_make_float4((float)pointCount, 0.0f, 0.0f, 0.0f);
-    if (hasDir) {
-        const float *L = frame + BS_FRAME_LIGHT_OFFSET + dirIndex * BS_FRAME_LIGHT_STRIDE;
-        u.u_dir_direction_t = simd_make_float4(L[BS_LIGHT_VEC], L[BS_LIGHT_VEC + 1], L[BS_LIGHT_VEC + 2], 0.0f);
-        u.u_dir_color_t = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
-    }
-    for (int k = 0; k < pointCount; k++) {
-        const float *L = frame + BS_FRAME_LIGHT_OFFSET + pointLight[k] * BS_FRAME_LIGHT_STRIDE;
-        u.u_point_pos_t[k] = simd_make_float4(L[BS_LIGHT_VEC], L[BS_LIGHT_VEC + 1], L[BS_LIGHT_VEC + 2], 0.0f);
-        u.u_point_color_t[k] = simd_make_float4(L[BS_LIGHT_COLOR], L[BS_LIGHT_COLOR + 1], L[BS_LIGHT_COLOR + 2], L[BS_LIGHT_INTENSITY]);
-        u.u_point_range_t[k] = simd_make_float4(L[BS_LIGHT_RANGE], 0.0f, 0.0f, 0.0f);
-    }
+    u.u_spot_count_t = simd_make_float4((float)spotCount, 0.0f, 0.0f, 0.0f);
+    u.u_hemi_count_t = simd_make_float4((float)hemiCount, 0.0f, 0.0f, 0.0f);
     u.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
 
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
@@ -578,7 +659,6 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setRenderPipelineState:_skyPipeline];
     [enc setDepthStencilState:_depthSky];
     [enc setCullMode:MTLCullModeNone];
-    [enc setFragmentTexture:_shadowTexture atIndex:0];
     SkyFragmentUniforms skyU = { height, 0.0f, 0.0f, 0.0f };
     [enc setFragmentBytes:&skyU length:sizeof(skyU) atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -589,27 +669,32 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setRenderPipelineState:_mainPipeline];
     [enc setDepthStencilState:_depthMain];
     [enc setCullMode:MTLCullModeNone];
-    [enc setFragmentTexture:_shadowTexture atIndex:0];
+    [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
+    [enc setFragmentTexture:_shadowTexture[1] atIndex:1];
     [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
     for (int i = 0; i < instanceCount; i++) {
-        const float *inst = frame + BS_FRAME_INSTANCE_OFFSET + i * BS_FRAME_INSTANCE_STRIDE;
+        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
         int mesh = (int)inst[BS_INST_MESH];
         if (mesh < 0 || (uint32_t)mesh >= _meshCount || !_meshVB[mesh] || !_meshIB[mesh]) {
             continue;
         }
+        int matIdx = (int)inst[BS_INST_MATERIAL];
+        if (matIdx < 0 || matIdx >= matTotal) {
+            matIdx = 0;
+        }
+        const float *M = frame + matBase + matIdx * BS_FRAME_MATERIAL_STRIDE;
         MainVertexUniforms vu;
         vu.u_model = bs_mat4_from_cols(inst + BS_INST_MODEL);
         vu.u_view_proj = viewProj;
         vu.u_normal_matrix = bs_normal_from_model(inst + BS_INST_MODEL);
         MainInstanceUniforms iu;
-        iu.u_base_color_t = simd_make_float4(inst[BS_INST_BASE_COLOR], inst[BS_INST_BASE_COLOR + 1],
-                                             inst[BS_INST_BASE_COLOR + 2], inst[BS_INST_BASE_COLOR + 3]);
-        iu.u_emissive_t = simd_make_float4(inst[BS_INST_EMISSIVE], inst[BS_INST_EMISSIVE + 1], inst[BS_INST_EMISSIVE + 2],
-                                           inst[BS_INST_EMISSIVE_STRENGTH]);
-        iu.u_material_t = simd_make_float4(inst[BS_INST_METALLIC], inst[BS_INST_ROUGHNESS],
-                                           inst[BS_INST_MAT_KIND], frame[BS_HDR_TIME]);
-        iu.u_params_t = simd_make_float4(inst[BS_INST_PARAMS], inst[BS_INST_PARAMS + 1],
-                                         inst[BS_INST_PARAMS + 2], inst[BS_INST_PARAMS + 3]);
+        iu.u_base_color_t = simd_make_float4(M[BS_MAT_BASE_COLOR], M[BS_MAT_BASE_COLOR + 1],
+                                             M[BS_MAT_BASE_COLOR + 2], M[BS_MAT_BASE_COLOR + 3]);
+        iu.u_emissive_t = simd_make_float4(M[BS_MAT_EMISSIVE], M[BS_MAT_EMISSIVE + 1], M[BS_MAT_EMISSIVE + 2],
+                                           M[BS_MAT_EMISSIVE_STRENGTH]);
+        iu.u_material_t = simd_make_float4(M[BS_MAT_METALLIC], M[BS_MAT_ROUGHNESS], M[BS_MAT_KIND], time);
+        iu.u_params_t = simd_make_float4(M[BS_MAT_PARAMS], M[BS_MAT_PARAMS + 1],
+                                         M[BS_MAT_PARAMS + 2], M[BS_MAT_PARAMS + 3]);
         [enc setVertexBuffer:_meshVB[mesh] offset:0 atIndex:0];
         [enc setVertexBytes:&vu length:sizeof(vu) atIndex:1];
         [enc setFragmentBytes:&iu length:sizeof(iu) atIndex:1];

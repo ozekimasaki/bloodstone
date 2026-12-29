@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 1 &&
+    savedJson.version === 2 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -488,13 +488,13 @@ const ch10 = page.waitForFileChooser({ timeout: 10000 });
 await page.click("#btn-gltf");
 const chooser10 = await ch10;
 await chooser10.setFiles(`${ROOT}/assets/sample.glb`);
-await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 38, undefined, { timeout: 5000 });
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 40, undefined, { timeout: 5000 });
 const g10 = await page.evaluate(() => ({
   rows: document.querySelectorAll(".entity-row").length,
   notes: Array.from(document.querySelectorAll(".notification-msg")).map((n) => n.textContent),
 }));
 await page.screenshot({ path: `${OUT}/e2e-10-gltf.png` });
-check("10. glTF 取り込みでエンティティが 4 件増える", g10.rows === 38 && g10.notes.some((t) => t.includes("4 entities")), g10);
+check("10. glTF 取り込みでエンティティが 6 件増える（階層グループ含む）", g10.rows === 40 && g10.notes.some((t) => t.includes("6 entities")), g10);
 await clearNotes();
 
 // ---- 11. 入力欄フォーカス中のショートカット無効化 ----
@@ -546,7 +546,7 @@ check(
     afterSpace.name.length === 6 &&
     afterSpace.name.trim() === "Floor" &&
     afterDel.sel === 0 &&
-    afterDel.rows === 38 &&
+    afterDel.rows === 40 &&
     afterDel.name.length < 6 &&
     resumed.paused === 0 &&
     resumed.active !== "insp-name" &&
@@ -732,7 +732,7 @@ await page.screenshot({ path: shot15 });
 const dim15 = pngSize(shot15);
 check(
   "15. plain モードで scene と gltf を併用して描画される",
-  p15.ready === "1" && !p15.err && p15.w === 800 && p15.h === 600 && dim15.w === 800 && dim15.h === 600 && p15.errors.length === 0 && !!p15.stats && p15.stats.entities === 38,
+  p15.ready === "1" && !p15.err && p15.w === 800 && p15.h === 600 && dim15.w === 800 && dim15.h === 600 && p15.errors.length === 0 && !!p15.stats && p15.stats.entities === 40,
   { p15, dim15 },
 );
 
@@ -821,6 +821,214 @@ check(
 
 const errs16 = (await state()).errors;
 check("16d. エディタ操作中もコンソールエラー 0", errs16.length === 0, errs16);
+
+// ---- 17. M1 エディタ UI（階層・カメラ・ライト） ----
+
+await clearNotes();
+await page.click("#btn-new");
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 1, undefined, { timeout: 5000 });
+await waitTime(150);
+
+await page.click("#btn-add");
+await page.waitForSelector("#add-menu:not([hidden])");
+await page.click("#btn-add-group");
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 2, undefined, { timeout: 3000 });
+await waitTime(150);
+
+const group17 = await page.evaluate(() => {
+  const row = document.querySelector('.entity-row[data-group="true"]');
+  if (!row) return null;
+  const eng = window.__bloodstone.engine;
+  const idx = Number(row.dataset.index);
+  const e = eng.entityRead(idx);
+  return {
+    idx,
+    active: e[0],
+    hasMesh: e[33],
+    parent: Math.round(e[34]),
+    parentField: !!document.getElementById("insp-parent"),
+    materialField: !!document.getElementById("insp-material"),
+    groupNote: Array.from(document.querySelectorAll(".insp-title")).some((t) => t.textContent === "Group"),
+  };
+});
+check(
+  "17a. Group を追加するとメッシュなしのルートノードになり、インスペクタに親選択と Group 注記が出る",
+  !!group17 && group17.active === 1 && group17.hasMesh === 0 && group17.parent === -1 &&
+    group17.parentField && !group17.materialField && group17.groupNote,
+  group17,
+);
+
+await page.click("#btn-add");
+await page.waitForSelector("#add-menu:not([hidden])");
+await page.click("#btn-add-sphere");
+await page.waitForFunction(() => document.querySelectorAll(".entity-row").length === 3, undefined, { timeout: 3000 });
+await page.waitForSelector("#insp-parent");
+const sphereIdx = await page.evaluate(() => {
+  const rows = Array.from(document.querySelectorAll(".entity-row"));
+  return Number(rows[rows.length - 1].dataset.index);
+});
+const wmBefore = await page.evaluate((idx) => Array.from(window.__bloodstone.engine.entityWorldMatrix(idx)), sphereIdx);
+await page.selectOption("#insp-parent", String(group17.idx));
+await waitTime(150);
+const parentAfter = await page.evaluate((idx) => window.__bloodstone.engine.entityParent(idx), sphereIdx);
+await page.click(`.entity-row[data-index="${group17.idx}"] .entity-name`);
+await page.waitForSelector("#insp-pos-x");
+await page.focus("#insp-pos-x");
+await page.fill("#insp-pos-x", "2");
+await page.press("#insp-pos-x", "Tab");
+await waitTime(200);
+const hierAfter = await page.evaluate((idx) => {
+  const eng = window.__bloodstone.engine;
+  const row = document.querySelector(`.entity-row[data-index="${idx}"]`);
+  return {
+    parent: eng.entityParent(idx),
+    world: Array.from(eng.entityWorldMatrix(idx)),
+    groupWorld: Array.from(eng.entityWorldMatrix(Number(document.querySelector('.entity-row[data-group="true"]').dataset.index))),
+    indent: row ? row.style.paddingLeft : "",
+  };
+}, sphereIdx);
+check(
+  "17b. 親を設定すると子がグループのワールド変換に追従し、行がインデントされる",
+  parentAfter === group17.idx && hierAfter.parent === group17.idx &&
+    Math.abs(hierAfter.world[12] - (hierAfter.groupWorld[12] + wmBefore[12])) < 1e-3 &&
+    Math.abs(hierAfter.groupWorld[12] - 2) < 1e-3 && hierAfter.indent !== "",
+  { parentAfter, hierAfter, wmBefore },
+);
+
+await page.click(`.entity-row[data-index="${sphereIdx}"] .entity-name`);
+await page.waitForSelector("#insp-parent");
+await page.selectOption("#insp-parent", "-1");
+await waitTime(150);
+const unparented = await page.evaluate((idx) => window.__bloodstone.engine.entityParent(idx), sphereIdx);
+check("17c. 親を None に戻すとルートへ戻る", unparented === -1, { unparented });
+
+await page.click("#btn-cam-add-ortho");
+await waitTime(200);
+const camOrtho = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const active = eng.cameraActive();
+  const info = eng.cameraInfo(active);
+  return {
+    count: eng.cameraCount(),
+    active,
+    kind: info ? Math.round(info[0]) : -1,
+    ortho: info ? info[13] : 0,
+    orthoField: !!document.getElementById(`insp-cam-${active}-ortho`),
+    matchBtn: !!document.getElementById(`btn-cam-match-${active}`),
+    useOrbit: !!document.getElementById("btn-cam-use-0"),
+  };
+});
+await page.focus(`#insp-cam-${camOrtho.active}-ortho`);
+await page.fill(`#insp-cam-${camOrtho.active}-ortho`, "8");
+await page.press(`#insp-cam-${camOrtho.active}-ortho`, "Tab");
+await waitTime(200);
+const orthoAfter = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const info = eng.cameraInfo(eng.cameraActive());
+  return info ? info[13] : 0;
+});
+await page.click("#btn-cam-use-0");
+await waitTime(150);
+const backOrbit = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const info = eng.cameraInfo(eng.cameraActive());
+  return { active: eng.cameraActive(), kind: info ? Math.round(info[0]) : -1 };
+});
+await page.click("#btn-cam-add-persp");
+await waitTime(200);
+const camPersp = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const active = eng.cameraActive();
+  const info = eng.cameraInfo(active);
+  return {
+    count: eng.cameraCount(),
+    active,
+    kind: info ? Math.round(info[0]) : -1,
+    fovField: !!document.getElementById(`insp-cam-${active}-fov`),
+    fov: info ? info[10] : 0,
+  };
+});
+await page.click("#btn-cam-use-0");
+await waitTime(150);
+const camFinal = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  return {
+    active: eng.cameraActive(),
+    count: eng.cameraCount(),
+    orbit: eng.cameraRead()[10] ?? null,
+    kind: Math.round(eng.cameraInfo(eng.cameraActive())[0]),
+  };
+});
+check(
+  "17d. 正射カメラを追加して高さを変更し、透視カメラを追加して orbit カメラへ戻せる",
+  camOrtho.count === 2 && camOrtho.kind === 2 && camOrtho.orthoField && camOrtho.matchBtn && camOrtho.useOrbit &&
+    Math.abs(orthoAfter - 8) < 1e-3 && backOrbit.active === 0 && backOrbit.kind === 0 &&
+    camPersp.count === 3 && camPersp.kind === 1 && camPersp.fovField && camPersp.fov > 0.5 && camPersp.fov < 1.2 &&
+    camFinal.active === 0 && camFinal.count === 3 && camFinal.kind === 0,
+  { camOrtho, orthoAfter, backOrbit, camPersp, camFinal },
+);
+
+await page.click("#btn-light-add-spot");
+await waitTime(200);
+await page.click("#btn-light-add-hemi");
+await waitTime(200);
+const lightsAfterAdd = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const out = [];
+  for (let i = 0; i < eng.lightCount(); i++) {
+    const l = eng.lightRead(i);
+    if (l) {
+      out.push({
+        i,
+        kind: Math.round(l[0]),
+        intensity: l[7],
+        range: l[8],
+        shadow: l[9],
+        color: [l[4], l[5], l[6]],
+        ground: [l[11], l[12], l[13]],
+        inner: l[14],
+        outer: l[15],
+      });
+    }
+  }
+  return out;
+});
+const spotLight = lightsAfterAdd.find((l) => l.kind === 2);
+const hemiLight = lightsAfterAdd.find((l) => l.kind === 3);
+check(
+  "17e. スポットと半球ライトを追加できる",
+  !!spotLight && !!hemiLight && spotLight.range > 0 && spotLight.inner >= spotLight.outer && spotLight.outer > 0 &&
+    hemiLight.color[2] > hemiLight.ground[2],
+  { lightsAfterAdd },
+);
+
+let spotEdit = null;
+let hemiRemoved = null;
+if (spotLight && hemiLight) {
+  await page.waitForSelector(`#insp-light-${spotLight.i}-shadow`);
+  await page.focus(`#insp-light-${spotLight.i}-intensity`);
+  await page.fill(`#insp-light-${spotLight.i}-intensity`, "40");
+  await page.press(`#insp-light-${spotLight.i}-intensity`, "Tab");
+  await waitTime(200);
+  await page.click(`#insp-light-${spotLight.i}-shadow`);
+  await waitTime(200);
+  spotEdit = await page.evaluate((i) => {
+    const l = window.__bloodstone.engine.lightRead(i);
+    return l ? { intensity: l[7], shadow: l[9] } : null;
+  }, spotLight.i);
+  await page.click(`#btn-light-remove-${hemiLight.i}`);
+  await waitTime(200);
+  hemiRemoved = await page.evaluate((i) => window.__bloodstone.engine.lightRead(i) === null, hemiLight.i);
+}
+check(
+  "17f. スポットの強度・影を編集でき、半球ライトを削除できる",
+  !!spotEdit && Math.abs(spotEdit.intensity - 40) < 1e-3 && spotEdit.shadow === 1 && hemiRemoved === true,
+  { spotEdit, hemiRemoved },
+);
+
+await page.screenshot({ path: `${OUT}/e2e-17-m1-ui.png` });
+const errs17 = (await state()).errors;
+check("17g. M1 エディタ操作後もコンソールエラー 0", errs17.length === 0, errs17);
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

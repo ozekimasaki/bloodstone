@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 1) {
+    if (abi !== 2) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -64,8 +64,8 @@ export class Engine {
     }
     this.framePtr = this._alloc(this.frameMaxWords * 4, 16);
     this.scenePtr = this._alloc(this.sceneMaxBytes, 16);
-    this.vPtr = this._alloc(32768 * 32, 16);
-    this.iPtr = this._alloc(131072 * 4, 16);
+    this.vPtr = this._alloc(65536 * 32, 16);
+    this.iPtr = this._alloc(262144 * 4, 16);
     this.scratch = this._alloc(8192, 16);
     this._frameView = null;
     this._frameViewBuf = null;
@@ -74,14 +74,20 @@ export class Engine {
     this.off = {
       state: 0,
       cam: 256,
-      mat: 320,
-      ent: 384,
-      info: 544,
-      light: 576,
-      name: 640,
-      matJson: 768,
-      trs: 4864,
-      body: 4928,
+      camInfo: 320,
+      ray: 416,
+      mat: 672,
+      lightSpec: 736,
+      light: 832,
+      ent: 928,
+      info: 1088,
+      name: 1120,
+      matJson: 1248,
+      trs: 5344,
+      body: 5408,
+      worldMat: 5472,
+      rayOut: 5568,
+      abiInfo: 5696,
     };
   }
 
@@ -142,6 +148,18 @@ export class Engine {
 
   meshRevision() {
     return this.ex.bs_mesh_revision(this.world) >>> 0;
+  }
+
+  materialRevision() {
+    return this.ex.bs_material_revision(this.world) >>> 0;
+  }
+
+  abiInfo() {
+    const rc = this.ex.bs_abi_info(this.scratch + this.off.abiInfo, 32);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    return this._readF32(this.scratch + this.off.abiInfo, 32);
   }
 
   worldState() {
@@ -247,6 +265,64 @@ export class Engine {
       throw new EngineError(rc);
     }
     return this._readF32(this.scratch + this.off.cam, 12);
+  }
+
+  cameraAdd(kind, layers = 0) {
+    return this.ex.bs_camera_add(this.world, kind, layers);
+  }
+
+  cameraRemove(idx) {
+    return this.ex.bs_camera_remove(this.world, idx);
+  }
+
+  cameraSetActive(idx) {
+    return this.ex.bs_camera_set_active(this.world, idx);
+  }
+
+  cameraActive() {
+    return this.ex.bs_camera_active(this.world) >>> 0;
+  }
+
+  cameraCount() {
+    return this.ex.bs_camera_count(this.world) >>> 0;
+  }
+
+  cameraSetLayers(idx, layers) {
+    return this.ex.bs_camera_set_layers(this.world, idx, layers);
+  }
+
+  cameraSetTransform(idx, px, py, pz, tx, ty, tz, fov, near, far, orthoHeight) {
+    return this.ex.bs_camera_set_transform(
+      this.world, idx, px, py, pz, tx, ty, tz, fov, near, far, orthoHeight,
+    );
+  }
+
+  cameraSetOrtho(idx, height, near, far) {
+    return this.ex.bs_camera_set_ortho(this.world, idx, height, near, far);
+  }
+
+  cameraInfo(idx) {
+    const rc = this.ex.bs_camera_info(this.world, idx, this.scratch + this.off.camInfo, 20);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.camInfo, 20);
+  }
+
+  raycast(ox, oy, oz, dx, dy, dz, maxDist = 0, mask = 0, maxHits = 1) {
+    const rc = this.ex.bs_raycast(
+      this.world, ox, oy, oz, dx, dy, dz, maxDist, mask, maxHits,
+      this.scratch + this.off.rayOut, 32,
+    );
+    if (rc < 0) {
+      return { rc, hits: [] };
+    }
+    const f = this._readF32(this.scratch + this.off.rayOut, rc * 2);
+    const hits = [];
+    for (let i = 0; i < rc; i++) {
+      hits.push({ entity: f[i * 2] | 0, t: f[i * 2 + 1] });
+    }
+    return { rc, hits };
   }
 
   pick(ndcX, ndcY) {
@@ -390,6 +466,34 @@ export class Engine {
     return this.ex.bs_entity_add(this.world, mesh, material);
   }
 
+  entityAddGroup() {
+    return this.ex.bs_entity_add_group(this.world);
+  }
+
+  entitySetParent(idx, parent) {
+    return this.ex.bs_entity_set_parent(this.world, idx, parent);
+  }
+
+  entityParent(idx) {
+    return this.ex.bs_entity_parent(this.world, idx);
+  }
+
+  entitySetLayer(idx, layer) {
+    return this.ex.bs_entity_set_layer(this.world, idx, layer);
+  }
+
+  entityLayer(idx) {
+    return this.ex.bs_entity_layer(this.world, idx);
+  }
+
+  entityWorldMatrix(idx) {
+    const rc = this.ex.bs_entity_world_matrix(this.world, idx, this.scratch + this.off.worldMat, 16);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.worldMat, 16);
+  }
+
   entityRemove(idx) {
     return this.ex.bs_entity_remove(this.world, idx);
   }
@@ -450,22 +554,30 @@ export class Engine {
     return this.ex.bs_light_count(this.world) >>> 0;
   }
 
+  _putLightSpec(spec) {
+    const n = Math.min(Math.max(spec.length, 16), 24);
+    const tmp = new Float32Array(n);
+    tmp.set(spec.subarray ? spec.subarray(0, n) : spec.slice(0, n));
+    this._writeF32(this.scratch + this.off.lightSpec, tmp);
+    return n;
+  }
+
   lightAdd(spec) {
-    this._writeF32(this.scratch + this.off.mat, spec);
-    return this.ex.bs_light_add(this.world, this.scratch + this.off.mat, 16);
+    const n = this._putLightSpec(spec);
+    return this.ex.bs_light_add(this.world, this.scratch + this.off.lightSpec, n);
   }
 
   lightSet(idx, spec) {
-    this._writeF32(this.scratch + this.off.mat, spec);
-    return this.ex.bs_light_set(this.world, idx, this.scratch + this.off.mat, 16);
+    const n = this._putLightSpec(spec);
+    return this.ex.bs_light_set(this.world, idx, this.scratch + this.off.lightSpec, n);
   }
 
   lightRead(idx) {
-    const rc = this.ex.bs_light_read(this.world, idx, this.scratch + this.off.light, 16);
+    const rc = this.ex.bs_light_read(this.world, idx, this.scratch + this.off.light, 24);
     if (rc !== BS_OK) {
       return null;
     }
-    return this._readF32(this.scratch + this.off.light, 16);
+    return this._readF32(this.scratch + this.off.light, 24);
   }
 
   lightRemove(idx) {

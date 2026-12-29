@@ -59,7 +59,9 @@ typedef void (*PFNGLUNIFORM2FPROC)(GLint, GLfloat, GLfloat);
 typedef void (*PFNGLUNIFORM3FPROC)(GLint, GLfloat, GLfloat, GLfloat);
 typedef void (*PFNGLUNIFORM4FPROC)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
 typedef void (*PFNGLUNIFORM1FVPROC)(GLint, GLsizei, const GLfloat *);
+typedef void (*PFNGLUNIFORM1IVPROC)(GLint, GLsizei, const GLint *);
 typedef void (*PFNGLUNIFORM3FVPROC)(GLint, GLsizei, const GLfloat *);
+typedef void (*PFNGLUNIFORM4FVPROC)(GLint, GLsizei, const GLfloat *);
 typedef void (*PFNGLUNIFORMMATRIX3FVPROC)(GLint, GLsizei, GLboolean, const GLfloat *);
 typedef void (*PFNGLUNIFORMMATRIX4FVPROC)(GLint, GLsizei, GLboolean, const GLfloat *);
 typedef void (*PFNGLGENVERTEXARRAYSPROC)(GLsizei, GLuint *);
@@ -134,7 +136,9 @@ typedef void (*PFNGLFINISHPROC)(void);
     X(PFNGLUNIFORM3FPROC, glUniform3f) \
     X(PFNGLUNIFORM4FPROC, glUniform4f) \
     X(PFNGLUNIFORM1FVPROC, glUniform1fv) \
+    X(PFNGLUNIFORM1IVPROC, glUniform1iv) \
     X(PFNGLUNIFORM3FVPROC, glUniform3fv) \
+    X(PFNGLUNIFORM4FVPROC, glUniform4fv) \
     X(PFNGLUNIFORMMATRIX3FVPROC, glUniformMatrix3fv) \
     X(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv) \
     X(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays) \
@@ -213,6 +217,7 @@ enum {
     GL_INFO_LOG_LENGTH = 0x8B84,
     GL_TEXTURE_2D = 0x0DE1,
     GL_TEXTURE0 = 0x84C0,
+    GL_TEXTURE1 = 0x84C1,
     GL_TEXTURE_MIN_FILTER = 0x2801,
     GL_TEXTURE_MAG_FILTER = 0x2800,
     GL_TEXTURE_WRAP_S = 0x2802,

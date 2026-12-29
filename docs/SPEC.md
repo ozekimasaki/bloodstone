@@ -1,7 +1,7 @@
 # Bloodstone 技術仕様書
 
 対応する製品要件: `docs/PRD.md`
-対象バージョン: Bloodstone 0.1.0、ABI バージョン 1、シーン形式バージョン 1、マテリアル形式バージョン 1
+対象バージョン: Bloodstone 0.1.0、ABI バージョン 2、フレームパケットバージョン 2、シーン形式バージョン 2、マテリアル形式バージョン 1
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）
 ポータブル OpenGL 3.3 ホストの検証環境: Ubuntu 24.04（clang 18、Mesa llvmpipe の Xvfb 上）。Windows（Win32/WGL）はソースとビルドスクリプトのみで、実行検証は未実施。
 
@@ -51,7 +51,8 @@
 │   ├── world.blood          World 定義、容量、定数、初期化
 │   ├── ecs.blood            エンティティとコンポーネント列
 │   ├── physics.blood        形状、衝突検出、接触マニフォールド、ソルバ
-│   ├── camera.blood         周回カメラ、行列生成、ピッキング
+│   ├── camera.blood         カメラプール（周回/透視/正射）、行列生成、レイキャスト、ピッキング
+│   ├── light.blood          ライト表（指向性、点、スポット、半球）
 │   ├── mesh.blood           プリミティブ生成、メッシュ情報、頂点読み出し
 │   ├── material.blood       マテリアル表、.bmat 入出力
 │   ├── json.blood           動的確保なしの JSON カーソルとライタ
@@ -61,7 +62,7 @@
 │   ├── showcase.blood       ショーケース構築と既定シーン
 │   ├── strings.blood        固定長 UTF-8 文字列、base64、数値書式
 │   ├── api.blood            @export 関数（bs_*）
-│   └── tests.blood          Blood 単体テスト
+│   └── bloodstone_tests.blood  Blood 単体テスト
 ├── shaders/
 │   ├── glsl/
 │   │   ├── fullscreen.vert.glsl
@@ -276,9 +277,9 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 対象 | 値 | 取得方法 |
 | --- | --- | --- |
-| ABI | 1 | `bs_abi_version()` |
-| フレームパケット | 1 | ヘッダ語 0 |
-| シーン形式 | 1 | JSON の `version` |
+| ABI | 2 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
+| フレームパケット | 2 | ヘッダ語 0 |
+| シーン形式 | 2 | JSON の `version`。読み込みは 1 と 2 を受け付ける。 |
 | マテリアル形式 | 1 | JSON の `version` |
 
 ## 5. 固定容量と World
@@ -287,17 +288,24 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 定数 | 値 | 内容 |
 | --- | --- | --- |
-| `MAX_VERTICES` | 32768 | 頂点ストアの総数。1 頂点 32 バイト。 |
-| `MAX_INDICES` | 131072 | インデックスストアの総数。1 要素 32 ビット。 |
-| `MAX_MESHES` | 32 | メッシュ数。 |
-| `MAX_MATERIALS` | 32 | マテリアル数。 |
-| `MAX_ENTITIES` | 256 | エンティティスロット数。 |
+| `MAX_VERTICES` | 65536 | 頂点ストアの総数。1 頂点 32 バイト。 |
+| `MAX_INDICES` | 262144 | インデックスストアの総数。1 要素 32 ビット。 |
+| `MAX_MESHES` | 128 | メッシュ数。 |
+| `MAX_MATERIALS` | 256 | マテリアル数。 |
+| `MAX_ENTITIES` | 1024 | エンティティスロット数。 |
 | `MAX_BODIES` | 128 | 剛体ボディ数。 |
-| `MAX_LIGHTS` | 9 | ライト総数（指向性 1 灯まで、点光源 8 灯まで）。 |
-| `MAX_NAME_BYTES` | 48 | エンティティ、メッシュ、マテリアル名の UTF-8 バイト長上限。 |
+| `MAX_CONTACTS` | 2048 | 接触マニフォールドの固定プール。 |
+| `MAX_LIGHTS` | 32 | ライトスロット数（指向性 4、点 8、スポット 8、半球 2 の合計は最大 22 灯）。 |
+| `MAX_NAME_BYTES` | 64 | エンティティ、メッシュ、マテリアル名の UTF-8 バイト長上限。 |
+| `MAX_CAMERAS` | 8 | カメラプールのスロット数。 |
+| `MAX_SHADOWS` | 2 | 影スロット数（影を落とす指向性・スポットから最大 2 灯）。 |
+| `MAX_SCENE_BYTES` | 8388608 | `.bscene` の保存バッファと読み込み入力の上限（8 MiB）。 |
+| `LAYER_ALL` | 0xFFFF | 全 16 ビットが立ったレイヤーマスク。ライトとカメラの既定値。 |
+| `LAYER_DEFAULT` | 1 | エンティティの既定レイヤー。 |
+| `SHADOW_SIZE` | 2048 | 影の深度テクスチャの一辺（ピクセル）。 |
 
-- 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。
-- `World` の概算サイズは約 1.6MB。正確な値は `bs_world_size()` が返す。
+- 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
+- `World` の概算サイズは約 3.3MB（3473224 バイト）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -306,26 +314,28 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 - メッシュストア: 頂点配列、インデックス配列、頂点数、インデックス数、メッシュ記述子列。
 - マテリアル表: 名前、種別、色、金属度、粗さ、放射色・強度、パラメータ 4 個。
-- ECS 列: アクティブフラグ、トランスフォーム、レンダラ情報、名前バッファ。
+- ECS 列: アクティブフラグ、ローカルトランスフォーム、親（-1 はルート）、レイヤー、メッシュ有無、レンダラ情報、名前バッファ。
 - 剛体列: 形状、種別、質量と逆質量、慣性、速度、摩擦、反発、減衰、スリープ状態、初期姿勢。
-- ライト列: 種別、方向または位置、色、強度、範囲、影フラグ。
-- カメラ: 注視点、方位、仰角、距離、視野角、ニア、ファー、自動周回フラグ。
+- ライト列: スロット 32。種別（0 指向性、1 点光源、2 スポット、3 半球）、方向または位置、色（半球は天空色）、地面色、強度、範囲、影フラグ、レイヤー、コーン内外コサイン。
+- カメラプール: スロット 8。種別（0 周回、1 透視、2 正射）、レイヤー、注視点、位置、方位、仰角、距離、視野角、ニア、ファー、正射高、自動周回フラグと、アクティブなスロット番号。
 - シミュレーション: 重力、タイムスケール、反発係数スケール、一時停止、累積時間、固定ステップ時刻、パルス設定。
-- 表示: 表示モード、環境光の上半球色・下半球色・強度。
-- 改訂番号: `scene_revision` と `mesh_revision` の 2 つを持つ。
-  - `scene_revision` は、エンティティの追加・削除・表示/影フラグ・メッシュ割り当て、ライトの追加・設定・削除、マテリアルの追加・更新、シーン・デモの構築、glTF 取り込み、読み込みの巻き戻し、シーン内容の消去で増える。ホストのシーンメタデータ同期（エンティティ走査、選択の解除、影キャッシュの無効化）に使う。
-  - `mesh_revision` は、メッシュの追加、全消去、glTF 取り込みと巻き戻しで増える。ホストの GPU メッシュバッファ同期に使う。`world_init` は両方を 0 に戻す。
+- 表示: 表示モード、環境光の上半球色・下半球色・強度、ビューポートサイズ（既定 800×600）。
+- 改訂番号: `scene_revision`、`mesh_revision`、`material_revision` の 3 つを持つ。
+  - `scene_revision` は、エンティティの追加・削除・トランスフォーム・名前・表示/影フラグ・メッシュ割り当て・マテリアル割り当て・親子・レイヤー、カメラの追加・設定・削除・アクティブ切替、ライトの追加・設定・削除、マテリアルの追加・更新、シーン・デモの構築、glTF 取り込み、読み込みの巻き戻し、シーン内容の消去で増える。ホストのシーンメタデータ同期（エンティティ走査、選択の解除、影キャッシュの無効化）に使う。
+  - `mesh_revision` は、メッシュの追加、全消去、glTF 取り込みと巻き戻しで増える。ホストの GPU メッシュバッファ同期に使う。
+  - `material_revision` は、`material_clear_all`、`material_add`、`material_set`、`material_import`（新規追加と同名更新の両方）、`entity_set_material`、シーン消去・読み込み・glTF 取り込みの巻き戻しで増える。3 ホストの影キャッシュキーに含める。`world_init` は 3 つとも 0 に戻す。
 
 ### 5.3 エンティティとコンポーネント
 
 - エンティティはスロット番号で参照する。
-- すべてのアクティブなエンティティはトランスフォームと名前を持つ。
-- すべてのエンティティは有効なメッシュとマテリアルを持つ（レンダラは常に存在する）。
-- 物理ボディは任意で、`entity` フィールドで所属エンティティを示す。
+- すべてのアクティブなエンティティはトランスフォーム、名前、親（-1 はルート）、16 ビットのレイヤーマスク（既定 `LAYER_DEFAULT`）を持つ。
+- エンティティはメッシュとマテリアルを持つ描画ノードか、それらを持たない Group（空ノード）のどちらか。Group は `entity_add_group` で作り、シーン形式では `group: true` で表す。Group は描画・影・レイキャストの対象外で、子のトランスフォームと表示の基準になる。
+- ワールド行列はルートから自分までのローカル行列（`scale`、`rotation`、`translation` の順で合成）の積。親チェーンの深さは 64 までとする。
+- 物理ボディは任意で、`entity` フィールドで所属エンティティを示す。ボディを持つエンティティはルートでなければならない。子へのボディ設定と、ボディを持つエンティティへ子を付ける操作は `BS_ERR_STATE`。親にボディがある子は、親の物理更新（姿勢の書き戻し）に追従して描画・影・レイキャストに反映される。
 - 追加は最小の非アクティブスロットを再利用する。存在しなければ `entity_count` を増やす。
-- 削除はスロットを非アクティブにし、対応するボディを非アクティブにする。他のエンティティのインデックスは変えない。
+- 削除はスロットを非アクティブにし、対応するボディを非アクティブにする。直下の子は削除したノードの親へ付け替える。他のエンティティのインデックスは変えない。
 - 構造変更（追加、削除、読み込み、取り込み）の後、ホストはシーン情報を読み直す。削除したエンティティの選択は解除する。
-- 走査順は常にインデックス昇順。これが物理のペア生成順とフレームパケットのインスタンス順になる。
+- 走査順は常にインデックス昇順。これが物理のペア生成順、フレームパケットのインスタンス順、シーン保存の親参照順になる。
 
 ## 6. C ABI 仕様
 
@@ -360,7 +370,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 - 文字列は UTF-8 バイト列で、NUL 終端しない。長さは別引数で渡す。
 - エンジンに保存する名前は `MAX_NAME_BYTES` 以下。超える入力は `BS_ERR_RANGE`。
-- glTF やシーンから読み込む名前が長すぎる場合は、UTF-8 の文字境界で 48 バイト以下に切り詰める。
+- glTF やシーンから読み込む名前が長すぎる場合は、UTF-8 の文字境界で 64 バイト以下に切り詰める。
 - 数値を含む構造化スライスは、すべて `f32` の固定個数配列とする。整数値も `f32` で正確に表せる範囲（16777216 未満）に収める。
 - 小数を含む入力値が NaN の場合は `BS_ERR_RANGE`。無限大や範囲外は仕様された範囲へクランプする。
 
@@ -372,15 +382,39 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_abi_version() -> u32` | 1 | ABI バージョン。 |
+| `bs_abi_version() -> u32` | 2 | ABI バージョン。 |
+| `bs_abi_info(mut out: [f32]) -> i32` | 0 | 32 語の ABI 情報を書く（下の表）。out 長 32 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 | `bs_world_size() -> u32` | バイト数 | `World` のサイズ。 |
-| `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ、既定環境光、既定シミュレーション値にする。シーンは空。 |
-| `bs_scene_clear(mut w: World) -> i32` | 0 | シーン内容を空にし、既定カメラ、時刻 0、一時停止、重力 (0,-9.81,0)、タイムスケール 1、反発スケール 1、表示モード 0 にする。 |
-| `bs_scene_default(mut w: World) -> i32` | 0 | 空にして、既定マテリアルとグリッドマテリアル、平面メッシュ、床 1 枚（静的平面ボディ）、指向性ライト 1 灯を置く。一時停止状態で開始。 |
+| `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
+| `bs_scene_clear(mut w: World) -> i32` | 0 | シーン内容を空にし、カメラプールを既定の周回カメラ 1 台、既定環境光、既定シミュレーション値（時刻 0、一時停止、重力 (0,-9.81,0)、タイムスケール 1、反発スケール 1）へ戻し、表示モードを 0 にする。`mesh_revision` と `material_revision` も増える。 |
+| `bs_scene_default(mut w: World) -> i32` | 0 | 空にして、既定マテリアル（`default`、`grid`）と平面メッシュ、床 1 枚（静的平面ボディ）、指向性ライト 1 灯を置く。一時停止・自動周回なしで開始。 |
 | `bs_demo_build(mut w: World) -> i32` | 0 | ショーケースを構築する。7 章の内容に一致させる。実行状態（一時停止なし）で開始。 |
-| `bs_scene_revision(w: World) -> u32` | 改訂番号 | シーン構造・表示・影フラグ・ライト・マテリアル・メッシュ変更で増える番号。ホストのシーン情報同期と影キャッシュ無効化に使う。 |
+| `bs_scene_revision(w: World) -> u32` | 改訂番号 | シーン構造・階層・レイヤー・表示・影フラグ・ライト・カメラ・マテリアル割り当て・メッシュ変更で増える番号。ホストのシーン情報同期と影キャッシュ無効化に使う。 |
 | `bs_mesh_revision(w: World) -> u32` | 改訂番号 | メッシュストアの変更（追加、全消去、glTF 取り込み）で増える番号。ホストの GPU メッシュ同期に使う。 |
+| `bs_material_revision(w: World) -> u32` | 改訂番号 | マテリアルデータの変更（追加、設定、取り込み、エンティティへの割り当て、シーン消去）で増える番号。影キャッシュキーに含める。 |
+| `bs_set_viewport(mut w: World, width: u32, height: u32) -> i32` | 0 | `bs_pick` のレイ生成に使うビューポート（既定 800×600）を設定する。`width` か `height` が 0 なら `BS_ERR_RANGE`。 |
 | `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | 40 語の状態を書く。out 長 40 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+`bs_abi_info` の 32 語:
+
+| 語 | 内容 | 語 | 内容 |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | 予約（0） |
 
 `bs_world_state` の出力:
 
@@ -419,18 +453,84 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 #### 6.4.3 カメラと選択
 
+カメラはスロット `0..MAX_CAMERAS-1` のプールで管理する。種別は 0 周回（orbit）、1 透視（perspective）、2 正射（orthographic）。常に 1 つのアクティブスロットがあり、`bs_world_init`、`bs_scene_clear`、`bs_scene_default`、`bs_demo_build` はスロット 0 に周回カメラを作ってアクティブにする。
+
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32` | 0 | ドラッグ移動量（ピクセル）。`yaw -= dx * 0.005`、`pitch -= dy * 0.005`。 |
-| `bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32` | 0 | 注視点をカメラの右・上方向へ移動。`target += (-right*dx + up*dy) * distance * 0.0015`。 |
-| `bs_camera_zoom(mut w: World, delta: f32) -> i32` | 0 | `delta` はホイール量。`distance *= exp(clamp(delta, -500, 500) * 0.0012)`。 |
-| `bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32` | 0 | 自動周回が有効で `input_hold == 0` のとき `yaw += 0.12 * dt`。 |
-| `bs_camera_reset(mut w: World) -> i32` | 0 | カメラを既定値へ戻す（自動周回フラグは維持）。 |
-| `bs_camera_set_auto(mut w: World, enabled: u32) -> i32` | 0 | 自動周回の有効無効。 |
-| `bs_camera_read(w: World, mut out: [f32]) -> i32` | 0 | 12 語: target xyz、yaw、pitch、distance、fovY、near、far、auto（0/1）、予約 2。 |
-| `bs_pick(w: World, ndc_x: f32, ndc_y: f32) -> i32` | エンティティ番号または -1 | 表示中のエンティティのワールド境界球とレイの最近交差。 |
+| `bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32` | 0 | アクティブな周回カメラを回す。ドラッグ移動量（ピクセル）を [-100000, 100000] にクランプし、`yaw -= dx * 0.005`、`pitch = clamp(pitch - dy * 0.005, -0.10, 1.45)`。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32` | 0 | 注視点をカメラの右・上方向へ移動。`target += (-right*dx + up*dy) * distance * 0.0015`。`target` は x,z [-15, 15]、y [-2, 12] にクランプ。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_zoom(mut w: World, delta: f32) -> i32` | 0 | `delta` はホイール量。`distance *= exp(clamp(delta, -500, 500) * 0.0012)` を [3.0, 40.0] にクランプ。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32` | 0 | 自動周回が有効で `input_hold == 0` のとき `yaw += 0.12 * clamp(dt, -1, 1)`。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_reset(mut w: World) -> i32` | 0 | アクティブなカメラを既定値へ戻す。周回なら target (0, 1.6, 0)、yaw 0.65、pitch 0.42、distance 13.5、fov 0.785398、near 0.1、far 120。透視・正射なら fov/near/far/ortho_h を fov 0.785398、near 0.1、far 120、ortho_h 16 へ戻す。自動周回フラグは維持する。 |
+| `bs_camera_set_auto(mut w: World, enabled: u32) -> i32` | 0 | アクティブな周回カメラの自動周回を設定する（0 以外は 1）。 |
+| `bs_camera_read(w: World, mut out: [f32]) -> i32` | 0 | アクティブなカメラの状態を 12 語で返す（下表）。`out` が 12 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_camera_add(mut w: World, kind: u32, layers: u32) -> i32` | スロット番号 | カメラを追加してスロット番号を返す。`kind > 2` は `BS_ERR_RANGE`。最小の未使用スロットを使い、空きが無ければ `BS_ERR_CAPACITY`。`layers` は `& 0xFFFF` し、0 なら `LAYER_ALL`。周回以外は並進・回転・クリップ面を既定の周回視点から初期化し、正射は `ortho_h` を 16 にする。アクティブは変えない。 |
+| `bs_camera_remove(mut w: World, idx: i32) -> i32` | 0 | スロットを削除する。範囲外・未使用は `BS_ERR_RANGE`、残り 1 つなら `BS_ERR_STATE`。アクティブを消した場合は最小番号の使用中スロットがアクティブになる。 |
+| `bs_camera_set_active(mut w: World, idx: i32) -> i32` | 0 | アクティブスロットを切り替える。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_camera_active(w: World) -> u32` | スロット番号 | アクティブなスロット番号。 |
+| `bs_camera_count(w: World) -> u32` | 0〜8 | 使用中のカメラ数。 |
+| `bs_camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32` | 0 | レイヤーマスクを設定する。`layers` は `& 0xFFFF` し、0 なら `LAYER_ALL`。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32` | 0 | 透視・正射カメラの視点、注視点、視野角、クリップ面、正射高を設定する。周回カメラは `BS_ERR_STATE`。範囲外・未使用は `BS_ERR_RANGE`。NaN は `BS_ERR_RANGE`。`near > 0`、`far > near`、`0.01 < fov < 3.14159`、`ortho_h > 0.001`。位置と注視点は各成分 ±1000000 にクランプ。 |
+| `bs_camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32` | 0 | 正射カメラの高さとクリップ面を設定する。正射以外は `BS_ERR_STATE`。範囲外・未使用は `BS_ERR_RANGE`。NaN は `BS_ERR_RANGE`。`height > 0.001`、`near > 0`、`far > near`。 |
+| `bs_camera_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | スロット `idx` の情報を 20 語で返す（下表）。`out` が 20 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32` | ヒット数 | ワールド空間のレイと表示中のメッシュ三角形の交差を近い順に返す（下記）。 |
+| `bs_pick(mut w: World, ndc_x: f32, ndc_y: f32) -> i32` | エンティティ番号または -1 | アクティブなカメラのレイで `bs_raycast` を最大 1 件実行し、最初のエンティティ番号を返す（下記）。 |
 
-カメラ制約: `pitch` は [-0.10, 1.45]、`distance` は [3.0, 40.0]、`target` は x,z が [-15, 15]、y が [-2, 12]、`fovY` は固定 0.785398、`near` 0.1、`far` 120.0。
+`bs_camera_read` の出力:
+
+| 語 | 内容 |
+| --- | --- |
+| 0..2 | target x, y, z |
+| 3 | yaw |
+| 4 | pitch |
+| 5 | distance |
+| 6 | fovY |
+| 7 | near |
+| 8 | far |
+| 9 | auto（0/1） |
+| 10 | 種別（0 周回、1 透視、2 正射） |
+| 11 | アクティブなスロット番号 |
+
+`bs_camera_info` の出力:
+
+| 語 | 内容 |
+| --- | --- |
+| 0 | 種別（0 周回、1 透視、2 正射） |
+| 1 | 使用中フラグ（1） |
+| 2 | アクティブなら 1、そうでなければ 0 |
+| 3 | レイヤーマスク |
+| 4..6 | 視点（周回は注視点・角度・距離から計算） |
+| 7..9 | 注視点 |
+| 10 | fovY |
+| 11 | near |
+| 12 | far |
+| 13 | 正射高 `ortho_h` |
+| 14..16 | 前方ベクトル（単位ベクトル、退化時は (0, 0, -1)） |
+| 17 | 自動周回フラグ（0/1） |
+| 18..19 | 予約。0 |
+
+周回操作（`bs_camera_orbit`、`bs_camera_pan`、`bs_camera_zoom`、`bs_camera_tick`、`bs_camera_set_auto`）は、アクティブなカメラが周回（種別 0）でなければ `BS_ERR_STATE` を返す。
+
+周回カメラの制約: `pitch` は [-0.10, 1.45]、`distance` は [3.0, 40.0]、`target` は x,z が [-15, 15]、y が [-2, 12]、`fovY` は 0.785398、`near` 0.1、`far` 120.0。周回カメラの視点は `target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。周回の前方ベクトルは `normalize(target - eye)`。透視・正射カメラは `bs_camera_set_transform` で位置と注視点を別に持ち、前方ベクトルは `normalize(target - position)`。
+
+`bs_raycast` の仕様:
+
+- 入力の NaN は `BS_ERR_RANGE`。`(dx, dy, dz)` を正規化し、長さの二乗が `1e-12` 未満なら `BS_ERR_RANGE`。
+- `out` の長さが 2 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。最大件数は `min(max_hits, out.len()/2, 16)`、0 なら 1。
+- `mask` は `& 0xFFFF`。0 なら `LAYER_ALL`。
+- 対象はアクティブかつ表示中でメッシュを持つエンティティのうち `(entity_layer & mask) != 0` のもの。Group は対象外。
+- 交差は Möller–Trumbore 法。三角形はメッシュのローカル空間で判定し、レイをエンティティのローカル変換の逆で変換する（祖先は 64 段まで）。いずれかのスケール成分の絶対値が `1e-9` 未満のエンティティは飛ばす。`|det| > 1e-12`、`0 <= u <= 1`、`v >= 0`、`u + v <= 1`、`t > 1e-6` を交差とする。`t` はワールド空間の距離。
+- `max_dist > 0` のとき `t > max_dist` を除外する（0 以下は無制限）。
+- 結果は `t` 昇順、同値ならエンティティ番号昇順。`out[2i]` にエンティティ番号、`out[2i+1]` に `t` を書く。
+
+`bs_pick` の仕様:
+
+- `ndc_x`、`ndc_y` の NaN は `BS_ERR_RANGE`。値は [-1000, 1000] にクランプする。
+- アクティブなカメラと `bs_set_viewport` で設定したビューポート（既定 800×600）からレイを作る。アスペクト比は `width / height`。
+  - 周回・透視: 原点は視点、方向は `normalize(forward + right * ndc_x * aspect * tan(fov/2) + up * ndc_y * tan(fov/2))`。
+  - 正射: 原点は `eye + right * ndc_x * half_w + up * ndc_y * half_h`、方向は `forward`。`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。
+- レイキャストは `max_dist = 0`、`mask = アクティブなカメラのレイヤーマスク`、`max_hits = 1`。
+- ヒットがあればエンティティ番号、無ければ -1 を返す。NaN 以外でエラーを返すことはない。
 
 #### 6.4.4 メッシュ
 
@@ -482,19 +582,27 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 #### 6.4.6 エンティティ
 
+`idx` を取る関数は、スロット外なら `BS_ERR_RANGE`、スロット内だが非アクティブなら `BS_ERR_STATE` を返す。ただし `bs_entity_read` は非アクティブなスロット内の番号に対して全語 0 を書いて 0 を返す。
+
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
 | `bs_entity_count(w: World) -> u32` | スロット数 | `entity_count`（未使用スロットを含む）。 |
-| `bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32` | エンティティ番号 | 原点・単位姿勢・表示・影あり、名前 `Entity N`、ボディなしで追加。 |
-| `bs_entity_remove(mut w: World, idx: i32) -> i32` | 0 | 無効化し、対応ボディも無効化。 |
-| `bs_entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32` | 0 | 10 語: position xyz、quaternion xyzw、scale xyz。正規化して保持。ボディがあれば姿勢と初期姿勢を更新し、速度を 0 に、スリープを解除。 |
-| `bs_entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32` | 0 | メッシュを差し替える。ボディ形状は変えない。 |
-| `bs_entity_set_material(mut w: World, idx: i32, material: i32) -> i32` | 0 | マテリアルを差し替える。 |
-| `bs_entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32` | 0 | 表示と影の投射を設定。 |
-| `bs_entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32` | 0 | 名前を設定。48 バイト超は `BS_ERR_RANGE`。 |
-| `bs_entity_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 40 語の情報を書く。 |
-| `bs_entity_name(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | 名前を書く。 |
-| `bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | ボディを設定または置換。既存ボディは同じスロットで更新する。 |
+| `bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32` | エンティティ番号 | 最小の非アクティブスロット（無ければ末尾）に描画ノードを追加する。`mesh` と `material` が範囲外なら `BS_ERR_RANGE`、空きが無ければ `BS_ERR_CAPACITY`。初期値は原点、単位姿勢、スケール 1、表示 1、影 1、名前 `Entity N`（N はスロット番号 + 1）、親 -1、レイヤー `LAYER_DEFAULT`、ボディなし。 |
+| `bs_entity_add_group(mut w: World) -> i32` | エンティティ番号 | メッシュとマテリアルを持たない Group を同じ規則で追加する。影は 0、名前は `Group N`。 |
+| `bs_entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32` | 0 | 親を設定する。`parent < -1` と範囲外・非アクティブな親は `BS_ERR_RANGE`。自分自身・循環・チェーン 65 段以上・アクティブなボディを持つ子は `BS_ERR_STATE`。`-1` でルートへ戻す。 |
+| `bs_entity_parent(w: World, idx: i32) -> i32` | 親の番号または -1 | 親を返す。 |
+| `bs_entity_set_layer(mut w: World, idx: i32, layer: u32) -> i32` | 0 | レイヤーマスクを設定する。`layer & 0xFFFF`。 |
+| `bs_entity_layer(w: World, idx: i32) -> i32` | レイヤーマスク | レイヤーを返す。 |
+| `bs_entity_world_matrix(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | ワールド行列を 16 語（列優先）で返す。`out` が 16 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_remove(mut w: World, idx: i32) -> i32` | 0 | 無効化し、対応ボディも無効化する。直下の子は削除するノードの親へ付け替える。他のインデックスは変えない。 |
+| `bs_entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32` | 0 | 10 語: position xyz、quaternion xyzw、scale xyz。NaN は `BS_ERR_RANGE`。位置は ±1000000、スケールは ±10000 にクランプ。クォータニオンは正規化（零なら単位姿勢）。ボディがあれば現在姿勢と初期姿勢を更新し、速度を 0 に、スリープを解除する。 |
+| `bs_entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32` | 0 | メッシュを差し替える。範囲外は `BS_ERR_RANGE`。Group にメッシュを設定すると描画ノードになる。ボディ形状は変えない。 |
+| `bs_entity_set_material(mut w: World, idx: i32, material: i32) -> i32` | 0 | マテリアルを差し替える。範囲外は `BS_ERR_RANGE`。`scene_revision` と `material_revision` を増やす。 |
+| `bs_entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32` | 0 | 表示と影の投射を設定する（0 以外は 1）。 |
+| `bs_entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32` | 0 | 名前を設定する。`MAX_NAME_BYTES`（64 バイト）超は `BS_ERR_RANGE`。`scene_revision` を増やす。 |
+| `bs_entity_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 40 語の情報を書く。`out` が 40 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_name(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | 名前を書く。`out` が名前より短ければ `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | ボディを設定または置換する（下記）。 |
 | `bs_entity_clear_body(mut w: World, idx: i32) -> i32` | 0 | ボディを無効化する。ボディがなくても 0。 |
 
 `bs_entity_read` の 40 語:
@@ -509,9 +617,9 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 5 | has_body（0/1） |
 | 6 | body_kind（0 static、1 dynamic、2 kinematic） |
 | 7 | shape（0 sphere、1 box、2 plane） |
-| 8..10 | position xyz |
-| 11..14 | rotation xyzw |
-| 15..17 | scale xyz |
+| 8..10 | position xyz（ローカル） |
+| 11..14 | rotation xyzw（ローカル） |
+| 15..17 | scale xyz（ローカル） |
 | 18 | radius（sphere のとき。それ以外 0） |
 | 19..21 | half_extents xyz（box のとき。それ以外 0） |
 | 22 | mass |
@@ -521,7 +629,10 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 26 | angular_damping |
 | 27..29 | angular_velocity xyz（現在値） |
 | 30..32 | linear_velocity xyz（現在値） |
-| 33..39 | 予約。0 |
+| 33 | has_mesh（0/1。Group は 0） |
+| 34 | parent（-1 はルート） |
+| 35 | layer（レイヤーマスク） |
+| 36..39 | 予約。0 |
 
 ボディ spec の 16 語:
 
@@ -540,126 +651,200 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 14..15 | 予約（0） |
 
 - 平面形状はエンティティ位置を通り、回転で変換したローカル +Y を法線とする半空間 `dot(n, p - position) >= 0` の外側が衝突領域。
+- ボディは親を持つエンティティに設定できない（`BS_ERR_STATE`）。また、アクティブなボディを持つエンティティへ子を付けることもできない（`bs_entity_set_parent` が `BS_ERR_STATE`）。ボディを持つエンティティの子はルート扱いで描画され、親が物理で動くと追従する。
 - ボディの初期姿勢は `bs_entity_set_body` を呼んだ時点のエンティティ姿勢。`bs_physics_reset` はこの姿勢へ戻す。
-- エンティティに既にボディがある状態で `bs_entity_set_body` を呼ぶと、ボディを新しい仕様で置き換え、初期姿勢を現在のトランスフォームにする。
+- エンティティに既にボディがある状態で `bs_entity_set_body` を呼ぶと、ボディを新しい仕様で置き換え、初期姿勢を現在のトランスフォームにする。ボディスロットは最小の非アクティブを再利用し、無ければ末尾へ追加する（`MAX_BODIES` 超は `BS_ERR_CAPACITY`）。
 - `bs_entity_set_transform` は現在姿勢と初期姿勢の両方を更新する。静的・キネマティックボディの姿勢も即座に反映する。
+- `bs_entity_set_parent`、`bs_entity_set_layer`、`bs_entity_set_transform`、`bs_entity_set_flags`、`bs_entity_set_mesh`、`bs_entity_set_body`、`bs_entity_clear_body`、`bs_entity_add`、`bs_entity_add_group`、`bs_entity_remove` は成功時に `scene_revision` を増やす。
 
 #### 6.4.7 ライト
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_light_count(w: World) -> u32` | 件数 | ライト数。 |
-| `bs_light_add(mut w: World, spec: [f32]) -> i32` | 番号 | 16 語の spec で追加。指向性が既にあり 2 灯目なら `BS_ERR_CAPACITY`。 |
-| `bs_light_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | ライトを置き換える。 |
-| `bs_light_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 16 語の spec を書く。 |
-| `bs_light_remove(mut w: World, idx: i32) -> i32` | 0 | インデックスを詰めずに無効化する。 |
-| `bs_set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32` | 0 | パルス対象の点光源を設定する。`light` が -1 ならパルスなし。 |
+| `bs_light_count(w: World) -> u32` | スロット数 | `light_count`（削除済みの未使用スロットを含む）。 |
+| `bs_light_add(mut w: World, spec: [f32]) -> i32` | 番号 | spec を検証して追加し、スロット番号を返す。最小の非アクティブスロットを再利用し、無ければ末尾へ追加する。種別ごとの上限超過または `MAX_LIGHTS` 超過は `BS_ERR_CAPACITY`。 |
+| `bs_light_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | スロットを置き換える。種別を変えられる（自分自身は上限の数から除く）。範囲外は `BS_ERR_RANGE`、非アクティブは `BS_ERR_STATE`。対象がパルス点光源で、新しい種別が点光源でなければパルスを解除する。 |
+| `bs_light_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 正規化後の 24 語を書く（下表）。`out` が 24 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。範囲外は `BS_ERR_RANGE`、非アクティブは `BS_ERR_STATE`。 |
+| `bs_light_remove(mut w: World, idx: i32) -> i32` | 0 | インデックスを詰めずに無効化する。範囲外は `BS_ERR_RANGE`、非アクティブは `BS_ERR_STATE`。対象がパルス点光源ならパルスを解除する。 |
+| `bs_set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32` | 0 | パルス対象の点光源を設定する。`light` が -1 ならパルスなし。NaN は `BS_ERR_RANGE`。範囲外・非アクティブ・点光源以外は `BS_ERR_RANGE`。`base_intensity` は [0, 1000]、`depth` は [0, 1]、`speed` は [0, 100] にクランプ。 |
 
-ライト spec の 16 語:
+ライト spec（16 語以上、24 語まで読む。16 語未満は `BS_ERR_BUFFER_TOO_SMALL`、NaN は `BS_ERR_RANGE`）:
 
 | 語 | 内容 |
 | --- | --- |
-| 0 | kind: 0 指向性、1 点光源 |
-| 1..3 | 指向性: 光源へ向かう方向ベクトル（エンジンが正規化）。点光源: 位置 xyz。 |
-| 4..6 | color r, g, b（リニア） |
-| 7 | intensity（≥ 0） |
-| 8 | range（点光源。0 より大。指向性では無視） |
-| 9 | casts_shadow（0/1。指向性のみ有効） |
-| 10..15 | 予約（0） |
+| 0 | kind: 0 指向性、1 点光源、2 スポット、3 半球。それ以外は `BS_ERR_RANGE`。 |
+| 1..3 | 指向性: 光源へ向かう方向ベクトル（±1000 にクランプして正規化。零なら (0, 1, 0)）。点光源・スポット: 位置 xyz（±1000 にクランプ）。半球: 無視。 |
+| 4..6 | 色 r, g, b（[0, 64] にクランプ）。半球は天空色。 |
+| 7 | intensity（[0, 1000] にクランプ） |
+| 8 | range（点光源・スポット: 0 より大が必須、無効なら `BS_ERR_RANGE`。[0.001, 1000] にクランプ。指向性・半球では無視） |
+| 9 | casts_shadow（0 以外は 1。指向性とスポットでのみ有効） |
+| 10 | layer（0 より大なら整数化して `& 0xFFFF`、結果が 0 なら `LAYER_ALL`。0 以下なら `LAYER_ALL`） |
+| 11..13 | スポット: 照射方向（正規化。零なら (0, -1, 0)）。半球: 地面色 r, g, b（[0, 64] にクランプ）。指向性・点光源: 無視。 |
+| 14 | スポット: 内側コサイン（`outer` 以上にクランプ、上限 1） |
+| 15 | スポット: 外側コサイン（[0.001, 1] にクランプ） |
+| 16..23 | 予約（0。読むが無視する） |
 
-- 影を落とすのは、`casts_shadow != 0` の最初の指向性ライト 1 灯だけ。
-- 有効なライトは 1 灯の指向性と最大 8 灯の点光源。追加・設定・削除後もこの上限を守る。
+`bs_light_read` の 24 語:
+
+| 語 | 内容 |
+| --- | --- |
+| 0 | kind（0〜3） |
+| 1..3 | 指向性: 光源へ向かう単位方向。点光源・スポット: 位置。半球: 0。 |
+| 4..6 | 色（半球は天空色） |
+| 7 | intensity |
+| 8 | range（点光源・スポット。それ以外 0） |
+| 9 | casts_shadow（0/1） |
+| 10 | layer |
+| 11..13 | スポット: 照射方向。半球: 地面色。それ以外 0。 |
+| 14 | innerCos（スポット。それ以外 0） |
+| 15 | outerCos（スポット。それ以外 0） |
+| 16..23 | 予約。0 |
+
+種別ごとの上限は指向性 4、点光源 8、スポット 8、半球 2（合計最大 22 灯、スロットは 32）。フレームパケットへの出力はカメラのレイヤーマスクとライトのレイヤーマスクの論理積が 0 でないライトに限る（6.5.2）。影を落とせるのは指向性とスポットだけで、発行順に最大 `MAX_SHADOWS`（2）灯。パルスは点光源にだけ適用され、`pulse_apply` が `time` から強度を計算する。
 
 #### 6.4.8 シーン入出力と glTF
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON を書く。不足は `BS_ERR_BUFFER_TOO_SMALL`。 |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。 |
-| `bs_scene_max_bytes() -> u32` | 4194304 | 保存バッファの最大バイト数。読み込み入力の上限も同じ。 |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 2）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1 と 2 を受け付ける。 |
+| `bs_scene_max_bytes() -> u32` | 8388608 | 保存バッファの最大バイト数。読み込み入力の上限も同じ（超えると `BS_ERR_CAPACITY`）。 |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加エンティティ数 | GLB を取り込む。失敗時は元のシーンを保つ。 |
 | `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | エンティティ番号 | プリミティブ用メッシュを探すか作って、エンティティを追加。位置はカメラ注視点（平面は y=0）。 |
 | `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | バイト数 | 既存名と重複しない `base`, `base 2`, `base 3` ... を返す。 |
 
-`bs_scene_load` は 2 パスで行う。第 1 パスで構文、バージョン、容量、参照、base64 の長さを完全に検証し、第 2 パスで `World` を空にして書き込む。第 1 パスで失敗した場合は `World` に触れない。構文や base64 の誤りは `BS_ERR_FORMAT`、存在しないメッシュ・マテリアル・ライトを指す参照は `BS_ERR_RANGE`、バージョンが 1 以外は `BS_ERR_VERSION` を返す。
+`bs_scene_load` は 2 パスで行う。第 1 パスで構文、バージョン、容量、参照、base64 の長さ、重複キー、カメラ・ライトの種別上限を完全に検証し、第 2 パスで `World` を `bs_scene_clear` と同じ状態にしてから書き込む。第 1 パスで失敗した場合は `World` に触れない。構文・重複キー・base64 の誤りは `BS_ERR_FORMAT`、存在しないメッシュ・マテリアル・ライトを指す参照、範囲外のカメラ番号・親番号、`layer < 0` は `BS_ERR_RANGE`、形式バージョンが 1 でも 2 でもなければ `BS_ERR_VERSION`、容量超過は `BS_ERR_CAPACITY`、親を持つエンティティへのボディ指定は `BS_ERR_STATE` を返す。
 
-`bs_gltf_import` はトップレベルの全キーを先に走査して各セクションの位置と件数を記録し、buffers → bufferViews → accessors → meshes → nodes → scenes の依存順に解析する（13.3.1）。失敗時は追加分を巻き戻し、元のシーンを保つ。
+`bs_scene_load` は成功時に `bs_scene_clear` と同じ内容で `World` を初期化してから読み込む（カメラプール、環境光、シミュレーション設定、一時停止、表示モードは既定値に戻る）。`cameras` が無いか空なら周回カメラ 1 台を既定値で作る。各カメラは `bs_camera_add` で追加し、`active: true` の最後のカメラをアクティブにする。`active` の指定が無ければ先頭がアクティブになる。旧形式の `camera` オブジェクトは、アクティブなカメラの周回パラメータ（target、yaw、pitch、distance、fovY、near、far、auto）として適用する。
+
+`bs_gltf_import` はトップレベルの全キーを先に走査して各セクションの位置と件数を記録し、buffers → bufferViews → accessors → meshes → nodes → scenes の依存順に解析する（13.3.1）。ノード階層はエンティティの親子として保持する（13.3）。失敗時は追加分を巻き戻し、元のシーンを保つ。
 
 #### 6.4.9 フレーム生成
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_frame_max_words() -> u32` | 8416 | フレームパケットの最大語数（`f32` 単位）。 |
-| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 10.1 のパケットを書く。`width` と `height` は 1 以上。`clip_zero_to_one` は WebGL2 で 0、Metal で 1。 |
+| `bs_frame_max_words() -> u32` | 131072 | フレームパケットの最大語数（`f32` 単位、`FRAME_MAX_WORDS`）。 |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 6.5 のパケットを書く。`width` と `height` が 0 なら `BS_ERR_RANGE`。`out` が 131072 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` は WebGL2 で 0、Metal と OpenGL 3.3 ホストで 1。戻り値は `9088 + 32 * instance_count`。 |
 
 ### 6.5 フレームパケット
 
-ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。
+ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。パケットバージョンは 2。セクションは固定オフセットに置く。
 
-- ヘッダ: 先頭 80 語。
-- ライト: 80 語目から、1 灯 16 語、最大 9 灯（144 語）。
-- インスタンス: 224 語目から、1 件 32 語、最大 256 件（8192 語）。
-- 最大語数: 224 + 8192 = 8416。
+| セクション | 開始語 | 1 件の語数 | 最大件数 | 内容 |
+| --- | --- | --- | --- | --- |
+| ヘッダ | 0 | 128 | 1 | 6.5.1 |
+| ライト | 128（`FRAME_LIGHT_OFFSET`） | 24 | 32 | 6.5.2 |
+| マテリアル | 896（`FRAME_MATERIAL_OFFSET`） | 32 | 256 | 6.5.3 |
+| インスタンス | 9088（`FRAME_INSTANCE_OFFSET`） | 32 | 1024 | 6.5.4 |
+| 影 | 41856（`FRAME_SHADOW_OFFSET`） | 24 | 2 | 6.5.5 |
+
+- 最大語数は `FRAME_MAX_WORDS` = 131072。
+- 書き込みのたびにヘッダ 128 語（0..127）を 0 で初期化し、以下に挙げる語だけを書く。セクション内の未使用スロットの語は書かない。
+- ホストはセクションテーブル（96..127）の offset と count を使って各セクションを読む。件数 0 のセクションは存在しないものとして扱う。
 
 #### 6.5.1 ヘッダ
 
 | 語 | 内容 |
 | --- | --- |
-| 0 | パケットバージョン（1） |
+| 0 | パケットバージョン（2） |
 | 1 | instance_count |
-| 2 | light_count |
-| 3 | shadow_light_index（影を落とす指向性ライトの番号。なければ -1） |
+| 2 | light_count（カメラのレイヤーで絞った後の発行数） |
+| 3 | shadow_count（0〜2） |
 | 4 | width |
 | 5 | height |
 | 6 | time（シェーダーのアニメーション時刻） |
 | 7 | view_mode（0〜3） |
-| 8..10 | camera_pos xyz |
+| 8..10 | camera_pos xyz（アクティブなカメラの視点） |
 | 11..13 | ambient_sky r, g, b |
 | 14..16 | ambient_ground r, g, b |
 | 17 | ambient_intensity |
 | 18..31 | 予約。0 |
-| 32..47 | view_proj（16 語、列優先） |
-| 48..63 | shadow_view_proj（16 語、列優先。影なしなら単位行列） |
-| 64 | shadow_texel_x（1/2048） |
-| 65 | shadow_texel_y（1/2048） |
-| 66 | shadow_normal_bias（0.02 m） |
-| 67 | shadow_depth_bias（0.0015、深度 [0,1] 基準） |
-| 68..79 | 予約。0 |
+| 32..47 | view_proj（16 語、列優先。アクティブなカメラのビュー射影行列） |
+| 48..79 | 予約。0 |
+| 80 | instance_count（ミラー） |
+| 81 | 0 |
+| 82 | shadow_count（ミラー） |
+| 83 | 1 |
+| 84 | -1 |
+| 85 | 0 |
+| 86..95 | 予約。0 |
+| 96..127 | セクションテーブル（16 組の offset, count。下表） |
 
-`view_proj` と `shadow_view_proj` は `clip_zero_to_one` に従って作る。
+セクションテーブル:
 
-- `clip_zero_to_one == 0`: `perspective_rh_no`、影は `orthographic_rh_no`。
-- `clip_zero_to_one == 1`: `perspective_rh_zo`、影は `orthographic_rh_zo`。
+| 語 | 内容 |
+| --- | --- |
+| 96 / 97 | ライト: offset 128、count light_count |
+| 98 / 99 | マテリアル: offset 896、count `mat_count`（≤ 256） |
+| 100 / 101 | インスタンス: offset 9088、count instance_count |
+| 102 / 103 | 影: offset 41856、count shadow_count |
+| 104..127 | 予約。0 |
 
-#### 6.5.2 ライト（各 16 語、80 語目から）
+`view_proj` は 10.1 の行列。周回・透視カメラは `perspective_rh_no`（`clip_zero_to_one == 0`）または `perspective_rh_zo`（`1`）、正射カメラは `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`、`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。アスペクト比は `width / height`。
+
+#### 6.5.2 ライト（各 24 語、128 語目から）
+
+アクティブなライトをスロット順に並べ、`(light_layer & カメラのレイヤーマスク) != 0` のものだけを最大 32 灯書く（ライトのレイヤーが 0 なら `LAYER_ALL` として扱う）。intensity はパルス反映後の現在値。
 
 | 相対語 | 内容 |
 | --- | --- |
-| 0 | kind（0 指向性、1 点光源） |
-| 1..3 | 指向性: 光源へ向かう単位方向。点光源: 位置 xyz。 |
-| 4..6 | color r, g, b（リニア） |
-| 7 | intensity（パルス反映後の現在値） |
-| 8 | range（点光源） |
-| 9 | casts_shadow（0/1） |
-| 10..15 | 予約。0 |
+| 0 | kind（0 指向性、1 点光源、2 スポット、3 半球） |
+| 1 | shadow flag（影スロットを得たライトは 1、それ以外 0） |
+| 2 | layer（照合したレイヤーマスク） |
+| 3..5 | 点光源・スポット: 位置 xyz。指向性・半球: 0。 |
+| 6..8 | 指向性: 光源へ向かう単位方向。スポット: 照射方向（単位）。半球: 地面色 r, g, b。点光源: 0。 |
+| 9..11 | 色 r, g, b（半球は天空色） |
+| 12 | intensity（パルス反映後の現在値） |
+| 13 | range（点光源・スポット。それ以外 0） |
+| 14 | innerCos（スポット。それ以外 0） |
+| 15 | outerCos（スポット。それ以外 0） |
+| 16 | 影スロット番号（0 または 1）。影を落とさないライトは -1。 |
+| 17..23 | 予約。0 |
 
-#### 6.5.3 インスタンス（各 32 語、224 語目から）
+#### 6.5.3 マテリアル（各 32 語、896 語目から）
 
-アクティブで `visible != 0` のエンティティをインデックス昇順に並べる。
+`mat_count`（最大 256）件をマテリアル番号順に書く。
 
 | 相対語 | 内容 |
 | --- | --- |
-| 0..15 | model（16 語、列優先）。`from_scale_rotation_translation`。 |
-| 16..19 | base_color r, g, b, a（リニア） |
-| 20 | metallic |
-| 21 | roughness |
-| 22..24 | emissive r, g, b（リニア） |
-| 25 | emissiveStrength |
-| 26 | material kind（0、1、2） |
-| 27 | mesh 番号 |
-| 28..31 | params[0..3] |
+| 0..15 | マテリアル spec（6.4.5 の 16 語） |
+| 16..31 | 予約。0 |
 
-予約語は必ず 0 を書く。ホストは `instance_count` と `light_count` の範囲だけを読む。
+#### 6.5.4 インスタンス（各 32 語、9088 語目から）
+
+アクティブかつ `visible != 0` かつ `has_mesh != 0` で `(entity_layer & カメラのレイヤーマスク) != 0` のエンティティをインデックス昇順に最大 1024 件書く。Group は含まれない。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0..15 | model（16 語、列優先）。ルートから自分までのローカル行列の積。 |
+| 16 | material 番号 |
+| 17 | mesh 番号 |
+| 18 | layer（エンティティのレイヤーマスク） |
+| 19 | cast_shadow（0/1） |
+| 20..23 | 予約。0 |
+| 24..27 | 予約。1.0 を書く。 |
+| 28..31 | 予約。0 |
+
+#### 6.5.5 影（各 24 語、41856 語目から）
+
+発行順に、`cast_shadow` フラグが立ち、種別が指向性（0）かスポット（2）のライトへ最大 2 スロット（`MAX_SHADOWS`）割り当てる。スロット番号はライトセクションの相対語 16 とヘッダの shadow_count に反映される。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0 | 発行ライト番号（ライトセクション内の 0 始まりのインデックス） |
+| 1 | texel_x（1/2048） |
+| 2 | texel_y（1/2048） |
+| 3 | normal_bias（0.02 m） |
+| 4 | depth_bias（0.0015、深度 [0, 1] 基準） |
+| 5..7 | 予約。0 |
+| 8..23 | shadow_view_proj（16 語、列優先） |
+
+影行列の作り方:
+
+- 指向性: `d` は光源へ向かう単位方向。焦点は (0, 0.5, 0)、光源位置は `focus + d * 30`。注視点は焦点。アップは `|d.x| < 0.0001` かつ `|d.z| < 0.0001` のとき (0, 0, 1)、それ以外 (0, 1, 0)。`look_at_rh(light_pos, focus, up)` と `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)` の積。
+- スポット: 位置 `p`、照射方向 `d`（零なら (0, -1, 0)）、注視点 `p + d * 10`。アップは `|d.y| > 0.999` のとき (0, 0, 1)、それ以外 (0, 1, 0)。range は 0.2 未満なら 0.2、outer コサインは [0.001, 1] にクランプし、`fov = 2 * acos(outer)`、`perspective_rh_zo/no(fov, 1.0, 0.1, range)` と `look_at_rh(p, target, up)` の積。
+
+`clip_zero_to_one` に従い、0 のとき `no`（-1..1）、1 のとき `zo`（0..1）を使う。
 
 ### 6.6 頂点レイアウト
 
@@ -812,38 +997,46 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 ### 10.1 カメラ行列
 
-- 注視点 `target`、`yaw`、`pitch`、`distance` からカメラ位置を求める。
-  `eye = target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`
-- ビュー行列は `look_at_rh(eye, target, (0,1,0))`。
-- 射影行列は、`clip_zero_to_one` が 0 なら `perspective_rh_no(fovY, aspect, near, far)`、1 なら `perspective_rh_zo(fovY, aspect, near, far)`。`aspect = width / height`。
-- 影の行列は、`shadow_light_index` の指向性ライトの方向 `d`（光源へ向かう単位ベクトル）から求める。
-  - 注視点 `focus = (0, 0.5, 0)`。
-  - 光源位置 `light_pos = focus + d * 30`。
-  - ビュー行列 `look_at_rh(light_pos, focus, up)`。`d` が (0, ±1, 0) に近い場合は `up = (0,0,1)`、それ以外は `(0,1,0)`。
-  - 射影行列は半幅 18、near 1、far 70 の正射影。`clip_zero_to_one` が 0 なら `orthographic_rh_no`、1 なら `orthographic_rh_zo`。
-- 影を落とすライトがない場合、`shadow_light_index = -1`、`shadow_view_proj` は単位行列。
+- カメラは最大 8 台のプールで管理し、`active` の 1 台が描画と入力操作の対象になる。種類は 0（オービット）、1（透視投影）、2（正射影）の 3 種。
+- カメラ位置 `eye` と注視点 `target`:
+  - オービット: `eye = target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。`target`、`yaw`、`pitch`、`distance` を使う。
+  - 透視投影・正射影: `eye = pos`、注視点は `target`（`bs_camera_set_transform` で設定した値）。
+- 視線方向 `forward = normalize(target - eye)`。
+- ビュー行列は `look_at_rh(eye, target, up)`。`up` は通常 `(0,1,0)`、`|forward.y| > 0.999` のときは `(0,0,-1)`。
+- 射影行列は `aspect = width / height` とし、`clip_zero_to_one`（§6.4.9）が 0 なら RH no（-1..1）、1 なら RH zo（0..1）を使う。
+  - オービット・透視投影: `perspective_rh_no/zo(fovY, aspect, near, far)`。
+  - 正射影: `half_h = ortho_h * 0.5`、`half_w = half_h * aspect` として `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`。
+- ビュー射影行列 `view_proj = projection * view` をフレームヘッダの `[32..47]` に書く（§6.5.1）。
+- アクティブカメラのレイヤーマスク `camera_layers` に対し `(layer & camera_layers) == 0` のライトとインスタンスはフレームパケットに含めない（§6.5.2、§6.5.4）。同じマスクは `bs_pick` の対象判定にも使う（§10.2）。
+- 影の行列はシャドウセクションにライトの種類ごとに書く（式は §6.5.5）。指向性ライトとスポットライトの最大 2 灯が対象で、カメラには依存しない。
+- 影を落とすライトがないフレームでは `shadow_count = 0` になり、シェーダーは影を 1（光）として扱う。
 
 ### 10.2 ピッキング
 
-- NDC の `ndc_x`、`ndc_y` からカメラ位置 `eye` と視線方向を求める。
-  `forward = normalize(target - eye)`、`right = normalize(cross(forward, (0,1,0)))`、`up = cross(right, forward)`。
-  `dir = normalize(forward + right * ndc_x * aspect * tan(fovY/2) + up * ndc_y * tan(fovY/2))`。
-- アクティブで表示中の全エンティティについて、メッシュ境界 `[mesh_min, mesh_max]` をエンティティのローカル空間に変換した軸平行境界箱で判定する。
-  - レイをローカル空間へ変換する。`ol = conjugate(rot) * (eye - pos) / scale`、`dl = conjugate(rot) * dir / scale`（除算は成分ごと）。スケールのいずれかの成分の絶対値が `1e-9` 未満のエンティティは対象外。
-  - スラブ法で交差区間 `[tmin, tmax]` を求める。`dl` の成分の絶対値が `1e-12` 未満の軸は、`ol` の成分が境界内なら制約なし、外なら非交差。それ以外の軸は `(min - ol) / dl` と `(max - ol) / dl` を小さい順に `ta`, `tb` として `tmin = max(tmin, ta)`、`tmax = min(tmax, tb)`。
-  - `tmax >= tmin` かつ `tmax > 0` なら交差とし、`t = tmin`（`tmin > 0`）または `t = tmax`（`tmin <= 0`、カメラが箱の内側）。
-- 交差したエンティティのうち `t > 0` が最小のものを選び、そのエンティティ番号を返す。交差がなければ -1。
-
+- ピッキングは `bs_raycast` と `bs_pick`（§6.4.3）の三角形交差で行う。軸平行境界箱やスラブ法は使わない。
+- `bs_raycast(origin, dir, max_dist, layer_mask, out)`:
+  - 原点 `origin`、方向 `dir` を正規化し、長さの 2 乗が `1e-12` 未満なら `BS_ERR_RANGE`。
+  - アクティブで表示中（`visible != 0`）かつメッシュを持ち、`(entity_layer & layer_mask) != 0` の全エンティティを対象にする（`layer_mask == 0` は `LAYER_ALL` として全レイヤー）。`layer_mask` は下位 16 ビットだけを使う。
+  - レイをエンティティのローカル空間へ変換し、メッシュの全三角形と Möller–Trumbore で交差判定する。変換は親をたどった（最大 64 段）ワールド行列の逆行列による。行列式の絶対値が `1e-12` 以下、またはスケール成分のいずれかが `1e-9` 未満のエンティティは対象外。
+  - 交差条件は `u ∈ [0,1]`、`v >= 0`、`u + v <= 1`、`t > 1e-6`。`max_dist > 0` なら `t > max_dist` の交差を除く。
+  - 交差は `t` の昇順、同じ `t` ならエンティティ番号の昇順で並べ、先頭から `min(max_hits, out.len()/2, 16)` 件（`max_hits == 0` は 1 件）を `(entity, t)` の順に `out` へ書く。戻り値は書き込んだ件数。
+- `bs_pick(ndc_x, ndc_y)`:
+  - NDC は `[-1,1]` を想定し、範囲外は `±1000` に clamp する。ビューポートは `bs_set_viewport` の値（既定 800×600）を使い、`aspect = width / height`。
+  - 基底は `right = normalize(cross(forward, (0,1,0)))`、長さの 2 乗が `1e-12` 未満なら `cross(forward, (0,0,1))`、`up = cross(right, forward)`。
+  - 透視投影・オービット: `dir = normalize(forward + right * ndc_x * aspect * tan(fovY/2) + up * ndc_y * tan(fovY/2))`、原点は `eye`。
+  - 正射影: `half_h = ortho_h * 0.5`、`half_w = half_h * aspect`、原点 `eye + right * ndc_x * half_w + up * ndc_y * half_h`、方向は `forward`。
+  - アクティブカメラのレイヤーマスク、`max_dist = 0`、`max_hits = 1` でレイキャストし、最も近いエンティティ番号を返す。交差がなければ -1。
 ## 11. レンダリング
 
 ### 11.1 パス構成
 
 1. **空パス**: フルスクリーン三角形で背景グラデーションを描く。深度テストなし、深度書き込みなし。
-2. **シャドウパス**: 影を落とす指向性ライトから、影を落とすアクティブエンティティを深度のみで描く。対象は 2048×2048 の深度テクスチャ。フレームパケットに `castShadow` は含めないため、ホストは `bs_entity_read` で全エンティティを走査し、`active && visible && castShadow` のものを描く。
-   - すべてのホスト（WebGL2、Metal、OpenGL 3.3）は影パスをキャッシュする。前回の影パス実行時と次の値がすべて等しいフレームでは影パスを省略し、前回の深度テクスチャをそのままメインパスで使う: `shadow_light_index`、`scene_revision`、`mesh_revision`、インスタンス数、`shadow_view_proj`、各インスタンスのメッシュ番号とモデル行列 16 語。
-   - 比較対象はフレームパケットの全インスタンス（フレームに含まれるのはアクティブかつ表示中のエンティティ）とする。影を落とさないエンティティの変更でもキャッシュは無効になるが、見た目は変わらない。
-   - 影を落とすライトが無いフレーム（`shadow_light_index < 0`）はキャッシュを判定しない。コンテキスト復元、リサイズによる再初期化、メッシュの再同期でもキャッシュを無効にする。
-3. **メインパス**: インスタンスを 1 件ずつ描く。深度テスト有効（less）、深度書き込み有効、カリングなし（両面描画）。フラグメントシェーダーは両面で法線を視線方向に応じて反転する。
+2. **シャドウパス**: シャドウセクションのスロット数（最大 2）だけ繰り返す。スロット `s` の行列 `VP_s` で、フレームのインスタンスのうち `castShadow`（`instance[19]`）が立っているものを 2048×2048 の深度テクスチャへ深度のみで描く。対象はフレームパケットに含まれるインスタンス（アクティブ・表示中・メッシュあり・カメラのレイヤー一致）なので、ホストはエンティティを走査しない。
+   - すべてのホスト（WebGL2、Metal、OpenGL 3.3）は影パスをキャッシュする。次の値がすべて等しいフレームでは影パスを省略し、前回の深度テクスチャをそのままメインパスで使う: `shadow_count`、`scene_revision`、`mesh_revision`、`material_revision`、各スロットの `VP`（16 語）と `(texel_x, texel_y, normal_bias, depth_bias)`、キャスター数、キャスターごとの `mesh`・`material`・`castShadow` フラグ・モデル行列（16 語）。
+   - キャスターはフレームのインスタンス順（インスタンスをスキップしても順序は保たれる）で比較する。キャスター数が前回と異なればキャッシュミス。
+   - `shadow_count == 0` のフレームは影パスを実行せず、キャッシュの判定も更新もしない。コンテキスト復元、リサイズによる再初期化、メッシュの再同期でもキャッシュを無効にする。
+   - ホストは影パス回数とキャッシュヒット回数を数値として持つ（WebGL2 は `shadowPasses` / `shadowSkips` と `lastDraws`、Metal は `_shadowPasses` / `_shadowSkips`、OpenGL 3.3 は `shadow_passes` / `shadow_skips`）。
+3. **メインパス**: インスタンスを 1 件ずつ描く。深度テスト有効（less）、深度書き込み有効、カリングなし（両面描画）。フラグメントシェーダーは両面で法線を視線方向に応じて反転する。マテリアルはフレームのマテリアル表から引く。
 4. **選択パス**（エディタとネイティブビューアのみ）: 選択エンティティのワールド AABB を 0.04m 広げた線分 12 本を描く。色は (0.30, 0.90, 1.00)。深度テスト有効、深度書き込みなし。選択状態は `World` に含めず、ホストが保持する。
 
 - 選択パスはパリティ検証の対象外（検証時は選択なし）。
@@ -854,10 +1047,10 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 フラグメントシェーダーの共通式。ワールド法線 `N` は両面補正後、視線 `V = normalize(camera_pos - world_pos)`。
 
-- 入力: `baseColor`（リニア RGB）、`metallic`、`roughness`、`emissive`（リニア RGB）、`emissiveStrength`、`params`。
+- 入力: `baseColor`（リニア RGB）、`metallic`、`roughness`、`emissive`（リニア RGB）、`emissiveStrength`、`params`、マテリアル種別 `kind`。
 - `rough = clamp(roughness, 0.04, 1.0)`、`alpha = rough * rough`。
 - `F0 = mix(vec3(0.04), baseColor, metallic)`。
-- 直接光（指向性 1 灯と点光源 8 灯まで）の合計を次の式で求める。
+- 直接光は、指向性ライト 4 灯、点光源 8 灯、スポットライト 8 灯、半球ライト 2 灯までを次の BRDF で合計する。
 
 ```
 D = alpha^2 / (pi * ((N·H)^2 * (alpha^2 - 1) + 1)^2)
@@ -869,22 +1062,27 @@ diff = (1 - F) * (1 - metallic) * baseColor / pi
 contribution = (spec + diff) * radiance * (N·L)
 ```
 
-- 指向性ライトの放射輝度 `radiance = color * intensity * shadow`。`N·L <= 0` なら寄与 0。
-- 点光源の `radiance = color * intensity * attenuation`。`d = length(light_pos - world_pos)`、`if d >= range then attenuation = 0 else attenuation = (1 - (d/range)^4)^2 / (d^2 + 0.25)`。点光源に影はない。
+- `H = normalize(L + V)`。和の長さが `1e-6` 以下なら `H = N`。`N·L`、`N·V`、`V·H` は `clamp(..., 0, 1)` する。
+- 指向性ライト: `L = direction`（光源へ向かう単位ベクトル）、`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * shadow`。`N·L <= 0` なら寄与 0。
+- 点光源: `to_light = light_pos - world_pos`、`d = length(to_light)`、`L = to_light / max(d, 1e-6)`。`d < range` のとき `ratio = d / range`、`falloff = 1 - ratio^4`、`attenuation = falloff^2 / (d^2 + 0.25)`、それ以外は 0。`radiance = color * intensity * attenuation`。点光源に影はない。
+- スポットライト: 減衰は点光源と同じ。さらに `c = dot(-L, spot_dir)`、`t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`cone <= 0` なら寄与 0。`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * attenuation * cone * shadow`。`inner`・`outer` はコサイン値（§6.5.2）。
 - 環境光: `hemi = mix(ambient_ground, ambient_sky, 0.5 + 0.5 * N.y) * ambient_intensity`。
   - `F_amb = F0 + (max(vec3(1 - rough), F0) - F0) * (1 - max(N·V, 0))^5`。
   - `ambient_diff = (1 - F_amb) * (1 - metallic) * baseColor * hemi`。
   - `ambient_spec = F_amb * hemi * (1 - rough * 0.7)`。
-- 合計 `linear = direct_sum + ambient_diff + ambient_spec + emissive_term`。`emissive_term` はマテリアル種別で決まる（11.3）。
+  - 半球ライトは 1 灯ごとに `hemi_i = mix(ground, sky, 0.5 + 0.5 * N.y) * intensity` として同じ `ambient_diff + ambient_spec` を計算し、環境光に加算する。
+- 合計 `linear = direct_sum + ambient + emissive_term`。`emissive_term` はマテリアル種別で決まる（11.3）。
 
-影の計算:
+影の計算 `eval_shadow(slot, world_pos, N)`:
 
-- フラグメントで `sp = shadow_view_proj * vec4(world_pos + N * shadow_normal_bias, 1)` を計算する。
+- `slot < 0`、`slot >= shadow_count`、または `slot >= 2` なら `shadow = 1`。
+- シャドウセクションのスロット `slot` の行列 `svp` と `texel = (texel_x, texel_y, normal_bias, depth_bias)` を使う。
+- `sp = svp * vec4(world_pos + N * normal_bias, 1)` を計算する。
 - WebGL2: `uvz = sp.xyz / sp.w * 0.5 + 0.5`。
 - Metal: `uv = sp.xy / sp.w * 0.5 + 0.5`、`z = sp.z / sp.w`。
 - `uv` が [0,1] の外、または `z` が [0,1] の外なら `shadow = 1`。
-- 影テクスチャの 3×3 近傍を `shadow_texel` 間隔で比較し、`stored_depth + shadow_depth_bias < z` なら影（0）、そうでなければ光（1）とし、9 タップの平均を `shadow` とする。
-- 影を落とすライトが無効（`shadow_light_index < 0`）のときは `shadow = 1`。
+- スロットに対応する影テクスチャの 3×3 近傍を `(texel_x, texel_y)` 間隔で比較し、`stored_depth + depth_bias < z` なら影（0）、そうでなければ光（1）とし、9 タップの平均を `shadow` とする。WebGL2 は `u_shadow_map0`（スロット 0）・`u_shadow_map1`（スロット 1）、Metal はフラグメントテクスチャのインデックス 0・1、OpenGL 3.3 はテクスチャユニット 0・1 の `u_shadow_map0`・`u_shadow_map1` を使う。
+- シャドウ行列とスロットの対応はライトの `shadow_slot` が持つ（§6.5.2）。レンダラーはスロットの行列を読むだけで、ライトの種類は問わない。
 
 ### 11.3 マテリアル種別
 
@@ -953,9 +1151,11 @@ output = color
 
 - コンテキスト属性: `alpha: false`、`depth: true`、`antialias: true`（plain モードとパリティ時は `false`）、`premultipliedAlpha: false`、`preserveDrawingBuffer: false`（plain モードは `true`）。
 - シェーダーは `shaders/glsl/*.glsl` を `fetch` で読み込み、`#version 300 es` を先頭に付けてコンパイルする。リンク失敗時はログを収集してエラー表示する。
-- 影の深度テクスチャは `DEPTH_COMPONENT24`、フィルタ `NEAREST`、ラップ `CLAMP_TO_EDGE`、比較モードなし。フラグメントでは `sampler2D` として `texture(...).r` を読む。
-- シャドウパスの深度バイアスは `gl.enable(gl.POLYGON_OFFSET_FILL)`、`gl.polygonOffset(1.5, 2.0)`。
-- 各インスタンスはユニフォームで描く。1 ドローあたりのユニフォームは 80 ベクタ未満に収める（モデル、法線行列、ビュー射影、影行列、環境光、指向性 1 灯、点光源 8 灯、マテリアル）。
+- 影の深度テクスチャはスロット 0 と 1 の 2 枚（`shadowTex[0..1]`）。各スロットは 2048×2048 の `DEPTH_COMPONENT24`、フィルタ `NEAREST`、ラップ `CLAMP_TO_EDGE`、比較モードなしの深度テクスチャで、それぞれ専用の FBO に `DEPTH_ATTACHMENT` として付ける。FBO は `drawBuffers([NONE])` と `readBuffer(NONE)` を設定し、色バッファを持たない。フラグメントでは `sampler2D` として `texture(...).r` を読む。
+- シャドウパスはスロットごとに `shadowFbo[s]` をバインドしてビューポート 2048×2048、深度クリア、`gl.enable(gl.POLYGON_OFFSET_FILL)`、`gl.polygonOffset(1.5, 2.0)` でキャスターを描く。プログラムは `progShadow`（`u_light_view_proj` と `u_model`）。
+- 影キャッシュは §11.1 のキー（`sceneRev`・`meshRev`・`matRev`、スロットごとの `VP` と texel/bias、キャスターの `mesh`・`material`・フラグ・モデル 16 語、キャスター数）を保持し、ヒット時は `shadowSkips += 1`、ミス時は全スロットを描き直して `shadowPasses += 1`、スロット×キャスターごとに `shadowDraws += 1` する。`lastDraws` は `{ shadowPass, shadowDraws, sceneDraws, lineDraws, skyDraws }`。
+- メインパスでは `u_shadow_map0` をテクスチャユニット 0（`shadowTex[0]`）、`u_shadow_map1` をテクスチャユニット 1（`shadowTex[1]`）に対応させ、`u_shadow_count`、`u_shadow_vp[2]`、`u_shadow_texel[2]`、指向性（`u_dir_*`、影スロットは配列）、点光源（`u_point_*`）、スポット（`u_spot_*`、影スロットは配列）、半球（`u_hemi_*`）をフレームごとに 1 回設定する。マテリアルはフレームのマテリアル表 `moff = matBase + matIdx * 32` から読み、インスタンスごとに設定する。
+- フラグメントユニフォームは約 146 ベクタ（GL ES 3.0 の下限 224 ベクタ内）。頂点ステージではインスタンスごとにモデル（`u_model`）・法線行列（`u_normal_matrix`）を、フレームごとにビュー射影（`u_view_proj`）を設定する。
 - メッシュごとに VAO を作り、頂点属性は `location 0: position`、`1: normal`、`2: uv`。インスタンスは VAO を切り替えず、メッシュが変わるたびに VAO をバインドする。
 - 解像度は CSS サイズに `min(devicePixelRatio, 2)` を掛ける。plain モードは devicePixelRatio を 1 に固定し、クエリの w×h をそのまま使う。
 - `webglcontextlost` ではループを止めてエラーメッセージを表示し、`webglcontextrestored` で全リソースを再作成して継続する。
@@ -965,10 +1165,11 @@ output = color
 - ランタイムで `newLibraryWithSource:` により MSL をコンパイルする。失敗時はエラー文字列を表示し、オフスクリーンでは終了コード 4 で終了する。
 - パイプライン: 空、シャドウ（頂点のみ、フラグメントなし）、メイン、線分。
 - テクスチャ形式: カラーは `bgra8Unorm`（オフスクリーンは `rgba8Unorm`）、深度は `depth32Float`。OFFSCREEN のカラーテクスチャは共有ストレージで読み戻す。
-- 影の深度テクスチャは `depth32Float`、サンプラは `nearest`、`clamp_to_edge`。`depth2d<float>` を `sample` して深度を得る。
-- シャドウパスの深度バイアスは `setDepthBias:2.0 slopeScale:1.5 clamp:0.0`。
-- フレーム共通のフラグメントユニフォームは `MainFrameUniforms`（608 バイト）、インスタンス固有のフラグメントユニフォームは `MainInstanceUniforms`（64 バイト）。構造体は `native/frame.h` と `shaders/msl/shaders.metal` で同じオフセットを持ち、両方に `_Static_assert` がある。共通部分はシーンパスで 1 回だけ `setFragmentBytes:atIndex:0` で書き、インスタンスごとに `MainInstanceUniforms` を `atIndex:1` へ書く。頂点ステージのモデル・ビュー射影・法線行列は従来どおり `setVertexBytes:atIndex:1`。
-- シャドウパスの `MTLRenderPassDescriptor` は初期化時に 1 つ作り、キャッシュミス時の影パスで再利用する。
+- 影テクスチャと影パス用 `MTLRenderPassDescriptor` はスロット 0 と 1 の 2 組（`_shadowTexture[0..1]`、`_shadowPass[0..1]`）。影テクスチャは 2048×2048 の `depth32Float`、サンプラは `nearest`、`clamp_to_edge`。`depth2d<float>` を `sample` して深度を得る。フラグメントシェーダーにはスロット 0 をテクスチャインデックス 0、スロット 1 をテクスチャインデックス 1 でバインドする。
+- シャドウパスはスロットごとに `_shadowPass[s]` からエンコーダを作り、ビューポート 2048×2048、`setDepthBias:2.0 slopeScale:1.5 clamp:0.0`、`MTLCullModeNone`、`ShadowVertexUniforms`（128 バイト: `u_model`、`u_light_view_proj`）でキャスターを描く。キャスターはフレームのインスタンスのうち `castShadow`（`instance[19] >= 0.5`）のもの。影キャッシュは §11.1 のキー（`sceneRev`・`meshRev`・`matRev`、スロットごとの `VP` と texel/bias、キャスターの `mesh`・`material`・フラグ・モデル 16 語、キャスター数）を保持し、ヒット時は `_shadowSkips++`、ミス時は `_shadowPasses++`。
+- フレーム共通のフラグメントユニフォームは `MainFrameUniforms`（1408 バイト、`simd_float4` で 88 要素）。フィールド順: `u_camera_pos_t`、`u_ambient_sky_t`、`u_ambient_ground_t`、`u_ambient_intensity_t`（x 強度）、`u_shadow_info_t`（x シャドウ数、y 表示モード）、`u_shadow_texel_t[2]`（xy texel、z normal bias、w depth bias）、`u_shadow_vp_t[2][4]`、`u_dir_count_t`（x 灯数）、`u_dir_direction_t[4]`（w に影スロット + 1、影なしは 0）、`u_dir_color_t[4]`（w に強度）、`u_point_count_t`、`u_point_pos_t[8]`、`u_point_color_t[8]`（w に強度）、`u_point_range_t[8]`（x 到達距離）、`u_spot_count_t`、`u_spot_pos_t[8]`、`u_spot_dir_t[8]`（w に影スロット + 1）、`u_spot_color_t[8]`（w に強度）、`u_spot_params_t[8]`（x 到達距離、y 内側コサイン、z 外側コサイン）、`u_hemi_count_t`、`u_hemi_sky_t[2]`、`u_hemi_ground_t[2]`（w に強度）、`u_viewport_t`。
+- インスタンス固有のフラグメントユニフォームは `MainInstanceUniforms`（64 バイト: `u_base_color_t`、`u_emissive_t`（w に強度）、`u_material_t`（x metallic、y roughness、z マテリアル種別、w 時間）、`u_params_t`）。構造体は `native/frame.h` と `shaders/msl/shaders.metal` で同じオフセットを持ち、両方に `_Static_assert` がある。共通部分はシーンパスで 1 回だけ `setFragmentBytes:atIndex:0` で書き、インスタンスごとに `MainInstanceUniforms` を `atIndex:1` へ書く。頂点ステージは `MainVertexUniforms`（176 バイト）を `setVertexBytes:atIndex:1` で渡す。
+- フレームパケットのオフセットは `native/frame.h` の `BS_FRAME_*`・`BS_HDR_*`・`BS_SEC_*` 列挙子（§6.5 と同値）。マテリアルはフレームのマテリアル表から引く。
 - 頂点記述: position と normal は `float3`、uv は `float2`、頂点ストライド 32 バイト。
 - 対話描画は MTKView の `sampleCount = 4`（`supportsTextureSampleCount:` で確認）、オフスクリーンは 1。
 - シーンパスの描画エンコーダは `setFrontFacingWinding:MTLWindingCounterClockwise` を設定する。エンコーダ既定の Clockwise では `in.front_facing` が GLSL の `gl_FrontFacing` と逆になり、両面補正の向きが入れ替わるため。
@@ -987,9 +1188,10 @@ output = color
 - GL の定数と関数ポインタは `glfuncs.h` に自前で定義し、起動時に `glXGetProcAddressARB`（Linux）、`wglGetProcAddress`（Windows）、`dlsym`（macOS）で読み込む。OpenGL のヘッダファイルには依存しない。
 - コンテキストは OpenGL 3.3 core を要求する。Linux は GLX の `GLX_ARB_create_context`、Windows は WGL の `WGL_ARB_create_context`、macOS は CGL の 3.2 core（Apple GL は 4.1 までの core プロファイルのみ）。
 - シェーダーは `shaders/glsl/*.glsl` を読み、先頭に `#version 330 core` を付け、元の `#version` 行と `precision` 行を取り除いてコンパイルする。リンク前に `glBindAttribLocation` で `a_position=0`、`a_normal=1`、`a_uv=2` をバインドし、`glBindFragDataLocation(prog, 0, "frag_color")` を設定する。
-- 影の深度テクスチャは 2048×2048 の `GL_DEPTH_COMPONENT24`、フィルタ NEAREST、ラップ CLAMP_TO_EDGE、比較モードなし。シャドウパスは `glEnable(GL_POLYGON_OFFSET_FILL)` と `glPolygonOffset(1.5, 2.0)`（WebGL2 と同じ）。
-- メインパスのターゲットは RGBA8 テクスチャ + `GL_DEPTH_COMPONENT24` の FBO。オフスクリーンでは読み戻して上下を反転し、stb_image_write で PNG を書く。
-- 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列・マテリアルをユニフォームで渡す。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）。選択枠線は VAO の頂点バッファを初期化時に確保し、毎フレームは `glBufferSubData` で内容だけ更新する。`sync_meshes` は `bs_mesh_revision` が変わったときだけメッシュバッファを作り直し、作り直したときに影キャッシュを無効化する。
+- 影の深度テクスチャはスロット 0 と 1 の 2 枚（`shadow_tex[2]`、`shadow_fbo[2]`）。各スロットは 2048×2048 の `GL_DEPTH_COMPONENT24`、フィルタ NEAREST、ラップ CLAMP_TO_EDGE、比較モードなしで、専用の FBO の `GL_DEPTH_ATTACHMENT` に付ける。シャドウパスはスロットごとに `shadow_fbo[s]` をバインドし、`shadow_vp` の 16 語を `u_light_view_proj` に渡して、`glEnable(GL_POLYGON_OFFSET_FILL)` と `glPolygonOffset(1.5, 2.0)`（WebGL2 と同じ）でキャスターを描く。キャスターはフレームのインスタンスのうち `castShadow`（`instance[19] >= 0.5`）のもの。
+- 影キャッシュは §11.1 のキー（`bs_scene_revision`・`bs_mesh_revision`・`bs_material_revision`、スロットごとの `VP`（16 語）と texel/bias（4 語）、キャスターの `mesh`・`material`・フラグ・モデル 16 語、キャスター数）を保持し、ヒット時は `shadow_skips++`、ミス時は全スロットを描き直して `shadow_passes++`。`sync_meshes` は `bs_mesh_revision` が変わったときだけメッシュバッファを作り直し、作り直したときに影キャッシュを無効化する。
+- メインパスのターゲットは RGBA8 テクスチャ + `GL_DEPTH_COMPONENT24` の FBO。オフスクリーンでは読み戻して上下を反転し、stb_image_write で PNG を書く。メインパスでは `shadow_tex[0]` をテクスチャユニット 0（`u_shadow_map0`）、`shadow_tex[1]` をユニット 1（`u_shadow_map1`）にバインドし、`u_shadow_count`、`u_shadow_vp`、`u_shadow_texel`、指向性（`u_dir_*`、影スロットは配列）、点光源（`u_point_*`）、スポット（`u_spot_*`）、半球（`u_hemi_*`）、`u_view_mode`、`u_time`、`u_view_proj`（フレームヘッダ `[32..47]`）をフレームごとに設定する。
+- 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列と、フレームのマテリアル表から読んだマテリアルのユニフォームを設定する。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）の `BSG_FRAME_*`・`BSG_HDR_*`・`BSG_SEC_*` 列挙子（§6.5 と同値）を使う。選択枠線は VAO の頂点バッファを初期化時に確保し、毎フレームは `glBufferSubData` で内容だけ更新する。
 - 空、シャドウ、メイン、線分（選択 AABB）、トーンマップ、ディザは WebGL2 と同じ GLSL 式を使う。
 - HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。グリフの検索は 8192 スロットのオープンアドレッシング表を使い、アトラスを初期化したときに表もクリアする。表示モードはポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
 - 入力とフレームループは §15.2 と §15.3 と同じ。キーリピートは X11 では Xkb の detectable autorepeat、Win32 では `lParam` のビット 30 で判定し、Ctrl / Alt / Meta 付きのキーは無視する。swap interval は 1。
@@ -1004,15 +1206,20 @@ output = color
 
 - shadow の差は Apple GL（macOS）と Mesa llvmpipe（Linux、Xvfb）で同じ値になり、OpenGL ホスト同士はほぼ一致する（Apple GL と Mesa の差は lit 1174 画素・albedo 8 画素・normal 591 画素・shadow 23 画素、MAE 0.002〜0.004/255）。差は影の境界に沿った幅 1 テクセルの線で、Metal / ANGLE と OpenGL のポリゴンオフセットの扱いの差による。WebGL2 と同じ `glPolygonOffset(1.5, 2.0)` を維持し、OpenGL ホストの比較ではこの値を記録する。`glPolygonOffset(0, 0)` にすると Apple GL では MAE 0.642/255、p99 0、差画素 0.83% で閾値内になるが、Web の設定と変わるため採用しない。
 - depth テクスチャを `GL_DEPTH_COMPONENT32F` にしても shadow の差は変わらなかった。
+- M1 シーン（`tests/fixtures/out/parity_m1.bscene`、階層・スポット・半球・影 2 スロット）の macOS Apple GL での実測（2026-12-30、WebGL2 の画像と比較）: lit・albedo・normal は MAE 0.000/255・p99 0・差 > 24 0.00%、shadow は MAE 0.128/255・p99 0・差 > 24 0.13%。4 表示モードとも §11.9 の閾値内。Linux Mesa GL での M1 シーンの計測は未実施。
 
 ## 12. シェーダー仕様
 
 - GLSL と MSL は、関数分割、変数名、定数値、計算順序を対応させる。
-- 共通の定数: 反発なし、鏡面の最小値 0.04、粗さの下限 0.04、拡散の pi 除算、ACES の係数 (2.51, 0.03, 2.43, 0.59, 0.14)、ディザ係数、影 PCF 3×3。
+- 共通の定数: 反発なし、鏡面の最小値 0.04、粗さの下限 0.04、拡散の pi 除算、ACES の係数 (2.51, 0.03, 2.43, 0.59, 0.14)、ディザ係数。
+- ライトの上限: 指向性 4、点光源 8、スポット 8、半球 2、影スロット 2。
+- 影 PCF: 3×3 タップを `(texel_x, texel_y)` 間隔で行い、`stored_depth + depth_bias < z` を影と判定する。ヘルパー `eval_shadow(slot, world_pos, N)` は §11.2 の規則で `shadow` を返し、スロットが無効なら 1 を返す。
+- スポットのコーンは `t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`inner`・`outer` はコサイン値。
 - ディザの `pixel_coord` は左下原点のピクセル中心。GLSL と MSL で同じ値になる。
 - `N·L`、`N·V`、`V·H` は `clamp(..., 0, 1)` してから使う。分母の 0 割りを防ぐため鏡面項の分母には `+ 1e-4` を入れる。
 - 両面補正: GLSL は `if (!gl_FrontFacing) N = -N;`、MSL は `if (!in.front_facing) N = -N;`。法線の補正はワールド法線に対して行う。
 - 法線行列: モデル行列の左上 3×3 の逆転置を、Web とネイティブの両ホストが CPU 側で計算してシェーダーへ渡す（GLSL は `uniform mat3`、MSL は `float3x3`）。頂点シェーダーでは `normal_world = normalize(normal_matrix * normal)` とする。負のスケールや非一様スケールでも正しい法線を得るため、`mat3(model)` を直接使わない。
+- 頂点シェーダーは `world = model * vec4(position, 1)`、`gl_Position = view_proj * world` を計算し、ワールド位置・ワールド法線・UV をフラグメントへ渡す。ビュー射影はフレームヘッダの `[32..47]`（§6.5.1）をそのまま使う。
 - 空シェーダーは頂点シェーダーでフルスクリーン 3 頂点を生成し、ジオメトリバッファなしで描く。
 
 ## 13. アセット形式
@@ -1051,10 +1258,12 @@ output = color
 
 ### 13.2 `.bscene`
 
+トップレベルの例（v2）:
+
 ```json
 {
   "format": "bloodstone.scene",
-  "version": 1,
+  "version": 2,
   "time": 0.0,
   "gravity": [0.0, -12.0, 0.0],
   "restitutionScale": 1.0,
@@ -1068,6 +1277,38 @@ output = color
     "far": 120.0,
     "auto": true
   },
+  "cameras": [
+    {
+      "kind": "orbit",
+      "layer": 65535,
+      "target": [0.0, 1.6, 0.0],
+      "position": [7.46, 7.11, 9.81],
+      "yaw": 0.65,
+      "pitch": 0.42,
+      "distance": 13.5,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 16.0,
+      "auto": true,
+      "active": true
+    },
+    {
+      "kind": "orthographic",
+      "layer": 1,
+      "target": [0.0, 1.0, 0.0],
+      "position": [10.0, 8.0, 10.0],
+      "yaw": 0.0,
+      "pitch": 0.0,
+      "distance": 0.0,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 12.0,
+      "auto": false,
+      "active": false
+    }
+  ],
   "pulse": {
     "enabled": true,
     "light": 1,
@@ -1099,7 +1340,8 @@ output = color
   ],
   "meshes": [
     { "name": "plane", "vertices": "<base64>", "indices": "<base64>" },
-    { "name": "sphere", "vertices": "<base64>", "indices": "<base64>" }
+    { "name": "sphere", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "box", "vertices": "<base64>", "indices": "<base64>" }
   ],
   "lights": [
     {
@@ -1108,10 +1350,71 @@ output = color
       "color": [1.0, 0.94, 0.86],
       "intensity": 3.2,
       "range": 0.0,
-      "castsShadow": true
+      "castsShadow": true,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    },
+    {
+      "kind": "point",
+      "position": [0.0, 2.4, 0.0],
+      "color": [0.40, 0.75, 1.0],
+      "intensity": 5.0,
+      "range": 14.0,
+      "castsShadow": false,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
     }
   ],
   "entities": [
+    {
+      "name": "Floor",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [25.0, 1.0, 25.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 0,
+      "material": 0,
+      "body": {
+        "kind": "static",
+        "shape": "plane",
+        "radius": 0.0,
+        "halfExtents": [25.0, 0.5, 25.0],
+        "mass": 0.0,
+        "restitution": 0.0,
+        "friction": 0.5,
+        "linearDamping": 0.0,
+        "angularDamping": 0.0,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "Turntable",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 1.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "group": true
+    },
+    {
+      "name": "Cube",
+      "visible": true,
+      "castShadow": true,
+      "position": [1.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": 1,
+      "mesh": 2,
+      "material": 1
+    },
     {
       "name": "Sphere 01",
       "visible": true,
@@ -1119,6 +1422,8 @@ output = color
       "position": [0.0, 4.0, 0.0],
       "rotation": [0.0, 0.0, 0.0, 1.0],
       "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
       "mesh": 1,
       "material": 1,
       "body": {
@@ -1138,17 +1443,28 @@ output = color
 }
 ```
 
-- 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。
-- 省略時の既定: `time` 0、`gravity` [0,-9.81,0]、`restitutionScale` 1、`camera` は既定カメラ（auto なし）、`pulse` は無効、`materials`、`meshes`、`lights`、`entities` は空配列。
-- ライトの省略時の既定: `kind` は必須、`color` [1,1,1]、`intensity` 1.0、`range` 10.0（点光源）、`castsShadow` false、`direction` [0,1,0]、`position` [0,0,0]。
-- メッシュとマテリアルの名前は必須。エンティティ名は省略時 `Entity N`（N は保存順の 1 始まり）。
-- `materials` の要素は `.bmat` のマテリアル本体と同じフィールドを持つ（`format` と `version` は不要）。
-- `meshes[].vertices` と `indices` は、リトルエンディアンの生バイト（頂点は 32 バイト固定、インデックスは 4 バイト）を base64 で符号化したもの。改行や空白は入れない。読み込み時は空白を無視する。
-- `entities[].rotation` は正規化していないクォータニオンでも受け付け、正規化して保存する。
+- `format` は `"bloodstone.scene"`。`version` は 1 と 2（および未記載）を受け付け、保存は常に 2。v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。format の不一致は `BS_ERR_FORMAT`、1・2 以外のバージョンは `BS_ERR_VERSION`。
+- 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。範囲外は `BS_ERR_RANGE`。
+- 省略時の既定: `time` 0、`gravity` [0,-9.81,0]、`restitutionScale` 1（[0,2] に clamp）、`camera` と `cameras` なし（既定の orbit カメラ 1 台）、`pulse` は無効、`materials`、`meshes`、`lights`、`entities` は空配列。
+- カメラ:
+  - v2 の `cameras` 配列がカメラプールを決める。空配列なら `camera_defaults` の orbit カメラ 1 台。`active` が真の最後の要素をアクティブにし、真がなければ先頭をアクティブにする。要素数が `MAX_CAMERAS` を超えると `BS_ERR_CAPACITY`。
+  - 要素のフィールドと既定: `kind`（`"orbit"` / `"perspective"` / `"orthographic"`、既定 `"perspective"`、それ以外は `BS_ERR_UNSUPPORTED`）、`layer`（既定 `LAYER_ALL`、0 は `LAYER_ALL` に正規化）、`target`（[0,0,1.6]）、`position`（[6,3,6]）、`yaw`（0.65）、`pitch`（0.42）、`distance`（13.5）、`fovY`（0.785398）、`near`（0.1）、`far`（120）、`orthoHeight`（16）、`auto`（false）、`active`（false）。
+  - `orbit` は `target`・`yaw`・`pitch`・`distance`・`fovY`・`near`・`far`・`auto` をそのまま設定する（`position` と `orthoHeight` は使わない）。`perspective`・`orthographic` は `bs_camera_set_transform` と同じ規則で検証し（不正値は `BS_ERR_RANGE`）、`position`・`target`・`fovY`・`near`・`far`・`orthoHeight` を設定する。
+  - v1 の `camera` オブジェクトはアクティブカメラの orbit フィールド（`target`・`yaw`・`pitch`・`distance`・`fovY`・`near`・`far`・`auto`）を設定する後方互換用で、`cameras` がないファイルではこれが唯一のカメラ指定になる。読み込み時に target を ±1000、pitch を [-1.5,1.5]、distance を [0.1,1000]、fovY を [0.05,3.0]、near を [0.001,100.0]、far を [near+0.001, 10000] に clamp する。
+  - 保存は `camera` と `cameras` の両方を書く。`camera` はアクティブカメラの orbit フィールド（種類に関係なくその値を保存する）、`cameras` は使用中の全カメラをスロット順に書く。`cameras[].position` には `cam_slot_eye` の値（orbit は計算した視線位置）を書く。
+- ライト:
+  - `kind` は必須で `"directional"`、`"point"`、`"spot"`、`"hemisphere"` のいずれか。それ以外は `BS_ERR_UNSUPPORTED`。
+  - 省略時の既定: `color` [1,1,1]、`intensity` 1.0、`range` 10.0（point / spot）、`castsShadow` false、`layer` 0（`LAYER_ALL`）、`direction` [0,1,0]、`position` [0,0,0]、`spotDirection` [0,-1,0]、`groundColor` [0.25,0.25,0.25]、`innerCos` 0.5、`outerCos` 0.7。
+  - 値は `bs_light_add` と同じ `light_prepare` で正規化・clamp する（`range <= 0` の point / spot は `BS_ERR_RANGE` など）。種類ごとの合計上限（§6.4.7）を超えると `BS_ERR_CAPACITY`。
+- エンティティ:
+  - 省略時の既定: `name` は `Entity N`（N は保存順の 1 始まり）、`visible` true、`castShadow` true、`position` [0,0,0]、`rotation` [0,0,0,1]（正規化して保存）、`scale` [1,1,1]、`layer` 1、`parent` -1。
+  - `group` が真、または `mesh` と `material` の両方がない場合は Group エンティティ（メッシュなし、`castShadow` は強制的に偽）。`mesh` と `material` の片方だけがある場合は `BS_ERR_FORMAT`。
+  - `parent` は保存順のインデックス（-1 はルート）。全エンティティを作成した後に親を設定するため前方参照も読み込める。自分自身・循環・64 段を超える連鎖は `BS_ERR_STATE`、範囲外は `BS_ERR_RANGE`。親を持つエンティティが `body` を持つと `BS_ERR_STATE`。
+  - `body` は §6.4.6 の 16 語のボディ指定と同じフィールドを持つ（`kind`、`shape`、`radius`、`halfExtents`、`mass`、`restitution`、`friction`、`linearDamping`、`angularDamping`、`angularVelocity`）。
 - 非アクティブなエンティティとボディは保存しない。ライトも非アクティブを除いて詰め、`pulse.light` は保存後のライト配列のインデックスへ変換する（対象がない場合は -1）。メッシュとマテリアルは使用有無にかかわらず全件保存する。
 - `bs_scene_load` は読み込み後に一時停止状態にし、`accumulator` を 0 にする。表示モードは 0 に戻す。時刻 `time` は保存値を復元する。パルスが有効で対象ライトがある場合、そのライトの強度は読み込んだ時刻と `baseIntensity`、`depth`、`speed` から再計算する。
-- 保存は最小限の空白を入れた 1 行の JSON にし、末尾に改行を付けない。
-- 保存バッファと読み込み入力の上限は 4194304 バイト。入力が上限を超える場合は `BS_ERR_CAPACITY`。
+- 保存は最小限の空白を入れた 1 行の JSON にし、末尾に改行を付けない。キーの順序は `format`、`version`、`time`、`gravity`、`restitutionScale`、`camera`、`cameras`、`pulse`、`materials`、`meshes`、`lights`、`entities`。エンティティの `parent` は保存後の順序インデックスに変換する。
+- 保存バッファと読み込み入力の上限は 8388608 バイト（`MAX_SCENE_BYTES`）。読み込み入力が上限を超える場合、および保存バッファが上限以上なら `BS_ERR_CAPACITY`。
 
 ### 13.3 glTF（GLB）取り込み
 
@@ -1163,8 +1479,8 @@ output = color
 - 法線: 提供された場合は正規化する。ゼロベクトルや未提供の場合は、プリミティブの三角形から面積加重の頂点法線を計算する。計算後もゼロなら (0,1,0) とする。
 - 材質: `pbrMetallicRoughness.baseColorFactor`（既定 [1,1,1,1]）、`metallicFactor`（既定 1）、`roughnessFactor`（既定 1）、`emissiveFactor`（既定 [0,0,0]）、`extensions.KHR_materials_emissive_strength.emissiveStrength`（既定 1）。画像テクスチャとテクスチャ結線は無視する。材質名は `name`、なければ `Material N`。材質がないプリミティブには、最初に必要になった時点で `glTF Default` マテリアルを 1 つ作る。
 - ノード: シーンの `scenes[scene].nodes`（`scene` 省略時は 0）から深さ優先でたどる。子ノードは `children` 配列順。`matrix` があれば列優先 16 要素の行列、なければ `translation`、`rotation`（xyzw）、`scale` から上位変換を計算する。行列は TRS に分解する。行列式が負の場合は X スケールを負にして鏡像を表す。
-- エンティティ: メッシュを持つノードのプリミティブごとに 1 つ作る。名前はノード名（なければ `Node N`）、トランスフォームはノードのワールド変換。ボディは作らない。`visible` と `castShadow` は真。
-- メッシュ名: `ノード名:プリミティブ番号`。48 バイトを超える場合は UTF-8 境界で切り詰める。
+- エンティティ: ノードの親子関係をエンティティの親子関係として保つ。トランスフォームはノードの親に対するローカル TRS（`translation`、`rotation`、`scale`、または `matrix` を分解したもの）。通常のメッシュノードはメッシュを持ち、Group ノードはメッシュを持たず子を束ねる。ボディは作らない。
+- 名前と戻り値: エンティティ名はノード名（なければ `Node N`、N は 0 始まり）、メッシュ名は `ノード名:プリミティブ番号`。どちらも 64 バイト（`MAX_NAME_BYTES`）を超える場合は UTF-8 境界で切り詰める。`bs_gltf_import` の戻り値は追加したエンティティ数（Group とプリミティブの合計）。
 - 容量: 追加前に必要量を計算し、頂点、インデックス、メッシュ、マテリアル、エンティティのいずれかが不足する場合は `BS_ERR_CAPACITY` を返す。失敗時は追加済みのエンティティ、メッシュ、マテリアル、頂点、インデックスをすべて巻き戻す。
 - 上限: JSON の入れ子は 64 段、ノードの深さは 64、メッシュあたりの頂点数は `MAX_VERTICES`。BIN チャンクがない場合は空のバッファとして扱う。
 
@@ -1176,7 +1492,13 @@ output = color
 - ノードの深さはルートを 0 とする。同じノードへの複数回の到達と循環は `BS_ERR_FORMAT`。`matrix` と TRS の同時指定は `BS_ERR_FORMAT`。`scene` の既定値は 0。
 - `bufferView` がないアクセサは 0 埋めとして読む。`byteStride` は 4 以上 252 以下で、要素サイズ以上であること。インデックスアクセサでも `byteStride` を尊重する。`byteOffset` と `count` から計算した終端が `bufferView` に収まること（`count == 0` は `byteOffset <= byteLength`）。
 - 属性の検証: POSITION と NORMAL は VEC3、TEXCOORD_0 は VEC2。インデックスは SCALAR かつ FLOAT 以外。頂点数は 1 以上。インデックスがない場合は頂点数が 3 の倍数。インデックス数の 0 は許容する（3 の倍数のため）。インデックス値は頂点数未満。
-- 既定名の番号 N は 0 始まり（`Node N`、`Material N`、プリミティブ番号）。材質名とノード名は 256 バイトを上限としてデコードし、48 バイトへ UTF-8 境界で切り詰める。`glTF Default` は既存の同名マテリアルがあれば再利用する。
+- 既定名の番号 N は 0 始まり（`Node N`、`Material N`、プリミティブ番号）。材質名とノード名は 256 バイトを上限としてデコードし、64 バイトへ UTF-8 境界で切り詰める。`glTF Default` は既存の同名マテリアルがあれば再利用する。
+- ノードのエンティティ化:
+  - メッシュを持ち、そのメッシュのプリミティブが 1 つのノード: ノード自身をメッシュエンティティにし、親ノードのエンティティを `entity_set_parent` で親にする。ローカル TRS、名前はノード名、`visible` と `castShadow` は真。メッシュ名は `ノード名:0`。
+  - メッシュを持たないノード: Group エンティティ（`entity_add_group`、`visible` 1、`castShadow` 0）をノードのローカル TRS で作り、子ノードのエンティティをその Group の下に付ける。
+  - プリミティブが 2 つ以上のノード: ノードのローカル TRS を持つ Group エンティティを作り、プリミティブごとに単位 TRS の子メッシュエンティティを Group の下に作る。子の名前は `ノード名:プリミティブ番号`、メッシュ名も同じ。
+  - ルートノードのエンティティは親を持たない。
+
 - 材質は glTF のマテリアル番号ごとに初回使用時に 1 回だけ取り込む。未使用のマテリアルは追加しない。名前付きマテリアルの spec は `mat_prepare` で正規化する。
 - プリミティブの検証と計数（パス A）は適用前に行い、材質の JSON もパス A で検証する。エンジン容量の確認後に適用（パス C）を行い、失敗時はスナップショットへ巻き戻す。
 - トップレベルのセクションは JSON 内の出現順に依存しない。まず全キーを走査して各配列の位置と件数を記録し、その後 buffers → bufferViews → accessors → meshes → nodes → scenes の依存順に解析する。各セクションの重複キーは `BS_ERR_FORMAT`。`scene` の値は走査時に読む。
@@ -1211,45 +1533,57 @@ output = color
 
 ### 14.3 シーン一覧
 
-- アクティブなエンティティをインデックス順に並べる。
-- 各行は表示切替ボタン（Eye / EyeOff、`aria-label` は `Hide <名前>` / `Show <名前>`、`title` は `Hide` / `Show`）、名前、削除ボタン（Trash2、`aria-label` は `Delete <名前>`、`title` は `Delete`）を持つ。選択行は左 2px のアクセント色の縁取りと背景色で示す。表示切替ボタンの `aria-pressed` とラベルは、インスペクタの `Visible` チェックボックスと同じ状態を反映する。
+- アクティブなエンティティをインデックス順のフラットな一覧として並べる。親子関係は並び順を変えず、祖先の連鎖の深さ（最大 64 段）に応じて左インデントを `min(depth, 6) × 10px` 付ける（`padding-left` はインデントが 0 より大きいとき `2 + indent` px）。
+- 各行は表示切替ボタン（Eye / EyeOff、`aria-label` は `Hide <名前>` / `Show <名前>`、`title` は `Hide` / `Show`）、名前、削除ボタン（Trash2、`aria-label` は `Delete <名前>`、`title` は `Delete`）を持つ。メッシュを持たないグループ行には表示切替と名前の間に目印（`row-mark`、`title` は `Group`、13px のフォルダアイコン、`aria-hidden="true"`）を置き、行に `entity-row-group` クラスと `data-group="true"` を付ける。選択行は `selected` クラスと左 2px のアクセント色の縁取りで示す。表示切替ボタンの `aria-pressed` とラベルは、インスペクタの `Visible` チェックボックスと同じ状態を反映する。
 - 行をクリックすると選択し、インスペクタを更新する。3D ビューのクリック選択も同じ状態を使う。
-- `Add` メニュー（`title` は `Add primitive`）: `Sphere`、`Box`、`Plane`、`Torus`（`bs_scene_spawn_primitive`）。追加後はそのエンティティを選択し、`<名前> added.` を通知する。
-- `Import glTF` ボタン（`title` は `Import glTF (.glb)`）: `.glb` を選び、`bs_gltf_import` を呼ぶ。成功後は一覧を再取得し、`Added <N> entities from glTF.` を通知する。
+- `Add` メニュー（ボタンの `title` は `Add entity`、`aria-haspopup="menu"`、`aria-expanded` を持つ）: `Sphere`、`Box`、`Plane`、`Torus`（`bs_scene_spawn_primitive`）と `Group`（`bs_entity_add_group`、メッシュを持たないルートノード）。Esc またはメニュー外のポインタ押下で閉じる。プリミティブ追加後はそのエンティティを選択し、`<名前> added.` を通知する。グループ追加後はそのエンティティを選択し、`Group added.` を通知する。
+- `Import glTF` ボタン（`title` は `Import glTF (.glb)`）: `.glb` を選び、`bs_gltf_import` を呼ぶ。成功後は一覧を再取得し、`Added <N> entities from glTF.` を通知する（`N` はグループを含む追加エンティティ数）。
 - 削除は選択を解除し、`Entity deleted.` を通知し、一覧を再取得する。
 - シーン一覧は下部にスクロールし、256 件でも高さを超えない。
 - 選択がないときは `No entities.` を表示する。
 
 ### 14.4 インスペクタ
 
-選択中エンティティについて次を編集できる。値の変更は毎フレームにまとめて ABI へ送る。
+選択中エンティティについて次を編集できる。セクションの順は Name、Transform、Hierarchy、Display、（メッシュあり: Rendering、Material、Physics / メッシュなし: Group）、続いて選択の有無にかかわらず Simulation、Cameras、Lights とする。値の変更は毎フレームにまとめて ABI へ送る。
 
-- **Name**: テキスト入力。Enter またはフォーカスアウトで確定。空文字は不可（`Name cannot be empty.` を通知する）。
+- **Name**: テキスト入力（`maxlength="64"`、UTF-8 で 64 バイトを超える分はコア側で切り詰める）。Enter またはフォーカスアウトで確定。空文字（または空白のみ）は不可で、元の名前に戻して `Name cannot be empty.` を通知する。確定後はシーン一覧を更新する。
 - **Transform**: Position XYZ（数値、単位 m、刻み 0.05）、Rotation XYZ（度、刻み 1、範囲 -180〜180）、Scale XYZ（数値、刻み 0.05、最小 0.01）。度とクォータニオンの変換は UI 側で行う。
-- **Display**: `Visible` チェックボックス、`Cast shadow` チェックボックス。
-- **Rendering**: メッシュの種類 `Mesh type` を表示（読み取り専用、`Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`）。`Material` 選択ドロップダウン。マテリアルの `Duplicate` ボタン（`title` は `Duplicate and assign the material`、`base` 名のコピーを作り、選択エンティティに割り当てる）、`Export` ボタン（`title` は `Export the material as .bmat`、`.bmat` をダウンロード）、`Import` ボタン（`title` は `Import a material from .bmat`、`.bmat` を読み込み、選択エンティティのマテリアルを差し替える）。
-- **Material**: 種別ごとに見出し `Material (PBR)` / `Material (Grid)` / `Material (Plasma)` で次を表示する。
+- **Hierarchy**:
+  - `Parent` セレクト（`insp-parent`）: 先頭に `None (root)`（値 -1）、続いて選択中エンティティ自身とその子孫を除くすべてのアクティブエンティティをインデックス順に並べる。グループには `<名前> (group)` と付記する。変更で `bs_entity_set_parent` を呼び、失敗時は元の値へ戻してエラーを通知する。成功時は一覧とインスペクタを更新し、`Parent updated.` を通知する。
+  - `Layer` 数値入力（`insp-layer`、1〜65535、刻み 1、`aria-label` は `Layer (1 to 65535)`、単位表示は `bit mask (1–65535)`）: 範囲外または非数値は元の値へ戻して `Layer must be between 1 and 65535.` を通知する。変更は `bs_entity_set_layer` を呼ぶ。
+- **Display**: `Visible` チェックボックス。メッシュを持つエンティティには `Cast shadow` チェックボックスも表示し、メッシュを持たないエンティティには表示しない。
+- **Rendering**（メッシュあり）: メッシュの種類 `Mesh type` を表示（読み取り専用、`Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`）。`Material` 選択ドロップダウン。マテリアルの `Duplicate` ボタン（`title` は `Duplicate and assign the material`、`base` 名のコピーを作り、選択エンティティに割り当てる）、`Export` ボタン（`title` は `Export the material as .bmat`、`.bmat` をダウンロード）、`Import` ボタン（`title` は `Import a material from .bmat`、`.bmat` を読み込み、選択エンティティのマテリアルを差し替える）。
+- **Material**（メッシュあり）: 種別ごとに見出し `Material (PBR)` / `Material (Grid)` / `Material (Plasma)` で次を表示する。
   - 共通: `Base color`（カラーピッカーと sRGB 16 進テキスト）、`Metallic`（0〜1）、`Roughness`（0〜1）、`Emissive color`、`Emissive strength`（0〜16）。
   - grid: `Cell size`（0.1〜10）、`Line strength`（0〜4）、`Major line strength`（0〜4）、`Fade distance`（1〜60）。
   - plasma: `Speed`（0〜6）、`Spatial scale`（0.1〜8）、`Rim exponent`（0.5〜6）、`Pulse depth`（0〜1）。
   - マテリアルは複数エンティティで共有される。編集は参照する全エンティティに反映される。
-- **Physics**: ボディがなければ `This entity has no physics body.` と `Add physics body` ボタン（`title` は `Build a physics body from the mesh shape`）を表示する。メッシュ形状を判定できない場合は `Could not determine a body shape from this mesh.` を通知する。押すとメッシュから形状を決める（球プリミティブは球、平面は静的平面、それ以外は境界ボックスから直方体）。サイズは現在のスケールから計算し、球と直方体は動的ボディとして追加して `Physics body added.` を通知する。ボディがあれば `Type`（`Dynamic`・`Static`・`Kinematic`。キネマティックは角速度編集可）、`Mass`（kg、0.01〜1000）、`Restitution`（0〜1）、`Friction`（0〜2）、`Linear damping`（0〜10）、`Angular damping`（0〜10）、`Angular velocity`（rad/s）を編集でき、`Remove physics body` ボタン（`title` は `Remove the physics body`、通知は `Physics body removed.`）を表示する。`Shape` と半径・半長（` · radius <値> m` / ` · half extents <値> × <値> × <値> m`）は表示のみ。物理プロパティの変更は、現在の姿勢を初期姿勢としてボディを作り直す（速度はリセットされる）。質量が 0 のボディを動的へ切り替えたときは、質量を 1 にしてから作り直す。
+- **Physics**（メッシュあり）: ボディがなければ `This entity has no physics body.` と `Add physics body` ボタン（`title` は `Build a physics body from the mesh shape`）を表示する。メッシュ形状を判定できない場合は `Could not determine a body shape from this mesh.` を通知する。押すとメッシュから形状を決める（球プリミティブは球、平面は静的平面、それ以外は境界ボックスから直方体）。サイズは現在のスケールから計算し、球と直方体は動的ボディとして追加して `Physics body added.` を通知する。ボディがあれば `Type`（`Dynamic`・`Static`・`Kinematic`。キネマティックは角速度編集可）、`Mass`（kg、0.01〜1000）、`Restitution`（0〜1）、`Friction`（0〜2）、`Linear damping`（0〜10）、`Angular damping`（0〜10）、`Angular velocity`（rad/s）を編集でき、`Remove physics body` ボタン（`title` は `Remove the physics body`、通知は `Physics body removed.`）を表示する。`Shape` と半径・半長（` · radius <値> m` / ` · half extents <値> × <値> × <値> m`）は表示のみ。物理プロパティの変更は、現在の姿勢を初期姿勢としてボディを作り直す（速度はリセットされる）。質量が 0 のボディを動的へ切り替えたときは、質量を 1 にしてから作り直す。親を持つエンティティにボディがある場合は、`bs_entity_set_body` の `BS_ERR_STATE` をエラーとして通知する。
+- **Group**（メッシュなし）: `Group` 見出しと注記 `Group nodes have no mesh. Transforms and visibility apply to child entities.` を表示する。
 - **Simulation**（選択なしでも表示）: `Gravity Y`（m/s²、-30〜0）、`Restitution scale`（0〜1.5）、`Time scale`（0〜2）、`Enable pulse` チェックボックス。
-- **選択なし**: `Select an entity` と Simulation 設定を表示する。
+- **Cameras**（選択なしでも表示）: 見出しは `Cameras (<使用中のスロット数>)`。使用中のスロット順に項目を並べ、各行は `${種類} #${スロット}`（種類は `Orbit` / `Perspective` / `Orthographic`）、`Use` ボタン（アクティブなカメラでは `Active` 表示で無効、`title` はアクティブ時 `Active camera`、それ以外 `Make this the active camera`）、`Remove` ボタン（使用中のカメラが 1 件のときは無効で `title` は `The last camera cannot be removed`、それ以外は `Remove this camera`）を持つ。`Use` は `bs_camera_set_active` を呼び、`Active camera: <種類> #<スロット>.` を通知する。`Remove` は `bs_camera_remove` を呼び、`Camera removed.` を通知する（アクティブカメラを削除した場合は、残っている中で最も小さいスロットがアクティブになる）。
+  - アクティブカメラが orthographic のとき: `Ortho height` スライダー（`insp-cam-<スロット>-ortho`、単位 `m (0.5–40)`、0.5〜40、刻み 0.1、`bs_camera_set_ortho`）。
+  - アクティブカメラが perspective のとき: `Field of view` スライダー（`insp-cam-<スロット>-fov`、単位 `deg (10–150)`、10〜150、刻み 1、`bs_camera_set_transform` で FOV だけを更新）。
+  - アクティブカメラが orbit のとき: 注記 `Use the viewport to orbit, pan, and zoom.` を表示する。
+  - アクティブカメラが非 orbit で orbit カメラが存在するとき: `Match orbit view` ボタン（`btn-cam-match-<スロット>`、`title` は `Copy the orbit camera position and angles`）を表示し、orbit カメラの eye・target・FOV・near・far・ortho height をアクティブカメラへ写して `Camera matched the orbit view.` を通知する。
+  - 下部に `Add perspective` と `Add orthographic` ボタン（`title` は `Add a perspective camera` / `Add an orthographic camera`）を置く。`bs_camera_add(kind, 0)` で追加した後、orbit カメラの eye・target・FOV・near・far と現在の ortho height を写し、そのカメラをアクティブにして `Perspective camera added.` / `Orthographic camera added.` を通知する（8 スロットを超える追加は `BS_ERR_CAPACITY` のエラー通知になる）。
+- **Lights**（選択なしでも表示）: 見出しは `Lights`。アクティブなスロット順にカードを並べ、カードは見出し `${種類} #${スロット}`（種類は `Directional` / `Point` / `Spot` / `Hemisphere`）と `Remove` ボタン（`title` は `Remove this light`、`bs_light_remove`、`Light removed.` を通知）、カラーピッカー（ラベルは hemisphere では `Sky color`、それ以外は `Color`）、hemisphere には `Ground color` のカラーピッカー、`Intensity` スライダー（directional / hemisphere は 0〜10 刻み 0.05、point / spot は 0〜100 刻み 0.5、単位表示は `0–<最大値>`）、directional と spot には `Cast shadow` チェックボックスを持つ。編集は `bs_light_read` の 24 語を書き換えて `bs_light_set` に送る。ライトがないときは `No lights.` を表示する。下部に `Add spot`（kind 2、位置 (2.5, 4, 2.5)、色 (1, 0.95, 0.85)、強度 30、範囲 14、方向 (-2.5, -3, -2.5)、inner cos 18°、outer cos 32°、`Spot light added.` を通知）と `Add hemisphere`（kind 3、sky (0.5, 0.65, 0.9)、強度 0.6、ground (0.25, 0.2, 0.15)、`Hemisphere light added.` を通知）ボタンを置く（`title` は `Add a spot light` / `Add a hemisphere light`）。種類ごとの上限（§6.4.7）を超える追加は `BS_ERR_CAPACITY` のエラー通知になる。
+- **選択なし**: `Select an entity` と Simulation、Cameras、Lights を表示する。
 
 ### 14.5 マテリアルとファイル操作
 
 - 起動時にまず `bs_demo_build` を呼び、その後 `materials/index.json` に列挙された `.bmat` を `bs_material_import` で登録する。名前が一致するものは上書きされ、組み込み値と同じ値になる。`index.json` に追加のマテリアルがあればエディタの選択肢に加わる。`index.json` の形式は `{"materials": ["名前", ...]}` とし、各名前は `materials/<名前>.bmat` に対応する。
 - 新規シーンは `bs_scene_default` を呼び、選択を解除し、パネルを更新する。
-- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュを再同期して一覧とインスペクタを更新する。
+- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 2 で、カメラプール、ライト種別、階層（`parent`）、レイヤーを含む（§13.2）。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
+- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュを再同期して一覧とインスペクタを更新する。version 1 と version 2 の `.bscene` は同じパーサーで読み込む（§13.2）。
 - マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
-- ファイル読み込みは 4MiB を超えるファイル（`size > 4 * 1024 * 1024`）を UI 側で拒否する。4MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
+- ファイル読み込みは 4MiB を超えるファイル（`size > 4 * 1024 * 1024`）を UI 側で拒否する。これはブラウザのエディタ側の上限で、コアの `MAX_SCENE_BYTES`（8MiB、§13.2）より小さい。4MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
 - すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタン（`aria-label` は `Close notification`、`title` は `Close`）を付ける。通知は `role="status"`、エラーは `role="alert"`。
 
 ### 14.6 3D ビュー操作
 
 - 左ドラッグ: 周回（`bs_camera_orbit`）。
-- 左ドラッグで移動量が 4px 未満のまま離した場合: クリックとみなし、`bs_pick` で選択する。
+- 左ドラッグで移動量が 4px 未満のまま離した場合: クリックとみなし、`bs_pick`（三角形交差、アクティブカメラのレイヤーマスクで絞り込み、§10.2）で選択する。
 - 右ドラッグまたは Shift + 左ドラッグ: パン（`bs_camera_pan`）。
 - ホイール: ズーム（`bs_camera_zoom`）。`preventDefault` でページスクロールを止める。
 - タッチ: 1 本指ドラッグで周回、2 本指ピンチでズーム、2 本指ドラッグでパン。ピンチとパンの同時判定は 2 本指の重心移動と距離変化から行う。
@@ -1290,13 +1624,13 @@ output = color
 
 - `MTKViewDelegate` の `drawInRect:` で描画する。前フレームからの経過時間を 0.05 秒にクランプし、`bs_camera_tick` と `bs_physics_step` を呼ぶ。
 - `MTKView` の `preferredFramesPerSecond` をディスプレイの最大リフレッシュレート（`screen.maximumFramesPerSecond`、macOS 12 以降）に合わせる。
-- フレームパケットは `malloc` した 8416 語のバッファに `bs_build_frame(w, w, h, 1, out)` で書く。
+- フレームパケットは `malloc` した `BS_FRAME_MAX_WORDS`（131072）語のバッファに `bs_build_frame(w, w, h, 1, out)` で書く。
 - 描画後に選択 AABB の線分を描く。AABB は `bs_entity_read` と `bs_mesh_info` から作る。
 - FPS は直近 300 フレームの平均、p95 は同じ 300 フレームの 95 パーセンタイルフレーム時間として、0.5 秒ごとに HUD へ出す（`"<FPS> fps · p95 <値> ms"`、区切りは U+00B7。フレームがまだないときは `-- fps`）。エンティティ数、ボディ数、サブステップ数も `Entities <N> · Bodies <N> · Substeps <N>` として HUD に出す。
 - 300 フレームを計測した時点で、`perf: frames=300 avg_ms=<値> p95_ms=<値> max_ms=<値> fps=<値> substeps=<値>` を標準出力へ 1 回書いてフラッシュする。
 - 同じタイミングで `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> gpu_avg_ms=<値> shadow_passes=<値> shadow_skips=<値>` も 1 回書く。CPU 時間は描画開始からコマンドバッファ提出までの `drawInRect:` 内の処理から、描画可能テクスチャ取得（`currentDrawable` と `currentRenderPassDescriptor`）の待ち時間を除いたもの、GPU 時間は `MTLCommandBuffer` の `addCompletedHandler:` で集計した `GPUEndTime - GPUStartTime` の平均、影の回数はレンダラーの累計。
-- `drawInRect:` の本体は `@autoreleasepool` で囲む。フレームパケットは再利用可能な 1 個の 8416 語バッファに書く。
-- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、608 バイト）はパスごとに `fragment` のバッファ 0 へ 1 回だけ書き、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く（§11.8）。
+- `drawInRect:` の本体は `@autoreleasepool` で囲む。フレームパケットは再利用可能な 1 個の `BS_FRAME_MAX_WORDS` 語バッファに書く。
+- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、1408 バイト）はパスごとに `fragment` のバッファ 0 へ 1 回だけ書き、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く（§11.8）。影パスは `shadow_count` 個のスロットごとに別のレンダーエンコーダで描き、入力が変わらないフレームはスキップする（§11.1、§11.8）。
 
 ### 15.4 コマンドラインとオフスクリーン
 
@@ -1317,11 +1651,15 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 
 ## 16. エラー処理と境界
 
-- すべてのインデックス引数は、対象配列の現在の件数またはスロット数と照合する。範囲外は `BS_ERR_RANGE`。
-- スライスの長さが仕様より短い場合は `BS_ERR_BUFFER_TOO_SMALL`。
-- `bs_scene_load` と `bs_gltf_import` は失敗時に元のシーンを保つ。`bs_scene_load` は 2 パス検証、`bs_gltf_import` は追加分の巻き戻しで保証する。
+- すべてのインデックス引数は、対象配列の現在の件数またはスロット数と照合する。範囲外は `BS_ERR_RANGE`。非アクティブなエンティティの読み出しはゼロ埋めで成功する。
+- カメラ引数: インデックス範囲外・NaN は `BS_ERR_RANGE`。`bs_camera_set_transform` は orbit カメラに `BS_ERR_STATE`、`near <= 0`・`far <= near`・`fov <= 0.01`・`fov >= 3.14159`・`ortho_h <= 0.001` に `BS_ERR_RANGE` を返し、位置と注視点は ±1e6 にクランプする。`bs_camera_set_ortho` は正射以外に `BS_ERR_STATE`、`height <= 0.001`・`near <= 0`・`far <= near`・NaN に `BS_ERR_RANGE` を返す。ピッキング・レイキャストの NaN や長さ 2 乗 1e-12 未満の方向は `BS_ERR_RANGE`。
+- 名前は UTF-8 で `MAX_NAME_BYTES`（64）バイトまで。`bs_entity_set_name` は超過を `BS_ERR_RANGE` で拒否し、シーン読み込みと glTF 取り込みは 64 バイト境界で切り詰める（§13.3.1）。
+- 階層: `bs_entity_set_parent` は自分自身・循環・祖先連鎖 64 段超・アクティブなボディを持つ子への設定を `BS_ERR_STATE`、非アクティブまたは範囲外の親を `BS_ERR_RANGE` で拒否する。`bs_entity_set_body` は親を持つエンティティに `BS_ERR_STATE`、必要な長さ（16 語）未満の入力に `BS_ERR_BUFFER_TOO_SMALL` を返す。
+- ライト: 種類ごとの上限（方向 4、点 8、スポット 8、半球 2、合計 22）を超える追加は `BS_ERR_CAPACITY`、`range <= 0` や範囲外の cone 角は `BS_ERR_RANGE`。`bs_light_set` は対象スロット自身を上限計算から除く。
+- スライスの長さが仕様より短い場合は `BS_ERR_BUFFER_TOO_SMALL`。`bs_raycast` は出力が 2 語（1 ヒット分）未満で `BS_ERR_BUFFER_TOO_SMALL`。
+- `bs_scene_load` と `bs_gltf_import` は失敗時に元のシーンを保つ。`bs_scene_load` は 2 パス検証、`bs_gltf_import` は追加分の巻き戻しで保証する。`bs_scene_load` の入力サイズ上限は `MAX_SCENE_BYTES`（8MiB）で、超過は `BS_ERR_CAPACITY`。`bs_scene_save` は出力バッファが 8MiB 以上なら `BS_ERR_CAPACITY`。`bs_scene_load` は version 1・2・省略のいずれも受け付け、その他は `BS_ERR_VERSION`、`format` 不一致は `BS_ERR_FORMAT`。
 - 物理計算の結果が非有限になった場合、そのボディの速度を 0 にし、位置と姿勢を直前の有効値へ戻してスリープさせる。NaN を `World` に残さない。
-- フレーム生成時、`width` や `height` が 0 なら `BS_ERR_RANGE`。out が `bs_frame_max_words()` より短ければ `BS_ERR_BUFFER_TOO_SMALL`。
+- フレーム生成時、`width` や `height` が 0 なら `BS_ERR_RANGE`。out が `bs_frame_max_words()`（131072 語）より短ければ `BS_ERR_BUFFER_TOO_SMALL`。フレームパケットは version 2（§6.5）。
 - ホストは Blood 呼び出しのトラップを捕まえ、現在の操作を中止して通知を出す。状態が不明な場合は `bs_demo_build` または `bs_scene_load` で復帰する。
 - エラーコードから UI メッセージへの対応（Web の `errorMessage`、Metal と OpenGL の `bs_error_message` で同じ英語文言を使う）:
 
@@ -1341,10 +1679,11 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 ### 17.1 Blood 単体テスト（`blood test`）
 
 - JSON: 数値、文字列エスケープ、`\uXXXX`、入れ子、キー重複エラー、深さ制限、未知キーの読み飛ばし。
-- 文字列・数値: 48 バイトの UTF-8 切り詰め、f32 の 10 進往復、base64 の往復と不正入力。
+- 文字列・数値: 64 バイト（`MAX_NAME_BYTES`）の UTF-8 切り詰めと名前、f32 の 10 進往復、base64 の往復と不正入力。
 - プリミティブ: 頂点数、インデックス数、境界、法線の正規化、容量超過の拒否。
 - ECS: 追加、削除、再利用、名前、トランスフォーム、ボディ同期、削除時のボディ無効化。
-- カメラ: 周回・パン・ズームのクランプ、行列の有限性、ピッキングの最近交差。
+- ABI と階層（M1）: `bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表、31 語未満で `BS_ERR_BUFFER_TOO_SMALL`）、`entity_add_group`、エンティティ名、親子の設定・循環・深さ 64 超・ボディ付き子の拒否、親削除時の付け替え、レイヤー、ワールド行列。
+- カメラ: 周回・パン・ズームのクランプ、行列の有限性、ピッキングの最近交差と AABB 精緻化。M1 でカメラプール（8 スロット、orbit / perspective / orthographic の追加・削除・アクティブ切替・レイヤー・正射高さ・非 orbit の transform）と三角形レイキャスト・ピック（最近傍、レイヤー、最大距離、正射）を追加。
 - 物理:
   - 球と球の正面衝突で運動量が保存される。
   - 球が静止平面に落ちて 3 秒後に貫通せず、跳ね返り係数に応じた高さで静止または減衰する。
@@ -1355,25 +1694,27 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
   - キネマティックボックスが回転して球を押す。
   - 2 回実行の決定性（全ボディの位置、姿勢、速度のビット一致）。
   - 300 ステップ後の全値が有限。
-- 改訂番号: `entity_set_flags`、`entity_set_mesh`、`light_add`、`light_set`、`light_remove` は `scene_revision` だけを増やし、`mesh_add_primitive` は `scene_revision` と `mesh_revision` を、`mesh_clear_all` と `scene_clear` は `mesh_revision` を増やす。フレームパケットの予約語は 0 のまま。
-- マテリアル: 既定値、クランプ、`.bmat` 往復、未知 kind の拒否、同名更新。
-- シーン: `bs_scene_save` と `bs_scene_load` の往復、壊れた JSON で元のシーンが不変、容量超過の拒否。
+- 改訂番号: `entity_set_flags`、`entity_set_mesh`、`entity_set_name`、`entity_set_parent`、`entity_set_layer`、`entity_set_transform`、エンティティの追加・削除、`light_add`、`light_set`、`light_remove`、カメラ操作（orbit / pan / zoom / tick / reset / set_auto / add / remove / set_active / set_layers / set_transform / set_ortho）は `scene_revision` を増やし、`mesh_revision` は増やさない。`mesh_add_primitive` は `scene_revision` と `mesh_revision` を、`mesh_clear_all` と `scene_clear` は `mesh_revision` を増やす。`material_add`、`material_import`（同名更新を含む）、`material_clear_all`、`entity_set_material` は `scene_revision` と `material_revision` を、`material_set` は `material_revision` だけを増やす。フレームパケットの予約語は 0 のまま。
+- マテリアル: 既定値、クランプ、`.bmat` 往復、未知 kind の拒否、同名更新（`material_revision` の更新を含む）。
+- ライトと影（M1）: 4 種ライトの既定値・クランプ・レイヤー・上限（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、削除で枠が空く）、`light_read` / `light_set`（対象自身を上限から除く）/ `light_remove`、フレーム v2 のセクション表・ライト 24 語・影 2 スロット（ライト番号、VP、texel とバイアス）・レイヤーの絞り込み・予約語 0、ライト 32 スロットとインスタンス 1024 件の容量境界。
+- シーン: `bs_scene_save` と `bs_scene_load` の往復、壊れた JSON で元のシーンが不変、容量超過の拒否。M1 でシーン v2（カメラプール、ライト 4 種、階層、Group、レイヤー、影）の往復と version 1 の読み込みを追加。
 - ショーケース: `bs_demo_build` 後のエンティティ数 34、ボディ数 31、メッシュ数 4、マテリアル数 13、ライト数 2、インスタンス数 34、`bs_demo_build` のマテリアル値が表 7.2 と一致。
 
 ### 17.2 Node ABI テスト（`tests/abi.test.mjs`）
 
 1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
-2. `bs_abi_version() == 1`、`bs_world_size()` と `bs_frame_max_words()` を確認する。
+2. `bs_abi_version() == 2`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
 3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
-4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(800,600,0)` を実行し、ヘッダ、ライト数、インスタンス数、インスタンスの行列とマテリアル値を検証する。
+4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレーム v2 のヘッダ、セクション表、ライト（24 語）、マテリアル表、インスタンス（32 語）の行列とマテリアル値を検証する。
 5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。
 6. `bs_mesh_info` と `bs_mesh_read` でメッシュデータを取得し、頂点長、インデックス範囲、法線長を確認する。
-7. `bs_scene_save` → `bs_scene_load` 往復で、状態とフレームパケットが一致することを確認する。
-8. `bs_scene_load` に壊れた入力を渡し、状態が変わらないことを確認する。
-9. `assets/sample.glb` を `bs_gltf_import` し、メッシュ、エンティティ、マテリアル、トランスフォームを確認する。
+7. `bs_scene_save` → `bs_scene_load` 往復で、状態（カメラプール、ライト、階層、レイヤー、影を含む）とフレームパケットが一致することを確認する。
+8. `bs_scene_load` に壊れた入力（version 不一致、範囲外参照、自己親、循環、親を持つボディ、容量超過など）を渡し、状態が変わらないことを確認する。
+9. `assets/sample.glb` を `bs_gltf_import` し、メッシュ、エンティティ、マテリアル、トランスフォームに加えて階層（単一プリミティブのメッシュノードと Group）が保持されることを確認する。
 10. `bs_material_export` → `bs_material_import` 往復と、全マテリアル `.bmat` の値一致を確認する。
 11. 無効インデックス、短いバッファ、NaN、巨大な名前、切り詰めたファイルで、エラーコードが返り状態が壊れないことを確認する。
-12. `bs_scene_revision` と `bs_mesh_revision` が分離して増えること（フラグ・メッシュ割り当て・ライト操作は scene のみ、メッシュ追加・消去は mesh も増える）と、フレームパケットの予約語が 0 であることを確認する。
+12. `scene_revision` と `mesh_revision`、`material_revision` が分離して増えること（フラグ・メッシュ割り当て・名前・ライト・カメラ操作は scene、メッシュ追加・消去は mesh、マテリアル変更は material）と、影/マテリアルのキャッシュが各改訂番号で無効化されること、フレームパケットの予約語が 0 であることを確認する。
+13. M1 の ABI 2 機能: 階層（親子、グループ、循環・深さ・ボディ付き子の拒否、ワールド行列）、レイヤー、カメラプール（追加・削除・アクティブ・正射・レイヤー）、三角形レイキャストとピック、ライト 4 種と種類ごとの上限、影 2 スロットとフレーム v2 のセクション表を確認する。
 
 ### 17.3 ブラウザ E2E（`tools/e2e.mjs`）
 
@@ -1388,12 +1729,14 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 7. マテリアルのラフネスを変更し、色が変わることをスクリーンショットで確認する。
 8. 球を追加し、インスペクタで位置 Y を 3 に上げてから（追加直後の球はカメラ注視点の高さに置かれ、3c のパンで低くなっているため）物理ボディを追加し、再生して落下することを確認する。
 9. `.bscene` 保存を実行し、保存された内容を `bs_scene_load` に再入力できることを確認する（ダウンロードはブラウザ API から取得する）。
-10. glTF 取り込みで `assets/sample.glb` を渡し、エンティティが増えることを確認する。
+10. glTF 取り込みで `assets/sample.glb` を渡し、エンティティが 6 件増える（階層 Group を含む）ことを確認する。
 11. 選択中にイベントを発火せず、テキスト入力にフォーカスがある状態で Space を押しても再生状態が変わらないことを確認する。
 12. `prefers-reduced-motion: reduce` を模擬し、自動周回が初期状態で無効、UI のアニメーションが 0 であることを確認する。
 13. 幅 800px と 375px でパネルの引き出しが開閉でき、横スクロールが発生しないことを確認する。
 14. `?mode=plain&w=800&h=600&steps=0&view=lit` を開き、800×600 のスクリーンショットを保存する。
 15. `?mode=plain&w=800&h=600&steps=0&view=lit&gltf=/assets/sample.glb` と `scene=` 併用を開き、取り込んだジオメトリとマテリアルが描画されることをスクリーンショットで確認する。
+16. エラー通知とファイル検証（スクリーンショット `e2e-errors.png`）: 16a 不正な `.bmat` は `Invalid file format.` の alert 通知になり状態は変わらず、閉じるボタンで消える。16b 不正な `.glb` / `.bscene` と 4MiB 超のファイル（`File is too large (exceeds 4 MiB).`）を拒否する。16c 新しい名前の `.bmat` を取り込むとマテリアルが増えて選択エンティティに適用され、`Imported material "<名前>".` を通知する。16d エディタ操作中のコンソールエラー 0。
+17. M1 エディタ UI（スクリーンショット `e2e-17-m1-ui.png`）: 17a `Group` を追加するとメッシュなしのルートノードになり、インスペクタに `Parent` 選択と `Group` 注記が出る。17b 親を設定すると子がグループのワールド変換に追従し、一覧の行がインデントされる。17c 親を `None (root)` に戻すとルートへ戻る。17d 正射カメラを追加して高さを変更し、透視カメラを追加して orbit カメラへ戻せる。17e スポットと半球ライトを追加できる。17f スポットの強度・影を編集でき、半球ライトを削除できる。17g M1 エディタ操作後のコンソールエラー 0。
 
 ### 17.4 ネイティブ検証
 
@@ -1408,10 +1751,10 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 
 ### 17.5 パリティ検証（`tests/parity.py`）
 
-1. Web で `bs_demo_build` 後に 180 ステップ実行したシーンを保存し、`tests/fixtures/out/parity.bscene` を作る（Node またはブラウザで実行）。
-2. Web の plain モードで `parity.bscene` を読み込み、4 表示モードを 800×600 で描画してスクリーンショットを保存する。plain モードは `scene=<URL>` クエリで `.bscene` を読み込めるようにする。Web 側の画像は描画済みキャンバスの `toDataURL("image/png")` から保存する（`preserveDrawingBuffer: true` で初期化する）。
-3. ネイティブで同じ `parity.bscene` を 4 表示モードでオフスクリーン描画する。
-4. Pillow で各モードの平均絶対誤差と 99 パーセンタイルを計算し、閾値（平均 4/255 以下、99 パーセンタイル 24/255 以下、差が 24/255 を超える画素が 1% 未満）内であることを確認する。閾値を超えた場合は差分画像を `tests/fixtures/out/parity_diff_<mode>.png` に保存する。
+1. Node で `bs_demo_build` 後に 180 ステップ実行したシーンを保存し、`tests/fixtures/out/parity.bscene` を作る。続けて M1 用のシーン `tests/fixtures/out/parity_m1.bscene` も作る（既定シーンを消去し、回転した Group の下の Box とその子の Cube、同じ Group の下の Sphere、影を落とすスポットライト、半球ライトを含む）。
+2. Web の plain モードで両方の `.bscene` を読み込み、4 表示モードを 800×600 で描画してスクリーンショットを保存する。plain モードは `scene=<URL>` クエリで `.bscene` を読み込めるようにする。Web 側の画像は描画済みキャンバスの `toDataURL("image/png")` から保存する（`preserveDrawingBuffer: true` で初期化する）。
+3. ネイティブ（Metal）で同じ `.bscene` を 4 表示モードでオフスクリーン描画する。
+4. Pillow で各シーン・各モードの平均絶対誤差と 99 パーセンタイルを計算し、閾値（平均 4/255 以下、99 パーセンタイル 24/255 以下、差が 24/255 を超える画素が 1% 未満）内であることを確認する。閾値を超えた場合は差分画像を `tests/fixtures/out/parity_diff_<シーン>_<mode>.png` に保存する。
 
 ### 17.6 静的検査と性能測定
 
@@ -1420,6 +1763,7 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 - 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
 - Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測し、`window.__bloodstone.stats` とステータスバーの表示を検証する。128 ボディの物理ステップとフレーム生成・メッシュ同期の時間を plain モードのページ内で計測する）。スクリーンショットは `tests/fixtures/out/perf-web-*.png` に保存する。
 - `tests/perf.mjs` はストレス条件も計測する: 256 エンティティ（床 + 255 のプリミティブ）、128 ボディ、9 ライトを構築し、6 サブステップの物理、`buildFrame`、描画提出の時間を測る。動くシーンでは変化したフレームだけ影を再描画し（90 フレームで再描画と省略の合計が 90）、一時停止した静止シーンでは 60 フレームすべてで影を省略すること、描画コール数が影 255（床は `cast_shadow = 0`）・シーン 256・空 1 であることを検証する。
+- `tests/perf.mjs` の M1 検証は、方向ライトとスポットライトの 2 スロット影があるシーン（キャスター 1 件）で、フレーム v2 のセクション表に影 2 件が入り、2 スロットの VP が異なり有限であること、最初のフレームで影パス 1 回・影ドロー 2・シーンドロー 2、続く静止フレームで影を省略することを確認する。さらにライト容量（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22、超過は `BS_ERR_CAPACITY`、削除で枠が空く）を確認する。チェック総数は 19（1a〜1e、2a、3a〜3e、4a〜4f、5a〜5b）で、`summary` に `web1440`、`web1440Dpr2`、`stress`、`m1` の計測値を出力する。
 - `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは影パス実行回数 `shadowPasses`、省略回数 `shadowSkips` と、直近フレームの描画コール数 `lastDraws = { shadowPass, shadowDraws, sceneDraws, lineDraws, skyDraws }` を公開する。
 - ポータブル OpenGL ホストも `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> shadow_passes=<値> shadow_skips=<値>` を `perf:` の直後に出す。CPU 時間はカメラ更新からスワップまでの 1 フレームの処理時間。
 - ポータブル OpenGL ホストの検証は `tools/verify-gl.sh` を Linux または macOS で個別に実行する（`tools/verify.sh` には含めない）。
@@ -1462,6 +1806,18 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
   - Metal: ウィンドウ表示中に HUD が直近 300 フレームの平均と p95 を表示し、300 フレーム到達時に標準出力へ `perf:` 行と `perf-detail:` 行を出す。`tools/verify-native.sh` はディスプレイを起こして両方を拾い、表示する。
 - 計測結果は README に環境、解像度、平均、95 パーセンタイル、サブステップ数を記録する。
 - ポータブル OpenGL ホストの `perf:` 行は、llvmpipe などのソフトウェアラスタライザでは数 fps になる（Linux の Xvfb で 4.0 fps）。この数値は性能の判定に使わず、実 GPU 上の対話実行で計測する。
+
+### 計測結果（2026-12-30、M1 後、Apple M5・macOS 27.2.1・外付け 1920×1080 60Hz）
+
+- Web ショーケース（1440×900、DPR 1、300 フレーム、60Hz vsync 律速）: 60 fps、平均 16.67 ms、p95 17.6 ms、CPU 平均 0.196 ms、p95 0.4 ms、エンティティ 34、ボディ 31、サブステップ 2。DPR 2（参考、canvas 2880×1656）: 60 fps、平均 16.77 ms、p95 17.5 ms、CPU 平均 0.209 ms、p95 0.5 ms、サブステップ 1。
+- 物理 128 ボディ（300 回）: `once` 平均 0.086 ms / p95 0.2 ms / 最大 0.3 ms、`dt=1/60`（2 サブステップ）平均 0.098 ms / p95 0.2 ms / 最大 0.3 ms、`dt=0.05`（6 サブステップ）平均 0.227 ms / p95 0.4 ms / 最大 0.7 ms。
+- フレーム生成 + メッシュ同期（128 エンティティ）: 平均 0.011 ms / p95 0.1 ms。
+- ストレス（256 エンティティ、128 ボディ、9 ライト、6 サブステップ）: 物理 平均 0.262 ms / p95 0.5 ms / 最大 0.6 ms、`buildFrame` 平均 0.01 ms / p95 0.1 ms、Web 描画提出 平均 0.139 ms / p95 0.2 ms。動くシーンは 90 フレーム中 29 回再描画・61 回省略、静止 60 フレームは 0 回再描画・60 回省略。再描画フレームの描画コールは影 255（床は `cast_shadow = 0`）・シーン 256・空 1。
+- M1 影 2 スロット（方向 + スポット、キャスター 1 件）: 最初のフレームで影パス 1 回、影ドロー 2、シーンドロー 2、空 1。フレーム v2 の影セクションに 2 スロット（VP は異なり有限）。続く静止フレームは影パス 0 回・省略 1 回。
+- ライト容量: 方向 3 追加で 4 目が `BS_ERR_CAPACITY`（-3）、点 8 追加で 9 目が -3、スポット 8 追加で 9 目が -3、半球 2 追加で 3 目が -3。合計 22、削除で枠が空き再追加できる。
+- Metal ネイティブビューア（1280×800、Retina、ショーケース、2 回の実行）: 1 回目 300 フレームで平均 16.94 ms、p95 17.63 ms、最大 103.18 ms、59.0 fps、CPU 平均 0.360 ms / p95 0.694 ms、GPU 平均 1.222 ms、影パス 304・省略 0。2 回目は平均 16.92 ms、p95 18.75 ms、最大 92.19 ms、59.1 fps、CPU 平均 0.316 ms / p95 0.718 ms、GPU 平均 1.354 ms、影パス 303・省略 0。M1 前の計測（平均 16.67 ms、p95 17.52 ms、60.0 fps）と比べて CPU 時間は増えておらず、起動直後のスパイクと 60Hz ディスプレイの vsync 揺らぎで平均が 16.9 ms になった。p95 は 17.6〜18.8 ms で、目標の 17.7 ms を 2 回目の実行ではわずかに超える。
+- ポータブル OpenGL ホスト（macOS Apple GL、CGL）: オフスクリーン 4 表示モード成功、決定性 2 回ともバイト一致（487036 バイト）。パリティは §11.10 のとおり。
+- パリティ（WebGL2 vs Metal、800×600）: `parity.bscene` と `parity_m1.bscene` の両方で 4 表示モードとも MAE 0.000/255、p99 0/255、差 > 24 0.00%。
 
 ## 19. 実装ウェーブと完了条件
 
@@ -1508,18 +1864,31 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）でビルド、オフスクリーン 4 表示モード、終了コード、決定性、ウィンドウ付き起動と HUD 操作を確認する。
 - Windows はソースとビルドスクリプトの提供までとし、実機でのビルド・実行は未検証と明記する。
 
+### Wave 7: M1 基盤（ABI 2 / FRAME 2 / SCENE 2）
+
+- 階層（`parent`、Group、ワールド行列、親削除時の付け替え、ボディはルートのみ）、レイヤー（16 ビット）、エンティティ名の改訂番号更新を実装する。
+- カメラプール（8 スロット、orbit / perspective / orthographic、レイヤー、正射高さ）、三角形レイキャストとピックを実装する。
+- ライト 32 スロット（方向 4 / 点 8 / スポット 8 / 半球 2）、影 2 スロット（方向・スポット）、フレーム v2（セクション表、24 語ライト、32 語インスタンス、マテリアル表、131072 語）を実装する。
+- 3 ホスト（WebGL2 / Metal / OpenGL 3.3）で影 2 枚、ライト配列、レイヤー絞り込み、フレーム v2 の読み取り、キャッシュキーの改訂番号対応を実装する。
+- エディタに Group、Parent、Layer、Group 注記、カメラ（追加・削除・アクティブ・FOV・正射高さ・orbit ビュー一致）、ライト（スポット・半球の追加、強度・色・影編集・削除）を追加する。
+- `.bscene` v2（カメラプール、ライト 4 種、階層、Group、レイヤー、影）の保存・読み込みと version 1 互換、glTF の階層保持を実装する。
+- `tests/abi.test.mjs`、`tests/parity.py`（M1 シーン追加）、`tests/perf.mjs`（M1 チェック追加）、`tools/e2e.mjs`（16 と 17 を追加）を更新し、`tools/verify.sh` と `tools/verify-gl.sh` を通す。
+
 ## 20. 既知の制約と将来拡張
 
-- 容量は固定で、超過はエラーになる。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。
-- テクスチャ画像、スキニング、アニメーションは扱わない。UV はグリッドやプラズマの手続き生成に使う。
-- 影は指向性ライト 1 灯のみ。点光源に影はない。
-- エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。
+- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 2 時点で 3473224 バイト）。
+- テクスチャ画像、スキニング、アニメーション、環境マップ、フォグは未実装（M2 以降）。UV は現状グリッドやプラズマの手続き生成にのみ使う。
+- 影は最大 2 スロット（指向性とスポット）。ポイントライトに影はなく、半球ライトは影を落とさない。カスケードシャドウマップは扱わない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。
+- レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
+- 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
+- カメラ操作（orbit / pan / zoom / tick）は `scene_revision` を増やす。これは 3 ホストの影キャッシュをカメラ移動時にも無効化する（計画したキャッシュキーに `scene_revision` を含めたため）。静止したシーンとカメラでは影パスは省略される。
+- エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。エディタのファイル読み込み上限は 4MiB で、コアの `MAX_SCENE_BYTES`（8MiB）より小さい。
 - オイラー角は XYZ 順のみ。
-- エンティティの親子階層は持たず、glTF の階層はワールド変換へ展開して取り込む。
 - 物理は単一スレッドで、128 ボディの全ペア走査を行う。ブロードフェーズの空間分割は、この容量で性能不足が出た場合の拡張とする。
+- エンティティ名は 64 バイト（UTF-8）まで。シーン読み込みと glTF 取り込みでは切り詰める。
 - Windows のネイティブホスト（Win32/WGL）はソースとビルドスクリプトのみで、Windows 実機でのビルド・実行は未検証。
 - Linux の OpenGL ホストはオフスクリーンも含めて X11 が必要。Wayland ネイティブや EGL のサーフェスレス描画は未対応で、XWayland または Xvfb を使う。
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
-- OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差があり、p99 が §11.9 の閾値をわずかに超える（§11.10）。lit / albedo / normal は一致する。
+- OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- 将来の拡張候補: トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、テクスチャ、アニメーション、OBB の連続衝突検出、空間分割、追加のマテリアル種別。
+- 将来の拡張: テクスチャと PBR マップ、透過、IBL、フォグ（M2）、インスタンシング、LOD、スプライト、パーティクル、ポストプロセス（M3）、アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割、追加のマテリアル種別。
