@@ -12,8 +12,14 @@ if [ ! -x "$BLOOD" ] && command -v blood >/dev/null 2>&1; then
 fi
 
 mkdir -p dist
+needs_static=0
 if [ ! -s dist/libbloodstone.a ] || [ ! -s dist/bloodstone.h ]; then
-    "$BLOOD" build bloodstone --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+    needs_static=1
+elif [ -n "$(find engine -name '*.blood' -newer dist/libbloodstone.a 2>/dev/null)" ]; then
+    needs_static=1
+fi
+if [ "$needs_static" = 1 ]; then
+    "$BLOOD" build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
 fi
 
 OBJDIR=dist/globj

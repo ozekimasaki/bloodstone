@@ -178,6 +178,23 @@ export class Renderer {
     this.meshes = [];
     this.meshRevision = -1;
     this._normalTmp = new Float32Array(9);
+    this._pointOffsets = new Int32Array(8);
+    this._pointPos = new Float32Array(24);
+    this._pointColor = new Float32Array(24);
+    this._pointIntensity = new Float32Array(8);
+    this._pointRange = new Float32Array(8);
+    this._lineBuf = new Float32Array(24 * 3);
+    this._shadowKeyValid = false;
+    this.shadowPasses = 0;
+    this.shadowSkips = 0;
+    this.lastDraws = { shadowPass: 0, shadowDraws: 0, sceneDraws: 0, lineDraws: 0, skyDraws: 0 };
+    this._skShadowIndex = -2;
+    this._skSceneRev = -1;
+    this._skMeshRev = -1;
+    this._skCount = -1;
+    this._skVP = new Float32Array(16);
+    this._skMesh = new Int32Array(256);
+    this._skModels = new Float32Array(256 * 16);
   }
 
   async init() {
@@ -255,12 +272,14 @@ export class Renderer {
       gl.deleteBuffer(m.ibo);
     }
     this.meshes = [];
+    this.meshRevision = -1;
+    this._shadowKeyValid = false;
   }
 
   syncMeshes() {
     const engine = this.engine;
     const gl = this.gl;
-    const rev = engine.sceneRevision();
+    const rev = engine.meshRevision();
     const count = engine.meshCount();
     if (this.meshRevision === rev && this.meshes.length === count) {
       return;
@@ -291,6 +310,43 @@ export class Renderer {
     }
     this.meshes = meshes;
     this.meshRevision = rev;
+  }
+
+  _shadowKeyMatches(frame, instanceCount, shadowIndex, sceneRev, meshRev) {
+    if (!this._shadowKeyValid) return false;
+    if (shadowIndex !== this._skShadowIndex || sceneRev !== this._skSceneRev || meshRev !== this._skMeshRev || instanceCount !== this._skCount) {
+      return false;
+    }
+    const vp = this._skVP;
+    for (let i = 0; i < 16; i++) {
+      if (frame[48 + i] !== vp[i]) return false;
+    }
+    const meshCache = this._skMesh;
+    const modelCache = this._skModels;
+    for (let i = 0; i < instanceCount; i++) {
+      const off = 224 + i * 32;
+      if ((frame[off + 27] | 0) !== meshCache[i]) return false;
+      const base = i * 16;
+      for (let j = 0; j < 16; j++) {
+        if (frame[off + j] !== modelCache[base + j]) return false;
+      }
+    }
+    return true;
+  }
+
+  _cacheShadowKey(frame, instanceCount, shadowIndex, sceneRev, meshRev) {
+    this._shadowKeyValid = true;
+    this._skShadowIndex = shadowIndex;
+    this._skSceneRev = sceneRev;
+    this._skMeshRev = meshRev;
+    this._skCount = instanceCount;
+    for (let i = 0; i < 16; i++) this._skVP[i] = frame[48 + i];
+    for (let i = 0; i < instanceCount; i++) {
+      const off = 224 + i * 32;
+      this._skMesh[i] = frame[off + 27] | 0;
+      const base = i * 16;
+      for (let j = 0; j < 16; j++) this._skModels[base + j] = frame[off + j];
+    }
   }
 
   _collectShadowCasters() {
@@ -368,22 +424,25 @@ export class Renderer {
 
     this.syncMeshes();
 
-    const frame = this.engine.buildFrame(width, height, false);
+    const frame = this.engine.buildFrameView(width, height, false);
     const instanceCount = frame[1] | 0;
     const lightCount = frame[2] | 0;
     const shadowIndex = frame[3] | 0;
     const viewMode = frame[7] | 0;
     const time = frame[6];
+    const sceneRev = this.engine.sceneRevision();
+    const meshRev = this.engine.meshRevision();
 
     let dirIndex = -1;
-    const pointOffsets = [];
+    const pointOffsets = this._pointOffsets;
+    let pointCount = 0;
     for (let i = 0; i < lightCount && i < 9; i++) {
       const off = 80 + i * 16;
       const kind = frame[off];
       if (kind === 0 && dirIndex < 0) {
         dirIndex = i;
-      } else if (kind === 1 && pointOffsets.length < 8) {
-        pointOffsets.push(off);
+      } else if (kind === 1 && pointCount < 8) {
+        pointOffsets[pointCount++] = off;
       }
     }
     const hasDir = dirIndex >= 0;
@@ -394,7 +453,10 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.BLEND);
 
-    if (shadowIndex >= 0) {
+    const draws = { shadowPass: 0, shadowDraws: 0, sceneDraws: 0, lineDraws: 0, skyDraws: 0 };
+    if (shadowIndex >= 0 && !this._shadowKeyMatches(frame, instanceCount, shadowIndex, sceneRev, meshRev)) {
+      this.shadowPasses += 1;
+      draws.shadowPass = 1;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
       gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
       gl.enable(gl.DEPTH_TEST);
@@ -417,8 +479,12 @@ export class Renderer {
         }
         gl.uniformMatrix4fv(this.uShadow.u_model, false, c.model);
         gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+        draws.shadowDraws += 1;
       }
       gl.disable(gl.POLYGON_OFFSET_FILL);
+      this._cacheShadowKey(frame, instanceCount, shadowIndex, sceneRev, meshRev);
+    } else if (shadowIndex >= 0) {
+      this.shadowSkips += 1;
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -429,6 +495,7 @@ export class Renderer {
     gl.useProgram(this.progSky);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    draws.skyDraws = 1;
 
     gl.depthMask(true);
     gl.clearDepth(1.0);
@@ -457,13 +524,13 @@ export class Renderer {
       gl.uniform3f(u.u_dir_color, frame[dirOff + 4], frame[dirOff + 5], frame[dirOff + 6]);
       gl.uniform1f(u.u_dir_intensity, frame[dirOff + 7]);
     }
-    gl.uniform1i(u.u_point_count, pointOffsets.length);
-    if (pointOffsets.length > 0) {
-      const posArr = new Float32Array(24);
-      const colorArr = new Float32Array(24);
-      const intensityArr = new Float32Array(8);
-      const rangeArr = new Float32Array(8);
-      for (let i = 0; i < pointOffsets.length; i++) {
+    gl.uniform1i(u.u_point_count, pointCount);
+    if (pointCount > 0) {
+      const posArr = this._pointPos;
+      const colorArr = this._pointColor;
+      const intensityArr = this._pointIntensity;
+      const rangeArr = this._pointRange;
+      for (let i = 0; i < pointCount; i++) {
         const off = pointOffsets[i];
         posArr[i * 3] = frame[off + 1];
         posArr[i * 3 + 1] = frame[off + 2];
@@ -505,26 +572,29 @@ export class Renderer {
       gl.uniform1i(u.u_mat_kind, frame[off + 26] | 0);
       gl.uniform4f(u.u_params, frame[off + 28], frame[off + 29], frame[off + 30], frame[off + 31]);
       gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+      draws.sceneDraws += 1;
     }
 
     if (selection >= 0) {
-      const lines = new Float32Array(24 * 3);
+      const lines = this._lineBuf;
       if (this._buildSelectionLines(selection, lines)) {
         gl.useProgram(this.progLine);
         gl.uniformMatrix4fv(this.uLine.u_view_proj, false, frame.subarray(32, 48));
         gl.uniform3f(this.uLine.u_color, SELECTION_COLOR[0], SELECTION_COLOR[1], SELECTION_COLOR[2]);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
-        gl.bufferData(gl.ARRAY_BUFFER, lines, gl.DYNAMIC_DRAW);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, lines);
         gl.bindVertexArray(this.lineVao);
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.drawArrays(gl.LINES, 0, 24);
+        draws.lineDraws = 1;
         gl.depthMask(true);
         gl.depthFunc(gl.LESS);
       }
     }
 
     gl.bindVertexArray(null);
+    this.lastDraws = draws;
   }
 }

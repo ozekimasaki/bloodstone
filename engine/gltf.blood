@@ -1585,6 +1585,7 @@ priv fn gv_rollback(mut w: World, snap_mesh: u64, snap_vt: u64, snap_it: u64, sn
     w.entity_count = snap_ent.to_u32()
     for i in 0..256u64 { w.ent_active[i] = snap_act[i] }
     bump_revision(mut w)
+    bump_mesh_revision(mut w)
 }
 
 pub fn World.gltf_import(mut w: World, bytes: [u8]) -> i32 {

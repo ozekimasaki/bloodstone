@@ -106,19 +106,23 @@ typedef struct {
     simd_float4 u_point_color_t[8];    // xyz: 色, w: 強度
     simd_float4 u_point_range_t[8];    // x: 到達距離
     simd_float4 u_shadow_view_proj_t[4]; // 列
+    simd_float4 u_viewport_t;          // xy: レンダーターゲットの画素サイズ
+} MainFrameUniforms;
+
+typedef struct {
     simd_float4 u_base_color_t;
     simd_float4 u_emissive_t;          // xyz: 自己発光色, w: 強度
     simd_float4 u_material_t;          // x: metallic, y: roughness, z: マテリアル種別, w: 時間
     simd_float4 u_params_t;
-    simd_float4 u_viewport_t;          // xy: レンダーターゲットの画素サイズ
-} MainFragmentUniforms;
+} MainInstanceUniforms;
 
 _Static_assert(sizeof(MainVertexUniforms) == 176, "MainVertexUniforms size mismatch");
 _Static_assert(sizeof(ShadowVertexUniforms) == 128, "ShadowVertexUniforms size mismatch");
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 _Static_assert(sizeof(SkyFragmentUniforms) == 16, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFragmentUniforms) == 672, "MainFragmentUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 608, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 
 static inline simd_float4x4 bs_mat4_from_cols(const float *m) {
     simd_float4x4 r;

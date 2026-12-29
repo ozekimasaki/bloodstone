@@ -721,3 +721,47 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   assert.ok(engine.physicsStep(1 / 60) >= 0);
   assert.equal(engine.viewMode(), 0);
 });
+
+test("12. ビルド/シーンリビジョンの分離とシャドウキャッシュ無効化", async () => {
+  const engine = await freshEngine();
+  assert.equal(engine.demoBuild(), BS_OK);
+  const sr0 = engine.sceneRevision();
+  const mr0 = engine.meshRevision();
+
+  assert.equal(engine.entitySetFlags(0, 1, 1), BS_OK);
+  const sr1 = engine.sceneRevision();
+  assert.ok(sr1 > sr0, "entity_set_flags bumps scene revision");
+  assert.equal(engine.meshRevision(), mr0, "entity_set_flags does not bump mesh revision");
+
+  assert.equal(engine.entitySetMesh(0, 0), BS_OK);
+  const sr2 = engine.sceneRevision();
+  assert.ok(sr2 > sr1, "entity_set_mesh bumps scene revision");
+  assert.equal(engine.meshRevision(), mr0, "entity_set_mesh does not bump mesh revision");
+
+  const spec = new Float32Array([1, 0, 3, 0.5, 1, 0.8, 0.6, 2, 6, 0, 0, 0, 0, 0, 0, 0]);
+  const li = engine.lightAdd(spec);
+  assert.ok(li >= 0, "light_add succeeds");
+  const sr3 = engine.sceneRevision();
+  assert.ok(sr3 > sr2, "light_add bumps scene revision");
+
+  assert.equal(engine.lightSet(li, spec), BS_OK);
+  const sr4 = engine.sceneRevision();
+  assert.ok(sr4 > sr3, "light_set bumps scene revision");
+
+  assert.equal(engine.lightRemove(li), BS_OK);
+  const sr5 = engine.sceneRevision();
+  assert.ok(sr5 > sr4, "light_remove bumps scene revision");
+
+  const m = engine.meshAddPrimitive(1, 1, 1, "extra");
+  assert.ok(m >= 0, "mesh_add_primitive succeeds");
+  const mr1 = engine.meshRevision();
+  assert.ok(mr1 > mr0, "mesh_add_primitive bumps mesh revision");
+
+  assert.equal(engine.sceneClear(), BS_OK);
+  assert.ok(engine.meshRevision() > mr1, "scene_clear bumps mesh revision");
+  assert.ok(engine.sceneRevision() > sr5, "scene_clear bumps scene revision");
+
+  const frame = engine.buildFrame(800, 600, 0);
+  for (let i = 18; i <= 31; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  for (let i = 68; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+});

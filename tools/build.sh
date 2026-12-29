@@ -12,8 +12,8 @@ fi
 mkdir -p dist
 
 "$BLOOD" check
-"$BLOOD" build bloodstone --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
-"$BLOOD" build bloodstone --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+"$BLOOD" build bloodstone --release --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+"$BLOOD" build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
 
 for f in dist/bloodstone.wasm dist/libbloodstone.a dist/bloodstone.h; do
     if [ ! -s "$f" ]; then

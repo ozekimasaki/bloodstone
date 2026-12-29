@@ -19,7 +19,7 @@ if (-not $Blood) {
 }
 
 Write-Host "== blood build (windows-x64 cdylib)"
-& $Blood build bloodstone --target windows-x64 --emit cdylib -o (Join-Path $OutDir "bloodstone.dll")
+& $Blood build bloodstone --release --target windows-x64 --emit cdylib -o (Join-Path $OutDir "bloodstone.dll")
 if ($LASTEXITCODE -ne 0) { throw "blood build failed ($LASTEXITCODE)" }
 
 $Src = @(

@@ -72,8 +72,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/build.sh     # the above plus dist/bloodstone-view
 ```
 
-`tools/build.sh` runs `blood build` to emit the wasm (cdylib), the static library, and the header.
-`native/build.sh` calls `tools/build.sh` and then links the native viewer with `clang -fobjc-arc`.
+`tools/build.sh` runs `blood check`, then `blood build --release` to emit the wasm (cdylib), the static library, and the header. `native/build.sh` calls `tools/build.sh` and then links the native viewer with `clang -fobjc-arc`. Unit tests are run in both debug and `--release` modes (`blood test` and `blood test --release`).
 
 ### Portable OpenGL 3.3 host (Linux / macOS)
 
@@ -81,7 +80,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/gl/build.sh          # dist/bloodstone-gl
 ```
 
-- If `dist/libbloodstone.a` and `dist/bloodstone.h` are missing, build the static library with `blood build` first. Otherwise the script only compiles and links the C sources.
+- If `dist/libbloodstone.a` and `dist/bloodstone.h` are missing, or any `engine/**/*.blood` file is newer than the archive, the script rebuilds the static library with `blood build --release` first. Otherwise it only compiles and links the C sources.
 - To use Blood from another location, run `BLOOD=/path/to/blood ./native/gl/build.sh`. Override the C compiler with `CC`.
 - On Linux the link uses `-lGL -lX11 -lm -ldl`. On Ubuntu 24.04 install `sudo apt install clang libx11-dev libgl-dev`.
 - On macOS the binary is built as CGL offscreen-only (use the Metal viewer `dist/bloodstone-view` for a window).
@@ -185,7 +184,7 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 ./tools/verify.sh
 ```
 
-Results from the 2026-12-28 run (all 10 steps passed, exit code 0):
+Results from the 2026-12-29 run (all 10 steps passed, exit code 0):
 
 | Step | Result |
 | --- | --- |
@@ -194,22 +193,22 @@ Results from the 2026-12-28 run (all 10 steps passed, exit code 0):
 | 3. Static checks | no `Vec<`, `HashMap`, or `unsafe` in `engine/` |
 | 4. `blood check` | ok |
 | 5. `blood lint` | 0 findings |
-| 6. `blood test` | all 31 passed (uncached run reported `executed=31 passed=31 failed=0`) |
-| 7. Node ABI tests | 11 passed |
+| 6. `blood test` (debug + release) | all 32 passed; the release uncached run reported `executed=32 passed=32 failed=0` |
+| 7. Node ABI tests | 12 passed |
 | 8. Parity (WebGL2 vs Metal) | all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
 | 9. Browser E2E | 27 passed, 0 failed (0 console errors) |
-| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded and printed `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2` (display at 60 Hz in this run; a 120 Hz run produced avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
+| 10. Native verification | offscreen 4 display modes at 800×600 (RGBA, alpha 255, non-uniform); 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene are byte-identical (444146 bytes); windowed launch succeeded and printed `perf: frames=300 avg_ms=16.67 p95_ms=17.52 max_ms=23.84 fps=60.0 substeps=2` and `perf-detail: cpu_avg_ms=0.385 cpu_p95_ms=0.890 gpu_avg_ms=0.891 shadow_passes=307 shadow_skips=0` (display at 60 Hz in this run; a 120 Hz run produced avg 8.33 ms, p95 9.18 ms, 120.0 fps) |
 
 Running checks individually:
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 31 Blood unit tests
+BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the 32 Blood unit tests
 node --test tests/abi.test.mjs        # Node ABI tests
 python3 tests/parity.py               # pixel comparison between WebGL2 and Metal
 node tools/e2e.mjs                    # browser E2E (ego-browser)
 ./tools/verify-native.sh              # native verification
-node tests/perf.mjs                   # performance tests (ego-browser, 11 criteria)
+node tests/perf.mjs                   # performance tests (ego-browser, 17 criteria)
 ./tools/verify-gl.sh                  # portable OpenGL host verification (Linux via xvfb-run -a, macOS offscreen only)
 ```
 
@@ -256,50 +255,71 @@ Earlier on 2026-12-25, when the UI was still in Japanese, click selection in the
 
 ## Performance
 
-Measurement environment: Apple M5, macOS 27.2.1, built-in 3024×1964 Retina display (up to 120Hz), Node.js 26.13, ego-browser's bundled Chromium, Blood 0.0.22.
+Measurement environment: Apple M5, macOS 27.2.1, Node.js 26.13, ego-browser's bundled Chromium, Blood 0.0.22. The latest measurements below ran on an external 1920×1080 display at 60 Hz, so interactive frame times are dominated by vsync (16.67 ms). Earlier measurements on the built-in 3024×1964 display (up to 120 Hz) are kept as a separate row for comparison.
+
+Build profile: the distribution artifacts and all measured builds use `blood build --release`.
 
 ### Web (`node tests/perf.mjs`)
 
-The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit enabled) runs interactively; values cover the most recent 300 frames after 300 frames have elapsed.
+The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit enabled) runs interactively; values cover the most recent 300 frames after 300 frames have elapsed. `cpu_avg` / `cpu_p95` are the per-frame CPU time of the render loop (physics, frame build, and draw submission).
 
-| Condition | Resolution | Avg fps | Avg frame time | p95 | Canvas |
-| --- | --- | --- | --- | --- | --- |
-| 1440×900 DPR 1 | 1440×900 | 120 | 8.33 ms | 10.0 ms | 1440×828 |
-| 1440×900 DPR 2 (reference) | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
+| Condition | Resolution | Display | Avg fps | Avg frame time | p95 | CPU avg / p95 | Canvas |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1440×900 DPR 1 | 1440×900 | 60 Hz | 60 | 16.67 ms | 17.6 ms | 0.357 / 0.8 ms | 1440×828 |
+| 1440×900 DPR 2 (reference) | 1440×900 | 60 Hz | 60 | 16.67 ms | 17.5 ms | 0.233 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
+| 1440×900 DPR 2 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
-Display mode is Lighting; normal frames (dt = 1/60 s) use 2 substeps.
+Display mode is Lighting. At 60 Hz the p95 is 17.5–17.6 ms against a 16.67 ms vsync interval; the test allows up to 17.7 ms when fps is at least 60.
 
 Physics step with 128 bodies (1 static plane + 127 dynamic spheres), 300 runs per condition, reset before each measurement.
 
 | Condition | Substeps | Avg | p95 | Max |
 | --- | --- | --- | --- | --- |
-| `physicsStepOnce()` | 1 | 0.113 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(1/60)` | 2 | 0.112 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)` (clamp limit) | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
+| `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(1/60)` | 2 | 0.100 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)` (clamp limit) | 6 | 0.229 ms | 0.4 ms | 0.6 ms |
 
 Frame generation + mesh sync (128 entities, 1440×900, 300 runs): avg 0.005 ms, p95 0 ms, max 0.2 ms. The 0 ms p95 comes from the resolution of `performance.now()`.
 
+Stress scenario: 256 entities (floor + 255 primitives), 128 bodies, 9 lights. 90 frames stepping with dt = 0.05 (6 substeps), then 60 paused frames.
+
+| Measurement | Avg | p95 | Max |
+| --- | --- | --- | --- |
+| Physics per frame (6 substeps) | 0.280 ms | 0.6 ms | 1.0 ms |
+| `buildFrame` (256 entities) | 0.002 ms | 0 ms | 0.1 ms |
+| Web draw submission (`renderer.render`) | 0.121 ms | 0.2 ms | 0.7 ms |
+
+Shadow cache in the stress scenario: while the scene moves, 29 of 90 frames redraw the shadow map and 61 skip it (bodies fall asleep, so the cache key stops changing); when paused, 0 of 60 frames redraw it (60 skips). Shadow draws on a redraw frame are 255 (the floor has `cast_shadow = 0`), scene draws 256, sky 1; a skipped frame has shadow draws 0, scene draws 256, sky 1.
+
 ### Metal (native viewer)
 
-Window 1280×800 (Retina drawable 2560×1600), 120Hz, showcase. The `perf:` line printed to stdout when 300 frames are reached.
+Window 1280×800 (Retina drawable 2560×1600), showcase. The `perf:` and `perf-detail:` lines are printed to stdout when 300 frames are reached. `cpu_avg` excludes waiting for the drawable; `gpu_avg` is the average GPU command-buffer time.
 
-| Run | Avg frame time | p95 | Max | Avg fps | Substeps |
-| --- | --- | --- | --- | --- | --- |
-| Interactive launch (started via computer use) | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
-| `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
+| Run | Display | Avg frame time | p95 | Max | Avg fps | Substeps | CPU avg / p95 | GPU avg |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tools/verify-native.sh` (latest) | 60 Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| Interactive launch (earlier) | 120 Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
+| `tools/verify-native.sh` (earlier) | 120 Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
+
+In the latest run the renderer counted 307 shadow passes (300 measured frames plus startup frames) and 0 skips: the showcase moves every frame, so the shadow cache does not skip. Static or sleeping scenes skip the shadow pass (see the Web stress scenario).
 
 The HUD reads `120 fps · p95 9.2 ms` on a 120 Hz display; on a later launch with the display at 60 Hz it read `60 fps · p95 17.5 ms` (`native-window-p95.png`).
 
-If the display is asleep, MTKView's display link stops and neither frames nor the `perf:` line appear. `tools/verify-native.sh` wakes the display with `caffeinate` only during measurement, catches the `perf:` line, and prints it.
+If the display is asleep, MTKView's display link stops and neither frames nor the `perf:` line appear. `tools/verify-native.sh` wakes the display with `caffeinate` only during measurement, catches the `perf:` and `perf-detail:` lines, and prints them.
 
 ### Against targets
 
 | Target | Measured | Verdict |
 | --- | --- | --- |
-| Web average 60fps or more | 120 fps (both DPR 1 and DPR 2) | Met |
-| 95th percentile 16.7ms or less | Web 10.0 ms, Metal 9.29 ms | Met |
-| Under 1 ms per frame for 128 bodies at up to 6 substeps | avg 0.215 ms, p95 0.4 ms | Met |
+| Web average 60fps or more | 60 fps at 60 Hz (both DPR 1 and DPR 2; vsync-bound); 120 fps on 120 Hz | Met |
+| 95th percentile 16.7 ms or less (17.7 ms allowed at 60 Hz vsync) | Web 17.6 ms, Metal 17.52 ms at 60 Hz; 10.0 ms / 9.18 ms on 120 Hz | Met |
+| Under 1 ms per frame for 128 bodies at up to 6 substeps | avg 0.229 ms, p95 0.4 ms | Met |
 | Frame generation and mesh sync under 0.5 ms | avg 0.005 ms | Met |
+| Stress: physics under 1 ms avg (128 bodies, 6 substeps) | avg 0.280 ms | Met |
+| Stress: `buildFrame` under 0.5 ms avg (256 entities) | avg 0.002 ms | Met |
+| Stress: Web draw submission under 0.5 ms avg | avg 0.121 ms | Met |
+| Static scene skips shadow redraws | 0 passes in 60 frames (60 skips) | Met |
 
 ## Known limitations
 

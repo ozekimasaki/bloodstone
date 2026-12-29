@@ -18,7 +18,7 @@ const STATUS_INTERVAL_MS = 200;
 const bs = (window.__bloodstone = window.__bloodstone || {});
 bs.ready = false;
 bs.error = null;
-bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
+bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
 bs.state = { paused: false, viewMode: 0, cameraAuto: false, selected: -1 };
 
 document.body.dataset.mode = MODE;
@@ -117,7 +117,7 @@ async function bootPlain() {
   const st = engine.worldState();
   bs.engine = engine;
   bs.renderer = renderer;
-  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
+  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
   bs.state = { paused: true, viewMode: view, cameraAuto: st[10] !== 0, selected: -1 };
   bs.ready = true;
   window.__bloodstoneReady = '1';
@@ -203,8 +203,11 @@ async function bootInteractive() {
   let announcedReady = false;
 
   const frameRing = new Float32Array(300);
+  const cpuRing = new Float32Array(300);
   let ringCount = 0;
   let ringPos = 0;
+  const statsScratch = new Array(300).fill(Infinity);
+  const compareNumeric = (a, b) => a - b;
 
   function currentMode() {
     return document.body.dataset.mode;
@@ -624,34 +627,45 @@ async function bootInteractive() {
   function computeFrameStats() {
     const n = ringCount;
     if (n === 0) return;
-    const arr = new Float32Array(n);
     let sum = 0;
+    let cpuSum = 0;
     for (let i = 0; i < n; i++) {
-      const v = frameRing[i];
-      arr[i] = v;
-      sum += v;
+      sum += frameRing[i];
+      cpuSum += cpuRing[i];
     }
-    arr.sort();
+    for (let i = 0; i < n; i++) statsScratch[i] = frameRing[i];
+    for (let i = n; i < 300; i++) statsScratch[i] = Infinity;
+    statsScratch.sort(compareNumeric);
     const avg = sum / n;
     const idx = Math.min(n - 1, Math.max(0, Math.ceil(0.95 * n) - 1));
+    const cpuP95 = statsScratch[idx];
+    for (let i = 0; i < n; i++) statsScratch[i] = cpuRing[i];
+    for (let i = n; i < 300; i++) statsScratch[i] = Infinity;
+    statsScratch.sort(compareNumeric);
     bs.stats.fps = avg > 0 ? Math.round(1000 / avg) : 0;
     bs.stats.frameMsAvg = Math.round(avg * 100) / 100;
-    bs.stats.frameMsP95 = Math.round(arr[idx] * 100) / 100;
+    bs.stats.frameMsP95 = Math.round(cpuP95 * 100) / 100;
+    bs.stats.cpuMsAvg = Math.round((cpuSum / n) * 1000) / 1000;
+    bs.stats.cpuMsP95 = Math.round(statsScratch[idx] * 1000) / 1000;
     bs.stats.frames = n;
   }
 
   function tick(now) {
     rafId = window.requestAnimationFrame(tick);
     if (contextLost) return;
+    const cpuStart = performance.now();
     const dtMs = lastFrameTime > 0 ? now - lastFrameTime : 0;
     lastFrameTime = now;
     const dt = Math.min(Math.max(dtMs / 1000, 0), 0.05);
     engine.cameraTick(dt, pointers.size > 0);
     const substeps = engine.physicsStep(dt);
     renderer.render(currentMode() === 'editor' ? selection : -1);
-    if (dtMs > 0 && dtMs < 250) recordFrame(dtMs);
+    if (dtMs > 0 && dtMs < 250) {
+      cpuRing[ringPos] = performance.now() - cpuStart;
+      recordFrame(dtMs);
+    }
     computeFrameStats();
-    const st = engine.worldState();
+    const st = engine.worldStateView();
     bs.stats.entities = st[13] | 0;
     bs.stats.bodies = st[15] | 0;
     bs.stats.substeps = substeps;

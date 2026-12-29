@@ -29,5 +29,7 @@ void bsg_renderer_target_destroy(BsGlRenderer *r);
 uint32_t bsg_renderer_target_fbo(const BsGlRenderer *r);
 // オフスクリーンターゲットを読み込み、上下を反転して上端始まりの RGBA8 にする。
 int bsg_renderer_target_read(BsGlRenderer *r, int width, int height, uint8_t *rgba);
+unsigned long long bsg_renderer_shadow_passes(const BsGlRenderer *r);
+unsigned long long bsg_renderer_shadow_skips(const BsGlRenderer *r);
 
 #endif

@@ -19,6 +19,8 @@ enum {
 @property (nonatomic, readonly) id<MTLCommandQueue> commandQueue;
 @property (nonatomic, readonly) MTLPixelFormat colorPixelFormat;
 @property (nonatomic, readonly) NSUInteger sampleCount;
+@property (nonatomic, readonly) uint64_t shadowPasses;
+@property (nonatomic, readonly) uint64_t shadowSkips;
 
 // シェーダーを読み込んでコンパイルし、パイプライン一式を作る。
 // 失敗時は nil を返し、*error に BSRendererErrorDomain（code は 3 か 4）を入れる。

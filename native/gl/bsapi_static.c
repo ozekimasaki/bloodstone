@@ -30,6 +30,7 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.entity_name = bs_entity_name;
     bs_api.entity_count = bs_entity_count;
     bs_api.scene_revision = bs_scene_revision;
+    bs_api.mesh_revision = bs_mesh_revision;
     bs_api.mesh_count = bs_mesh_count;
     bs_api.mesh_info = bs_mesh_info;
     bs_api.mesh_read = bs_mesh_read;

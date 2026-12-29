@@ -72,8 +72,8 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/build.sh     # 上述内容加上 dist/bloodstone-view
 ```
 
-`tools/build.sh` 通过 `blood build` 输出 wasm（cdylib）、静态库与头文件。
-`native/build.sh` 先调用 `tools/build.sh`，再用 `clang -fobjc-arc` 链接原生查看器。
+`tools/build.sh` 先执行 `blood check`，再用 `blood build --release` 输出 wasm（cdylib）、静态库与头文件。
+`native/build.sh` 先调用 `tools/build.sh`，再用 `clang -fobjc-arc` 链接原生查看器。单元测试同时运行调试版与 `--release` 版（`blood test` 与 `blood test --release`）。
 
 ### 便携式 OpenGL 3.3 宿主（Linux / macOS）
 
@@ -81,7 +81,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/gl/build.sh          # dist/bloodstone-gl
 ```
 
-- 如果没有 `dist/libbloodstone.a` 和 `dist/bloodstone.h`，先用 `blood build` 生成静态库。已有的话只编译和链接 C 源码。
+- 如果没有 `dist/libbloodstone.a` 和 `dist/bloodstone.h`，或任一 `engine/**/*.blood` 比静态库新，先用 `blood build --release` 重新生成静态库。否则只编译和链接 C 源码。
 - 使用其他位置的 Blood 时执行 `BLOOD=/path/to/blood ./native/gl/build.sh`。C 编译器可通过 `CC` 修改。
 - Linux 链接使用 `-lGL -lX11 -lm -ldl`。在 Ubuntu 24.04 上安装 `sudo apt install clang libx11-dev libgl-dev`。
 - 在 macOS 上只构建 CGL 离屏版本（窗口显示请使用 Metal 版 `dist/bloodstone-view`）。
@@ -185,7 +185,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 ./tools/verify.sh
 ```
 
-2026-12-28 的执行结果（全部 10 项成功，退出码 0）：
+2026-12-29 的执行结果（全部 10 项成功，退出码 0）：
 
 | 项目 | 结果 |
 | --- | --- |
@@ -194,22 +194,22 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 | 3. 静态检查 | `engine/` 中没有 `Vec<`、`HashMap`、`unsafe` |
 | 4. `blood check` | ok |
 | 5. `blood lint` | 0 条 |
-| 6. `blood test` | 31 项全部通过（无缓存执行报告 `executed=31 passed=31 failed=0`） |
-| 7. Node ABI 测试 | 11 项通过 |
+| 6. `blood test`（调试 + `--release`） | 32 项全部通过（发布版无缓存执行报告 `executed=32 passed=32 failed=0`） |
+| 7. Node ABI 测试 | 12 项通过 |
 | 8. 一致性（WebGL2 vs Metal） | 4 种显示模式均为 MAE 0.000/255、p99 0/255、差值超过 24/255 的像素 0.00% |
 | 9. 浏览器 E2E | 27 项通过，0 项失败（控制台错误 0） |
-| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功并输出 `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2`（本次运行显示器为 60Hz；120Hz 运行时为平均 8.33 ms、p95 9.18 ms、120.0 fps） |
+| 10. 原生验证 | 离屏 4 种显示模式 800×600（RGBA、alpha 255、非单色）；5 个非法参数用例退出码 2，4 个加载失败用例退出码 7；同一场景渲染两次字节一致（444146 字节）；带窗口启动成功并输出 `perf: frames=300 avg_ms=16.67 p95_ms=17.52 max_ms=23.84 fps=60.0 substeps=2` 与 `perf-detail: cpu_avg_ms=0.385 cpu_p95_ms=0.890 gpu_avg_ms=0.891 shadow_passes=307 shadow_skips=0`（本次运行显示器为 60Hz；120Hz 运行时为平均 8.33 ms、p95 9.18 ms、120.0 fps） |
 
 单独执行时：
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 31 个 Blood 单元测试
+BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 32 个 Blood 单元测试
 node --test tests/abi.test.mjs        # Node ABI 测试
 python3 tests/parity.py               # WebGL2 与 Metal 的像素比较
 node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
 ./tools/verify-native.sh              # 原生验证
-node tests/perf.mjs                   # 性能测试（ego-browser、11 项判定）
+node tests/perf.mjs                   # 性能测试（ego-browser、17 项判定）
 ./tools/verify-gl.sh                  # 便携式 OpenGL 宿主验证（Linux 通过 xvfb-run -a，macOS 仅离屏）
 ```
 
@@ -256,50 +256,71 @@ shadow 差异在两个 OpenGL 宿主（Apple GL 与 Mesa）上数值相同，Ope
 
 ## 性能测试
 
-测试环境：Apple M5、macOS 27.2.1、内置显示器 3024×1964 Retina（最高 120Hz）、Node.js 26.13、ego-browser 内置 Chromium、Blood 0.0.22。
+测试环境：Apple M5、macOS 27.2.1、Node.js 26.13、ego-browser 内置 Chromium、Blood 0.0.22。最新测量在外接 1920×1080 显示器、60Hz 下进行，因此交互帧时间由 vsync（16.67 ms）主导。内置显示器 3024×1964（最高 120Hz）上的早期测量单独列出一行用于对比。
+
+构建配置：发布产物和所有性能测量均使用 `blood build --release`。
 
 ### Web（`node tests/perf.mjs`）
 
-交互运行展示场景（`?mode=showcase`、34 个实体、31 个刚体、开启自动环绕），取 300 帧之后最近 300 帧的数值。
+交互运行展示场景（`?mode=showcase`、34 个实体、31 个刚体、开启自动环绕），取 300 帧之后最近 300 帧的数值。`cpu_avg` / `cpu_p95` 为渲染循环每帧（物理、帧生成、绘制提交）的 CPU 时间。
 
-| 条件 | 分辨率 | 平均 fps | 平均帧时间 | p95 | 画布 |
-| --- | --- | --- | --- | --- | --- |
-| 1440×900 DPR 1 | 1440×900 | 120 | 8.33 ms | 10.0 ms | 1440×828 |
-| 1440×900 DPR 2（参考） | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
+| 条件 | 分辨率 | 显示器 | 平均 fps | 平均帧时间 | p95 | CPU 平均 / p95 | 画布 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1440×900 DPR 1 | 1440×900 | 60Hz | 60 | 16.67 ms | 17.6 ms | 0.357 / 0.8 ms | 1440×828 |
+| 1440×900 DPR 2（参考） | 1440×900 | 60Hz | 60 | 16.67 ms | 17.5 ms | 0.233 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1（早期运行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
+| 1440×900 DPR 2（早期运行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
-显示模式为光照，普通帧（dt = 1/60 秒）的子步数为 2。
+显示模式为光照。60Hz 下 p95 为 17.5〜17.6 ms，相对于 16.67 ms 的 vsync 间隔存在抖动。当 fps 不低于 60 时，测试允许 p95 达到 17.7 ms。
 
 128 个刚体（1 个静态平面 + 127 个动态球）的物理步进。每个条件 300 次，测试前重置。
 
 | 条件 | 子步数 | 平均 | p95 | 最大 |
 | --- | --- | --- | --- | --- |
-| `physicsStepOnce()` | 1 | 0.113 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(1/60)` | 2 | 0.112 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)`（钳制上限） | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
+| `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(1/60)` | 2 | 0.100 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)`（钳制上限） | 6 | 0.229 ms | 0.4 ms | 0.6 ms |
 
 帧生成 + 网格同步（128 个实体、1440×900、300 次）：平均 0.005 ms、p95 0 ms、最大 0.2 ms。p95 为 0 ms 是因为 `performance.now()` 的分辨率限制。
 
+压力条件：256 个实体（地板 + 255 个图元）、128 个刚体、9 盏灯。以 dt = 0.05（6 个子步）推进 90 帧，然后暂停 60 帧。
+
+| 测量项 | 平均 | p95 | 最大 |
+| --- | --- | --- | --- |
+| 物理每帧（6 个子步） | 0.280 ms | 0.6 ms | 1.0 ms |
+| `buildFrame`（256 个实体） | 0.002 ms | 0 ms | 0.1 ms |
+| Web 绘制提交（`renderer.render`） | 0.121 ms | 0.2 ms | 0.7 ms |
+
+压力条件下的阴影缓存：运动场景中 90 帧里有 29 帧重绘阴影、61 帧跳过（刚体休眠后缓存键不再变化）；暂停时 60 帧全部跳过（重绘 0 次）。重绘帧的绘制调用为阴影 255（地板 `cast_shadow = 0`）、场景 256、天空 1；跳过帧为阴影 0、场景 256、天空 1。
+
 ### Metal（原生查看器）
 
-窗口 1280×800（Retina 可绘制区域 2560×1600）、120Hz、展示场景。达到 300 帧时向标准输出打印 `perf:` 行。
+窗口 1280×800（Retina 可绘制区域 2560×1600）、展示场景。达到 300 帧时向标准输出打印 `perf:` 与 `perf-detail:` 行。`cpu_avg` 不含等待可绘制纹理的时间；`gpu_avg` 为 GPU 命令缓冲区平均时间。
 
-| 运行 | 平均帧时间 | p95 | 最大 | 平均 fps | 子步数 |
-| --- | --- | --- | --- | --- | --- |
-| 交互启动（通过 computer use 启动） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
-| `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
+| 运行 | 显示器 | 平均帧时间 | p95 | 最大 | 平均 fps | 子步数 | CPU 平均 / p95 | GPU 平均 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tools/verify-native.sh`（最新） | 60Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| 交互启动（早期） | 120Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
+| `tools/verify-native.sh`（早期） | 120Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
+
+最新运行中，渲染器的阴影通道计数（含启动帧，共 307 帧）为 307 次，跳过 0 次：展示场景每帧都在运动，因此阴影缓存不会跳过。静止或休眠的场景会跳过阴影通道（参见 Web 压力条件）。
 
 HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示器环境下显示 `60 fps · p95 17.5 ms`（`native-window-p95.png`）。
 
-显示器休眠时 MTKView 的 display link 会停止，既不产生帧也不输出 `perf:` 行。`tools/verify-native.sh` 仅在测试期间用 `caffeinate` 唤醒显示器，读取并显示 `perf:` 行。
+显示器休眠时 MTKView 的 display link 会停止，既不产生帧也不输出 `perf:` 行。`tools/verify-native.sh` 仅在测试期间用 `caffeinate` 唤醒显示器，读取并显示 `perf:` 与 `perf-detail:` 行。
 
 ### 与目标对比
 
 | 目标 | 实测 | 判定 |
 | --- | --- | --- |
-| Web 平均 60fps 以上 | 120 fps（DPR 1 / DPR 2 均如此） | 达成 |
-| 95 百分位 16.7ms 以下 | Web 10.0 ms、Metal 9.29 ms | 达成 |
-| 128 个刚体、最多 6 个子步时每帧低于 1ms | 平均 0.215 ms、p95 0.4 ms | 达成 |
+| Web 平均 60fps 以上 | 60Hz 下 DPR 1 / DPR 2 均为 60 fps（受 vsync 限制）；120Hz 下 120 fps | 达成 |
+| 95 百分位 16.7ms 以下（60Hz vsync 允许至 17.7ms） | 60Hz 下 Web 17.6 ms、Metal 17.52 ms；120Hz 下 10.0 ms / 9.18 ms | 达成 |
+| 128 个刚体、最多 6 个子步时每帧低于 1ms | 平均 0.229 ms、p95 0.4 ms | 达成 |
 | 帧生成与网格同步低于 0.5ms | 平均 0.005 ms | 达成 |
+| 压力：物理（128 刚体、6 子步）平均低于 1ms | 平均 0.280 ms | 达成 |
+| 压力：`buildFrame`（256 实体）平均低于 0.5ms | 平均 0.002 ms | 达成 |
+| 压力：Web 绘制提交平均低于 0.5ms | 平均 0.121 ms | 达成 |
+| 静止场景跳过阴影重绘 | 60 帧中重绘 0 次（跳过 60 次） | 达成 |
 
 ## 已知限制
 

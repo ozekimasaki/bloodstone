@@ -38,6 +38,11 @@ pub fn bs_scene_revision(w: World) -> u32 {
     w.scene_revision
 }
 
+@export("bs_mesh_revision")
+pub fn bs_mesh_revision(w: World) -> u32 {
+    w.mesh_revision
+}
+
 @export("bs_world_state")
 pub fn bs_world_state(w: World, mut out: [f32]) -> i32 {
     w.world_state(mut out)

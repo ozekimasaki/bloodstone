@@ -111,6 +111,17 @@ struct BsGlRenderer {
     int meshes_valid;
     uint8_t *vertex_stage;
     uint32_t *index_stage;
+
+    int shadow_cache_valid;
+    int shadow_cache_index;
+    uint32_t shadow_cache_scene_revision;
+    uint32_t shadow_cache_mesh_revision;
+    int shadow_cache_instance_count;
+    float shadow_cache_vp[16];
+    int shadow_cache_mesh[BSG_FRAME_MAX_INSTANCES];
+    float shadow_cache_models[BSG_FRAME_MAX_INSTANCES * 16];
+    unsigned long long shadow_passes;
+    unsigned long long shadow_skips;
 };
 
 static int probe_shader_dir(const char *dir) {
@@ -424,6 +435,9 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->meshes_valid = 0;
     r->mesh_revision = 0;
     r->mesh_count = 0;
+    r->shadow_cache_valid = 0;
+    r->shadow_passes = 0;
+    r->shadow_skips = 0;
     *out = r;
     return 0;
 }
@@ -549,8 +563,11 @@ int bsg_renderer_target_read(BsGlRenderer *r, int width, int height, uint8_t *rg
     return 0;
 }
 
+unsigned long long bsg_renderer_shadow_passes(const BsGlRenderer *r) { return r ? r->shadow_passes : 0; }
+unsigned long long bsg_renderer_shadow_skips(const BsGlRenderer *r) { return r ? r->shadow_skips : 0; }
+
 void bsg_renderer_sync_meshes(BsGlRenderer *r, const struct bloodstone_World *world) {
-    uint32_t revision = bs_api.scene_revision(world);
+    uint32_t revision = bs_api.mesh_revision(world);
     uint32_t count = bs_api.mesh_count(world);
     if (r->meshes_valid && revision == r->mesh_revision && count == r->mesh_count) {
         return;
@@ -573,6 +590,7 @@ void bsg_renderer_sync_meshes(BsGlRenderer *r, const struct bloodstone_World *wo
     r->mesh_count = 0;
     r->mesh_revision = revision;
     r->meshes_valid = 1;
+    r->shadow_cache_valid = 0;
     if (count > (uint32_t)MAX_MESHES) {
         count = (uint32_t)MAX_MESHES;
     }
@@ -707,7 +725,63 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
 
+    int shadow_hit = 0;
     if (shadow_index >= 0) {
+        uint32_t scene_rev = bs_api.scene_revision(world);
+        uint32_t mesh_rev = bs_api.mesh_revision(world);
+        int hit = r->shadow_cache_valid && r->shadow_cache_index == shadow_index &&
+                  r->shadow_cache_scene_revision == scene_rev && r->shadow_cache_mesh_revision == mesh_rev &&
+                  r->shadow_cache_instance_count == instance_count;
+        if (hit) {
+            for (int k = 0; k < 16; k++) {
+                if (frame[BSG_HDR_SHADOW_VIEW_PROJ + k] != r->shadow_cache_vp[k]) {
+                    hit = 0;
+                    break;
+                }
+            }
+        }
+        if (hit) {
+            for (int i = 0; i < instance_count; i++) {
+                int off = BSG_FRAME_INSTANCE_OFFSET + i * BSG_FRAME_INSTANCE_STRIDE;
+                if ((int)frame[off + BSG_INST_MESH] != r->shadow_cache_mesh[i]) {
+                    hit = 0;
+                    break;
+                }
+                for (int j = 0; j < 16; j++) {
+                    if (frame[off + j] != r->shadow_cache_models[i * 16 + j]) {
+                        hit = 0;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    break;
+                }
+            }
+        }
+        if (hit) {
+            shadow_hit = 1;
+            r->shadow_skips++;
+        } else {
+            r->shadow_passes++;
+            r->shadow_cache_valid = 1;
+            r->shadow_cache_index = shadow_index;
+            r->shadow_cache_scene_revision = scene_rev;
+            r->shadow_cache_mesh_revision = mesh_rev;
+            r->shadow_cache_instance_count = instance_count;
+            for (int k = 0; k < 16; k++) {
+                r->shadow_cache_vp[k] = frame[BSG_HDR_SHADOW_VIEW_PROJ + k];
+            }
+            for (int i = 0; i < instance_count; i++) {
+                int off = BSG_FRAME_INSTANCE_OFFSET + i * BSG_FRAME_INSTANCE_STRIDE;
+                r->shadow_cache_mesh[i] = (int)frame[off + BSG_INST_MESH];
+                for (int j = 0; j < 16; j++) {
+                    r->shadow_cache_models[i * 16 + j] = frame[off + j];
+                }
+            }
+        }
+    }
+
+    if (shadow_index >= 0 && !shadow_hit) {
         glBindFramebuffer(GL_FRAMEBUFFER, r->shadow_fbo);
         glViewport(0, 0, BSG_SHADOW_SIZE, BSG_SHADOW_SIZE);
         glEnable(GL_DEPTH_TEST);
@@ -847,7 +921,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             glUniformMatrix4fv(r->u_line.view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
             glUniform3f(r->u_line.color, SELECTION_COLOR[0], SELECTION_COLOR[1], SELECTION_COLOR[2]);
             glBindBuffer(GL_ARRAY_BUFFER, r->line_vbo);
-            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof(lines), lines, GL_DYNAMIC_DRAW);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)sizeof(lines), lines);
             glBindVertexArray(r->line_vao);
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);

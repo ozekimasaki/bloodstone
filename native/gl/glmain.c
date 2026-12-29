@@ -633,6 +633,9 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
     double frame_times[300];
     int frame_time_count = 0;
     int frame_time_pos = 0;
+    double cpu_times[300];
+    int cpu_time_count = 0;
+    int cpu_time_pos = 0;
     int perf_logged = 0;
     double fps = 0.0;
     double fps_p95 = 0.0;
@@ -657,6 +660,7 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
         last_frame = now;
         float dt = (float)(raw > 0.05 ? 0.05 : raw);
 
+        double cpu_start = bsg_time_seconds();
         bs_api.camera_tick(world, dt, a.pointer_hold ? 1u : 0u);
         int32_t substeps = bs_api.physics_step(world, dt);
         if (substeps >= 0) {
@@ -725,6 +729,11 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
             hs.visible = a.hud_visible;
             bsg_hud_draw(hud, w, h, &hs);
         }
+        cpu_times[cpu_time_pos] = (bsg_time_seconds() - cpu_start) * 1000.0;
+        cpu_time_pos = (cpu_time_pos + 1) % 300;
+        if (cpu_time_count < 300) {
+            cpu_time_count++;
+        }
         bsg_window_swap(win);
 
         if (raw > 0.0) {
@@ -749,6 +758,10 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
                 perf_logged = 1;
                 printf("perf: frames=300 avg_ms=%.2f p95_ms=%.2f max_ms=%.2f fps=%.1f substeps=%d\n", avg_ms, p95_ms,
                        max_ms, fps, a.last_substeps);
+                double cpu_avg = 0.0, cpu_p95 = 0.0, cpu_max = 0.0;
+                frame_stats(cpu_times, cpu_time_count, &cpu_avg, &cpu_p95, &cpu_max);
+                printf("perf-detail: cpu_avg_ms=%.3f cpu_p95_ms=%.3f shadow_passes=%llu shadow_skips=%llu\n", cpu_avg,
+                       cpu_p95, bsg_renderer_shadow_passes(renderer), bsg_renderer_shadow_skips(renderer));
                 fflush(stdout);
             }
         }

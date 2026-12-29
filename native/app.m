@@ -95,6 +95,11 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     double _frameTimes[300];
     int _frameTimeCount;
     int _frameTimePos;
+    double _cpuTimes[300];
+    int _cpuTimeCount;
+    int _cpuTimePos;
+    double _gpuTimeSum;
+    int _gpuTimeCount;
     BOOL _perfLogged;
     double _fps;
     double _fpsP95;
@@ -495,10 +500,17 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
 }
 
 - (void)drawInMTKView:(MTKView *)view {
+    @autoreleasepool {
+        [self drawFrameInMTKView:view];
+    }
+}
+
+- (void)drawFrameInMTKView:(MTKView *)view {
     if (!_world || !_renderer || !_mtkView || !_frame) {
         return;
     }
-    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval cpuStart = CACurrentMediaTime();
+    CFTimeInterval now = cpuStart;
     double raw = _lastFrameTime > 0 ? now - _lastFrameTime : 0.0;
     if (raw < 0) {
         raw = 0;
@@ -528,8 +540,10 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     }
     [_renderer syncMeshesWithWorld:_world];
 
+    CFTimeInterval waitStart = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = _mtkView.currentDrawable;
     MTLRenderPassDescriptor *pass = _mtkView.currentRenderPassDescriptor;
+    double drawableWaitMs = (CACurrentMediaTime() - waitStart) * 1000.0;
     if (!drawable || !pass) {
         return;
     }
@@ -552,7 +566,28 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
         return;
     }
     [cmd presentDrawable:drawable];
+    __weak BSAppController *weakSelf = self;
+    [cmd addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+        double gpuMs = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        BSAppController *strongSelf = weakSelf;
+        if (!strongSelf || gpuMs <= 0.0) {
+            return;
+        }
+        @synchronized(strongSelf) {
+            strongSelf->_gpuTimeSum += gpuMs;
+            strongSelf->_gpuTimeCount++;
+        }
+    }];
     [cmd commit];
+    double cpuMs = (CACurrentMediaTime() - cpuStart) * 1000.0 - drawableWaitMs;
+    if (cpuMs < 0.0) {
+        cpuMs = 0.0;
+    }
+    _cpuTimes[_cpuTimePos] = cpuMs;
+    _cpuTimePos = (_cpuTimePos + 1) % 300;
+    if (_cpuTimeCount < 300) {
+        _cpuTimeCount++;
+    }
 
     if (raw > 0.0) {
         _frameTimes[_frameTimePos] = raw * 1000.0;
@@ -577,6 +612,19 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
             _perfLogged = YES;
             printf("perf: frames=300 avg_ms=%.2f p95_ms=%.2f max_ms=%.2f fps=%.1f substeps=%d\n",
                    avgMs, p95Ms, maxMs, _fps, _lastSubsteps);
+            double cpuAvg = 0.0, cpuP95 = 0.0, cpuMax = 0.0, gpuAvg = 0.0;
+            int gpuCount = 0;
+            double gpuSum = 0.0;
+            @synchronized(self) {
+                gpuCount = _gpuTimeCount;
+                gpuSum = _gpuTimeSum;
+            }
+            bs_frame_stats(_cpuTimes, _cpuTimeCount, &cpuAvg, &cpuP95, &cpuMax);
+            gpuAvg = gpuCount > 0 ? gpuSum / (double)gpuCount : 0.0;
+            printf("perf-detail: cpu_avg_ms=%.3f cpu_p95_ms=%.3f gpu_avg_ms=%.3f shadow_passes=%llu shadow_skips=%llu\n",
+                   cpuAvg, cpuP95, gpuAvg,
+                   (unsigned long long)_renderer.shadowPasses,
+                   (unsigned long long)_renderer.shadowSkips);
             fflush(stdout);
         }
     }

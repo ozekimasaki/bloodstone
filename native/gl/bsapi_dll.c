@@ -82,6 +82,7 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(entity_name, bs_entity_name);
     BSG_DLL_LOAD(entity_count, bs_entity_count);
     BSG_DLL_LOAD(scene_revision, bs_scene_revision);
+    BSG_DLL_LOAD(mesh_revision, bs_mesh_revision);
     BSG_DLL_LOAD(mesh_count, bs_mesh_count);
     BSG_DLL_LOAD(mesh_info, bs_mesh_info);
     BSG_DLL_LOAD(mesh_read, bs_mesh_read);

@@ -15,6 +15,7 @@
 #define MAX_FONTS 6
 #define FONT_PX 15.0f
 #define MAX_GLYPHS 4096
+#define GLYPH_SLOTS 8192
 #define MAX_VERTS 32768
 #define BAR_H 44
 #define BTN_H 26
@@ -65,6 +66,7 @@ struct BsGlHud {
     float descent;
 
     BsgGlyph glyphs[MAX_GLYPHS];
+    int glyph_slots[GLYPH_SLOTS];
     int glyph_count;
     int atlas_x;
     int atlas_y;
@@ -124,13 +126,20 @@ static void atlas_reset(BsGlHud *h) {
     h->atlas_y = 0;
     h->row_h = 0;
     h->glyph_count = 0;
+    memset(h->glyph_slots, 0, sizeof(h->glyph_slots));
 }
 
 static BsgGlyph *glyph_for(BsGlHud *h, int cp) {
-    for (int i = 0; i < h->glyph_count; i++) {
-        if (h->glyphs[i].codepoint == cp) {
-            return &h->glyphs[i];
+    uint32_t slot = ((uint32_t)cp * 2654435761u) & (uint32_t)(GLYPH_SLOTS - 1);
+    for (;;) {
+        int entry = h->glyph_slots[slot];
+        if (entry == 0) {
+            break;
         }
+        if (h->glyphs[entry - 1].codepoint == cp) {
+            return &h->glyphs[entry - 1];
+        }
+        slot = (slot + 1u) & (uint32_t)(GLYPH_SLOTS - 1);
     }
     if (h->glyph_count >= MAX_GLYPHS || h->font_count == 0) {
         return NULL;
@@ -194,6 +203,7 @@ static BsgGlyph *glyph_for(BsGlHud *h, int cp) {
         }
     }
     h->glyphs[h->glyph_count] = g;
+    h->glyph_slots[slot] = h->glyph_count + 1;
     return &h->glyphs[h->glyph_count++];
 }
 

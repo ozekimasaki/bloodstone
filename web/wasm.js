@@ -67,6 +67,10 @@ export class Engine {
     this.vPtr = this._alloc(32768 * 32, 16);
     this.iPtr = this._alloc(131072 * 4, 16);
     this.scratch = this._alloc(8192, 16);
+    this._frameView = null;
+    this._frameViewBuf = null;
+    this._stateView = null;
+    this._stateViewBuf = null;
     this.off = {
       state: 0,
       cam: 256,
@@ -136,12 +140,29 @@ export class Engine {
     return this.ex.bs_scene_revision(this.world) >>> 0;
   }
 
+  meshRevision() {
+    return this.ex.bs_mesh_revision(this.world) >>> 0;
+  }
+
   worldState() {
     const rc = this.ex.bs_world_state(this.world, this.scratch + this.off.state, 40);
     if (rc !== BS_OK) {
       throw new EngineError(rc);
     }
     return this._readF32(this.scratch + this.off.state, 40);
+  }
+
+  worldStateView() {
+    const rc = this.ex.bs_world_state(this.world, this.scratch + this.off.state, 40);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    const buf = this.ex.memory.buffer;
+    if (this._stateViewBuf !== buf) {
+      this._stateViewBuf = buf;
+      this._stateView = new Float32Array(buf, this.scratch + this.off.state, 40);
+    }
+    return this._stateView;
   }
 
   setViewport(width, height) {
@@ -492,5 +513,21 @@ export class Engine {
       throw new EngineError(wc);
     }
     return this._readF32(this.framePtr, wc);
+  }
+
+  buildFrameView(width, height, clipZeroToOne) {
+    const wc = this.ex.bs_build_frame(
+      this.world, width, height, clipZeroToOne ? 1 : 0,
+      this.framePtr, this.frameMaxWords,
+    );
+    if (wc < 0) {
+      throw new EngineError(wc);
+    }
+    const buf = this.ex.memory.buffer;
+    if (this._frameViewBuf !== buf) {
+      this._frameViewBuf = buf;
+      this._frameView = new Float32Array(buf, this.framePtr, this.frameMaxWords);
+    }
+    return this._frameView;
   }
 }

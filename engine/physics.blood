@@ -68,15 +68,13 @@ fn effective_mass(w: World, a: u64, b: u64, ra: math.Vec3, rb: math.Vec3, axis: 
     if mut_k > 0.0 { 1.0 / mut_k } else { 0.0 }
 }
 
-priv fn apply_impulse(mut w: World, a: u64, b: u64, ra: math.Vec3, rb: math.Vec3, j: math.Vec3) {
-    if eff_inv_mass(w, a) != 0.0 {
-        let ima = eff_inv_mass(w, a)
+priv fn apply_impulse(mut w: World, a: u64, b: u64, ra: math.Vec3, rb: math.Vec3, j: math.Vec3, ima: f32, imb: f32) {
+    if ima != 0.0 {
         w.body_vel[a] = w.body_vel[a].sub(j.scale(ima))
         let dwa = eff_inv_inertia_world(w, a, math.Vec3.cross(ra, j))
         w.body_omega[a] = w.body_omega[a].sub(dwa)
     }
-    if eff_inv_mass(w, b) != 0.0 {
-        let imb = eff_inv_mass(w, b)
+    if imb != 0.0 {
         w.body_vel[b] = w.body_vel[b].add(j.scale(imb))
         let dwb = eff_inv_inertia_world(w, b, math.Vec3.cross(rb, j))
         w.body_omega[b] = w.body_omega[b].add(dwb)
@@ -578,31 +576,35 @@ priv fn wake_pair_scan(mut w: World, mut queue: [u16], mut qlen: [u64], mut queu
     for k in 0..n {
         let a = w.ct_a[k].to_u64()
         let b = w.ct_b[k].to_u64()
+        let a_dormant = is_dormant_dynamic(w, a) && queued[a] == 0
+        let b_dormant = is_dormant_dynamic(w, b) && queued[b] == 0
+        if !a_dormant && !b_dormant { continue }
+        let mut_moving_a = false
+        if a_dormant {
+            if w.body_kind[b] == 2u8 { mut_moving_a = true }
+            if w.body_kind[b] == 1u8 && w.body_sleeping[b] == 0 { mut_moving_a = true }
+        }
+        let mut_moving_b = false
+        if b_dormant {
+            if w.body_kind[a] == 2u8 { mut_moving_b = true }
+            if w.body_kind[a] == 1u8 && w.body_sleeping[a] == 0 { mut_moving_b = true }
+        }
+        if !mut_moving_a && !mut_moving_b { continue }
         let p = w.ct_point[k]
         let ra = p.sub(w.body_pos[a])
         let rb = p.sub(w.body_pos[b])
         let va = body_point_vel(w, a, ra)
         let vb = body_point_vel(w, b, rb)
         let rel = vb.sub(va).length()
-        if is_dormant_dynamic(w, a) && queued[a] == 0 {
-            let mut_moving = false
-            if w.body_kind[b] == 2u8 { mut_moving = true }
-            if w.body_kind[b] == 1u8 && w.body_sleeping[b] == 0 { mut_moving = true }
-            if mut_moving && rel > WAKE_SPEED {
-                queued[a] = 1
-                queue[mut_tail] = a.to_u16()
-                mut_tail += 1
-            }
+        if mut_moving_a && rel > WAKE_SPEED {
+            queued[a] = 1
+            queue[mut_tail] = a.to_u16()
+            mut_tail += 1
         }
-        if is_dormant_dynamic(w, b) && queued[b] == 0 {
-            let mut_moving = false
-            if w.body_kind[a] == 2u8 { mut_moving = true }
-            if w.body_kind[a] == 1u8 && w.body_sleeping[a] == 0 { mut_moving = true }
-            if mut_moving && rel > WAKE_SPEED {
-                queued[b] = 1
-                queue[mut_tail] = b.to_u16()
-                mut_tail += 1
-            }
+        if mut_moving_b && rel > WAKE_SPEED {
+            queued[b] = 1
+            queue[mut_tail] = b.to_u16()
+            mut_tail += 1
         }
     }
     // 幅優先で接触グラフをたどる
@@ -729,10 +731,18 @@ pub fn World.physics_substep(mut w: World) {
             let p = w.ct_point[k]
             let ra = p.sub(w.body_pos[a])
             let rb = p.sub(w.body_pos[b])
-            let mut_ref = math.Vec3.new(0.0, 1.0, 0.0)
-            if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
-            let t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
-            let t2 = math.Vec3.cross(n, t1)
+            let ima = eff_inv_mass(w, a)
+            let imb = eff_inv_mass(w, b)
+            let et1 = w.ct_eff_t1[k]
+            let et2 = w.ct_eff_t2[k]
+            let mut_t1 = math.Vec3.ZERO
+            let mut_t2 = math.Vec3.ZERO
+            if et1 > 0.0 || et2 > 0.0 {
+                let mut_ref = math.Vec3.new(0.0, 1.0, 0.0)
+                if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
+                mut_t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
+                mut_t2 = math.Vec3.cross(n, mut_t1)
+            }
             // 法線
             let va = body_point_vel(w, a, ra)
             let vb = body_point_vel(w, b, rb)
@@ -742,33 +752,33 @@ pub fn World.physics_substep(mut w: World) {
             if mut_new < 0.0 { mut_new = 0.0 }
             let mut_dl = mut_new - w.ct_accum_n[k]
             w.ct_accum_n[k] = mut_new
-            apply_impulse(mut w, a, b, ra, rb, n.scale(mut_dl))
+            apply_impulse(mut w, a, b, ra, rb, n.scale(mut_dl), ima, imb)
             // 摩擦
-            let mut_mu = std.f32.sqrt(w.body_friction[a] * w.body_friction[b])
-            let mut_limit = mut_mu * w.ct_accum_n[k]
-            let et1 = w.ct_eff_t1[k]
-            if et1 > 0.0 {
-                let va1 = body_point_vel(w, a, ra)
-                let vb1 = body_point_vel(w, b, rb)
-                let vt1 = math.Vec3.dot(vb1.sub(va1), t1)
-                let mut_c = w.ct_accum_t1[k] + (-vt1 * et1)
-                if mut_c > mut_limit { mut_c = mut_limit }
-                if mut_c < -mut_limit { mut_c = -mut_limit }
-                let mut_d = mut_c - w.ct_accum_t1[k]
-                w.ct_accum_t1[k] = mut_c
-                apply_impulse(mut w, a, b, ra, rb, t1.scale(mut_d))
-            }
-            let et2 = w.ct_eff_t2[k]
-            if et2 > 0.0 {
-                let va2 = body_point_vel(w, a, ra)
-                let vb2 = body_point_vel(w, b, rb)
-                let vt2 = math.Vec3.dot(vb2.sub(va2), t2)
-                let mut_c2 = w.ct_accum_t2[k] + (-vt2 * et2)
-                if mut_c2 > mut_limit { mut_c2 = mut_limit }
-                if mut_c2 < -mut_limit { mut_c2 = -mut_limit }
-                let mut_d2 = mut_c2 - w.ct_accum_t2[k]
-                w.ct_accum_t2[k] = mut_c2
-                apply_impulse(mut w, a, b, ra, rb, t2.scale(mut_d2))
+            if et1 > 0.0 || et2 > 0.0 {
+                let mut_mu = std.f32.sqrt(w.body_friction[a] * w.body_friction[b])
+                let mut_limit = mut_mu * w.ct_accum_n[k]
+                if et1 > 0.0 {
+                    let va1 = body_point_vel(w, a, ra)
+                    let vb1 = body_point_vel(w, b, rb)
+                    let vt1 = math.Vec3.dot(vb1.sub(va1), mut_t1)
+                    let mut_c = w.ct_accum_t1[k] + (-vt1 * et1)
+                    if mut_c > mut_limit { mut_c = mut_limit }
+                    if mut_c < -mut_limit { mut_c = -mut_limit }
+                    let mut_d = mut_c - w.ct_accum_t1[k]
+                    w.ct_accum_t1[k] = mut_c
+                    apply_impulse(mut w, a, b, ra, rb, mut_t1.scale(mut_d), ima, imb)
+                }
+                if et2 > 0.0 {
+                    let va2 = body_point_vel(w, a, ra)
+                    let vb2 = body_point_vel(w, b, rb)
+                    let vt2 = math.Vec3.dot(vb2.sub(va2), mut_t2)
+                    let mut_c2 = w.ct_accum_t2[k] + (-vt2 * et2)
+                    if mut_c2 > mut_limit { mut_c2 = mut_limit }
+                    if mut_c2 < -mut_limit { mut_c2 = -mut_limit }
+                    let mut_d2 = mut_c2 - w.ct_accum_t2[k]
+                    w.ct_accum_t2[k] = mut_c2
+                    apply_impulse(mut w, a, b, ra, rb, mut_t2.scale(mut_d2), ima, imb)
+                }
             }
         }
     }

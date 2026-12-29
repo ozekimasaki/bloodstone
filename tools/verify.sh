@@ -36,8 +36,9 @@ blood check
 step "5/10 blood lint"
 blood lint
 
-step "6/10 blood test"
+step "6/10 blood test (debug + release)"
 blood test
+blood test --release
 
 step "7/10 Node ABI tests"
 node --test tests/abi.test.mjs

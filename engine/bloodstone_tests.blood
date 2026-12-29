@@ -1086,3 +1086,30 @@ test "showcase spawn primitive" {
     assert w.scene_spawn_primitive(1u32, 99) == BS_ERR_RANGE
     assert w.entity_count == 4u32
 }
+
+test "revision bumps for shadow cache invalidation" {
+    let w = World {}
+    room_world(mut w)
+    assert w.scene_default() == BS_OK
+    let sr0 = w.scene_revision
+    let mr0 = w.mesh_revision
+    assert w.entity_set_flags(0, 1, 1) == BS_OK
+    assert w.scene_revision > sr0 && w.mesh_revision == mr0
+    let sr1 = w.scene_revision
+    assert w.entity_set_mesh(0, 0) == BS_OK
+    assert w.scene_revision > sr1 && w.mesh_revision == mr0
+    let sr2 = w.scene_revision
+    let spec: [f32; 16] = [1.0, 0.0, 3.0, 0.5, 1.0, 0.8, 0.6, 2.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let li = w.light_add(spec)
+    assert li >= 0 && w.scene_revision > sr2 && w.mesh_revision == mr0
+    let sr3 = w.scene_revision
+    assert w.light_set(li, spec) == BS_OK && w.scene_revision > sr3
+    let sr4 = w.scene_revision
+    assert w.light_remove(li) == BS_OK && w.scene_revision > sr4
+    let mr1 = w.mesh_revision
+    let m = w.mesh_add_primitive(1u32, 1.0, 1.0, "extra")
+    assert m >= 0 && w.mesh_revision > mr1
+    let mr2 = w.mesh_revision
+    w.mesh_clear_all()
+    assert w.mesh_revision > mr2
+}

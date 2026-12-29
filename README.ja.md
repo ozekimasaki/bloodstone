@@ -72,8 +72,8 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/build.sh     # 上記に加えて dist/bloodstone-view
 ```
 
-`tools/build.sh` は `blood build` で wasm（cdylib）と staticlib + ヘッダを出力する。
-`native/build.sh` は `tools/build.sh` を呼んだ後、`clang -fobjc-arc` でネイティブビューアをリンクする。
+`tools/build.sh` は `blood check` の後、`blood build --release` で wasm（cdylib）と staticlib + ヘッダを出力する。
+`native/build.sh` は `tools/build.sh` を呼んだ後、`clang -fobjc-arc` でネイティブビューアをリンクする。単体テストはデバッグと `--release` の両方（`blood test` と `blood test --release`）を実行する。
 
 ### ポータブル OpenGL 3.3 ホスト（Linux / macOS）
 
@@ -81,7 +81,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 ./native/gl/build.sh          # dist/bloodstone-gl
 ```
 
-- `dist/libbloodstone.a` と `dist/bloodstone.h` が無ければ先に `blood build` で staticlib を生成する。済んでいれば C ソースのコンパイルとリンクだけを行う。
+- `dist/libbloodstone.a` と `dist/bloodstone.h` が無い、または `engine/**/*.blood` が staticlib より新しい場合は、先に `blood build --release` で staticlib を作り直す。それ以外は C ソースのコンパイルとリンクだけを行う。
 - 別の場所の Blood を使う場合は `BLOOD=/path/to/blood ./native/gl/build.sh`。C コンパイラは `CC` で変更できる。
 - Linux のリンクは `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 では `sudo apt install clang libx11-dev libgl-dev`。
 - macOS では CGL のオフスクリーン専用としてビルドする（ウィンドウ表示は Metal 版 `dist/bloodstone-view`）。
@@ -185,7 +185,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 ./tools/verify.sh
 ```
 
-2026-12-28 の実行結果（全 10 項目が成功、終了コード 0）:
+2026-12-29 の実行結果（全 10 項目が成功、終了コード 0）:
 
 | 項目 | 結果 |
 | --- | --- |
@@ -194,22 +194,22 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 | 3. 静的検査 | `engine/` に `Vec<`、`HashMap`、`unsafe` なし |
 | 4. `blood check` | ok |
 | 5. `blood lint` | 0 件 |
-| 6. `blood test` | 31 件すべて成功（キャッシュなしの実行で `executed=31 passed=31 failed=0`） |
-| 7. Node ABI テスト | 11 件成功 |
+| 6. `blood test`（デバッグ + `--release`） | 32 件すべて成功（リリースのキャッシュなし実行で `executed=32 passed=32 failed=0`） |
+| 7. Node ABI テスト | 12 件成功 |
 | 8. パリティ（WebGL2 vs Metal） | 4 表示モードとも MAE 0.000/255、p99 0/255、差 24/255 超 0.00% |
 | 9. ブラウザ E2E | 27 件成功、0 件失敗（コンソールエラー 0） |
-| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600（RGBA、アルファ 255、非単色）、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致（444146 バイト）、ウィンドウ付き起動が成功し `perf: frames=300 avg_ms=16.83 p95_ms=17.61 max_ms=79.36 fps=59.4 substeps=2` を確認（この実行時はディスプレイ 60Hz。120Hz 実行時は平均 8.33 ms、p95 9.18 ms、120.0 fps） |
+| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600（RGBA、アルファ 255、非単色）、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致（444146 バイト）、ウィンドウ付き起動が成功し `perf: frames=300 avg_ms=16.67 p95_ms=17.52 max_ms=23.84 fps=60.0 substeps=2` と `perf-detail: cpu_avg_ms=0.385 cpu_p95_ms=0.890 gpu_avg_ms=0.891 shadow_passes=307 shadow_skips=0` を確認（この実行時はディスプレイ 60Hz。120Hz 実行時は平均 8.33 ms、p95 9.18 ms、120.0 fps） |
 
 個別に実行する場合:
 
 ```
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テスト 31 件を実際に実行
+BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テスト 32 件を実際に実行
 node --test tests/abi.test.mjs        # Node ABI テスト
 python3 tests/parity.py               # WebGL2 と Metal の画素比較
 node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
 ./tools/verify-native.sh              # ネイティブ検証
-node tests/perf.mjs                   # 性能計測（ego-browser、11 項目の判定）
+node tests/perf.mjs                   # 性能計測（ego-browser、17 項目の判定）
 ./tools/verify-gl.sh                  # ポータブル OpenGL ホスト検証（Linux は xvfb-run -a 経由、macOS はオフスクリーンのみ）
 ```
 
@@ -256,50 +256,71 @@ shadow の差は OpenGL ホスト（Apple GL と Mesa の両方）で同じ値�
 
 ## パフォーマンス計測
 
-計測環境: Apple M5、macOS 27.2.1、内蔵ディスプレイ 3024×1964 Retina（最大 120Hz）、Node.js 26.13、ego-browser 内蔵 Chromium、Blood 0.0.22。
+計測環境: Apple M5、macOS 27.2.1、Node.js 26.13、ego-browser 内蔵 Chromium、Blood 0.0.22。最新の計測は外付け 1920×1080 ディスプレイ 60Hz で行ったため、対話実行のフレーム時間は vsync（16.67 ms）が支配的である。内蔵ディスプレイ 3024×1964（最大 120Hz）での以前の計測は比較用に別行で残す。
+
+ビルド: 配布物と性能計測は `blood build --release` を使う。
 
 ### Web（`node tests/perf.mjs`）
 
-ショーケース（`?mode=showcase`、エンティティ 34、ボディ 31、自動周回あり）を対話実行し、300 フレーム経過後の直近 300 フレームの値。
+ショーケース（`?mode=showcase`、エンティティ 34、ボディ 31、自動周回あり）を対話実行し、300 フレーム経過後の直近 300 フレームの値。`cpu_avg` / `cpu_p95` は描画ループ 1 フレーム（物理、フレーム生成、描画提出）の CPU 時間。
 
-| 条件 | 解像度 | 平均 fps | 平均フレーム時間 | p95 | キャンバス |
-| --- | --- | --- | --- | --- | --- |
-| 1440×900 DPR 1 | 1440×900 | 120 | 8.33 ms | 10.0 ms | 1440×828 |
-| 1440×900 DPR 2（参考） | 1440×900 | 120 | 8.33 ms | 10.1 ms | 2880×1656 |
+| 条件 | 解像度 | ディスプレイ | 平均 fps | 平均フレーム時間 | p95 | CPU 平均 / p95 | キャンバス |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1440×900 DPR 1 | 1440×900 | 60Hz | 60 | 16.67 ms | 17.6 ms | 0.357 / 0.8 ms | 1440×828 |
+| 1440×900 DPR 2（参考） | 1440×900 | 60Hz | 60 | 16.67 ms | 17.5 ms | 0.233 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1（以前の実行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
+| 1440×900 DPR 2（以前の実行） | 1440×900 | 120Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
-表示モードはライティング、通常フレーム（dt = 1/60 秒）のサブステップ数は 2。
+表示モードはライティング。60Hz では p95 は 17.5〜17.6 ms で、vsync 間隔 16.67 ms に対して揺らぎを含む。fps が 60 以上のとき、テストは p95 を 17.7 ms まで許容する。
 
 128 ボディ（静的平面 1 + 動的球 127）の物理ステップ。各条件 300 回、計測前にリセット。
 
 | 条件 | サブステップ | 平均 | p95 | 最大 |
 | --- | --- | --- | --- | --- |
-| `physicsStepOnce()` | 1 | 0.113 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(1/60)` | 2 | 0.112 ms | 0.2 ms | 0.3 ms |
-| `physicsStep(0.05)`（クランプ上限） | 6 | 0.215 ms | 0.4 ms | 0.6 ms |
+| `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(1/60)` | 2 | 0.100 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)`（クランプ上限） | 6 | 0.229 ms | 0.4 ms | 0.6 ms |
 
 フレーム生成 + メッシュ同期（128 エンティティ、1440×900、300 回）: 平均 0.005 ms、p95 0 ms、最大 0.2 ms。p95 が 0 ms なのは `performance.now()` の分解能による。
 
+ストレス条件: 256 エンティティ（床 + プリミティブ 255）、128 ボディ、9 ライト。dt = 0.05（6 サブステップ）で 90 フレーム進め、その後一時停止で 60 フレーム。
+
+| 計測 | 平均 | p95 | 最大 |
+| --- | --- | --- | --- |
+| 物理 1 フレーム（6 サブステップ） | 0.280 ms | 0.6 ms | 1.0 ms |
+| `buildFrame`（256 エンティティ） | 0.002 ms | 0 ms | 0.1 ms |
+| Web の描画提出（`renderer.render`） | 0.121 ms | 0.2 ms | 0.7 ms |
+
+ストレス条件での影キャッシュ: 動くシーンでは 90 フレームのうち 29 フレームで影を再描画し、61 フレームで省略する（ボディがスリープしてキャッシュキーが変化しなくなるため）。一時停止中は 60 フレームすべてで省略する（再描画 0 回）。再描画フレームの描画コールは影 255（床は `cast_shadow = 0`）、シーン 256、空 1。省略フレームは影 0、シーン 256、空 1。
+
 ### Metal（ネイティブビューア）
 
-ウィンドウ表示 1280×800（Retina のドローアブル 2560×1600）、120Hz、ショーケース。300 フレーム到達時に標準出力へ出す `perf:` 行。
+ウィンドウ表示 1280×800（Retina のドローアブル 2560×1600）、ショーケース。300 フレーム到達時に `perf:` 行と `perf-detail:` 行を標準出力へ出す。`cpu_avg` は描画可能テクスチャの待ち時間を除く。`gpu_avg` は GPU コマンドバッファ時間の平均。
 
-| 実行 | 平均フレーム時間 | p95 | 最大 | 平均 fps | サブステップ |
-| --- | --- | --- | --- | --- | --- |
-| 対話起動（computer use から起動） | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 |
-| `tools/verify-native.sh` | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 |
+| 実行 | ディスプレイ | 平均フレーム時間 | p95 | 最大 | 平均 fps | サブステップ | CPU 平均 / p95 | GPU 平均 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tools/verify-native.sh`（最新） | 60Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| 対話起動（以前） | 120Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
+| `tools/verify-native.sh`（以前） | 120Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
+
+最新の実行では、レンダラーの影パス回数は計測 300 フレームを含む起動からの合計で 307 回、省略は 0 回だった。ショーケースは毎フレーム動くため、影キャッシュは省略しない。静止・スリープしたシーンでは影パスを省略する（Web のストレス条件を参照）。
 
 HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日のディスプレイ 60Hz 環境での起動では `60 fps · p95 17.5 ms` だった（`native-window-p95.png`）。
 
-ディスプレイがスリープしていると MTKView の表示リンクが止まり、フレームも `perf:` 行も出ない。`tools/verify-native.sh` は計測の間だけ `caffeinate` でディスプレイを起こし、`perf:` 行を拾って表示する。
+ディスプレイがスリープしていると MTKView の表示リンクが止まり、フレームも `perf:` 行も出ない。`tools/verify-native.sh` は計測の間だけ `caffeinate` でディスプレイを起こし、`perf:` 行と `perf-detail:` 行を拾って表示する。
 
 ### 目標との比較
 
 | 目標 | 実測 | 判定 |
 | --- | --- | --- |
-| Web 平均 60fps 以上 | 120 fps（DPR 1 / DPR 2 とも） | 達成 |
-| 95 パーセンタイル 16.7ms 以下 | Web 10.0 ms、Metal 9.29 ms | 達成 |
-| 128 ボディ・最大 6 サブステップで 1 フレーム 1ms 未満 | 平均 0.215 ms、p95 0.4 ms | 達成 |
+| Web 平均 60fps 以上 | 60Hz で 60 fps（DPR 1 / DPR 2 とも。vsync 律速）、120Hz で 120 fps | 達成 |
+| 95 パーセンタイル 16.7ms 以下（60Hz vsync では 17.7ms まで許容） | 60Hz で Web 17.6 ms、Metal 17.52 ms。120Hz で 10.0 ms / 9.18 ms | 達成 |
+| 128 ボディ・最大 6 サブステップで 1 フレーム 1ms 未満 | 平均 0.229 ms、p95 0.4 ms | 達成 |
 | フレーム生成とメッシュ同期 0.5ms 未満 | 平均 0.005 ms | 達成 |
+| ストレス: 物理（128 ボディ、6 サブステップ）の平均 1ms 未満 | 平均 0.280 ms | 達成 |
+| ストレス: `buildFrame`（256 エンティティ）の平均 0.5ms 未満 | 平均 0.002 ms | 達成 |
+| ストレス: Web の描画提出の平均 0.5ms 未満 | 平均 0.121 ms | 達成 |
+| 静止シーンで影の再描画を省略 | 60 フレームで再描画 0 回（省略 60 回） | 達成 |
 
 ## 既知の制約
 

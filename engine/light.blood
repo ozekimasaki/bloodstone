@@ -86,6 +86,7 @@ pub fn World.light_add(mut w: World, spec: [f32]) -> i32 {
     w.light_range[s] = tmp[8]
     w.light_shadow[s] = 0
     if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    bump_revision(mut w)
     mut_slot.to_i32()
 }
 
@@ -112,6 +113,7 @@ pub fn World.light_set(mut w: World, idx: i32, spec: [f32]) -> i32 {
         w.pulse_light = -1
         w.pulse_enabled = 0
     }
+    bump_revision(mut w)
     BS_OK
 }
 
@@ -148,6 +150,7 @@ pub fn World.light_remove(mut w: World, idx: i32) -> i32 {
         w.pulse_light = -1
         w.pulse_enabled = 0
     }
+    bump_revision(mut w)
     BS_OK
 }
 

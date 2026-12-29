@@ -33,6 +33,7 @@ typedef struct BsApi {
     int32_t (*entity_name)(const struct bloodstone_World *w, int32_t idx, uint8_t *out_ptr, size_t out_len);
     uint32_t (*entity_count)(const struct bloodstone_World *w);
     uint32_t (*scene_revision)(const struct bloodstone_World *w);
+    uint32_t (*mesh_revision)(const struct bloodstone_World *w);
     uint32_t (*mesh_count)(const struct bloodstone_World *w);
     int32_t (*mesh_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     int32_t (*mesh_read)(const struct bloodstone_World *w, int32_t idx, uint8_t *vout_ptr, size_t vout_len,

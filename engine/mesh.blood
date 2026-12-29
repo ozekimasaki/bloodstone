@@ -286,6 +286,7 @@ pub fn World.mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name:
     w.index_total += ni.to_u32()
     w.mesh_count += 1
     bump_revision(mut w)
+    bump_mesh_revision(mut w)
     slot.to_i32()
 }
 
@@ -304,6 +305,7 @@ pub fn World.mesh_clear_all(mut w: World) {
     w.mesh_count = 0
     w.vert_total = 0
     w.index_total = 0
+    bump_mesh_revision(mut w)
 }
 
 pub fn World.mesh_info(w: World, idx: i32, mut out: [f32]) -> i32 {

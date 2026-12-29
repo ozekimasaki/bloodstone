@@ -54,7 +54,7 @@ struct SkyFragmentUniforms {
 };
 static_assert(sizeof(SkyFragmentUniforms) == 16, "SkyFragmentUniforms size mismatch");
 
-struct MainFragmentUniforms {
+struct MainFrameUniforms {
     float4 u_camera_pos_t;        // xyz: カメラ位置
     float4 u_ambient_sky_t;       // xyz: 半球光スカイ色
     float4 u_ambient_ground_t;    // xyz: 半球光グラウンド色
@@ -68,13 +68,17 @@ struct MainFragmentUniforms {
     float4 u_point_color_t[8];    // xyz: 色, w: 強度
     float4 u_point_range_t[8];    // x: 到達距離
     float4 u_shadow_view_proj_t[4]; // 列
+    float4 u_viewport_t;          // xy: レンダーターゲットの画素サイズ
+};
+static_assert(sizeof(MainFrameUniforms) == 608, "MainFrameUniforms size mismatch");
+
+struct MainInstanceUniforms {
     float4 u_base_color_t;
     float4 u_emissive_t;          // xyz: 自己発光色, w: 強度
     float4 u_material_t;          // x: metallic, y: roughness, z: マテリアル種別, w: 時間
     float4 u_params_t;
-    float4 u_viewport_t;          // xy: レンダーターゲットの画素サイズ
 };
-static_assert(sizeof(MainFragmentUniforms) == 672, "MainFragmentUniforms size mismatch");
+static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 
 // ---- 頂点入力 ----
 
@@ -174,7 +178,7 @@ vertex MainVertexOut main_vertex(MainVertexIn in [[stage_in]],
     return out;
 }
 
-static inline float eval_shadow(constant MainFragmentUniforms &U, float3 world_pos, float3 N, depth2d<float> u_shadow_map) {
+static inline float eval_shadow(constant MainFrameUniforms &U, float3 world_pos, float3 N, depth2d<float> u_shadow_map) {
     int u_shadow_light = int(U.u_shadow_params_t.x);
     if (u_shadow_light < 0) {
         return 1.0;
@@ -227,7 +231,7 @@ static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl
     return (spec + diff) * ndl;
 }
 
-static inline float3 eval_point_lights(constant MainFragmentUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha) {
+static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha) {
     int u_point_count = int(U.u_point_count_t.x);
     float3 sum = float3(0.0);
     for (int i = 0; i < 8; i++) {
@@ -259,7 +263,7 @@ static inline float3 eval_point_lights(constant MainFragmentUniforms &U, float3 
     return sum;
 }
 
-static inline float3 eval_ambient(constant MainFragmentUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough) {
+static inline float3 eval_ambient(constant MainFrameUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float3 hemi = mix(U.u_ambient_ground_t.xyz, U.u_ambient_sky_t.xyz, float3(0.5 + 0.5 * N.y)) * U.u_ambient_intensity_t.x;
     float3 f_amb = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
@@ -268,12 +272,12 @@ static inline float3 eval_ambient(constant MainFragmentUniforms &U, float3 N, fl
     return ambient_diff + ambient_spec;
 }
 
-static inline void eval_material_kind(constant MainFragmentUniforms &U, int kind, float3 world_pos, float3 N, float3 V, thread float3 &base_color, thread float3 &emissive_term) {
-    float4 u_params = U.u_params_t;
+static inline void eval_material_kind(constant MainFrameUniforms &U, constant MainInstanceUniforms &I, int kind, float3 world_pos, float3 N, float3 V, thread float3 &base_color, thread float3 &emissive_term) {
+    float4 u_params = I.u_params_t;
     float3 u_camera_pos = U.u_camera_pos_t.xyz;
-    float3 u_emissive = U.u_emissive_t.xyz;
-    float u_emissive_strength = U.u_emissive_t.w;
-    float u_time = U.u_material_t.w;
+    float3 u_emissive = I.u_emissive_t.xyz;
+    float u_emissive_strength = I.u_emissive_t.w;
+    float u_time = I.u_material_t.w;
     if (kind == 1) {
         float cell = max(u_params.x, 1e-4);
         float line_intensity = u_params.y;
@@ -311,7 +315,8 @@ static inline void eval_material_kind(constant MainFragmentUniforms &U, int kind
 }
 
 fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
-                              constant MainFragmentUniforms &U [[buffer(0)]],
+                              constant MainFrameUniforms &U [[buffer(0)]],
+                              constant MainInstanceUniforms &I [[buffer(1)]],
                               depth2d<float> u_shadow_map [[texture(0)]]) {
     int u_view_mode = int(U.u_shadow_params_t.w);
     float3 N = normalize(in.v_normal_world);
@@ -322,7 +327,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     float3 V = normalize(U.u_camera_pos_t.xyz - world_pos);
 
     if (u_view_mode == 1) {
-        return float4(pow(U.u_base_color_t.rgb, float3(1.0 / GAMMA)), 1.0);
+        return float4(pow(I.u_base_color_t.rgb, float3(1.0 / GAMMA)), 1.0);
     }
     if (u_view_mode == 2) {
         return float4(N * 0.5 + 0.5, 1.0);
@@ -335,12 +340,12 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         return float4(float3(shadow), 1.0);
     }
 
-    float metallic = clamp(U.u_material_t.x, 0.0, 1.0);
-    float rough = clamp(U.u_material_t.y, ROUGH_MIN, 1.0);
+    float metallic = clamp(I.u_material_t.x, 0.0, 1.0);
+    float rough = clamp(I.u_material_t.y, ROUGH_MIN, 1.0);
     float alpha = rough * rough;
-    float3 base_color = U.u_base_color_t.rgb;
+    float3 base_color = I.u_base_color_t.rgb;
     float3 emissive_term = float3(0.0);
-    eval_material_kind(U, int(U.u_material_t.z), world_pos, N, V, base_color, emissive_term);
+    eval_material_kind(U, I, int(I.u_material_t.z), world_pos, N, V, base_color, emissive_term);
     float3 f0 = mix(float3(F0_DIELECTRIC), base_color, float3(metallic));
 
     float3 direct = float3(0.0);

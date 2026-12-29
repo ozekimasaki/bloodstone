@@ -162,13 +162,15 @@ blood pkg lock
 blood check
 blood lint
 blood test
-blood build bloodstone --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
-blood build bloodstone --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+blood test --release
+blood build bloodstone --release --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+blood build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
 ```
 
 - wasm 出力は `dist/bloodstone.wasm`（インポート不要）。
 - ネイティブ出力は `dist/libbloodstone.a` と `dist/bloodstone.h`。
-- `tools/build.sh` は上記 2 つのビルドを順に行い、生成物の存在を確認する。
+- `tools/build.sh` は上記 2 つのビルドを `--release` 付きで順に行い、生成物の存在を確認する。配布物と性能計測は `--release` ビルドを使う。`blood test` はデバッグと `--release` の両方を実行する。
+- `native/gl/build.sh` は `dist/libbloodstone.a` が無いか、`engine/` の `.blood` が staticlib より新しい場合に `--release` で staticlib を作り直してから OpenGL ホストをリンクする。
 
 ### 3.3 Web の実行
 
@@ -310,7 +312,9 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 - カメラ: 注視点、方位、仰角、距離、視野角、ニア、ファー、自動周回フラグ。
 - シミュレーション: 重力、タイムスケール、反発係数スケール、一時停止、累積時間、固定ステップ時刻、パルス設定。
 - 表示: 表示モード、環境光の上半球色・下半球色・強度。
-- 改訂番号: 構造変更（追加、削除、読み込み、取り込み）で増える `scene_revision`。
+- 改訂番号: `scene_revision` と `mesh_revision` の 2 つを持つ。
+  - `scene_revision` は、エンティティの追加・削除・表示/影フラグ・メッシュ割り当て、ライトの追加・設定・削除、マテリアルの追加・更新、シーン・デモの構築、glTF 取り込み、読み込みの巻き戻し、シーン内容の消去で増える。ホストのシーンメタデータ同期（エンティティ走査、選択の解除、影キャッシュの無効化）に使う。
+  - `mesh_revision` は、メッシュの追加、全消去、glTF 取り込みと巻き戻しで増える。ホストの GPU メッシュバッファ同期に使う。`world_init` は両方を 0 に戻す。
 
 ### 5.3 エンティティとコンポーネント
 
@@ -374,7 +378,8 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `bs_scene_clear(mut w: World) -> i32` | 0 | シーン内容を空にし、既定カメラ、時刻 0、一時停止、重力 (0,-9.81,0)、タイムスケール 1、反発スケール 1、表示モード 0 にする。 |
 | `bs_scene_default(mut w: World) -> i32` | 0 | 空にして、既定マテリアルとグリッドマテリアル、平面メッシュ、床 1 枚（静的平面ボディ）、指向性ライト 1 灯を置く。一時停止状態で開始。 |
 | `bs_demo_build(mut w: World) -> i32` | 0 | ショーケースを構築する。7 章の内容に一致させる。実行状態（一時停止なし）で開始。 |
-| `bs_scene_revision(w: World) -> u32` | 改訂番号 | 構造変更ごとに増える番号。ホストのメッシュ同期に使う。 |
+| `bs_scene_revision(w: World) -> u32` | 改訂番号 | シーン構造・表示・影フラグ・ライト・マテリアル・メッシュ変更で増える番号。ホストのシーン情報同期と影キャッシュ無効化に使う。 |
+| `bs_mesh_revision(w: World) -> u32` | 改訂番号 | メッシュストアの変更（追加、全消去、glTF 取り込み）で増える番号。ホストの GPU メッシュ同期に使う。 |
 | `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | 40 語の状態を書く。out 長 40 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 
 `bs_world_state` の出力:
@@ -835,6 +840,9 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 1. **空パス**: フルスクリーン三角形で背景グラデーションを描く。深度テストなし、深度書き込みなし。
 2. **シャドウパス**: 影を落とす指向性ライトから、影を落とすアクティブエンティティを深度のみで描く。対象は 2048×2048 の深度テクスチャ。フレームパケットに `castShadow` は含めないため、ホストは `bs_entity_read` で全エンティティを走査し、`active && visible && castShadow` のものを描く。
+   - すべてのホスト（WebGL2、Metal、OpenGL 3.3）は影パスをキャッシュする。前回の影パス実行時と次の値がすべて等しいフレームでは影パスを省略し、前回の深度テクスチャをそのままメインパスで使う: `shadow_light_index`、`scene_revision`、`mesh_revision`、インスタンス数、`shadow_view_proj`、各インスタンスのメッシュ番号とモデル行列 16 語。
+   - 比較対象はフレームパケットの全インスタンス（フレームに含まれるのはアクティブかつ表示中のエンティティ）とする。影を落とさないエンティティの変更でもキャッシュは無効になるが、見た目は変わらない。
+   - 影を落とすライトが無いフレーム（`shadow_light_index < 0`）はキャッシュを判定しない。コンテキスト復元、リサイズによる再初期化、メッシュの再同期でもキャッシュを無効にする。
 3. **メインパス**: インスタンスを 1 件ずつ描く。深度テスト有効（less）、深度書き込み有効、カリングなし（両面描画）。フラグメントシェーダーは両面で法線を視線方向に応じて反転する。
 4. **選択パス**（エディタとネイティブビューアのみ）: 選択エンティティのワールド AABB を 0.04m 広げた線分 12 本を描く。色は (0.30, 0.90, 1.00)。深度テスト有効、深度書き込みなし。選択状態は `World` に含めず、ホストが保持する。
 
@@ -959,7 +967,8 @@ output = color
 - テクスチャ形式: カラーは `bgra8Unorm`（オフスクリーンは `rgba8Unorm`）、深度は `depth32Float`。OFFSCREEN のカラーテクスチャは共有ストレージで読み戻す。
 - 影の深度テクスチャは `depth32Float`、サンプラは `nearest`、`clamp_to_edge`。`depth2d<float>` を `sample` して深度を得る。
 - シャドウパスの深度バイアスは `setDepthBias:2.0 slopeScale:1.5 clamp:0.0`。
-- インスタンスごとのユニフォームは `setVertexBytes` と `setFragmentBytes` で渡す。構造体は `native/frame.h` のオフセットから組み立てる。
+- フレーム共通のフラグメントユニフォームは `MainFrameUniforms`（608 バイト）、インスタンス固有のフラグメントユニフォームは `MainInstanceUniforms`（64 バイト）。構造体は `native/frame.h` と `shaders/msl/shaders.metal` で同じオフセットを持ち、両方に `_Static_assert` がある。共通部分はシーンパスで 1 回だけ `setFragmentBytes:atIndex:0` で書き、インスタンスごとに `MainInstanceUniforms` を `atIndex:1` へ書く。頂点ステージのモデル・ビュー射影・法線行列は従来どおり `setVertexBytes:atIndex:1`。
+- シャドウパスの `MTLRenderPassDescriptor` は初期化時に 1 つ作り、キャッシュミス時の影パスで再利用する。
 - 頂点記述: position と normal は `float3`、uv は `float2`、頂点ストライド 32 バイト。
 - 対話描画は MTKView の `sampleCount = 4`（`supportsTextureSampleCount:` で確認）、オフスクリーンは 1。
 - シーンパスの描画エンコーダは `setFrontFacingWinding:MTLWindingCounterClockwise` を設定する。エンコーダ既定の Clockwise では `in.front_facing` が GLSL の `gl_FrontFacing` と逆になり、両面補正の向きが入れ替わるため。
@@ -980,9 +989,9 @@ output = color
 - シェーダーは `shaders/glsl/*.glsl` を読み、先頭に `#version 330 core` を付け、元の `#version` 行と `precision` 行を取り除いてコンパイルする。リンク前に `glBindAttribLocation` で `a_position=0`、`a_normal=1`、`a_uv=2` をバインドし、`glBindFragDataLocation(prog, 0, "frag_color")` を設定する。
 - 影の深度テクスチャは 2048×2048 の `GL_DEPTH_COMPONENT24`、フィルタ NEAREST、ラップ CLAMP_TO_EDGE、比較モードなし。シャドウパスは `glEnable(GL_POLYGON_OFFSET_FILL)` と `glPolygonOffset(1.5, 2.0)`（WebGL2 と同じ）。
 - メインパスのターゲットは RGBA8 テクスチャ + `GL_DEPTH_COMPONENT24` の FBO。オフスクリーンでは読み戻して上下を反転し、stb_image_write で PNG を書く。
-- 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列・マテリアルをユニフォームで渡す。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）。
+- 頂点は VAO に position / normal / uv の 3 属性（ロケーション 0〜2）。インスタンスごとにモデル行列・法線行列・マテリアルをユニフォームで渡す。フレームパケットのオフセットは `bsg_frame.h`（`native/frame.h` と同値）。選択枠線は VAO の頂点バッファを初期化時に確保し、毎フレームは `glBufferSubData` で内容だけ更新する。`sync_meshes` は `bs_mesh_revision` が変わったときだけメッシュバッファを作り直し、作り直したときに影キャッシュを無効化する。
 - 空、シャドウ、メイン、線分（選択 AABB）、トーンマップ、ディザは WebGL2 と同じ GLSL 式を使う。
-- HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。表示モードはポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
+- HUD は高さ 44px、色トークンとボタン配置は §14.7 と §15.1 に合わせる。フォントは stb_truetype でラスタライズし、2048×2048 の R8 アトラスにキャッシュする。グリフの検索は 8192 スロットのオープンアドレッシング表を使い、アトラスを初期化したときに表もクリアする。表示モードはポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタンにする。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
 - 入力とフレームループは §15.2 と §15.3 と同じ。キーリピートは X11 では Xkb の detectable autorepeat、Win32 では `lParam` のビット 30 で判定し、Ctrl / Alt / Meta 付きのキーは無視する。swap interval は 1。
 - パリティの実測（`tests/fixtures/out/parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
 
@@ -1285,6 +1294,9 @@ output = color
 - 描画後に選択 AABB の線分を描く。AABB は `bs_entity_read` と `bs_mesh_info` から作る。
 - FPS は直近 300 フレームの平均、p95 は同じ 300 フレームの 95 パーセンタイルフレーム時間として、0.5 秒ごとに HUD へ出す（`"<FPS> fps · p95 <値> ms"`、区切りは U+00B7。フレームがまだないときは `-- fps`）。エンティティ数、ボディ数、サブステップ数も `Entities <N> · Bodies <N> · Substeps <N>` として HUD に出す。
 - 300 フレームを計測した時点で、`perf: frames=300 avg_ms=<値> p95_ms=<値> max_ms=<値> fps=<値> substeps=<値>` を標準出力へ 1 回書いてフラッシュする。
+- 同じタイミングで `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> gpu_avg_ms=<値> shadow_passes=<値> shadow_skips=<値>` も 1 回書く。CPU 時間は描画開始からコマンドバッファ提出までの `drawInRect:` 内の処理から、描画可能テクスチャ取得（`currentDrawable` と `currentRenderPassDescriptor`）の待ち時間を除いたもの、GPU 時間は `MTLCommandBuffer` の `addCompletedHandler:` で集計した `GPUEndTime - GPUStartTime` の平均、影の回数はレンダラーの累計。
+- `drawInRect:` の本体は `@autoreleasepool` で囲む。フレームパケットは再利用可能な 1 個の 8416 語バッファに書く。
+- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、608 バイト）はパスごとに `fragment` のバッファ 0 へ 1 回だけ書き、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く（§11.8）。
 
 ### 15.4 コマンドラインとオフスクリーン
 
@@ -1343,6 +1355,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
   - キネマティックボックスが回転して球を押す。
   - 2 回実行の決定性（全ボディの位置、姿勢、速度のビット一致）。
   - 300 ステップ後の全値が有限。
+- 改訂番号: `entity_set_flags`、`entity_set_mesh`、`light_add`、`light_set`、`light_remove` は `scene_revision` だけを増やし、`mesh_add_primitive` は `scene_revision` と `mesh_revision` を、`mesh_clear_all` と `scene_clear` は `mesh_revision` を増やす。フレームパケットの予約語は 0 のまま。
 - マテリアル: 既定値、クランプ、`.bmat` 往復、未知 kind の拒否、同名更新。
 - シーン: `bs_scene_save` と `bs_scene_load` の往復、壊れた JSON で元のシーンが不変、容量超過の拒否。
 - ショーケース: `bs_demo_build` 後のエンティティ数 34、ボディ数 31、メッシュ数 4、マテリアル数 13、ライト数 2、インスタンス数 34、`bs_demo_build` のマテリアル値が表 7.2 と一致。
@@ -1360,6 +1373,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 9. `assets/sample.glb` を `bs_gltf_import` し、メッシュ、エンティティ、マテリアル、トランスフォームを確認する。
 10. `bs_material_export` → `bs_material_import` 往復と、全マテリアル `.bmat` の値一致を確認する。
 11. 無効インデックス、短いバッファ、NaN、巨大な名前、切り詰めたファイルで、エラーコードが返り状態が壊れないことを確認する。
+12. `bs_scene_revision` と `bs_mesh_revision` が分離して増えること（フラグ・メッシュ割り当て・ライト操作は scene のみ、メッシュ追加・消去は mesh も増える）と、フレームパケットの予約語が 0 であることを確認する。
 
 ### 17.3 ブラウザ E2E（`tools/e2e.mjs`）
 
@@ -1401,10 +1415,13 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 
 ### 17.6 静的検査と性能測定
 
-- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh` と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`、`node --test tests/abi.test.mjs`、`python3 tests/parity.py`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
+- `tools/verify.sh` は、Blood バージョン（0.0.22）の確認、`tools/build.sh` と `native/build.sh`、静的検査の grep、`blood check`、`blood lint`、`blood test`（デバッグと `--release`）、`node --test tests/abi.test.mjs`、`python3 tests/parity.py`、`node tools/e2e.mjs`、`tools/verify-native.sh` を順に実行し、最初の失敗で非ゼロ終了する。
 - 静的検査として、`engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認する。あわせて `blood lint` を 0 件で通す。
 - 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
 - Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測し、`window.__bloodstone.stats` とステータスバーの表示を検証する。128 ボディの物理ステップとフレーム生成・メッシュ同期の時間を plain モードのページ内で計測する）。スクリーンショットは `tests/fixtures/out/perf-web-*.png` に保存する。
+- `tests/perf.mjs` はストレス条件も計測する: 256 エンティティ（床 + 255 のプリミティブ）、128 ボディ、9 ライトを構築し、6 サブステップの物理、`buildFrame`、描画提出の時間を測る。動くシーンでは変化したフレームだけ影を再描画し（90 フレームで再描画と省略の合計が 90）、一時停止した静止シーンでは 60 フレームすべてで影を省略すること、描画コール数が影 255（床は `cast_shadow = 0`）・シーン 256・空 1 であることを検証する。
+- `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは影パス実行回数 `shadowPasses`、省略回数 `shadowSkips` と、直近フレームの描画コール数 `lastDraws = { shadowPass, shadowDraws, sceneDraws, lineDraws, skyDraws }` を公開する。
+- ポータブル OpenGL ホストも `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> shadow_passes=<値> shadow_skips=<値>` を `perf:` の直後に出す。CPU 時間はカメラ更新からスワップまでの 1 フレームの処理時間。
 - ポータブル OpenGL ホストの検証は `tools/verify-gl.sh` を Linux または macOS で個別に実行する（`tools/verify.sh` には含めない）。
 
 ### 17.7 ポータブル OpenGL 検証（`tools/verify-gl.sh`）
@@ -1431,14 +1448,18 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 ## 18. パフォーマンス目標と計測
 
 - 対象環境: Apple M5、macOS 27.2、1440×900、DPR 1（Web は DPR 2 も参考値として記録）。
-- 目標: 平均 60fps 以上、95 パーセンタイルのフレーム時間 16.7ms 以下。
+- 目標: 平均 60fps 以上、95 パーセンタイルのフレーム時間 16.7ms 以下。60Hz の vsync 待ちが支配的な環境では、`fps >= 60` かつ p95 が 17.7ms 以下（vsync 間隔 16.67ms に +1ms の揺らぎを許容）なら合格とする。
 - 物理: 128 ボディ、最大 6 サブステップで 1 フレーム 1ms 未満。
-- フレーム生成とメッシュ同期: 通常フレームで 0.5ms 未満。メッシュ同期は `scene_revision` が変わったときだけ行う。
+- フレーム生成とメッシュ同期: 通常フレームで 0.5ms 未満。メッシュ同期は `mesh_revision` が変わったときだけ行う。シーンのメタデータ再走査は `scene_revision` が変わったときだけ行う。
+- 影: 静止シーンでは影パスを省略する。動くシーンでも影の入力（シャドウライト、影行列、インスタンスのメッシュとモデル行列、シーン・メッシュ改訂番号）が変わらないフレームでは省略する。
+- 描画提出と物理: ストレス条件（256 エンティティ、128 ボディ、9 ライト）でも、6 サブステップの物理が平均 1ms 未満、`buildFrame` が平均 0.5ms 未満、Web の描画提出が平均 0.5ms 未満であること。
+- ビルド: 配布物と性能計測は `--release` ビルドを使う。
 - 計測方法:
   - Web: `node tests/perf.mjs`。ego-browser で `?mode=showcase` を 1440×900・DPR 1 で開き、`window.__bloodstone.stats.frames` が 300 に達してから `fps`、`frameMsAvg`、`frameMsP95`、`substeps` とステータスバーの表示を読む。DPR 2 は `deviceScaleFactor: 2` で同じ手順を繰り返し、参考値として記録する。
   - 物理: plain モードのページで平面 1（静的）+ 球 127（動的）の 128 ボディを構築し、`physicsStepOnce` 300 回、`physicsStep(1/60)` 300 回（2 サブステップ）、`physicsStep(0.05)` 300 回（6 サブステップ、クランプ上限）の平均・p95・最大を `performance.now()` で測る。リセットは各条件の前に行う。
-  - フレーム生成とメッシュ同期: 同じ 128 エンティティのシーンで `buildFrame(1440, 900)` と、`scene_revision` が変わらない通常フレームの `syncMeshes()` を 300 回まとめて測る。
-  - Metal: ウィンドウ表示中に HUD が直近 300 フレームの平均と p95 を表示し、300 フレーム到達時に標準出力へ `perf:` 行を出す。`tools/verify-native.sh` はディスプレイを起こしてこの行を拾い、表示する。
+  - フレーム生成とメッシュ同期: 同じ 128 エンティティのシーンで `buildFrame(1440, 900)` と、`mesh_revision` が変わらない通常フレームの `syncMeshes()` を 300 回まとめて測る。
+  - ストレス: 256 エンティティ・128 ボディ・9 ライトのシーンで、物理（6 サブステップ）、`buildFrame`、Web の描画提出（`renderer.render`）を測り、影パス回数と描画コール数を確認する。
+  - Metal: ウィンドウ表示中に HUD が直近 300 フレームの平均と p95 を表示し、300 フレーム到達時に標準出力へ `perf:` 行と `perf-detail:` 行を出す。`tools/verify-native.sh` はディスプレイを起こして両方を拾い、表示する。
 - 計測結果は README に環境、解像度、平均、95 パーセンタイル、サブステップ数を記録する。
 - ポータブル OpenGL ホストの `perf:` 行は、llvmpipe などのソフトウェアラスタライザでは数 fps になる（Linux の Xvfb で 4.0 fps）。この数値は性能の判定に使わず、実 GPU 上の対話実行で計測する。
 

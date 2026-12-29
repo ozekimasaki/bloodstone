@@ -181,6 +181,7 @@ pub struct World {
     amb_ground: math.Vec3 = math.Vec3 {}
     amb_intensity: f32 = 0.0
     scene_revision: u32 = 0u32
+    mesh_revision: u32 = 0u32
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -193,6 +194,10 @@ pub fn saturate(x: f32) -> f32 { clampf(x, 0.0, 1.0) }
 
 pub fn bump_revision(mut w: World) {
     w.scene_revision += 1
+}
+
+pub fn bump_mesh_revision(mut w: World) {
+    w.mesh_revision += 1
 }
 
 pub fn zero_vtx() -> Vtx {
@@ -324,6 +329,7 @@ pub fn World.zero_and_default(mut w: World) {
     w.paused = 0
     w.view_mode = 0
     w.scene_revision = 0
+    w.mesh_revision = 0
     w.camera_defaults()
     w.env_defaults()
     w.sim_defaults()

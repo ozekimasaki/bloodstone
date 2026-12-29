@@ -110,8 +110,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
 done
+detail=""
 if [ -n "$perf" ]; then
     echo "$perf"
+    detail=$(grep '^perf-detail:' "$LOG" 2>/dev/null || true)
+    [ -n "$detail" ] && echo "$detail"
 else
     echo "note: 300 フレームの計測行は出ていません（ディスプレイがスリープしたままだと表示リンクが止まるため）"
 fi

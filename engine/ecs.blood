@@ -187,6 +187,7 @@ pub fn World.entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32 {
     if rc != BS_OK { return rc }
     if mesh < 0 || mesh.to_u32() >= w.mesh_count { return BS_ERR_RANGE }
     w.ent_mesh[idx.to_u32().to_u64()] = mesh.to_u32()
+    bump_revision(mut w)
     BS_OK
 }
 
@@ -206,6 +207,7 @@ pub fn World.entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow:
     if visible != 0u32 { w.ent_visible[slot] = 1 }
     w.ent_cast_shadow[slot] = 0
     if cast_shadow != 0u32 { w.ent_cast_shadow[slot] = 1 }
+    bump_revision(mut w)
     BS_OK
 }
 
