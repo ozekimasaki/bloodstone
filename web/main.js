@@ -397,6 +397,8 @@ async function bootInteractive() {
     notify,
     get mode() { return currentMode(); },
     get selection() { return selection; },
+    get gizmoMode() { return gizmoMode; },
+    setGizmoMode(m) { gizmoMode = m; },
     setSelection,
     getEditor: () => editorHandle,
     enterEditor,
@@ -465,6 +467,143 @@ async function bootInteractive() {
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+
+  // ---- ギズモ（エディタ: 移動 / 回転 / スケール、軸拘束ドラッグ） ----
+  let gizmoMode = 'translate';
+  let gizmoDrag = null;
+  const GIZMO_COLORS = [[0.9, 0.25, 0.25], [0.3, 0.8, 0.3], [0.3, 0.5, 0.95]];
+  const GIZMO_AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+  const norm3 = (a) => { const l = len3(a); return l > 1e-9 ? scale3(a, 1 / l) : [0, 0, 0]; };
+  function mulQuat(a, b) {
+    return [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ];
+  }
+  function gizmoActive() { return currentMode() === 'editor' && selection >= 0 && !fly.enabled; }
+  function gizmoLen(o) {
+    const ci = engine.cameraInfo(engine.cameraActive());
+    if (!ci) return 1;
+    return Math.max(0.5, len3(sub3([ci[4], ci[5], ci[6]], o)) * 0.12);
+  }
+  function projectPoint(p, w, h) {
+    const vp = renderer._lastVP;
+    if (!vp) return null;
+    const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const ww = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    if (ww <= 1e-6) return null;
+    return [(x / ww + 1) / 2 * w, (1 - y / ww) / 2 * h];
+  }
+  function distPointSeg(px, py, a, b) {
+    const abx = b[0] - a[0], aby = b[1] - a[1];
+    const l2 = abx * abx + aby * aby;
+    let t = l2 > 1e-9 ? ((px - a[0]) * abx + (py - a[1]) * aby) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (a[0] + abx * t), py - (a[1] + aby * t));
+  }
+  function gizmoHit(cx, cy) {
+    const rect = canvas.getBoundingClientRect();
+    const e = engine.entityRead(selection);
+    if (!e) return -1;
+    const o = [e[8], e[9], e[10]];
+    const L = gizmoLen(o);
+    let best = -1, bestD = 12;
+    for (let a = 0; a < 3; a++) {
+      const p0 = projectPoint(o, rect.width, rect.height);
+      const p1 = projectPoint(add3(o, scale3(GIZMO_AXES[a], L)), rect.width, rect.height);
+      if (!p0 || !p1) continue;
+      const d = distPointSeg(cx - rect.left, cy - rect.top, p0, p1);
+      if (d < bestD) { bestD = d; best = a; }
+    }
+    return best;
+  }
+  function camRay(nx, ny, w, h) {
+    const ci = engine.cameraInfo(engine.cameraActive());
+    if (!ci) return null;
+    const eye = [ci[4], ci[5], ci[6]];
+    const f = norm3([ci[14], ci[15], ci[16]]);
+    let right = norm3(cross3(f, [0, 1, 0]));
+    if (len3(right) < 1e-6) right = [1, 0, 0];
+    const up = cross3(right, f);
+    if (ci[0] === 2) {
+      const hh = ci[13] / 2, aspect = w / h;
+      return { o: add3(eye, add3(scale3(right, nx * hh * aspect), scale3(up, ny * hh))), d: f };
+    }
+    const t = Math.tan(ci[10] / 2), aspect = w / h;
+    return { o: eye, d: norm3(add3(f, add3(scale3(right, nx * t * aspect), scale3(up, ny * t)))) };
+  }
+  function planePoint(ray, o, n) {
+    const den = dot3(ray.d, n);
+    if (Math.abs(den) < 1e-6) return null;
+    const t = dot3(sub3(o, ray.o), n) / den;
+    return add3(ray.o, scale3(ray.d, t));
+  }
+  function pointerRay(e) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+    return camRay(nx, ny, rect.width, rect.height);
+  }
+  function applyGizmo(e) {
+    const g = gizmoDrag;
+    const ray = pointerRay(e);
+    if (!ray) return;
+    const A = GIZMO_AXES[g.axis];
+    const pos = g.pos.slice();
+    const rot = g.rot.slice();
+    const scl = g.scale.slice();
+    if (g.mode === 'translate') {
+      const ad = cross3(A, ray.d);
+      const den = dot3(ad, ad);
+      if (den < 1e-9) return;
+      const t = dot3(cross3(sub3(ray.o, g.pos), ray.d), ad) / den;
+      const np = add3(g.pos, scale3(A, t));
+      pos[0] = np[0]; pos[1] = np[1]; pos[2] = np[2];
+    } else if (g.mode === 'rotate') {
+      const q = planePoint(ray, g.pos, A);
+      if (!q || !g.q0) return;
+      const v0 = sub3(g.q0, g.pos), v1 = sub3(q, g.pos);
+      if (len3(v0) < 1e-6 || len3(v1) < 1e-6) return;
+      const ang = Math.atan2(dot3(A, cross3(v0, v1)), dot3(v0, v1));
+      const s = Math.sin(ang / 2), c = Math.cos(ang / 2);
+      const qd = [A[0] * s, A[1] * s, A[2] * s, c];
+      const nr = mulQuat(qd, g.rot);
+      rot[0] = nr[0]; rot[1] = nr[1]; rot[2] = nr[2]; rot[3] = nr[3];
+    } else {
+      if (!g.p0s) return;
+      const d0 = (g.sx - g.p0s[0]) * g.us[0] + (g.sy - g.p0s[1]) * g.us[1];
+      const d1 = (e.clientX - g.p0s[0]) * g.us[0] + (e.clientY - g.p0s[1]) * g.us[1];
+      if (Math.abs(d0) < 4) return;
+      const f = Math.max(0.05, Math.min(20, d1 / d0));
+      scl[g.axis] = Math.max(0.01, g.scale[g.axis] * f);
+    }
+    engine.entitySetTransform(selection, new Float32Array([...pos, ...rot, ...scl]));
+    if (editorHandle && typeof editorHandle.onExternalTransform === 'function') editorHandle.onExternalTransform(selection);
+  }
+  function drawGizmo() {
+    if (!gizmoActive()) return;
+    const er = engine.entityRead(selection);
+    if (!er) return;
+    const o = [er[8], er[9], er[10]];
+    const L = gizmoLen(o);
+    const buf = new Float32Array(6);
+    for (let a = 0; a < 3; a++) {
+      const e1 = add3(o, scale3(GIZMO_AXES[a], L));
+      buf.set(o, 0);
+      buf.set(e1, 3);
+      renderer.drawGizmoLines(buf, 2, GIZMO_COLORS[a]);
+    }
+  }
+
   canvas.addEventListener('pointerdown', (e) => {
     if (fly.enabled && fly.locked) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
@@ -485,6 +624,34 @@ async function bootInteractive() {
         twoFinger = measureTouches();
       }
     } else {
+      if (gizmoActive() && e.button === 0 && !e.shiftKey) {
+        const axis = gizmoHit(e.clientX, e.clientY);
+        if (axis >= 0) {
+          const er = engine.entityRead(selection);
+          const ray = pointerRay(e);
+          if (er && ray) {
+            const rect0 = canvas.getBoundingClientRect();
+            const p0s = projectPoint([er[8], er[9], er[10]], rect0.width, rect0.height);
+            const p1s = projectPoint(add3([er[8], er[9], er[10]], scale3(GIZMO_AXES[axis], gizmoLen([er[8], er[9], er[10]]))), rect0.width, rect0.height);
+            let us = [1, 0];
+            if (p0s && p1s) {
+              const ux = p1s[0] - p0s[0], uy = p1s[1] - p0s[1];
+              const ul = Math.hypot(ux, uy);
+              if (ul > 1e-6) us = [ux / ul, uy / ul];
+            }
+            gizmoDrag = {
+              id: e.pointerId, axis, mode: gizmoMode,
+              pos: [er[8], er[9], er[10]], rot: [er[11], er[12], er[13], er[14]], scale: [er[15], er[16], er[17]],
+              q0: planePoint(ray, [er[8], er[9], er[10]], GIZMO_AXES[axis]),
+              p0s, us, sx: e.clientX, sy: e.clientY,
+            };
+            if (editorHandle && typeof editorHandle.recordUndo === 'function') editorHandle.recordUndo('gizmo');
+            canvas.classList.add('dragging');
+            e.preventDefault();
+            return;
+          }
+        }
+      }
       const dragMode = fly.enabled ? 'fly' : (e.button === 2 || (e.button === 0 && e.shiftKey) ? 'pan' : 'orbit');
       mouseDrag = { id: e.pointerId, mode: dragMode, moved: 0, startX: e.clientX, startY: e.clientY };
       canvas.classList.add('dragging');
@@ -511,6 +678,10 @@ async function bootInteractive() {
       } else if (dx !== 0 || dy !== 0) {
         engine.cameraOrbit(dx, dy);
       }
+    } else if (gizmoDrag && gizmoDrag.id === e.pointerId) {
+      applyGizmo(e);
+      e.preventDefault();
+      return;
     } else if (mouseDrag && mouseDrag.id === e.pointerId) {
       if (dx === 0 && dy === 0) return;
       if (mouseDrag.mode === 'fly') flyLook(dx, dy);
@@ -528,6 +699,11 @@ async function bootInteractive() {
     if (!p) return;
     if (p.type === 'touch') {
       twoFinger = pointers.size >= 2 ? measureTouches() : null;
+      return;
+    }
+    if (gizmoDrag && gizmoDrag.id === e.pointerId) {
+      gizmoDrag = null;
+      canvas.classList.remove('dragging');
       return;
     }
     if (mouseDrag && mouseDrag.id === e.pointerId) {
@@ -895,6 +1071,7 @@ async function bootInteractive() {
     const substeps = engine.physicsStep(dt);
     engine.animUpdate(dt);
     renderer.render(currentMode() === 'editor' ? selection : -1);
+    drawGizmo();
     if (dtMs > 0 && dtMs < 250) {
       cpuRing[ringPos] = performance.now() - cpuStart;
       recordFrame(dtMs);

@@ -1424,5 +1424,191 @@ await page.screenshot({ path: `${OUT}/e2e-22-m5.png` });
 const errs22 = (await state()).errors;
 check("22b. M5 取込後もコンソールエラー 0", errs22.length === 0, errs22);
 
+
+// ---- 23. M6-UX: ギズモ / undo・redo / オイラー次数 / サンプラー UI ----
+
+await page.goto(`${BASE}/web/?mode=editor`);
+await waitReady();
+await page.waitForSelector(".entity-row");
+await page.click("#btn-add");
+await page.waitForSelector("#add-menu:not([hidden])");
+await page.click("#btn-add-sphere");
+await waitTime(200);
+const name23 = await page.evaluate(() => {
+  const names = document.querySelectorAll(".entity-name");
+  return names[names.length - 1].textContent;
+});
+await page.click(`.entity-name:text-is("${name23}")`);
+await waitTime(150);
+const sel23 = await page.evaluate(() => window.__bloodstone.state.selected);
+const g23 = await page.evaluate((sel) => {
+  const eng = window.__bloodstone.engine;
+  const r = window.__bloodstone.renderer;
+  const rect = document.getElementById("view").getBoundingClientRect();
+  const e = eng.entityRead(sel);
+  const o = [e[8], e[9], e[10]];
+  const vp = r._lastVP;
+  const proj = (p) => {
+    const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    return [rect.x + (x / w + 1) / 2 * rect.width, rect.y + (1 - y / w) / 2 * rect.height];
+  };
+  const L = 1.5;
+  return { rect: { x: rect.x, y: rect.y }, o, p0: proj(o), px: proj([o[0] + L, o[1], o[2]]), py: proj([o[0], o[1] + L, o[2]]), pz: proj([o[0], o[1], o[2] + L]), pos: o, quat: [e[11], e[12], e[13], e[14]], scale: [e[15], e[16], e[17]] };
+}, sel23);
+// 23a translate: X 軸の中点から軸方向へドラッグ
+const mx = (g23.p0[0] + g23.px[0]) / 2, my = (g23.p0[1] + g23.px[1]) / 2;
+const dx23 = g23.px[0] - g23.p0[0], dy23 = g23.px[1] - g23.p0[1];
+const dl23 = Math.hypot(dx23, dy23) || 1;
+await page.mouse.move(mx, my, { label: "gizmo x start" });
+await page.mouse.down({ label: "gizmo x down" });
+await page.mouse.move(mx + (dx23 / dl23) * 60, my + (dy23 / dl23) * 60, { label: "gizmo x drag" });
+await page.mouse.up({ label: "gizmo x up" });
+await waitTime(200);
+const afterT = await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return { pos: [e[8], e[9], e[10]], quat: [e[11], e[12], e[13], e[14]], scale: [e[15], e[16], e[17]] };
+}, sel23);
+check(
+  "23a. ギズモ移動ドラッグで X 軸拘束に変位する",
+  Math.abs(afterT.pos[0] - g23.pos[0]) > 0.05 && Math.abs(afterT.pos[1] - g23.pos[1]) < 0.05 && Math.abs(afterT.pos[2] - g23.pos[2]) < 0.05,
+  { before: g23.pos, after: afterT.pos },
+);
+const proj23 = async (sel) => page.evaluate((sel) => {
+  const eng = window.__bloodstone.engine;
+  const r = window.__bloodstone.renderer;
+  const rect = document.getElementById("view").getBoundingClientRect();
+  const e = eng.entityRead(sel);
+  const o = [e[8], e[9], e[10]];
+  const vp = r._lastVP;
+  const proj = (p) => {
+    const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
+    const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
+    return [rect.x + (x / w + 1) / 2 * rect.width, rect.y + (1 - y / w) / 2 * rect.height];
+  };
+  const L = 1.5;
+  return { p0: proj(o), px: proj([o[0] + L, o[1], o[2]]), pos: o, scale: [e[15], e[16], e[17]] };
+}, sel);
+// rotate mode
+await page.click("#btn-gizmo-rotate");
+const gr = await proj23(sel23);
+const mxr = (gr.p0[0] + gr.px[0]) / 2, myr = (gr.p0[1] + gr.px[1]) / 2;
+const rdx = gr.px[0] - gr.p0[0], rdy = gr.px[1] - gr.p0[1];
+const rl = Math.hypot(rdx, rdy) || 1;
+await page.mouse.move(mxr, myr, { label: "gizmo rot start" });
+await page.mouse.down({ label: "gizmo rot down" });
+await page.mouse.move(mxr - (rdy / rl) * 50, myr + (rdx / rl) * 50, { label: "gizmo rot drag" });
+await page.mouse.up({ label: "gizmo rot up" });
+await waitTime(200);
+const afterR = await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return [e[11], e[12], e[13], e[14]];
+}, sel23);
+const quatMoved = Math.max(...afterR.map((v, i) => Math.abs(v - afterT.quat[i]))) > 1e-3;
+// scale mode
+await page.click("#btn-gizmo-scale");
+const gs = await proj23(sel23);
+const mxs = (gs.p0[0] + gs.px[0]) / 2, mys = (gs.p0[1] + gs.px[1]) / 2;
+const sdx = gs.px[0] - gs.p0[0], sdy = gs.px[1] - gs.p0[1];
+const sl = Math.hypot(sdx, sdy) || 1;
+await page.mouse.move(mxs, mys, { label: "gizmo scale start" });
+await page.mouse.down({ label: "gizmo scale down" });
+await page.mouse.move(mxs + (sdx / sl) * 40, mys + (sdy / sl) * 40, { label: "gizmo scale drag" });
+await page.mouse.up({ label: "gizmo scale up" });
+await waitTime(200);
+const afterS = await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return [e[15], e[16], e[17]];
+}, sel23);
+check(
+  "23a2. ギズモ回転で quat が、スケールで X 成分が変化する",
+  quatMoved && Math.abs(afterS[0] - afterT.scale[0]) > 1e-3 && Math.abs(afterS[1] - afterT.scale[1]) < 1e-6,
+  { afterR, afterS, baseScale: afterT.scale },
+);
+// 23b undo / redo
+const posBefore = afterS ? await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return e[8];
+}, sel23) : 0;
+await page.evaluate((v) => {
+  const el = document.getElementById("insp-pos-x");
+  el.value = String(v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}, posBefore + 1);
+await waitTime(250);
+const posEdited = await page.evaluate((sel) => window.__bloodstone.engine.entityRead(sel)[8], sel23);
+await page.keyboard.press("Control+z");
+await waitTime(250);
+const posUndone = await page.evaluate((sel) => window.__bloodstone.engine.entityRead(sel)[8], sel23);
+await page.keyboard.press("Control+Shift+z");
+await waitTime(250);
+const posRedone = await page.evaluate((sel) => window.__bloodstone.engine.entityRead(sel)[8], sel23);
+check(
+  "23b. Ctrl+Z で編集が戻り Ctrl+Shift+Z で再適用される",
+  Math.abs(posEdited - (posBefore + 1)) < 1e-3 && Math.abs(posUndone - posBefore) < 1e-3 && Math.abs(posRedone - (posBefore + 1)) < 1e-3,
+  { posBefore, posEdited, posUndone, posRedone },
+);
+// 23c euler order (undo/redo で選択が外れるため再選択)
+await page.click(`.entity-name:text-is("${name23}")`);
+await waitTime(200);
+const q23c0 = await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return [e[11], e[12], e[13], e[14]];
+}, sel23);
+await page.evaluate(() => {
+  for (const [a, v] of [["x", 20], ["y", 30], ["z", 40]]) {
+    const el = document.getElementById(`insp-rot-${a}`);
+    el.value = String(v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});
+await waitTime(250);
+const eulerInputs0 = await page.evaluate(() => ["x", "y", "z"].map((a) => document.getElementById(`insp-rot-${a}`).value));
+await page.selectOption("#insp-rot-order", "ZYX");
+await waitTime(250);
+const q23c1 = await page.evaluate((sel) => {
+  const e = window.__bloodstone.engine.entityRead(sel);
+  return [e[11], e[12], e[13], e[14]];
+}, sel23);
+const eulerInputs1 = await page.evaluate(() => ["x", "y", "z"].map((a) => document.getElementById(`insp-rot-${a}`).value));
+check(
+  "23c. オイラー次数切替で表示角は維持され quat が再解釈される",
+  JSON.stringify(eulerInputs0) === JSON.stringify(eulerInputs1) && Math.max(...q23c1.map((v, i) => Math.abs(v - q23c0[i]))) > 1e-3,
+  { eulerInputs0, eulerInputs1, q23c0, q23c1 },
+);
+// 23d sampler UI
+const samp23 = await page.evaluate((sel) => {
+  const eng = window.__bloodstone.engine;
+  const tid = eng.textureCreate(4, 4, true);
+  eng.textureUpload(tid, 0, new Uint8Array(64).fill(200));
+  const spec = Float32Array.from(eng.materialRead(eng.entityRead(sel)[2] | 0));
+  spec[16] = tid;
+  spec[15] = (spec[15] | 0) | 16;
+  const mid = eng.materialAdd(spec, "samp23");
+  eng.entitySetMaterial(sel, mid);
+  return { tid, mid };
+}, sel23);
+await waitTime(300);
+await page.evaluate(() => document.querySelector(".entity-row .entity-name").click());
+await waitTime(150);
+await page.click(`.entity-name:text-is("${name23}")`);
+await waitTime(200);
+const hasSamplerUi = await page.evaluate(() => !!document.querySelector('select[aria-label="Sampler Wrap S"]'));
+if (hasSamplerUi) {
+  await page.selectOption('select[aria-label="Sampler Wrap S"]', "1");
+  await waitTime(200);
+}
+const sp23 = await page.evaluate((tid) => Array.from(window.__bloodstone.engine.textureSamplerInfo(tid)), samp23.tid);
+check(
+  "23d. サンプラー UI が表示され Wrap S 変更がエンジンへ反映される",
+  hasSamplerUi && sp23[0] === 1,
+  { hasSamplerUi, sp23 },
+);
+await page.screenshot({ path: `${OUT}/e2e-23-ux.png` });
+const errs23 = (await state()).errors;
+check("23e. UX 操作後もコンソールエラー 0", errs23.length === 0, errs23);
+
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

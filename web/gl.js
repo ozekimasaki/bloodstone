@@ -690,6 +690,9 @@ export class Renderer {
 
     const engine = this.engine;
     const frame = engine.buildFrameView(width, height, false);
+    this._lastVP = Float32Array.from(frame.subarray(32, 48));
+    this._lastW = width;
+    this._lastH = height;
     const viewMode = frame[7] | 0;
     const time = frame[6];
     const meshRev = engine.meshRevision();
@@ -1191,6 +1194,30 @@ export class Renderer {
     if (postActive) this._runPost(frame, postBase, postCount, width, height);
     gl.bindVertexArray(null);
     this.lastDraws = draws;
+  }
+
+  drawGizmoLines(vertices, count, color) {
+    const gl = this.gl;
+    if (!this._gizmoVbo) {
+      this._gizmoVbo = gl.createBuffer();
+      this._gizmoVao = gl.createVertexArray();
+      gl.bindVertexArray(this._gizmoVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._gizmoVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, 64 * 3 * 4, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.bindVertexArray(null);
+    }
+    gl.useProgram(this.progLine);
+    gl.uniformMatrix4fv(this.uLine.u_view_proj, false, this._lastVP);
+    gl.uniform3f(this.uLine.u_color, color[0], color[1], color[2]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._gizmoVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+    gl.bindVertexArray(this._gizmoVao);
+    gl.disable(gl.DEPTH_TEST);
+    gl.drawArrays(gl.LINES, 0, count);
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
   }
 
   syncBatches(frame) {

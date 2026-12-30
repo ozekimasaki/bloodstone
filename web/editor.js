@@ -63,42 +63,84 @@ function iconSpan(name, size = 14) {
   return span;
 }
 
-function quatFromEulerDeg(deg) {
-  const rx = (deg[0] * Math.PI) / 360;
-  const ry = (deg[1] * Math.PI) / 360;
-  const rz = (deg[2] * Math.PI) / 360;
-  const sx = Math.sin(rx), cx = Math.cos(rx);
-  const sy = Math.sin(ry), cy = Math.cos(ry);
-  const sz = Math.sin(rz), cz = Math.cos(rz);
-  return [
-    sx * cy * cz - cx * sy * sz,
-    cx * sy * cz + sx * cy * sz,
-    cx * cy * sz - sx * sy * cz,
-    cx * cy * cz + sx * sy * sz,
+const EULER_ORDERS = ['XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX'];
+function quatFromEulerDeg(deg, order = 'XYZ') {
+  const h = deg.map((d) => (d * Math.PI) / 360);
+  const ax = (ch) => ch.charCodeAt(0) - 88;
+  const axisQuat = (a, half) => {
+    const s = Math.sin(half), c = Math.cos(half);
+    return a === 0 ? [s, 0, 0, c] : a === 1 ? [0, s, 0, c] : [0, 0, s, c];
+  };
+  const q = [0, 1, 2].map((i) => axisQuat(ax(order[i]), h[i]));
+  const mul = (a, b) => [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
   ];
+  let acc = q[2];
+  acc = mul(acc, q[1]);
+  acc = mul(acc, q[0]);
+  return acc;
 }
-
-function eulerDegFromQuat(q) {
+function eulerDegFromQuat(q, order = 'XYZ') {
   const x = q[0], y = q[1], z = q[2], w = q[3];
-  const r00 = 1 - 2 * (y * y + z * z);
-  const r10 = 2 * (x * y + w * z);
-  const r20 = 2 * (x * z - w * y);
-  const r21 = 2 * (y * z + w * x);
-  const r22 = 1 - 2 * (x * x + y * y);
-  const r11 = 1 - 2 * (x * x + z * z);
-  const r12 = 2 * (y * z - w * x);
-  const sy = Math.max(-1, Math.min(1, -r20));
-  const ry = Math.asin(sy);
-  let rx, rz;
-  if (Math.abs(sy) < 0.999999) {
-    rx = Math.atan2(r21, r22);
-    rz = Math.atan2(r10, r00);
+  const m = [
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+  ];
+  // three.js setFromRotationMatrix 相当（列優先 te を行優先 m へ写像）。
+  // 本エンジンの合成 q = q2*q1*q0 は three.js の reverse(order) に一致する。
+  const m11 = m[0], m12 = m[1], m13 = m[2];
+  const m21 = m[3], m22 = m[4], m23 = m[5];
+  const m31 = m[6], m32 = m[7], m33 = m[8];
+  const cl = (v) => Math.max(-1, Math.min(1, v));
+  const rev = order[2] + order[1] + order[0];
+  let X, Y, Z;
+  if (rev === 'XYZ') {
+    Y = Math.asin(cl(m13));
+    if (Math.abs(m13) < 0.9999999) { X = Math.atan2(-m23, m33); Z = Math.atan2(-m12, m11); }
+    else { X = Math.atan2(m32, m22); Z = 0; }
+  } else if (rev === 'YXZ') {
+    X = Math.asin(-cl(m23));
+    if (Math.abs(m23) < 0.9999999) { Y = Math.atan2(m13, m33); Z = Math.atan2(m21, m22); }
+    else { Y = Math.atan2(-m31, m11); Z = 0; }
+  } else if (rev === 'ZXY') {
+    X = Math.asin(cl(m32));
+    if (Math.abs(m32) < 0.9999999) { Y = Math.atan2(-m31, m33); Z = Math.atan2(-m12, m22); }
+    else { Y = Math.atan2(m13, m11); Z = 0; }
+  } else if (rev === 'ZYX') {
+    Y = Math.asin(-cl(m31));
+    if (Math.abs(m31) < 0.9999999) { X = Math.atan2(m32, m33); Z = Math.atan2(m21, m11); }
+    else { X = Math.atan2(-m12, m22); Z = 0; }
+  } else if (rev === 'YZX') {
+    Z = Math.asin(cl(m21));
+    if (Math.abs(m21) < 0.9999999) { X = Math.atan2(-m23, m22); Y = Math.atan2(-m31, m11); }
+    else { X = Math.atan2(m32, m33); Y = 0; }
   } else {
-    rx = Math.atan2(-r12, r11);
-    rz = 0;
+    Z = Math.asin(-cl(m12));
+    if (Math.abs(m12) < 0.9999999) { X = Math.atan2(m32, m22); Y = Math.atan2(m13, m11); }
+    else { X = Math.atan2(-m23, m33); Y = 0; }
+  }
+  const ang = { X, Y, Z };
+  let a = ang[order[0]], b = ang[order[1]], c = ang[order[2]];
+  const midSin = { XYZ: -m31, XZY: m21, YXZ: m32, YZX: -m12, ZXY: -m23, ZYX: m13 }[order];
+  if (Math.abs(midSin) >= 0.9999999) {
+    // ジンバルロック: 自由度 1 を 0 に固定し残りを行列から復元（roundtrip 検証済み）
+    const G = {
+      XYZ: [[1, 1, 2, 1, true], [1, -1, 2, -1, false]],
+      ZYX: [[3, 1, 4, 1, true], [3, -1, 4, 1, false]],
+      XZY: [[2, 1, 8, 1, false], [2, 1, 1, 1, false]],
+      YXZ: [[3, 1, 0, 1, false], [2, -1, 0, 1, false]],
+      YZX: [[5, -1, 8, 1, false], [5, -1, 3, -1, false]],
+      ZXY: [[6, -1, 0, 1, false], [1, -1, 0, 1, false]],
+    }[order][midSin > 0 ? 0 : 1];
+    const v = Math.atan2(G[1] * m[G[0]], G[3] * m[G[2]]);
+    if (G[4]) { a = v; c = 0; } else { a = 0; c = v; }
   }
   const d = 180 / Math.PI;
-  return [rx * d, ry * d, rz * d];
+  return [a * d, b * d, c * d];
 }
 
 function meshKindFromInfo(info) {
@@ -120,7 +162,68 @@ export function initEditor(app) {
   let addMenuOpen = false;
   const pending = new Map();
   let flushRaf = 0;
-  const state = { trs: null, trsSel: -1, omega: null, omegaSel: -1 };
+  const state = { trs: null, trsSel: -1, omega: null, omegaSel: -1, trsOrder: 'XYZ' };
+
+  // ---- undo / redo（シーン快照スタック、同一操作は 1 秒窓でコアレス） ----
+  const undoStack = [];
+  const redoStack = [];
+  const UNDO_MAX = 128;
+  let undoBtn = null;
+  let redoBtn = null;
+  let lastUndoKey = '';
+  let lastUndoAt = 0;
+  function pushUndo(key) {
+    const now = performance.now();
+    if (key === lastUndoKey && now - lastUndoAt < 1000) {
+      lastUndoAt = now;
+      return;
+    }
+    lastUndoKey = key;
+    lastUndoAt = now;
+    undoStack.push(engine.sceneSave());
+    if (undoStack.length > UNDO_MAX) undoStack.shift();
+    redoStack.length = 0;
+    updateUndoUi();
+  }
+  function updateUndoUi() {
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+  }
+  function applySceneBytes(bytes) {
+    const count = engine.sceneLoad(bytes);
+    if (count < 0) throw new EngineError(count);
+    app.setSelection(-1, 'load');
+    buildSceneList();
+    buildInspector();
+    return count;
+  }
+  function undo() {
+    if (undoStack.length === 0) return;
+    redoStack.push(engine.sceneSave());
+    runOp(() => applySceneBytes(undoStack.pop()));
+    lastUndoKey = '';
+    updateUndoUi();
+  }
+  function redo() {
+    if (redoStack.length === 0) return;
+    undoStack.push(engine.sceneSave());
+    runOp(() => applySceneBytes(redoStack.pop()));
+    lastUndoKey = '';
+    updateUndoUi();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const t = e.target;
+    if (t instanceof Element && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo(); else undo();
+    } else if (k === 'y') {
+      e.preventDefault();
+      redo();
+    }
+  });
 
   // ---- 通知・エラー ----
 
@@ -155,6 +258,7 @@ export function initEditor(app) {
   }
 
   function schedule(key, fn) {
+    if (pending.size === 0) pushUndo(key);
     pending.set(key, fn);
     if (flushRaf) return;
     flushRaf = window.requestAnimationFrame(() => {
@@ -496,6 +600,7 @@ export function initEditor(app) {
   function spawnPrimitive(kind) {
     runOp(() => {
       const defaultMat = engine.materialFind('default');
+      pushUndo("spawn");
       const idx = check(engine.sceneSpawnPrimitive(kind, defaultMat >= 0 ? defaultMat : 0));
       buildSceneList();
       app.setSelection(idx, 'add');
@@ -505,6 +610,7 @@ export function initEditor(app) {
 
   function spawnGroup() {
     runOp(() => {
+      pushUndo("group");
       const idx = check(engine.entityAddGroup());
       buildSceneList();
       app.setSelection(idx, 'add');
@@ -514,6 +620,7 @@ export function initEditor(app) {
 
   function deleteEntity(index) {
     runOp(() => {
+      pushUndo("remove");
       check(engine.entityRemove(index));
       if (selection === index) {
         app.setSelection(-1, 'delete');
@@ -579,6 +686,7 @@ export function initEditor(app) {
       onClick: () => {
         closeAddMenu();
         pickFile('.glb', (bytes) => {
+          pushUndo("gltf");
           const added = engine.gltfImport(bytes);
           if (added < 0) throw new EngineError(added);
           buildSceneList();
@@ -587,7 +695,26 @@ export function initEditor(app) {
       },
     });
 
-    const toolbar = elem('div', { class: 'panel-toolbar' }, addWrap, gltfBtn);
+    undoBtn = elem('button', { type: 'button', class: 'btn', id: 'btn-undo', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo' }, 'Undo');
+    redoBtn = elem('button', { type: 'button', class: 'btn', id: 'btn-redo', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo' }, 'Redo');
+    undoBtn.addEventListener('click', undo);
+    redoBtn.addEventListener('click', redo);
+    updateUndoUi();
+    const gizmoBtns = ['translate', 'rotate', 'scale'].map((m) => {
+      const b = elem('button', {
+        type: 'button', class: 'btn toggle-btn', id: `btn-gizmo-${m}`,
+        'aria-label': `Gizmo ${m}`, 'aria-pressed': String(app.gizmoMode === m),
+      }, m[0].toUpperCase() + m.slice(1));
+      b.addEventListener('click', () => {
+        app.setGizmoMode(m);
+        for (const other of ['translate', 'rotate', 'scale']) {
+          const ob = document.getElementById(`btn-gizmo-${other}`);
+          if (ob) ob.setAttribute('aria-pressed', String(other === m));
+        }
+      });
+      return b;
+    });
+    const toolbar = elem('div', { class: 'panel-toolbar' }, addWrap, gltfBtn, undoBtn, redoBtn, ...gizmoBtns);
     const list = elem('div', { class: 'entity-list', role: 'list', 'aria-label': 'Entities' });
     for (const it of items) {
       const e = engine.entityRead(it.index);
@@ -608,6 +735,7 @@ export function initEditor(app) {
           const cur = engine.entityRead(it.index);
           if (!cur || cur[0] !== 1) return;
           const next = cur[3] < 0.5;
+          pushUndo("flags");
           check(engine.entitySetFlags(it.index, next, cur[4] !== 0));
           applyFlags(it.index, next, cur[4] !== 0);
         });
@@ -669,13 +797,13 @@ export function initEditor(app) {
   function buildTransformSection(sel, e) {
     const trs = {
       pos: [e[8], e[9], e[10]],
-      euler: eulerDegFromQuat([e[11], e[12], e[13], e[14]]),
+      euler: eulerDegFromQuat([e[11], e[12], e[13], e[14]], state.trsOrder),
       scale: [e[15], e[16], e[17]],
     };
     state.trs = trs;
     state.trsSel = sel;
     function push() {
-      const q = quatFromEulerDeg(trs.euler);
+      const q = quatFromEulerDeg(trs.euler, state.trsOrder);
       const arr = new Float32Array([trs.pos[0], trs.pos[1], trs.pos[2], q[0], q[1], q[2], q[3], trs.scale[0], trs.scale[1], trs.scale[2]]);
       schedule(`trs:${sel}`, () => {
         check(engine.entitySetTransform(sel, arr));
@@ -693,6 +821,22 @@ export function initEditor(app) {
         id: 'insp-rot', label: 'Rotation', unit: 'deg (-180 to 180)', step: 1, min: -180, max: 180, values: trs.euler,
         onInput: (i, v) => { trs.euler[i] = v; push(); },
       }),
+      elem('div', { class: 'field' },
+        elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'Rotation order')),
+        (() => {
+          const orderSel = elem('select', { id: 'insp-rot-order', class: 'input', 'aria-label': 'Rotation order' },
+            ...EULER_ORDERS.map((o) => elem('option', { value: o }, o)));
+          orderSel.value = state.trsOrder;
+          orderSel.addEventListener('change', () => {
+            state.trsOrder = orderSel.value;
+            const cur = engine.entityRead(sel);
+            if (cur) {
+              trs.euler = eulerDegFromQuat([cur[11], cur[12], cur[13], cur[14]], state.trsOrder);
+              buildInspector();
+            }
+          });
+          return orderSel;
+        })()),
       vec3Field({
         id: 'insp-scale', label: 'Scale', unit: 'x (0.01 or more)', step: 0.05, min: 0.01, values: trs.scale,
         onInput: (i, v) => { trs.scale[i] = v; push(); },
@@ -723,6 +867,7 @@ export function initEditor(app) {
     parentSelect.value = String(parent >= 0 ? parent : -1);
     parentSelect.addEventListener('change', () => {
       runOp(() => {
+        pushUndo("parent");
         const rc = engine.entitySetParent(sel, Number(parentSelect.value));
         if (rc < 0) {
           parentSelect.value = String(engine.entityParent(sel));
@@ -798,6 +943,7 @@ export function initEditor(app) {
     select.value = String(matIdx);
     select.addEventListener('change', () => {
       runOp(() => {
+        pushUndo("material");
         check(engine.entitySetMaterial(sel, Number(select.value)));
         flushNow();
         buildInspector();
@@ -818,7 +964,9 @@ export function initEditor(app) {
         if (typeof newName !== 'string') throw new EngineError(-3);
         const spec = engine.materialRead(src);
         if (!spec) throw new EngineError(-4);
+        pushUndo("material-add");
         const idx = check(engine.materialAdd(spec, newName));
+        pushUndo("material-add");
         check(engine.entitySetMaterial(sel, idx));
         buildInspector();
         app.notify(`Created material "${newName}".`);
@@ -847,8 +995,10 @@ export function initEditor(app) {
       title: 'Import a material from .bmat',
       onClick: () => {
         pickFile('.bmat', (bytes) => {
+          pushUndo("material-import");
           const idx = engine.materialImport(bytes);
           if (idx < 0) throw new EngineError(idx);
+          pushUndo("material-import");
           check(engine.entitySetMaterial(sel, idx));
           buildInspector();
           const name = engine.materialName(idx) || '';
@@ -1061,6 +1211,35 @@ export function initEditor(app) {
       elem('div', { class: 'vec-row uv-row' }, ...uvCells),
     ));
 
+    const albedoId = draft[16] | 0;
+    if (albedoId > 0) {
+      const sp = engine.textureSamplerInfo(albedoId) || [0, 0, 1, 5];
+      const wrapOpts = [['0', 'Repeat'], ['1', 'Clamp'], ['2', 'Mirror']];
+      const defs = [
+        { label: 'Wrap S', idx: 0, opts: wrapOpts },
+        { label: 'Wrap T', idx: 1, opts: wrapOpts },
+        { label: 'Mag', idx: 2, opts: [['0', 'Nearest'], ['1', 'Linear']] },
+        { label: 'Min', idx: 3, opts: [['0', 'Nearest'], ['1', 'Linear'], ['2', 'N mip N'], ['3', 'L mip N'], ['4', 'N mip L'], ['5', 'L mip L']] },
+      ];
+      const cells = defs.map((d) => {
+        const sel = elem('select', { class: 'input', 'aria-label': `Sampler ${d.label}` },
+          ...d.opts.map(([v, t]) => elem('option', { value: v }, t)));
+        sel.value = String(sp[d.idx] | 0);
+        sel.addEventListener('change', () => {
+          pushUndo('sampler');
+          const cur = engine.textureSamplerInfo(albedoId) || [0, 0, 1, 5];
+          cur[d.idx] = Number(sel.value);
+          check(engine.textureSetSampler(albedoId, cur[0], cur[1], cur[2], cur[3]));
+        });
+        return elem('label', { class: 'vec-cell' }, elem('span', { class: 'axis', 'aria-hidden': 'true' }, d.label), sel);
+      });
+      children.push(elem(
+        'div', { class: 'field' },
+        elem('div', { class: 'field-head' }, elem('span', { class: 'field-label' }, 'Sampler (albedo)')),
+        elem('div', { class: 'vec-row uv-row' }, ...cells),
+      ));
+    }
+
     return elem('section', { class: 'insp-section' }, children);
   }
 
@@ -1101,7 +1280,9 @@ export function initEditor(app) {
             app.notify('Could not determine a body shape from this mesh.', 'error');
             return;
           }
-          check(engine.entitySetBody(sel, spec));
+          pushUndo("body");
+          pushUndo("body");
+        check(engine.entitySetBody(sel, spec));
           buildInspector();
           app.notify('Physics body added.');
         },
@@ -1188,6 +1369,7 @@ export function initEditor(app) {
       danger: true,
       title: 'Remove the physics body',
       onClick: () => {
+        pushUndo("body");
         check(engine.entityClearBody(sel));
         buildInspector();
         app.notify('Physics body removed.');
@@ -1231,6 +1413,7 @@ export function initEditor(app) {
 
   function addCamera(kind) {
     const view = orbitViewInfo();
+    pushUndo("camera");
     const idx = check(engine.cameraAdd(kind, 0));
     if (view) {
       const info = engine.cameraInfo(idx);
@@ -1243,6 +1426,7 @@ export function initEditor(app) {
       );
       if (rc < 0) throw new EngineError(rc);
     }
+    pushUndo("camera");
     check(engine.cameraSetActive(idx));
     flushNow();
     buildInspector();
@@ -1279,6 +1463,7 @@ export function initEditor(app) {
         label: isActive ? 'Active' : 'Use',
         title: isActive ? 'Active camera' : 'Make this the active camera',
         onClick: () => {
+          pushUndo("camera");
           check(engine.cameraSetActive(i));
           flushNow();
           buildInspector();
@@ -1293,6 +1478,7 @@ export function initEditor(app) {
         danger: true,
         title: count > 1 ? 'Remove this camera' : 'The last camera cannot be removed',
         onClick: () => {
+          pushUndo("camera");
           check(engine.cameraRemove(i));
           flushNow();
           buildInspector();
@@ -1353,6 +1539,7 @@ export function initEditor(app) {
     spec[11] = -2.5; spec[12] = -3.0; spec[13] = -2.5;
     spec[14] = Math.cos((18 * Math.PI) / 180);
     spec[15] = Math.cos((32 * Math.PI) / 180);
+    pushUndo("light");
     check(engine.lightAdd(spec));
     flushNow();
     buildInspector();
@@ -1397,6 +1584,7 @@ export function initEditor(app) {
             danger: true,
             title: 'Remove this light',
             onClick: () => {
+              pushUndo("light");
               check(engine.lightRemove(i));
               flushNow();
               buildInspector();
@@ -1628,6 +1816,7 @@ export function initEditor(app) {
     if (newBtn) {
       newBtn.addEventListener('click', () => runOp(() => {
         flushNow();
+        pushUndo("new");
         check(engine.sceneDefault());
         app.setSelection(-1, 'new');
         buildSceneList();
@@ -1639,6 +1828,7 @@ export function initEditor(app) {
       loadBtn.addEventListener('click', () => {
         pickFile('.bscene', (bytes) => {
           flushNow();
+          pushUndo("load");
           const count = engine.sceneLoad(bytes);
           if (count < 0) throw new EngineError(count);
           app.setSelection(-1, 'load');
@@ -1689,5 +1879,17 @@ export function initEditor(app) {
   buildSceneList();
   buildInspector();
 
-  return { onSelectionChanged, onModeChanged, deleteSelected };
+  function recordUndo(key) {
+    pushUndo(key);
+  }
+  function onExternalTransform(sel) {
+    if (state.trsSel !== sel || !state.trs) return;
+    const e = engine.entityRead(sel);
+    if (!e) return;
+    state.trs.pos = [e[8], e[9], e[10]];
+    state.trs.euler = eulerDegFromQuat([e[11], e[12], e[13], e[14]], state.trsOrder);
+    state.trs.scale = [e[15], e[16], e[17]];
+    buildInspector();
+  }
+  return { onSelectionChanged, onModeChanged, deleteSelected, recordUndo, onExternalTransform };
 }
