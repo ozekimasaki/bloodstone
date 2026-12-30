@@ -4,6 +4,7 @@ precision highp sampler2D;
 in vec2 v_ndc;
 out vec4 frag_color;
 uniform sampler2D u_src;
+uniform sampler2D u_depth;
 uniform int u_op;
 uniform int u_mode;
 uniform vec4 u_p0;
@@ -99,6 +100,48 @@ void main() {
         vec2 d = uv - vec2(0.5);
         float v = smoothstep(u_p0.y, u_p0.y - max(u_p0.z, 0.001), length(d));
         c *= mix(1.0 - u_p0.x, 1.0, v);
+    } else if (u_op == 4) {
+        float near = u_p1.x;
+        float far = u_p1.y;
+        float fov = u_p0.w;
+        float aspect = u_texel.y / u_texel.x;
+        float radius = u_p0.x;
+        float intensity = u_p0.y;
+        float bias = u_p0.z;
+        float d = texture(u_depth, uv).r;
+        float z;
+        if (u_p1.z > 0.5) {
+            z = near * far / (far - d * (far - near));
+        } else {
+            float ndc = 2.0 * d - 1.0;
+            z = 2.0 * near * far / (far + near - ndc * (far - near));
+        }
+        float tanHalf = tan(fov * 0.5);
+        float ao = 0.0;
+        const int N = 12;
+        for (int i = 0; i < N; i++) {
+            float fi = float(i);
+            float ang = fi * 2.399963;
+            float rad = sqrt((fi + 0.5) / float(N));
+            vec2 off = vec2(cos(ang), sin(ang)) * rad * (radius / max(z, 0.1)) / tanHalf * 0.5;
+            off.x /= aspect;
+            vec2 suv = clamp(uv + off, vec2(0.0), vec2(1.0));
+            float sd = texture(u_depth, suv).r;
+            float sz;
+            if (u_p1.z > 0.5) {
+                sz = near * far / (far - sd * (far - near));
+            } else {
+                float sndc = 2.0 * sd - 1.0;
+                sz = 2.0 * near * far / (far + near - sndc * (far - near));
+            }
+            float dz = z - sz;
+            float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(dz), 1e-4));
+            ao += (dz > bias ? 1.0 : 0.0) * rangeCheck;
+        }
+        ao = 1.0 - (ao / float(N)) * intensity;
+        float fade = clamp(1.0 - z / (far * 0.3), 0.0, 1.0);
+        ao = mix(1.0, ao, fade);
+        c *= clamp(ao, 0.0, 1.0);
     }
     frag_color = vec4(c, 1.0);
 }

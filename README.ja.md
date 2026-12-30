@@ -359,7 +359,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | カメラ距離 LOD | 対応 | 対応（LOD） |
 | スプライト / ポイント / ライン | 対応 | 対応 |
 | 決定論的固定ステップ CPU パーティクル | 対応 | 本体なし（アドオン） |
-| ポスト（ACES / AgX / Neutral トーンマップ / Bloom / FXAA / ビネット）/ RT | 対応（M11 tonemap） | 対応（examples/jsm） |
+| ポスト（ACES / AgX / Neutral トーンマップ / SSAO / Bloom / FXAA / ビネット）/ RT | 対応（M11） | 対応（examples/jsm） |
 | アニメーションクリップ / ミキサー / crossfade | 対応 | 対応（AnimationMixer） |
 | GPU スキニング（ジョイントパレット、影含む） | 対応 | 対応 |
 | モーフターゲット（メッシュあたり 8） | 対応 | 対応 |

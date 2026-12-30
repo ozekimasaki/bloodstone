@@ -2385,6 +2385,12 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Post tonemap gains mode 4 (AgX) and mode 5 (Khronos PBR Neutral), GLSL↔MSL 1:1. AgX uses the inset/outset matrices + log2 encode + sigmoid contrast approx; Neutral uses the start-compression / desaturation peak remap. `TONEMAP_AGX` / `TONEMAP_NEUTRAL` constants; `post_add` accepts mode ≤ 5.
 - `parity_m11agx` / `parity_m11neutral` (+ `gl`, lit) over bright emissive + metallic spheres match within tolerance (Web↔Metal MAE 0.62/0.64, Web↔GL 0.000). `tools/make_m11_tonemap_scene.mjs` generates the scenes.
 
+### Wave 25: M11 SSAO (post op 4)
+
+- Post op 4 = screen-space ambient occlusion: reconstruct view depth from a sampleable depth texture (clip-mode aware via `u_p1.z`), 12-sample golden-angle spiral hemisphere test with range check, distance fade, multiply into color. `POST_SSAO` constant; `post_add` accepts kind ≤ 4.
+- Post depth attachments converted from renderbuffer to texture (WebGL2 / GL) so they are sampleable; Metal `_sceneDepth` stored (`MTLStoreActionStore`) and bound at texture 1 in post / present passes. `u_depth` sampler added to post shader.
+- `parity_m11ssao` / `parity_m11ssaogl` (contact occlusion, lit) match within tolerance (Web↔Metal MAE 0.94, Web↔GL 2.21). Depth precision ratio (near/far) kept tight to avoid cross-clip-mode SSAO noise. `tools/make_m11_ssao_scene.mjs`.
+
 ## 20. Known Constraints and Future Work
 
 - Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31653828 bytes as of ABI 13).

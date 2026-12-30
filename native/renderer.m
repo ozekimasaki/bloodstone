@@ -1396,7 +1396,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         pass.colorAttachments[0].storeAction = hasTrans ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionMultisampleResolve;
         pass.depthAttachment.texture = _sceneDepth;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.storeAction = hasTrans ? MTLStoreActionStore : MTLStoreActionDontCare;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
     }
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
@@ -1592,10 +1592,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             [pe setCullMode:MTLCullModeNone];
             PostUniforms pu;
             pu.u_p0 = simd_make_float4(pp[2], pp[3], pp[4], pp[5]);
-            pu.u_p1 = simd_make_float4(pp[6], pp[7], 0, 0);
+            pu.u_p1 = simd_make_float4(pp[6], pp[7], 1, 0);
             pu.u_meta = simd_make_float4(pp[0], pp[1], 1.0f / width, 1.0f / height);
             [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
             [pe setFragmentTexture:src atIndex:0];
+            [pe setFragmentTexture:(rtMode ? _rtDepth[camRt] : _sceneDepth) atIndex:1];
             [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [pe endEncoding];
             if (!last) src = dst;
@@ -1913,6 +1914,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     pu.u_meta = simd_make_float4(0, 0, 1.0f / width, 1.0f / height);
     [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
     [pe setFragmentTexture:src atIndex:0];
+    [pe setFragmentTexture:_sceneDepth atIndex:1];
     [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [pe endEncoding];
 }
@@ -1948,6 +1950,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         pu.u_meta = simd_make_float4(0, 0, 1.0f / width, 1.0f / height);
         [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
         [pe setFragmentTexture:_rtResolve[slot] atIndex:0];
+        [pe setFragmentTexture:_rtDepth[slot] atIndex:1];
         [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [pe endEncoding];
     }

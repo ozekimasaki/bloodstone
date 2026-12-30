@@ -122,6 +122,7 @@ pub const POST_TONEMAP: u32 = 0
 pub const POST_BLOOM: u32 = 1
 pub const POST_FXAA: u32 = 2
 pub const POST_VIGNETTE: u32 = 3
+pub const POST_SSAO: u32 = 4
 pub const TONEMAP_ACES: u32 = 0
 pub const TONEMAP_REINHARD: u32 = 1
 pub const TONEMAP_LINEAR: u32 = 2

@@ -359,7 +359,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 相机距离 LOD | 支持 | 支持（LOD） |
 | 精灵 / 点 / 线 | 支持 | 支持 |
 | 确定性固定步长 CPU 粒子 | 支持 | 无内置（插件） |
-| 后处理（ACES / AgX / Neutral 色调映射 / Bloom / FXAA / 暗角）/ RT | 支持（M11 tonemap） | 支持（examples/jsm） |
+| 后处理（ACES / AgX / Neutral 色调映射 / SSAO / Bloom / FXAA / 暗角）/ RT | 支持（M11） | 支持（examples/jsm） |
 | 动画剪辑 / 混合器 / crossfade | 支持 | 支持（AnimationMixer） |
 | GPU 蒙皮（关节调色板，含阴影） | 支持 | 支持 |
 | 形态目标（每网格 8 个） | 支持 | 支持 |

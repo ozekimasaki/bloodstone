@@ -511,6 +511,11 @@ def make_files():
         raise RuntimeError(f"parity_m11 tonemap シーンを作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m11_ssao_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m11ssao.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -802,6 +807,13 @@ def main():
             capture_web(port, f"/tests/fixtures/out/{tm}.bscene", tm + "gl")
             render_native_gl(OUT / f"{tm}.bscene", tm + "gl")
             results.append(compare(tm + "gl", "lit"))
+        # M11 SSAO: contact occlusion, lit only.
+        capture_web(port, "/tests/fixtures/out/parity_m11ssao.bscene", "parity_m11ssao")
+        render_native(OUT / "parity_m11ssao.bscene", "parity_m11ssao")
+        results.append(compare("parity_m11ssao", "lit"))
+        capture_web(port, "/tests/fixtures/out/parity_m11ssao.bscene", "parity_m11ssaogl")
+        render_native_gl(OUT / "parity_m11ssao.bscene", "parity_m11ssaogl")
+        results.append(compare("parity_m11ssaogl", "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()

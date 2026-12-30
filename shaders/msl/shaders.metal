@@ -1218,8 +1218,10 @@ static inline float3 post_tonemap(float3 c, int mode) {
 
 fragment float4 post_fragment(SkyVertexOut in [[stage_in]],
                               constant PostUniforms &U [[buffer(0)]],
-                              texture2d<float> u_src [[texture(0)]]) {
+                              texture2d<float> u_src [[texture(0)]],
+                              texture2d<float> u_depth [[texture(1)]]) {
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    constexpr sampler ds(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Metal のテクスチャ原点は左上なので Y を反転してサンプルする
     float2 uv = float2(in.v_ndc.x * 0.5 + 0.5, 0.5 - in.v_ndc.y * 0.5);
     float2 texel = U.u_meta.zw;
@@ -1264,6 +1266,48 @@ fragment float4 post_fragment(SkyVertexOut in [[stage_in]],
         float2 d = uv - float2(0.5);
         float v = smoothstep(U.u_p0.y, U.u_p0.y - max(U.u_p0.z, 0.001), length(d));
         c *= mix(1.0 - U.u_p0.x, 1.0, v);
+    } else if (op == 4) {
+        float near = U.u_p1.x;
+        float far = U.u_p1.y;
+        float fov = U.u_p0.w;
+        float aspect = texel.y / texel.x;
+        float radius = U.u_p0.x;
+        float intensity = U.u_p0.y;
+        float bias = U.u_p0.z;
+        float d = u_depth.sample(ds, uv).r;
+        float z;
+        if (U.u_p1.z > 0.5) {
+            z = near * far / (far - d * (far - near));
+        } else {
+            float ndc = 2.0 * d - 1.0;
+            z = 2.0 * near * far / (far + near - ndc * (far - near));
+        }
+        float tanHalf = tan(fov * 0.5);
+        float ao = 0.0;
+        const int N = 12;
+        for (int i = 0; i < N; i++) {
+            float fi = float(i);
+            float ang = fi * 2.399963;
+            float rad = sqrt((fi + 0.5) / float(N));
+            float2 off = float2(cos(ang), -sin(ang)) * rad * (radius / max(z, 0.1)) / tanHalf * 0.5;
+            off.x /= aspect;
+            float2 suv = clamp(uv + off, float2(0.0), float2(1.0));
+            float sd = u_depth.sample(ds, suv).r;
+            float sz;
+            if (U.u_p1.z > 0.5) {
+                sz = near * far / (far - sd * (far - near));
+            } else {
+                float sndc = 2.0 * sd - 1.0;
+                sz = 2.0 * near * far / (far + near - sndc * (far - near));
+            }
+            float dz = z - sz;
+            float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(dz), 1e-4));
+            ao += (dz > bias ? 1.0 : 0.0) * rangeCheck;
+        }
+        ao = 1.0 - (ao / float(N)) * intensity;
+        float fade = clamp(1.0 - z / (far * 0.3), 0.0, 1.0);
+        ao = mix(1.0, ao, fade);
+        c *= clamp(ao, 0.0, 1.0);
     }
     return float4(c, 1.0);
 }

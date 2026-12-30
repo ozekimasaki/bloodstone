@@ -326,7 +326,7 @@ struct BsGlRenderer {
     int rt_format[BSG_MAX_RTS];
     GLint sp_view_proj, sp_cam_right, sp_cam_up, sp_pos, sp_size, sp_rot, sp_color, sp_has_map, sp_map;
     GLint pt_view_proj, pt_camera_pos, pt_scale;
-    GLint po_src, po_op, po_mode, po_p0, po_p1, po_texel;
+    GLint po_src, po_depth, po_op, po_mode, po_p0, po_p1, po_texel;
 };
 
 static int probe_shader_dir(const char *dir) {
@@ -786,6 +786,7 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->pt_camera_pos = uloc(r->prog_point, "u_camera_pos");
     r->pt_scale = uloc(r->prog_point, "u_point_scale");
     r->po_src = uloc(r->prog_post, "u_src");
+    r->po_depth = uloc(r->prog_post, "u_depth");
     r->po_op = uloc(r->prog_post, "u_op");
     r->po_mode = uloc(r->prog_post, "u_mode");
     r->po_p0 = uloc(r->prog_post, "u_p0");
@@ -1651,7 +1652,7 @@ static void ensure_post(BsGlRenderer *r, int w, int h) {
     for (int i = 0; i < 2; i++) {
         if (r->post_fbo[i]) glDeleteFramebuffers(1, &r->post_fbo[i]);
         if (r->post_tex[i]) glDeleteTextures(1, &r->post_tex[i]);
-        if (r->post_depth[i]) glDeleteRenderbuffers(1, &r->post_depth[i]);
+        if (r->post_depth[i]) glDeleteTextures(1, &r->post_depth[i]);
         glGenTextures(1, &r->post_tex[i]);
         glBindTexture(GL_TEXTURE_2D, r->post_tex[i]);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -1659,13 +1660,17 @@ static void ensure_post(BsGlRenderer *r, int w, int h) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glGenRenderbuffers(1, &r->post_depth[i]);
-        glBindRenderbuffer(GL_RENDERBUFFER, r->post_depth[i]);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        glGenTextures(1, &r->post_depth[i]);
+        glBindTexture(GL_TEXTURE_2D, r->post_depth[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glGenFramebuffers(1, &r->post_fbo[i]);
         glBindFramebuffer(GL_FRAMEBUFFER, r->post_fbo[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->post_tex[i], 0);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->post_depth[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r->post_depth[i], 0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     r->post_w = w;
@@ -2137,6 +2142,10 @@ static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int 
     glDisable(GL_CULL_FACE);
     glUseProgram(r->prog_post);
     glUniform1i(r->po_src, 0);
+    glUniform1i(r->po_depth, 1);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, r->post_depth[0]);
+    r->bound_2d[1] = r->post_depth[0];
     glUniform2f(r->po_texel, 1.0f / (float)width, 1.0f / (float)height);
     glBindVertexArray(r->empty_vao);
     GLuint src = input_tex ? input_tex : r->post_tex[0];
@@ -2153,7 +2162,7 @@ static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int 
         glUniform1i(r->po_op, (int)pp[0]);
         glUniform1i(r->po_mode, (int)pp[1]);
         glUniform4f(r->po_p0, pp[2], pp[3], pp[4], pp[5]);
-        glUniform4f(r->po_p1, pp[6], pp[7], 0, 0);
+        glUniform4f(r->po_p1, pp[6], pp[7], 1, 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         if (!last) src = r->post_tex[1 - (i % 2)];
     }
