@@ -363,7 +363,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | モーフターゲット（メッシュあたり 8） | 対応 | 対応 |
 | glTF 2.0 取込（KHR_lights_punctual / カメラ / texture transform 含む） | 対応 | 対応（GLTFLoader） |
 | KTX2 / Basis 圧縮 | 対応（ホストトランスコーダで RGBA8） | 対応（デコーダ） |
-| Draco 圧縮 | 未対応（M8a） | 対応（デコーダ） |
+| Draco 圧縮 | 対応（M8a） | 対応（デコーダ） |
 | meshopt 圧縮（EXT_meshopt_compression） | 対応（ホストデコーダ + wasm 分割） | 対応（デコーダ） |
 | OBJ+MTL / STL / PLY 取込 | 対応 | 対応（examples ローダー） |
 | コア内蔵の決定論的剛体物理 | 対応 | 本体なし |
@@ -376,7 +376,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 2）。超過はエラーになる。
 - エディタ: ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、快照 128）、オイラー 6 次数、サンプラー編集。
-- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco 圧縮は未対応（M8a）。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。
 - 1 フレームに描く影マップは最大 2 枚（方向・スポットのうち決定的に選ばれた最大 2 灯）。点光源と半球ライトは影を落とさず、カスケードシャドウもない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）でトランスフォームを編集する。回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX）を選択可能で、内部はクォータニオン。

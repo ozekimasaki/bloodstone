@@ -363,7 +363,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 形态目标（每网格 8 个） | 支持 | 支持 |
 | glTF 2.0 导入（含 KHR_lights_punctual / 相机 / texture transform） | 支持 | 支持（GLTFLoader） |
 | KTX2 / Basis 压缩 | 支持（宿主转码为 RGBA8） | 支持（解码器） |
-| Draco 压缩 | 不支持（M8a） | 支持（解码器） |
+| Draco 压缩 | 支持（M8a） | 支持（解码器） |
 | meshopt 压缩（EXT_meshopt_compression） | 支持（宿主解码器 + wasm 拆分） | 支持（解码器） |
 | OBJ+MTL / STL / PLY 导入 | 支持 | 支持（examples 加载器） |
 | 核心内置确定性刚体物理 | 支持 | 无内置 |
@@ -376,7 +376,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 
 - 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、2 个阴影槽）。超出即报错。
 - 编辑器: 变换 gizmo（移动 / 旋转 / 缩放、轴约束拖拽）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、128 步快照）、六种欧拉序、采样器编辑。
-- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）、EXT_meshopt_compression、CUBICSPLINE 动画、texture transform 的 rotation、动画驱动运动学刚体、KTX2/Basis 压缩（宿主转码为 RGBA8）已支持。Draco 压缩尚不支持（M8a）。
+- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）、EXT_meshopt_compression、CUBICSPLINE 动画、texture transform 的 rotation、动画驱动运动学刚体、KTX2/Basis 压缩（宿主转码为 RGBA8）已支持。Draco 网格压缩（宿主解码器＋引擎访问器重映射，3 宿主一致）已支持（M8a）。
 - 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入和 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽）编辑变换。旋转可选六种欧拉序（XYZ / XZY / YXZ / YZX / ZXY / ZYX），内部为四元数。
