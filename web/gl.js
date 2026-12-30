@@ -63,6 +63,7 @@ const UNIT_OCCLUSION = 7;
 const UNIT_EMISSIVE = 8;
 const UNIT_PALETTE = 9;
 const UNIT_MORPH = 10;
+const UNIT_SCENE_COLOR = 13;
 const UNIT_SHADOW_ALBEDO = 2;
 
 export function trsToModel(pos, quat, scale, out = new Float32Array(16)) {
@@ -1166,6 +1167,8 @@ export class Renderer {
     gl.uniform1i(u.u_shadow_map1, UNIT_SHADOW1);
     gl.uniform1i(u.u_shadow_map2, UNIT_SHADOW2);
     gl.uniform1i(u.u_shadow_map3, UNIT_SHADOW3);
+    gl.uniform1i(u.u_scene_color, UNIT_SCENE_COLOR);
+    this._bind2D(UNIT_SCENE_COLOR, this.whiteTex);
     this._bind2DArray(UNIT_SHADOW0, this.shadowTex[0]);
     this._bind2DArray(UNIT_SHADOW1, this.shadowTex[1] || this.shadowTex[0]);
     this._bind2DArray(UNIT_SHADOW2, this.shadowTex[2] || this.shadowTex[0]);
@@ -1860,6 +1863,8 @@ export class Renderer {
     gl.uniform1i(this.uBatch.u_shadow_map1, UNIT_SHADOW1);
     gl.uniform1i(this.uBatch.u_shadow_map2, UNIT_SHADOW2);
     gl.uniform1i(this.uBatch.u_shadow_map3, UNIT_SHADOW3);
+    gl.uniform1i(this.uBatch.u_scene_color, UNIT_SCENE_COLOR);
+    this._bind2D(UNIT_SCENE_COLOR, this.whiteTex);
     gl.uniform1i(this.uBatch.u_env_map, UNIT_ENV);
     gl.uniform1i(this.uBatch.u_brdf_lut, UNIT_BRDF);
     gl.uniform1i(this.uBatch.u_albedo_map, UNIT_ALBEDO);

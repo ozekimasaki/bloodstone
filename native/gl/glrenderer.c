@@ -145,6 +145,7 @@ typedef struct {
     GLint iridescence;
     GLint iridescence_ior;
     GLint iridescence_thickness;
+    GLint scene_color;
     GLint env_active;
     GLint env_map;
     GLint brdf_lut;
@@ -583,6 +584,7 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->iridescence = uloc(prog, "u_iridescence");
     m->iridescence_ior = uloc(prog, "u_iridescence_ior");
     m->iridescence_thickness = uloc(prog, "u_iridescence_thickness");
+    m->scene_color = uloc(prog, "u_scene_color");
     m->env_active = uloc(prog, "u_env_active");
     m->env_map = uloc(prog, "u_env_map");
     m->brdf_lut = uloc(prog, "u_brdf_lut");
@@ -1957,6 +1959,10 @@ static void draw_batches_gl(BsGlRenderer *r, const float *frame, int mat_base, i
     glUniform1i(r->u_batch.normal_map, 6);
     glUniform1i(r->u_batch.occlusion_map, 7);
     glUniform1i(r->u_batch.emissive_map, 8);
+    glActiveTexture(GL_TEXTURE13);
+    glBindTexture(GL_TEXTURE_2D, r->white_tex);
+    glUniform1i(r->u_batch.scene_color, 13);
+    glActiveTexture(GL_TEXTURE0);
     for (int i = 0; i < r->batch_count; i++) {
         int mesh = r->batch_mesh[i];
         int count = r->batch_count_arr[i];
@@ -2470,6 +2476,9 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     glActiveTexture(GL_TEXTURE12);
     glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[3] ? r->shadow_tex[3] : r->shadow_tex[0]);
     glUniform1i(u->shadow_map3, 12);
+    glActiveTexture(GL_TEXTURE13);
+    glBindTexture(GL_TEXTURE_2D, r->white_tex);
+    glUniform1i(u->scene_color, 13);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(u->dir_count, dir_n);
     if (dir_n > 0) {

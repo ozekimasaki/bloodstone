@@ -1479,6 +1479,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:6];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_OCCLUSION) != 0 ? (int)M[BS_MAT_MAP_OCCLUSION] : 0)] atIndex:7];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_EMISSIVE) != 0 ? (int)M[BS_MAT_MAP_EMISSIVE] : 0)] atIndex:8];
+                [enc setFragmentTexture:_whiteTex atIndex:9];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_ALBEDO) != 0 ? (int)M[BS_MAT_MAP_ALBEDO] : 0)] atIndex:0];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_METAL_ROUGH) != 0 ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0)] atIndex:1];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:2];
@@ -1657,6 +1658,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_NORMAL)) ? (int)M[BS_MAT_MAP_NORMAL] : 0] atIndex:6];
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_OCCLUSION)) ? (int)M[BS_MAT_MAP_OCCLUSION] : 0] atIndex:7];
         [enc setFragmentTexture:[self mapTexture:(M && (flags & BS_MAT_FLAG_MAP_EMISSIVE)) ? (int)M[BS_MAT_MAP_EMISSIVE] : 0] atIndex:8];
+        [enc setFragmentTexture:_whiteTex atIndex:9];
         [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_ALBEDO)) ? (int)M[BS_MAT_MAP_ALBEDO] : 0] atIndex:0];
         [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_METAL_ROUGH)) ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0] atIndex:1];
         [enc setFragmentSamplerState:[self mapSampler:(M && (flags & BS_MAT_FLAG_MAP_NORMAL)) ? (int)M[BS_MAT_MAP_NORMAL] : 0] atIndex:2];

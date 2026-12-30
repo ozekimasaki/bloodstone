@@ -790,6 +790,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
                               texture2d<float> u_normal_map [[texture(6)]],
                               texture2d<float> u_occlusion_map [[texture(7)]],
                               texture2d<float> u_emissive_map [[texture(8)]],
+                              texture2d<float> u_scene_color [[texture(9)]],
                               sampler s_albedo [[sampler(0)]],
                               sampler s_mr [[sampler(1)]],
                               sampler s_nrm [[sampler(2)]],
@@ -947,6 +948,26 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     ambient *= ao;
     ambient += eval_hemi_lights(U, N, V, f0, base_color, metallic, rough);
     float3 linear_color = apply_fog(U, direct + ambient + emissive_term, world_pos);
+    float transmission = M[51];
+    if (transmission > 0.0) {
+        float3 vright = normalize(cross(float3(0.0, 1.0, 0.0), V));
+        float3 vup = cross(V, vright);
+        float2 Nv = float2(dot(N, vright), dot(N, vup));
+        float2 res = U.u_viewport_t.xy;
+        float2 screen_uv = pixel_coord / res;
+        float thickness = M[52];
+        float2 refr = Nv * thickness * 0.05;
+        float ds = M[50] * 0.5;
+        constexpr sampler sc_sampler(coord::normalized, filter::linear, address::clamp_to_edge);
+        float3 scene;
+        scene.r = u_scene_color.sample(sc_sampler, clamp(screen_uv + refr * (1.0 + ds), float2(0.0), float2(1.0))).r;
+        scene.g = u_scene_color.sample(sc_sampler, clamp(screen_uv + refr, float2(0.0), float2(1.0))).g;
+        scene.b = u_scene_color.sample(sc_sampler, clamp(screen_uv + refr * (1.0 - ds), float2(0.0), float2(1.0))).b;
+        float3 att_color = float3(M[54], M[55], M[56]);
+        float3 sigma = (float3(1.0) - att_color) / max(M[53], 1e-4);
+        float3 transmitted = scene * exp(-sigma * thickness);
+        linear_color = mix(linear_color, transmitted, transmission);
+    }
     return float4(U.u_linear_out.x > 0.5 ? linear_color : finalize_lit(linear_color, pixel_coord), out_alpha);
 }
 

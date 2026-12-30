@@ -109,6 +109,13 @@ uniform float u_anisotropy_rotation;
 uniform float u_iridescence;
 uniform float u_iridescence_ior;
 uniform float u_iridescence_thickness;
+uniform float u_transmission;
+uniform float u_thickness;
+uniform float u_attenuation_distance;
+uniform vec3 u_attenuation_color;
+uniform float u_dispersion;
+uniform vec2 u_resolution;
+uniform sampler2D u_scene_color;
 uniform vec4 u_uv_transform;
 uniform vec4 u_uv_rotation;
 
@@ -637,5 +644,20 @@ void main() {
     ambient *= ao;
     ambient += eval_hemi_lights(N, V, f0, base_color, metallic, rough);
     vec3 linear_color = apply_fog(direct + ambient + emissive_term, world_pos);
+    if (u_transmission > 0.0) {
+        vec3 vright = normalize(cross(vec3(0.0, 1.0, 0.0), V));
+        vec3 vup = cross(V, vright);
+        vec2 Nv = vec2(dot(N, vright), dot(N, vup));
+        vec2 screen_uv = gl_FragCoord.xy / u_resolution;
+        vec2 refr = Nv * u_thickness * 0.05;
+        float ds = u_dispersion * 0.5;
+        vec3 scene;
+        scene.r = texture(u_scene_color, clamp(screen_uv + refr * (1.0 + ds), vec2(0.0), vec2(1.0))).r;
+        scene.g = texture(u_scene_color, clamp(screen_uv + refr, vec2(0.0), vec2(1.0))).g;
+        scene.b = texture(u_scene_color, clamp(screen_uv + refr * (1.0 - ds), vec2(0.0), vec2(1.0))).b;
+        vec3 sigma = (vec3(1.0) - u_attenuation_color) / max(u_attenuation_distance, 1e-4);
+        vec3 transmitted = scene * exp(-sigma * u_thickness);
+        linear_color = mix(linear_color, transmitted, u_transmission);
+    }
     frag_color = vec4(u_linear_out != 0 ? linear_color : finalize_lit(linear_color, gl_FragCoord.xy), out_alpha);
 }
