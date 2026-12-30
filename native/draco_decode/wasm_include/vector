@@ -1,0 +1,47 @@
+#ifndef BS_DRACO_VECTOR
+#define BS_DRACO_VECTOR
+#include <stddef.h>
+#include <stdlib.h>
+#include <new>
+#include <iterator>
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+namespace std {
+template<class T> struct vector {
+  T* d; size_t n; size_t cap;
+  vector():d(0),n(0),cap(0){}
+  explicit vector(size_t count):d(0),n(0),cap(0){ resize(count); }
+  vector(size_t count,const T&v):d(0),n(0),cap(0){ assign(count,v); }
+  vector(const vector&o):d(0),n(0),cap(0){ assign(o.begin(),o.end()); }
+  vector(vector&&o):d(o.d),n(o.n),cap(o.cap){ o.d=0;o.n=0;o.cap=0; }
+  template<class It> vector(It f,It l):d(0),n(0),cap(0){ assign(f,l); }
+  ~vector(){ clear(); if(d)free(d); }
+  vector& operator=(const vector&o){ if(this!=&o)assign(o.begin(),o.end()); return *this; }
+  vector& operator=(vector&&o){ if(this!=&o){ clear(); if(d)free(d); d=o.d;n=o.n;cap=o.cap; o.d=0;o.n=0;o.cap=0;} return *this; }
+  void reserve(size_t c){ if(c<=cap)return; T* nd=(T*)malloc(c*sizeof(T)); for(size_t i=0;i<n;i++){ new(nd+i) T(d[i]); d[i].~T(); } if(d)free(d); d=nd; cap=c; }
+  void resize(size_t c){ if(c>n){ reserve(c); for(size_t i=n;i<c;i++)new(d+i) T(); } else { for(size_t i=c;i<n;i++)d[i].~T(); } n=c; }
+  void resize(size_t c,const T&v){ if(c>n){ reserve(c); for(size_t i=n;i<c;i++)new(d+i) T(v); } else { for(size_t i=c;i<n;i++)d[i].~T(); } n=c; }
+  void assign(size_t c,const T&v){ clear(); reserve(c); for(size_t i=0;i<c;i++)new(d+i) T(v); n=c; }
+  template<class It> void assign(It f,It l){ clear(); for(It it=f;it!=l;++it){ push_back(*it); } }
+  void push_back(const T&v){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(v); n++; }
+  void push_back(T&&v){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(static_cast<T&&>(v)); n++; }
+  template<class... A> void emplace_back(A&&... a){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(static_cast<A&&>(a)...); n++; }
+  void pop_back(){ if(n){ n--; d[n].~T(); } }
+  void clear(){ for(size_t i=0;i<n;i++)d[i].~T(); n=0; }
+  void erase(size_t pos){ if(pos>=n)return; d[pos].~T(); for(size_t i=pos;i+1<n;i++){ new(d+i) T(static_cast<T&&>(d[i+1])); d[i+1].~T(); } n--; }
+  T* insert(T* pos,const T&v){ size_t idx=pos-d; if(n==cap)reserve(cap?cap*2:8); pos=d+idx; for(size_t i=n;i>idx;i--){ new(d+i) T(static_cast<T&&>(d[i-1])); d[i-1].~T(); } new(d+idx) T(v); n++; return d+idx; }
+  T& operator[](size_t i){ return d[i]; } const T& operator[](size_t i)const{ return d[i]; }
+  T& at(size_t i){ return d[i]; } const T& at(size_t i)const{ return d[i]; }
+  T& front(){ return d[0]; } const T& front()const{ return d[0]; }
+  T& back(){ return d[n-1]; } const T& back()const{ return d[n-1]; }
+  T* data(){ return d; } const T* data()const{ return d; }
+  size_t size()const{ return n; } size_t capacity()const{ return cap; } bool empty()const{ return n==0; }
+  typedef T value_type; typedef T& reference; typedef const T& const_reference; typedef size_t size_type; typedef ptrdiff_t difference_type;
+  typedef T* iterator; typedef const T* const_iterator;
+  T* begin(){ return d; } T* end(){ return d+n; } const T* begin()const{ return d; } const T* end()const{ return d+n; }
+  const T* cbegin()const{ return d; } const T* cend()const{ return d+n; }
+  void swap(vector&o){ T* td=d;size_t tn=n,tc=cap; d=o.d;n=o.n;cap=o.cap; o.d=td;o.n=tn;o.cap=tc; }
+};
+}
+#endif

@@ -1,0 +1,15 @@
+#ifndef BS_DRACO_CMATH
+#define BS_DRACO_CMATH
+#include <math.h>
+namespace std {
+using ::sqrt; using ::sqrtf; using ::fabs; using ::fabsf; using ::floor; using ::floorf;
+using ::ceil; using ::ceilf; using ::round; using ::roundf; using ::pow; using ::powf;
+using ::log2; using ::log2f; using ::exp2; using ::exp2f; using ::log; using ::logf;
+using ::exp; using ::expf; using ::fmod; using ::fmodf; using ::sin; using ::sinf;
+using ::cos; using ::cosf; using ::tan; using ::tanf; using ::asin; using ::asinf;
+using ::acos; using ::acosf; using ::atan; using ::atanf; using ::atan2; using ::atan2f;
+using ::ldexp; using ::trunc; using ::truncf; using ::isnan; using ::isinf;
+using ::copysign; using ::copysignf; using ::fma; using ::fmaf;
+inline float abs(float x){return fabsf(x);} inline double abs(double x){return fabs(x);}
+}
+#endif

@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CFLOAT
+#define BS_BASIS_CFLOAT
+#include <float.h>
+#endif

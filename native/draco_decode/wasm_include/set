@@ -1,0 +1,18 @@
+#ifndef BS_DRACO_SET
+#define BS_DRACO_SET
+#include <vector>
+#include <functional>
+namespace std {
+template<class K,class Cmp=less<K>> struct set {
+  vector<K> v;
+  struct iterator { K* p; K& operator*(){return *p;} iterator& operator++(){++p;return *this;} bool operator!=(const iterator&o)const{return p!=o.p;} };
+  iterator begin(){return {v.begin()};} iterator end(){return {v.end()};}
+  size_t size()const{return v.size();} bool empty()const{return v.empty();}
+  pair<iterator,bool> insert(const K&k){ for(size_t i=0;i<v.size();i++)if(v[i]==k)return {iterator{v.begin()+i},false}; v.push_back(k); return {iterator{&v.back()},true}; }
+  iterator find(const K&k){ for(size_t i=0;i<v.size();i++)if(v[i]==k)return {v.begin()+i}; return end(); }
+  size_t count(const K&k){ size_t c=0; for(auto&x:v)if(x==k)c++; return c; }
+  size_t erase(const K&k){ for(size_t i=0;i<v.size();i++)if(v[i]==k){ v.erase(i); return 1; } return 0; }
+  void clear(){ v.clear(); }
+};
+}
+#endif

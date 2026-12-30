@@ -1,0 +1,5 @@
+#ifndef BS_DRACO_IOSTREAM
+#define BS_DRACO_IOSTREAM
+#include <ostream>
+namespace std { extern ostream cout; extern ostream cerr; extern ostream clog; }
+#endif

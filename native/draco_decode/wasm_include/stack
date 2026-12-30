@@ -1,0 +1,12 @@
+#ifndef BS_DRACO_STACK
+#define BS_DRACO_STACK
+#include <vector>
+namespace std {
+template<class T,class C=vector<T>> struct stack {
+  C c;
+  void push(const T&v){c.push_back(v);} void push(T&&v){c.push_back(static_cast<T&&>(v));}
+  void pop(){c.pop_back();} T& top(){return c.back();} const T& top()const{return c.back();}
+  size_t size()const{return c.size();} bool empty()const{return c.empty();}
+};
+}
+#endif

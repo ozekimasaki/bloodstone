@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CSTDIO
+#define BS_BASIS_CSTDIO
+#include <stdio.h>
+#endif

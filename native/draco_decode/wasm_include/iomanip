@@ -1,0 +1,12 @@
+#ifndef BS_DRACO_IOMANIP
+#define BS_DRACO_IOMANIP
+namespace std {
+struct _setprecision { int p; }; inline _setprecision setprecision(int p){ return {p}; }
+struct _setw { int w; }; inline _setw setw(int w){ return {w}; }
+struct _setfill { char c; }; inline _setfill setfill(char c){ return {c}; }
+template<class T> T& operator<<(T&o,const _setprecision&){return o;}
+template<class T> T& operator<<(T&o,const _setw&){return o;}
+template<class T> T& operator<<(T&o,const _setfill&){return o;}
+inline int hex(int v){return v;} inline int dec(int v){return v;} inline int oct(int v){return v;}
+}
+#endif

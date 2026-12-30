@@ -1,0 +1,5 @@
+#ifndef BS_DRACO_UNORDERED_SET
+#define BS_DRACO_UNORDERED_SET
+#include <set>
+namespace std { template<class K,class H=hash<K>> struct unordered_set : set<K> { using set<K>::set; }; }
+#endif

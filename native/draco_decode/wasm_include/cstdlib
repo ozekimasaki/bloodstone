@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CSTDLIB
+#define BS_BASIS_CSTDLIB
+#include <stdlib.h>
+#endif

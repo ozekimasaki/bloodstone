@@ -1,0 +1,11 @@
+#ifndef BS_BASIS_FUNCTIONAL
+#define BS_BASIS_FUNCTIONAL
+namespace std {
+template<class T> struct less { bool operator()(const T&a,const T&b)const{return a<b;} };
+template<class T> struct greater { bool operator()(const T&a,const T&b)const{return b<a;} };
+template<class T> struct plus { T operator()(const T&a,const T&b)const{return a+b;} };
+template<class R,class... A> struct function { R operator()(A...)const{ return R(); } };
+template<class T> struct equal_to { bool operator()(const T&a,const T&b)const{return a==b;} };
+template<class T> struct hash { size_t operator()(const T&v)const{ return (size_t)v; } };
+}
+#endif

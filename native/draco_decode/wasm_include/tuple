@@ -1,0 +1,18 @@
+#ifndef BS_DRACO_TUPLE
+#define BS_DRACO_TUPLE
+#include <stddef.h>
+#include <type_traits>
+namespace std {
+template<class... T> struct tuple;
+template<> struct tuple<> {};
+template<class H,class... R> struct tuple<H,R...> { H h; tuple<R...> r; tuple():h(),r(){} tuple(const H&x,const R&... y):h(x),r(y...){} };
+template<size_t I,class T> struct tuple_element;
+template<class H,class... R> struct tuple_element<0,tuple<H,R...>> { typedef H type; };
+template<size_t I,class H,class... R> struct tuple_element<I,tuple<H,R...>> { typedef typename tuple_element<I-1,tuple<R...>>::type type; };
+template<class T> struct tuple_size;
+template<class... T> struct tuple_size<tuple<T...>> { static constexpr size_t value=sizeof...(T); };
+template<size_t I,class H,class... R> H& get(tuple<H,R...>&t){ return get<I-1>(t.r); }
+template<class H,class... R> H& get<0>(tuple<H,R...>&t){ return t.h; }
+template<class... T> tuple<T...> make_tuple(const T&... v){ return tuple<T...>(v...); }
+}
+#endif

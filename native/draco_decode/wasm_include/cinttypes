@@ -1,0 +1,5 @@
+#ifndef BS_DRACO_CINTTYPES
+#define BS_DRACO_CINTTYPES
+#include <inttypes.h>
+#include <cstdint>
+#endif

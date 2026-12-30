@@ -1,0 +1,18 @@
+#ifndef BS_DRACO_QUEUE
+#define BS_DRACO_QUEUE
+#include <vector>
+namespace std {
+template<class T,class C=vector<T>> struct queue {
+  C c; size_t h=0;
+  void push(const T&v){c.push_back(v);} void push(T&&v){c.push_back(static_cast<T&&>(v));}
+  void pop(){ h++; } T& front(){return c[h];} const T& front()const{return c[h];}
+  T& back(){return c.back();} size_t size()const{return c.size()-h;} bool empty()const{return size()==0;}
+};
+template<class T,class C=vector<T>,class Cmp=less<T>> struct priority_queue {
+  C c;
+  void push(const T&v){c.push_back(v); size_t i=c.size()-1; while(i>0){size_t p=(i-1)/2; if(c[p]<c[i]){swap(c[p],c[i]);i=p;}else break;}}
+  void pop(){ if(c.empty())return; c[0]=c.back(); c.pop_back(); size_t i=0,n=c.size(); for(;;){size_t l=2*i+1,r=2*i+2,m=i; if(l<n&&c[m]<c[l])m=l; if(r<n&&c[m]<c[r])m=r; if(m==i)break; swap(c[i],c[m]); i=m;} }
+  const T& top()const{return c[0];} size_t size()const{return c.size();} bool empty()const{return c.empty();}
+};
+}
+#endif

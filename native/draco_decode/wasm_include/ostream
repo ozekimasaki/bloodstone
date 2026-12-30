@@ -1,0 +1,25 @@
+#ifndef BS_DRACO_OSTREAM
+#define BS_DRACO_OSTREAM
+#include <stddef.h>
+namespace std {
+struct ostream {
+  ostream& operator<<(const char*){return *this;}
+  ostream& operator<<(const void*){return *this;}
+  ostream& operator<<(int){return *this;}
+  ostream& operator<<(unsigned){return *this;}
+  ostream& operator<<(long){return *this;}
+  ostream& operator<<(unsigned long){return *this;}
+  ostream& operator<<(long long){return *this;}
+  ostream& operator<<(unsigned long long){return *this;}
+  ostream& operator<<(double){return *this;}
+  ostream& operator<<(float){return *this;}
+  ostream& operator<<(bool){return *this;}
+  ostream& operator<<(char){return *this;}
+  ostream& write(const char*,size_t){return *this;}
+  ostream& put(char){return *this;}
+  ostream& flush(){return *this;}
+  explicit operator bool()const{return true;}
+};
+inline ostream& endl(ostream&o){return o;}
+}
+#endif

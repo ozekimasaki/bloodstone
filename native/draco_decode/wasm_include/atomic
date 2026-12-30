@@ -1,0 +1,7 @@
+#ifndef BS_BASIS_ATOMIC
+#define BS_BASIS_ATOMIC
+namespace std {
+template<class T> struct atomic { T v; atomic():v(0){} atomic(T x):v(x){} T load()const{return v;} void store(T x){v=x;} T exchange(T x){T o=v;v=x;return o;} T fetch_add(T x){T o=v;v=o+x;return o;} T fetch_sub(T x){T o=v;v=o-x;return o;} bool compare_exchange_strong(T&e,T d){if(v==e){v=d;return true;}e=v;return false;} operator T()const{return v;} T operator=(T x){v=x;return x;} };
+typedef atomic<bool> atomic_bool; typedef atomic<int> atomic_int; typedef atomic<unsigned int> atomic_uint;
+}
+#endif

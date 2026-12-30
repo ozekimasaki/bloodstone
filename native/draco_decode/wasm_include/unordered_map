@@ -1,0 +1,9 @@
+#ifndef BS_DRACO_UNORDERED_MAP
+#define BS_DRACO_UNORDERED_MAP
+#include <map>
+namespace std {
+template<class K,class V,class H=hash<K>> struct unordered_map : map<K,V> {
+  using map<K,V>::map;
+};
+}
+#endif

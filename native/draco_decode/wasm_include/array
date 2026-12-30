@@ -1,0 +1,16 @@
+#ifndef BS_DRACO_ARRAY
+#define BS_DRACO_ARRAY
+#include <stddef.h>
+namespace std {
+template<class T,size_t N> struct array {
+  T d[N?N:1];
+  T& operator[](size_t i){return d[i];} const T& operator[](size_t i)const{return d[i];}
+  T& at(size_t i){return d[i];} const T& at(size_t i)const{return d[i];}
+  T* data(){return d;} const T* data()const{return d;}
+  size_t size()const{return N;} bool empty()const{return N==0;}
+  T* begin(){return d;} T* end(){return d+N;} const T* begin()const{return d;} const T* end()const{return d+N;}
+  T& front(){return d[0];} T& back(){return d[N-1];}
+  void fill(const T&v){for(size_t i=0;i<N;i++)d[i]=v;}
+};
+}
+#endif

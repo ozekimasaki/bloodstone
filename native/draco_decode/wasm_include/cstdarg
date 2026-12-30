@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CSTDARG
+#define BS_BASIS_CSTDARG
+#include <stdarg.h>
+#endif
