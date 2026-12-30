@@ -807,6 +807,12 @@ export class Renderer {
     let opaqueCount = frame[80] | 0;
     if (opaqueCount < 0) opaqueCount = 0;
     if (opaqueCount > instTotal) opaqueCount = instTotal;
+    let transCount = frame[92] | 0;
+    if (transCount < 0) transCount = 0;
+    if (opaqueCount + transCount > instTotal) transCount = instTotal - opaqueCount;
+    const transStart = opaqueCount;
+    const transEnd = opaqueCount + transCount;
+    const hasTrans = transCount > 0 && viewMode === 0;
 
     const envActive = frame[84] | 0;
     const fogMode = frame[85] | 0;
@@ -1112,12 +1118,13 @@ export class Renderer {
     const rtInfo = camRt >= 0 ? engine.rendertargetInfo(camRt) : null;
     if (rtInfo) this._ensureRt(camRt, rtInfo);
     const rtFloat = rtInfo && rtInfo.format > 0;
-    const linearOut = (postActive || rtFloat) ? 1 : 0;
+    const linearOut = (postActive || rtFloat || hasTrans) ? 1 : 0;
     this._linearOut = linearOut;
-    if (postActive) this._ensurePost(width, height);
     const sceneW = rtInfo ? rtInfo.width : width;
     const sceneH = rtInfo ? rtInfo.height : height;
-    const sceneFbo = rtInfo ? this.rtFbo[camRt] : (postActive ? this.postFbo[0] : null);
+    if (postActive) this._ensurePost(width, height);
+    if (hasTrans) { this._ensurePost(sceneW, sceneH); this._ensureSceneCopy(sceneW, sceneH); }
+    const sceneFbo = rtInfo ? this.rtFbo[camRt] : ((postActive || hasTrans) ? this.postFbo[0] : null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.viewport(0, 0, sceneW, sceneH);
 
@@ -1199,6 +1206,7 @@ export class Renderer {
     gl.uniform1fv(u.u_hemi_intensity, hemiIntensity);
     gl.uniform1i(u.u_view_mode, viewMode);
     gl.uniform1i(u.u_linear_out, linearOut);
+    gl.uniform2f(u.u_resolution, sceneW, sceneH);
     gl.uniform1f(u.u_time, time);
     gl.uniformMatrix4fv(u.u_view_proj, false, frame.subarray(32, 48));
     gl.uniform1i(u.u_env_active, envActive);
@@ -1314,6 +1322,11 @@ export class Renderer {
           let iridescence = 0;
           let iridescenceIor = 1;
           let iridescenceThickness = 0;
+          let transmission = 0;
+          let thickness = 0;
+          let attenuationDistance = 0;
+          let attenuationColor = [0, 0, 0];
+          let dispersion = 0;
           if (matIdx >= 0) {
             const moff = matBase + matIdx * MATERIAL_STRIDE;
             matKind = frame[moff] | 0;
@@ -1343,6 +1356,11 @@ export class Renderer {
             iridescence = frame[moff + 39];
             iridescenceIor = frame[moff + 40];
             iridescenceThickness = frame[moff + 42];
+            transmission = frame[moff + 51];
+            thickness = frame[moff + 52];
+            attenuationDistance = frame[moff + 53];
+            attenuationColor = [frame[moff + 54], frame[moff + 55], frame[moff + 56]];
+            dispersion = frame[moff + 50];
           }
           gl.uniform1i(u.u_mat_kind, matKind);
           gl.uniform1i(u.u_mat_flags, flags);
@@ -1370,6 +1388,11 @@ export class Renderer {
           gl.uniform1f(u.u_iridescence, iridescence);
           gl.uniform1f(u.u_iridescence_ior, iridescenceIor);
           gl.uniform1f(u.u_iridescence_thickness, iridescenceThickness);
+          gl.uniform1f(u.u_transmission, transmission);
+          gl.uniform1f(u.u_thickness, thickness);
+          gl.uniform1f(u.u_attenuation_distance, attenuationDistance);
+          gl.uniform3f(u.u_attenuation_color, attenuationColor[0], attenuationColor[1], attenuationColor[2]);
+          gl.uniform1f(u.u_dispersion, dispersion);
           bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
           bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
           bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
@@ -1384,7 +1407,16 @@ export class Renderer {
       }
     };
     pass(0, opaqueCount, false);
-    pass(opaqueCount, instTotal, true);
+    if (hasTrans) {
+      this._copySceneColor(sceneFbo, sceneW, sceneH);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+      gl.viewport(0, 0, sceneW, sceneH);
+      this._bind2D(UNIT_SCENE_COLOR, this.sceneCopyTex);
+      pass(transStart, transEnd, false);
+      pass(transEnd, instTotal, true);
+    } else {
+      pass(opaqueCount, instTotal, true);
+    }
     this._drawBatches(frame, matBase, matTotal, draws);
     this._drawSpritesPointsLines(frame, camFwdX, camFwdY, camFwdZ, camFov, width, height, draws);
 
@@ -1415,11 +1447,15 @@ export class Renderer {
       if (rtInfo.samples > 1) this._resolveRt(camRt, rtInfo);
       if (postActive) {
         this._runPost(frame, postBase, postCount, width, height, this.rtTex[camRt]);
+      } else if (hasTrans) {
+        this._presentLinearTonemap(this.rtTex[camRt], width, height);
       } else {
         this._presentRt(camRt, rtInfo, width, height);
       }
     } else if (postActive) {
       this._runPost(frame, postBase, postCount, width, height);
+    } else if (hasTrans) {
+      this._presentLinearTonemap(this.postTex[0], width, height);
     }
     gl.bindVertexArray(null);
     this.lastDraws = draws;
@@ -2049,6 +2085,62 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       if (!last) srcTex = this.postTex[dstIdx];
     }
+    gl.depthMask(true);
+  }
+
+  _ensureSceneCopy(w, h) {
+    const gl = this.gl;
+    if (this.sceneCopyW === w && this.sceneCopyH === h && this.sceneCopyFbo) return;
+    if (this.sceneCopyFbo) gl.deleteFramebuffer(this.sceneCopyFbo);
+    if (this.sceneCopyTex) gl.deleteTexture(this.sceneCopyTex);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.sceneCopyTex = tex;
+    this.sceneCopyFbo = fbo;
+    this.sceneCopyW = w;
+    this.sceneCopyH = h;
+    this._bound2D.fill(null);
+    this._activeUnit = -1;
+  }
+
+  _copySceneColor(srcFbo, w, h) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.sceneCopyFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  }
+
+  _presentLinearTonemap(tex, w, h) {
+    const gl = this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.progPost);
+    gl.uniform1i(this.uPost.u_src, 0);
+    gl.uniform2f(this.uPost.u_texel, 1 / w, 1 / h);
+    gl.uniform1i(this.uPost.u_op, 0);
+    gl.uniform1i(this.uPost.u_mode, 0);
+    gl.uniform4f(this.uPost.u_p0, 1.0, 2.2, 1.0, 0.0);
+    gl.bindVertexArray(this.emptyVao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    this._bound2D[0] = tex;
+    this._activeUnit = 0;
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthMask(true);
   }
 
