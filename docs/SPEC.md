@@ -1005,7 +1005,8 @@ All words are 32-bit `f32`. Integers are stored as exactly representable values.
 | 86 | bg_mode (mirror) |
 | 87..90 | Core-computed shadow-input hash (FNV-1a, two seeds split into 16-bit halves; camera excluded). Hosts compare these 4 words to decide shadow-cache hits. |
 | 91 | HDR flag (1 if any used RT has a float format, else 0) |
-| 92..95 | Reserved. 0 |
+| 92 | transmissive_count (instances with material transmission > 0; M10b) |
+| 93..95 | Reserved. 0 |
 | 96..127 | Section table (16 offset/count pairs; table below) |
 
 Section table:
@@ -1065,7 +1066,7 @@ Writes `mat_count` (max 256) items in material-number order. Content is the same
 
 #### 6.5.4 Instance (32 words each, from word 17280)
 
-Writes up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and `(entity_layer & camera layer mask) != 0`. Groups are excluded. Order: opaque (no BLEND flag) first in original ascending-entity order, then transparent (BLEND flag) in descending view depth `dot(pos - eye, forward)` (ties by ascending entity). Header 80/81 hold the respective counts.
+Writes up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and `(entity_layer & camera layer mask) != 0`. Groups are excluded. Order: opaque (no BLEND flag, transmission 0) first in original ascending-entity order, then transmissive (transmission > 0, no BLEND) in original order, then transparent (BLEND flag) in descending view depth `dot(pos - eye, forward)` (ties by ascending entity). Header 80/81/92 hold the opaque/transparent/transmissive counts.
 
 | Relative word | Content |
 | --- | --- |
