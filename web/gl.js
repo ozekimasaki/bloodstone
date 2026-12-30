@@ -22,6 +22,7 @@ const SHADER_FILES = [
 const SHADOW_SIZE = 2048;
 const POINT_SHADOW_SIZE = 1024;
 const SHADOW_FACES = 6;
+const CSM_FACES = 4;
 const VERTEX_STRIDE = 64;
 const ZERO_MORPH_WEIGHTS = new Float32Array(8);
 const SELECTION_COLOR = [0.30, 0.90, 1.00];
@@ -487,7 +488,7 @@ export class Renderer {
   _ensureShadowSlot(slot, type) {
     const gl = this.gl;
     const size = type === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
-    const layers = type === 1 ? SHADOW_FACES : 1;
+    const layers = type === 1 ? SHADOW_FACES : (type === 2 ? CSM_FACES : 1);
     const cur = this._shadowAlloc[slot];
     if (cur && cur.size === size && cur.layers === layers) {
       return;
@@ -875,7 +876,7 @@ export class Renderer {
       shadowMeta[s * 4 + 1] = frame[soff + 104];
       shadowMeta[s * 4 + 2] = frame[soff + 105];
       shadowMeta[s * 4 + 3] = frame[soff + 106];
-      const faces = type === 1 ? SHADOW_FACES : 1;
+      const faces = type === 1 ? SHADOW_FACES : (type === 2 ? CSM_FACES : 1);
       for (let f = 0; f < faces; f++) {
         for (let k = 0; k < 16; k++) shadowVp[(s * SHADOW_FACES + f) * 16 + k] = frame[soff + 8 + f * 16 + k];
       }
@@ -906,7 +907,7 @@ export class Renderer {
         for (let s = 0; s < shadowTotal; s++) {
           const soff = shadowBase + s * SHADOW_STRIDE;
           const stype = shadowType[s];
-          const faces = stype === 1 ? SHADOW_FACES : 1;
+          const faces = stype === 1 ? SHADOW_FACES : (stype === 2 ? CSM_FACES : 1);
           const ssize = stype === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo[s]);
           gl.viewport(0, 0, ssize, ssize);
@@ -1085,6 +1086,7 @@ export class Renderer {
     gl.uniformMatrix4fv(u.u_shadow_vp, false, shadowVp);
     gl.uniform4fv(u.u_shadow_texel, shadowTexel);
     gl.uniform4fv(u.u_shadow_meta, shadowMeta);
+    this._uploadCsm(u, frame, camFwdX, camFwdY, camFwdZ);
     gl.uniform1i(u.u_shadow_map0, UNIT_SHADOW0);
     gl.uniform1i(u.u_shadow_map1, UNIT_SHADOW1);
     gl.uniform1i(u.u_shadow_map2, UNIT_SHADOW2);
@@ -1461,6 +1463,22 @@ export class Renderer {
     return wantBlend;
   }
 
+  _uploadCsm(u, frame, fx, fy, fz) {
+    const gl = this.gl;
+    const shadowBase = frame[102] | 0;
+    const shadowTotal = Math.min(frame[103] | 0, MAX_SHADOWS);
+    const splits = [0, 0, 0, 0];
+    for (let s = 0; s < shadowTotal; s++) {
+      const soff = shadowBase + s * SHADOW_STRIDE;
+      if ((frame[soff + 5] | 0) === 2) {
+        for (let k = 0; k < 4; k++) splits[k] = frame[soff + 104 + k];
+        break;
+      }
+    }
+    gl.uniform4f(u.u_csm_splits, splits[0], splits[1], splits[2], splits[3]);
+    gl.uniform3f(u.u_csm_cam_fwd, fx, fy, fz);
+  }
+
   _setFrameUniforms(u, frame, width, height) {
     const gl = this.gl;
     const lightBase = frame[96] | 0;
@@ -1478,6 +1496,8 @@ export class Renderer {
     gl.uniformMatrix4fv(u.u_shadow_vp, false, vp);
     gl.uniform4fv(u.u_shadow_texel, texel);
     gl.uniform4fv(u.u_shadow_meta, meta);
+    const ci = this.engine.cameraInfo(this.engine.cameraActive());
+    this._uploadCsm(u, frame, ci ? ci[14] : 0, ci ? ci[15] : 0, ci ? ci[16] : -1);
     const dirDir = this._dirDir, dirColor = this._dirColor, dirIntensity = this._dirIntensity, dirShadow = this._dirShadow;
     const pointPos = this._pointPos, pointColor = this._pointColor, pointIntensity = this._pointIntensity, pointRange = this._pointRange, pointShadow = this._pointShadow;
     const spotPos = this._spotPos, spotDir = this._spotDir, spotColor = this._spotColor, spotIntensity = this._spotIntensity, spotRange = this._spotRange, spotInner = this._spotInner, spotOuter = this._spotOuter, spotShadow = this._spotShadow;

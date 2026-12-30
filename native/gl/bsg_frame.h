@@ -25,6 +25,7 @@ enum {
     BSG_SHADOW_SIZE = 2048,
     BSG_POINT_SHADOW_SIZE = 1024,
     BSG_SHADOW_FACES = 6,
+    BSG_CSM_FACES = 4,
 };
 
 enum {

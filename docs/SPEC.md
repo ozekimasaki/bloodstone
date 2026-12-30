@@ -1072,13 +1072,13 @@ In emission order, assigns up to 4 slots (`MAX_SHADOWS`) to lights with the `cas
 | 2 | texel_y (same) |
 | 3 | normal_bias (0.02 m) |
 | 4 | depth_bias (0.0015, depth [0, 1] basis) |
-| 5 | shadow type (0 single-face directional/spot, 1 point cube) |
-| 6 | face count (1 or 6) |
+| 5 | shadow type (0 single-face directional/spot, 1 point cube, 2 CSM) |
+| 6 | face count (1, 6 point, or 4 CSM) |
 | 7 | Reserved. 0 |
 | 8..23 | face 0 shadow_view_proj (16 words, column-major) |
 | 24..103 | faces 1..5 shadow_view_proj (5 × 16 words; point only) |
-| 104..106 | point light position x, y, z (point only) |
-| 107 | point range (point only) |
+| 104..106 | point light position x, y, z (point only); CSM cascade far splits 0..2 |
+| 107 | point range (point only); CSM cascade far split 3 |
 | 108..127 | Reserved. 0 |
 
 How shadow matrices are built:
@@ -1086,6 +1086,7 @@ How shadow matrices are built:
 - Directional: `d` is the unit direction toward the light. Focus is (0, 0.5, 0), light position is `focus + d * 30`. Target is the focus. Up is (0, 0, 1) when `|d.x| < 0.0001` and `|d.z| < 0.0001`, else (0, 1, 0). Product of `look_at_rh(light_pos, focus, up)` and `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)`.
 - Spot: position `p`, illumination direction `d` ((0, -1, 0) if zero), target `p + d * 10`. Up is (0, 0, 1) when `|d.y| > 0.999`, else (0, 1, 0). range below 0.2 becomes 0.2; outer cosine clamped to [0.001, 1]; `fov = 2 * acos(outer)`; product of `perspective_rh_zo/no(fov, 1.0, 0.1, range)` and `look_at_rh(p, target, up)`.
 - Point: position `p`, range clamped ≥ 0.2. For each of the 6 face directions `fd` with face up `fu` (+X:(0,-1,0), -X:(0,-1,0), +Y:(0,0,1), -Y:(0,0,-1), +Z:(0,-1,0), -Z:(0,-1,0)), product of `perspective_rh_zo/no(π/2, 1.0, 0.1, range)` and `look_at_rh(p, p + fd, fu)`. The fragment shader selects the face by the major axis of `world_pos - p` and samples the corresponding array layer; this face-select + UV math is identical across GLSL/MSL.
+- CSM (directional with `cascades` ≥ 4): 4 cascades over uniform camera near/far splits. Each cascade fits a bounding sphere of its camera-frustum segment (center `eye + forward * (nc+fc)/2`, radius = max corner distance); ortho half-size = radius, light position `center + d * 2*radius`, far `4*radius`. The 4 cascade VPs occupy faces 0..3 and the far splits occupy words 104..107. The fragment shader selects the cascade by view depth `dot(world_pos - eye, forward)` and blends across a 10% zone at each split boundary. Because cascade VPs depend on the camera, the shadow hash (which hashes the VPs) naturally invalidates on camera motion only when CSM is active.
 
 Per `clip_zero_to_one`, use `no` (-1..1) when 0 and `zo` (0..1) when 1.
 

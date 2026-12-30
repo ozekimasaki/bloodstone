@@ -113,20 +113,76 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
                 let mut_svp = math.Mat4.IDENTITY
                 if kind == 0 {
                     let d = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
-                    let focus = math.Vec3.new(0.0, 0.5, 0.0)
-                    let light_pos = focus.add(d.scale(30.0))
                     let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
                     if std.f32.abs(d.x) < 0.0001 && std.f32.abs(d.z) < 0.0001 {
                         mut_up = math.Vec3.new(0.0, 0.0, 1.0)
                     }
-                    let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
-                    let mut_sp = math.Mat4.IDENTITY
-                    if clip_zero_to_one != 0u32 {
-                        mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                    if mut_ls[base + 11] >= 4.0 {
+                        out[sb + 5] = 2.0
+                        out[sb + 6] = 4.0
+                        let cs = w.cam_active_slot()
+                        let eye = w.cam_eye()
+                        let fwd = w.cam_forward()
+                        let right = w.cam_right()
+                        let up = w.cam_up()
+                        let near = w.cam_near[cs]
+                        let far = w.cam_far[cs]
+                        let aspect = wf / hf
+                        let tanh = std.f32.tan(w.cam_fov[cs] * 0.5)
+                        let mut_splits: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+                        for i in 0..5u64 {
+                            mut_splits[i] = near + (far - near) * (i.to_f32() / 4.0)
+                        }
+                        let mut_c: u64 = 0
+                        while mut_c < 4u64 {
+                            let nc = mut_splits[mut_c]
+                            let fc = mut_splits[mut_c + 1u64]
+                            let center = eye.add(fwd.scale((nc + fc) * 0.5))
+                            let mut_radius: f32 = 0.0
+                            let mut_ti: u64 = 0
+                            while mut_ti < 2u64 {
+                                let t = if mut_ti == 0u64 { nc } else { fc }
+                                let hh = t * tanh
+                                let hw = hh * aspect
+                                let mut_si: u64 = 0
+                                while mut_si < 4u64 {
+                                    let sx = if mut_si == 0u64 || mut_si == 1u64 { 1.0 } else { -1.0 }
+                                    let sy = if mut_si == 0u64 || mut_si == 2u64 { 1.0 } else { -1.0 }
+                                    let corner = eye.add(fwd.scale(t)).add(right.scale(hw * sx)).add(up.scale(hh * sy))
+                                    let dist = corner.sub(center).length()
+                                    if dist > mut_radius { mut_radius = dist }
+                                    mut_si += 1u64
+                                }
+                                mut_ti += 1u64
+                            }
+                            if mut_radius < 0.1 { mut_radius = 0.1 }
+                            let lpos = center.add(d.scale(mut_radius * 2.0))
+                            let sv = math.Mat4.look_at_rh(lpos, center, mut_up)
+                            let mut_sp = math.Mat4.IDENTITY
+                            if clip_zero_to_one != 0u32 {
+                                mut_sp = math.Mat4.orthographic_rh_zo(-mut_radius, mut_radius, -mut_radius, mut_radius, 0.1, mut_radius * 4.0)
+                            } else {
+                                mut_sp = math.Mat4.orthographic_rh_no(-mut_radius, mut_radius, -mut_radius, mut_radius, 0.1, mut_radius * 4.0)
+                            }
+                            let vp = math.Mat4.mul(mut_sp, sv)
+                            mat4_write(vp, mut out, sb + 8u64 + mut_c * 16u64)
+                            if mut_c == 0u64 { mut_svp = vp }
+                            out[sb + 104u64 + mut_c] = mut_splits[mut_c + 1u64]
+                            mut_c += 1u64
+                        }
                     } else {
-                        mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                        let focus = math.Vec3.new(0.0, 0.5, 0.0)
+                        let light_pos = focus.add(d.scale(30.0))
+                        let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
+                        let mut_sp = math.Mat4.IDENTITY
+                        if clip_zero_to_one != 0u32 {
+                            mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                        } else {
+                            mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                        }
+                        mut_svp = math.Mat4.mul(mut_sp, sv)
+                        mat4_write(mut_svp, mut out, sb + 8u64)
                     }
-                    mut_svp = math.Mat4.mul(mut_sp, sv)
                 } else {
                     let lp = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
                     let mut_d = math.Vec3.new(mut_ls[base + 11], mut_ls[base + 12], mut_ls[base + 13]).normalize_or_zero()

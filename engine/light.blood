@@ -27,6 +27,9 @@ pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
         let len = mut_d.length()
         if len > 1.0e-8 { mut_v = mut_d.scale(1.0 / len) }
         if muts[9] != 0.0 { mut_shadow = 1.0 }
+        let mut_csm = muts[16]
+        if muts[11] > mut_csm { mut_csm = muts[11] }
+        if mut_csm >= 4.0 { mut_aux = math.Vec3.new(4.0, 0.0, 0.0) }
     } else if kind == 1 {
         mut_v = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
         if !(muts[8] > 0.0) { return BS_ERR_RANGE }

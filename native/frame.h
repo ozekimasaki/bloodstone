@@ -26,6 +26,7 @@ enum {
     BS_SHADOW_SIZE = 2048,
     BS_POINT_SHADOW_SIZE = 1024,
     BS_SHADOW_FACES = 6,
+    BS_CSM_FACES = 4,
 };
 
 // ヘッダの語番号（SPEC 6.5.1）
@@ -275,7 +276,9 @@ typedef struct {
     simd_float4 u_shadow_info_t;          // x: シャドウ数, y: 表示モード
     simd_float4 u_shadow_texel_t[4];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
     simd_float4 u_shadow_vp_t[4][6][4];   // [スロット][face][列]
-    simd_float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point), yzw: 光源位置
+    simd_float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point/2 CSM), yzw: 光源位置
+    simd_float4 u_csm_splits_t;           // 4 カスケードの far 分割距離
+    simd_float4 u_csm_cam_fwd_t;          // xyz: カメラ前方
     simd_float4 u_dir_count_t;            // x: 平行光数
     simd_float4 u_dir_direction_t[4];     // xyz: 向き（光源へ）, w: シャドウスロット + 1（0 = なし）
     simd_float4 u_dir_color_t[4];         // xyz: 色, w: 強度
@@ -311,7 +314,7 @@ _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms siz
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 _Static_assert(sizeof(SkyFragmentUniforms) == 112, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFrameUniforms) == 2976, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 3008, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 _Static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");
 _Static_assert(sizeof(PointUniforms) == 96, "PointUniforms size mismatch");

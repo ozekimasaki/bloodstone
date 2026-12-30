@@ -962,7 +962,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
 
 - (void)ensureShadowSlot:(int)s type:(int)type {
     int size = type == 1 ? BS_POINT_SHADOW_SIZE : BS_SHADOW_SIZE;
-    int layers = type == 1 ? BS_SHADOW_FACES : 1;
+    int layers = type == 1 ? BS_SHADOW_FACES : (type == 2 ? BS_CSM_FACES : 1);
     if (_shadowTexture[s] && _shadowAllocSize[s] == size && _shadowAllocLayers[s] == layers) {
         return;
     }
@@ -1020,7 +1020,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     for (int s = 0; s < shadowCount; s++) {
         const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
         int stype = (int)sh[BS_SHADOW_TYPE];
-        int faces = stype == 1 ? BS_SHADOW_FACES : 1;
+        int faces = stype == 1 ? BS_SHADOW_FACES : (stype == 2 ? BS_CSM_FACES : 1);
         int ssize = stype == 1 ? BS_POINT_SHADOW_SIZE : BS_SHADOW_SIZE;
         [self ensureShadowSlot:s type:stype];
         for (int f = 0; f < faces; f++) {
@@ -1195,7 +1195,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         u.u_shadow_texel_t[s] = simd_make_float4(sh[BS_SHADOW_TEXEL_X], sh[BS_SHADOW_TEXEL_Y],
                                                  sh[BS_SHADOW_NORMAL_BIAS], sh[BS_SHADOW_DEPTH_BIAS]);
         int stype = (int)sh[BS_SHADOW_TYPE];
-        int faces = stype == 1 ? BS_SHADOW_FACES : 1;
+        int faces = stype == 1 ? BS_SHADOW_FACES : (stype == 2 ? BS_CSM_FACES : 1);
         u.u_shadow_meta_t[s] = simd_make_float4((float)stype, sh[BS_SHADOW_POS_X], sh[BS_SHADOW_POS_Y], sh[BS_SHADOW_POS_Z]);
         for (int f = 0; f < faces; f++) {
             for (int k = 0; k < 4; k++) {
@@ -1203,6 +1203,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                 u.u_shadow_vp_t[s][f][k] = simd_make_float4(c[0], c[1], c[2], c[3]);
             }
         }
+        if (stype == 2) {
+            u.u_csm_splits_t = simd_make_float4(sh[BS_SHADOW_POS_X], sh[BS_SHADOW_POS_Y], sh[BS_SHADOW_POS_Z], sh[BS_SHADOW_RANGE]);
+        }
+    }
+    {
+        float csmCam[20];
+        memset(csmCam, 0, sizeof(csmCam));
+        bs_camera_info(world, (int32_t)bs_camera_active(world), csmCam, 20);
+        u.u_csm_cam_fwd_t = simd_make_float4(csmCam[14], csmCam[15], csmCam[16], 0.0f);
     }
     int dirCount = 0;
     int pointCount = 0;

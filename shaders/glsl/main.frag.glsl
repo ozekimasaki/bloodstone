@@ -47,6 +47,8 @@ uniform int u_shadow_count;
 uniform mat4 u_shadow_vp[24];
 uniform vec4 u_shadow_texel[4];
 uniform vec4 u_shadow_meta[4];
+uniform vec4 u_csm_splits;
+uniform vec3 u_csm_cam_fwd;
 uniform sampler2DArray u_shadow_map0;
 uniform sampler2DArray u_shadow_map1;
 uniform sampler2DArray u_shadow_map2;
@@ -148,11 +150,8 @@ float sample_shadow(int slot, vec2 uv, float layer) {
     return texture(u_shadow_map3, vec3(uv, layer)).r;
 }
 
-float eval_shadow(int slot, vec3 world_pos, vec3 N) {
-    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
-        return 1.0;
-    }
-    mat4 svp = u_shadow_vp[slot * 6];
+float shadow_pcf(int slot, int face, vec3 world_pos, vec3 N) {
+    mat4 svp = u_shadow_vp[slot * 6 + face];
     vec4 texel = u_shadow_texel[slot];
     vec4 sp = svp * vec4(world_pos + N * texel.z, 1.0);
     vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
@@ -163,11 +162,37 @@ float eval_shadow(int slot, vec3 world_pos, vec3 N) {
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
             vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * texel.xy;
-            float stored = sample_shadow(slot, sample_uv, 0.0);
+            float stored = sample_shadow(slot, sample_uv, float(face));
             sum += (stored + texel.w < uvz.z) ? 0.0 : 1.0;
         }
     }
     return sum / 9.0;
+}
+
+float eval_shadow(int slot, vec3 world_pos, vec3 N) {
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
+        return 1.0;
+    }
+    int type = int(u_shadow_meta[slot].x);
+    if (type == 2) {
+        float depth = dot(world_pos - u_camera_pos, u_csm_cam_fwd);
+        int c = 3;
+        for (int i = 0; i < 4; i++) {
+            if (depth < u_csm_splits[i]) { c = i; break; }
+        }
+        float s = shadow_pcf(slot, c, world_pos, N);
+        if (c < 3) {
+            float lo = c == 0 ? 0.0 : u_csm_splits[c - 1];
+            float hi = u_csm_splits[c];
+            float zone = (hi - lo) * 0.1;
+            if (zone > 0.0 && depth > hi - zone) {
+                float t = clamp((depth - (hi - zone)) / zone, 0.0, 1.0);
+                s = mix(s, shadow_pcf(slot, c + 1, world_pos, N), t);
+            }
+        }
+        return s;
+    }
+    return shadow_pcf(slot, 0, world_pos, N);
 }
 
 float eval_point_shadow(int slot, vec3 world_pos, vec3 N, vec3 light_pos) {

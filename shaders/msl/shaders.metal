@@ -89,7 +89,9 @@ struct MainFrameUniforms {
     float4 u_shadow_info_t;          // x: シャドウ数, y: 表示モード
     float4 u_shadow_texel_t[4];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
     float4 u_shadow_vp_t[4][6][4];   // [スロット][face][列]
-    float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point), yzw: 光源位置
+    float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point/2 CSM), yzw: 光源位置
+    float4 u_csm_splits_t;           // 4 カスケードの far 分割距離
+    float4 u_csm_cam_fwd_t;          // xyz: カメラ前方
     float4 u_dir_count_t;            // x: 平行光数
     float4 u_dir_direction_t[4];     // xyz: 向き（光源へ）, w: シャドウスロット + 1（0 = なし）
     float4 u_dir_color_t[4];         // xyz: 色, w: 強度
@@ -111,7 +113,7 @@ struct MainFrameUniforms {
     float4 u_fog_color_t;            // xyz: fog 色（リニア）
     float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
 };
-static_assert(sizeof(MainFrameUniforms) == 2976, "MainFrameUniforms size mismatch");
+static_assert(sizeof(MainFrameUniforms) == 3008, "MainFrameUniforms size mismatch");
 
 struct MainInstanceUniforms {
     float4 u_base_color_t;
@@ -392,14 +394,10 @@ static inline float sample_shadow_arr(int slot, float2 uv, uint layer,
     return m3.sample(s, uv, layer);
 }
 
-static inline float eval_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N,
-                                depth2d_array<float> m0, depth2d_array<float> m1,
-                                depth2d_array<float> m2, depth2d_array<float> m3) {
-    int u_shadow_count = int(U.u_shadow_info_t.x);
-    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
-        return 1.0;
-    }
-    float4x4 vp = float4x4(U.u_shadow_vp_t[slot][0][0], U.u_shadow_vp_t[slot][0][1], U.u_shadow_vp_t[slot][0][2], U.u_shadow_vp_t[slot][0][3]);
+static inline float shadow_pcf(constant MainFrameUniforms &U, int slot, int face, float3 world_pos, float3 N,
+                               depth2d_array<float> m0, depth2d_array<float> m1,
+                               depth2d_array<float> m2, depth2d_array<float> m3) {
+    float4x4 vp = float4x4(U.u_shadow_vp_t[slot][face][0], U.u_shadow_vp_t[slot][face][1], U.u_shadow_vp_t[slot][face][2], U.u_shadow_vp_t[slot][face][3]);
     float4 texel = U.u_shadow_texel_t[slot];
     float4 sp = vp * float4(world_pos + N * texel.z, 1.0);
     float2 uv = sp.xy / sp.w * 0.5 + 0.5;
@@ -411,11 +409,40 @@ static inline float eval_shadow(constant MainFrameUniforms &U, int slot, float3 
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
             float2 suv = float2(uv.x, 1.0 - uv.y) + float2(float(dx), float(dy)) * texel.xy;
-            float stored = sample_shadow_arr(slot, suv, 0, m0, m1, m2, m3);
+            float stored = sample_shadow_arr(slot, suv, uint(face), m0, m1, m2, m3);
             sum += (stored + texel.w < z) ? 0.0 : 1.0;
         }
     }
     return sum / 9.0;
+}
+
+static inline float eval_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N,
+                                depth2d_array<float> m0, depth2d_array<float> m1,
+                                depth2d_array<float> m2, depth2d_array<float> m3) {
+    int u_shadow_count = int(U.u_shadow_info_t.x);
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
+        return 1.0;
+    }
+    int type = int(U.u_shadow_meta_t[slot].x);
+    if (type == 2) {
+        float depth = dot(world_pos - U.u_camera_pos_t.xyz, U.u_csm_cam_fwd_t.xyz);
+        int c = 3;
+        for (int i = 0; i < 4; i++) {
+            if (depth < U.u_csm_splits_t[i]) { c = i; break; }
+        }
+        float s = shadow_pcf(U, slot, c, world_pos, N, m0, m1, m2, m3);
+        if (c < 3) {
+            float lo = c == 0 ? 0.0 : U.u_csm_splits_t[c - 1];
+            float hi = U.u_csm_splits_t[c];
+            float zone = (hi - lo) * 0.1;
+            if (zone > 0.0 && depth > hi - zone) {
+                float t = clamp((depth - (hi - zone)) / zone, 0.0, 1.0);
+                s = mix(s, shadow_pcf(U, slot, c + 1, world_pos, N, m0, m1, m2, m3), t);
+            }
+        }
+        return s;
+    }
+    return shadow_pcf(U, slot, 0, world_pos, N, m0, m1, m2, m3);
 }
 
 static inline float eval_point_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N, float3 light_pos,

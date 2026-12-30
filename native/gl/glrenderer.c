@@ -80,6 +80,8 @@ typedef struct {
     GLint shadow_map2;
     GLint shadow_map3;
     GLint shadow_meta;
+    GLint csm_splits;
+    GLint csm_cam_fwd;
     GLint dir_count;
     GLint dir_direction;
     GLint dir_color;
@@ -198,6 +200,7 @@ struct BsGlRenderer {
     GLuint shadow_fbo[BSG_FRAME_MAX_SHADOWS];
     int shadow_alloc_size[BSG_FRAME_MAX_SHADOWS];
     int shadow_alloc_layers[BSG_FRAME_MAX_SHADOWS];
+    float cam_fwd[3];
 
     GLuint target_fbo;
     GLuint target_tex;
@@ -493,6 +496,8 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->shadow_map2 = uloc(prog, "u_shadow_map2");
     m->shadow_map3 = uloc(prog, "u_shadow_map3");
     m->shadow_meta = uloc(prog, "u_shadow_meta");
+    m->csm_splits = uloc(prog, "u_csm_splits");
+    m->csm_cam_fwd = uloc(prog, "u_csm_cam_fwd");
     m->dir_count = uloc(prog, "u_dir_count");
     m->dir_direction = uloc(prog, "u_dir_direction");
     m->dir_color = uloc(prog, "u_dir_color");
@@ -555,7 +560,7 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
 
 static void bsg_ensure_shadow_slot(BsGlRenderer *r, int s, int type) {
     int size = type == 1 ? BSG_POINT_SHADOW_SIZE : BSG_SHADOW_SIZE;
-    int layers = type == 1 ? BSG_SHADOW_FACES : 1;
+    int layers = type == 1 ? BSG_SHADOW_FACES : (type == 2 ? BSG_CSM_FACES : 1);
     if (r->shadow_tex[s] && r->shadow_alloc_size[s] == size && r->shadow_alloc_layers[s] == layers) {
         return;
     }
@@ -1643,6 +1648,22 @@ static void present_rt(BsGlRenderer *r, int slot, const float *info, int w, int 
 }
 
 
+static void bsg_upload_csm(BsGlRenderer *r, MainUniforms *u, const float *frame) {
+    int shadow_base = (int)frame[102];
+    int shadow_count = (int)frame[103];
+    if (shadow_count > BSG_FRAME_MAX_SHADOWS) shadow_count = BSG_FRAME_MAX_SHADOWS;
+    float splits[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (int s = 0; s < shadow_count; s++) {
+        int soff = shadow_base + s * BSG_FRAME_SHADOW_STRIDE;
+        if ((int)frame[soff + BSG_SHADOW_TYPE] == 2) {
+            for (int k = 0; k < 4; k++) splits[k] = frame[soff + BSG_SHADOW_POS_X + k];
+            break;
+        }
+    }
+    glUniform4f(u->csm_splits, splits[0], splits[1], splits[2], splits[3]);
+    glUniform3f(u->csm_cam_fwd, r->cam_fwd[0], r->cam_fwd[1], r->cam_fwd[2]);
+}
+
 static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int width, int height) {
     int light_base = (int)frame[BSG_HDR_SECTION_TABLE + 0];
     int light_count = (int)frame[BSG_HDR_SECTION_TABLE + 1];
@@ -1669,7 +1690,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
         meta[s * 4 + 1] = frame[soff + BSG_SHADOW_POS_X];
         meta[s * 4 + 2] = frame[soff + BSG_SHADOW_POS_Y];
         meta[s * 4 + 3] = frame[soff + BSG_SHADOW_POS_Z];
-        int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+        int faces = stype == 1 ? BSG_SHADOW_FACES : (stype == 2 ? BSG_CSM_FACES : 1);
         for (int f = 0; f < faces; f++) {
             for (int k = 0; k < 16; k++) vp[(s * BSG_SHADOW_FACES + f) * 16 + k] = frame[soff + 8 + f * 16 + k];
         }
@@ -1677,6 +1698,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
     glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES, GL_FALSE, vp);
     glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, texel);
     glUniform4fv(u->shadow_meta, BSG_FRAME_MAX_SHADOWS, meta);
+    bsg_upload_csm(r, u, frame);
     float dir_dir[12], dir_col[12], dir_int[4]; int dir_sh[4];
     float pt_pos[24], pt_col[24], pt_int[8], pt_range[8]; int pt_sh[8];
     float sp_pos[24], sp_dir[24], sp_col[24], sp_int[8], sp_range[8], sp_inner[8], sp_outer[8]; int sp_sh[8];
@@ -1998,6 +2020,9 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     float cam_info[20];
     memset(cam_info, 0, sizeof(cam_info));
     bs_api.camera_info(world, (int32_t)bs_api.camera_active(world), cam_info, 20);
+    r->cam_fwd[0] = cam_info[14];
+    r->cam_fwd[1] = cam_info[15];
+    r->cam_fwd[2] = cam_info[16];
 
     float dir_dir[4 * 3], dir_col[4 * 3], dir_int[4];
     int dir_shadow[4];
@@ -2095,7 +2120,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         shadow_meta[s * 4 + 1] = frame[soff + BSG_SHADOW_POS_X];
         shadow_meta[s * 4 + 2] = frame[soff + BSG_SHADOW_POS_Y];
         shadow_meta[s * 4 + 3] = frame[soff + BSG_SHADOW_POS_Z];
-        int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+        int faces = stype == 1 ? BSG_SHADOW_FACES : (stype == 2 ? BSG_CSM_FACES : 1);
         for (int f = 0; f < faces; f++) {
             for (int k = 0; k < 16; k++) {
                 shadow_vp[(s * BSG_SHADOW_FACES + f) * 16 + k] = frame[soff + BSG_SHADOW_VIEW_PROJ + f * 16 + k];
@@ -2119,7 +2144,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             r->shadow_passes++;
             for (int s = 0; s < shadow_count; s++) {
                 int stype = shadow_type[s];
-                int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+                int faces = stype == 1 ? BSG_SHADOW_FACES : (stype == 2 ? BSG_CSM_FACES : 1);
                 int ssize = stype == 1 ? BSG_POINT_SHADOW_SIZE : BSG_SHADOW_SIZE;
                 glBindFramebuffer(GL_FRAMEBUFFER, r->shadow_fbo[s]);
                 glViewport(0, 0, ssize, ssize);
@@ -2278,6 +2303,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES, GL_FALSE, shadow_vp);
     glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, shadow_texel);
     glUniform4fv(u->shadow_meta, BSG_FRAME_MAX_SHADOWS, shadow_meta);
+    bsg_upload_csm(r, u, frame);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[0]);
     glUniform1i(u->shadow_map0, 0);

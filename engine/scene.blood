@@ -781,6 +781,7 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
     let mut_layer: i32 = 0
     let mut_inner: f32 = 0.5
     let mut_outer: f32 = 0.7
+    let mut_cascades: f32 = 0.0
     let mut_ground: [f32; 3] = [0.25, 0.25, 0.25]
     let mut_spot_dir: [f32; 3] = [0.0, -1.0, 0.0]
     let mut_kb: [u8; 128] = [0u8; 128]
@@ -863,6 +864,11 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
                 if seen_dup(mut mut_seen, 2048u32) { return BS_ERR_FORMAT.to_i64() }
                 mut_nx = json_read_f32_array(src, vp, mut mut_ground, 3)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            } else if key_is(mut_kb, kr.val, "cascades") {
+                if seen_dup(mut mut_seen, 4096u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_number(src, vp, mut mut_t1)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_cascades = mut_t1[0]
             } else {
                 mut_nx = json_skip_value(src, vp, 4, 32)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -917,6 +923,9 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
         mut_spec[13] = mut_spot_dir[2]
         mut_spec[14] = mut_inner
         mut_spec[15] = mut_outer
+    }
+    if mut_kind == 0 {
+        mut_spec[16] = mut_cascades
     }
     let tmp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let rc = light_prepare(mut_spec, mut tmp)
@@ -2793,7 +2802,8 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             wr_f32(mut wr, mut out, v.y)
             wr_put(mut wr, mut out, ",")
             wr_f32(mut wr, mut out, v.z)
-            wr_put(mut wr, mut out, "]")
+            wr_put(mut wr, mut out, "],\"cascades\":")
+            wr_f32(mut wr, mut out, w.light_aux[i].x)
         } else if kd == 1u8 {
             wr_put(mut wr, mut out, "point\",\"position\":[")
             wr_f32(mut wr, mut out, v.x)
