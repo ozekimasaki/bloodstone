@@ -447,6 +447,9 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dummyWeightsBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(4), gl.STATIC_DRAW);
     this.paletteTex = [];
+    this.paletteRec = [];
+    this.paletteUploads = 0;
+    this._palRev = { ar: -1, sr: -1, cr: -1 };
     this.morphTex = [];
     this.skinRevision = -1;
     this.morphRevision = -1;
@@ -1466,6 +1469,7 @@ export class Renderer {
     const skinRev = engine.skinRevision();
     const morphRev = engine.morphRevision();
     const meshRev = engine.meshRevision();
+    this._palRev = { ar: engine.animRevision(), sr: skinRev, cr: engine.sceneRevision() };
     if (skinRev !== this.skinRevision || meshRev !== this.meshRevisionSkin) {
       this.skinRevision = skinRev;
       this.meshRevisionSkin = meshRev;
@@ -1549,19 +1553,31 @@ export class Renderer {
     const engine = this.engine;
     const info = engine.skinInfo(skin);
     if (!info) return this.whiteTex;
+    const rev = this._palRev;
+    const rec = this.paletteRec[skin];
+    let tex = this.paletteTex[skin];
+    if (tex && rec && rec.ar === rev.ar && rec.sr === rev.sr && rec.cr === rev.cr && rec.joints === info.jointCount) {
+      this._bind2D(UNIT_PALETTE, tex);
+      return tex;
+    }
     const pal = engine.skinPalette(skin);
     if (!pal) return this.whiteTex;
-    let tex = this.paletteTex[skin];
     if (!tex) {
       tex = gl.createTexture();
       this.paletteTex[skin] = tex;
     }
     this._bind2D(UNIT_PALETTE, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, info.jointCount * 4, 1, 0, gl.RGBA, gl.FLOAT, pal);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (rec && rec.joints === info.jointCount) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, info.jointCount * 4, 1, gl.RGBA, gl.FLOAT, pal);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, info.jointCount * 4, 1, 0, gl.RGBA, gl.FLOAT, pal);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    this.paletteRec[skin] = { ar: rev.ar, sr: rev.sr, cr: rev.cr, joints: info.jointCount };
+    this.paletteUploads++;
     return tex;
   }
 

@@ -1004,6 +1004,38 @@ check(
   m4,
 );
 
+// ---- 8b. M4: 静止スキンシーンのパレットアップロードは 0、再生で再アップロード ----
+
+const m4b = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  // section 8 のスキン + モーフシーンが paused で残っている
+  for (let i = 0; i < 3; i++) renderer.render(-1);
+  const before = renderer.paletteUploads;
+  for (let i = 0; i < 30; i++) {
+    eng.buildFrameView(1440, 900, false);
+    renderer.render(-1);
+  }
+  const staticUploads = renderer.paletteUploads - before;
+  const pl = 0;
+  eng.animPause(pl, 0);
+  eng.animSetTime(pl, 0);
+  eng.animUpdate(1 / 60);
+  eng.buildFrameView(1440, 900, false);
+  renderer.render(-1);
+  const playingUploads = renderer.paletteUploads - before - staticUploads;
+  eng.animPause(pl, 1);
+  return { staticUploads, playingUploads, skins: eng.skinCount() };
+});
+summary.m4b = m4b;
+console.log(`m4 palette gate: staticUploads=${m4b.staticUploads} playingUploads=${m4b.playingUploads}`);
+check(
+  "8b. 静止スキンシーンはパレット再アップロード 0、アニメーション変化で再アップロード",
+  m4b.skins === 1 && m4b.staticUploads === 0 && m4b.playingUploads >= 1,
+  m4b,
+);
+
+
 
 // ---- 9. M5: glTF data URI / サンプラー / UV transform シーンの提出予算 ----
 
@@ -1048,6 +1080,7 @@ check(
   m5.rc > 0 && m5.submit.avg < 1.0 && m5.submit.p95 < 2.0 && m5.outliers <= 2 && m5.glError === 0,
   m5,
 );
+
 
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
