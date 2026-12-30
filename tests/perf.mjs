@@ -342,6 +342,48 @@ check("3b. 128 ボディ・最大 6 サブステップで 1 フレーム 1ms 未
 check("3c. 128 ボディ・最大 6 サブステップで p95 も 1ms 未満", phys.dt50.p95 < 1.0, phys.dt50);
 check("3d. 通常フレーム（dt=1/60）は 2 サブステップ", phys.dt60.substepsAvg >= 1.8 && phys.dt60.substepsAvg <= 2.05, phys.dt60);
 check("3e. フレーム生成とメッシュ同期が 0.5ms 未満（平均）", phys.frameGen.avg < 0.5, phys.frameGen);
+// ---- 3f. 固定シード 128 ボディ再生の決定性（2 回ビット一致） ----
+
+const m3f = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  function run() {
+    eng.sceneClear();
+    eng.sceneDefault();
+    const mat = eng.materialFind("default");
+    const mesh = eng.meshAddPrimitive(2, 0, 0, "det");
+    for (let i = 0; i < 127; i++) {
+      const e = eng.entityAdd(mesh, mat);
+      const x = ((i * 37) % 23) - 11;
+      const y = 2 + ((i * 13) % 7);
+      const z = ((i * 53) % 19) - 9;
+      eng.entitySetTransform(e, new Float32Array([x * 0.6, y, z * 0.6, 0, 0, 0, 1, 0.4, 0.4, 0.4]));
+      eng.entitySetBody(e, new Float32Array([1, 0, 0.4, 0, 0, 0, 1, 0.3, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]));
+    }
+    eng.setPaused(false);
+    for (let i = 0; i < 120; i++) eng.physicsStepOnce();
+    const st = Array.from(eng.worldStateView());
+    st[11] = 0; // scene_revision は実行履歴で増えるため決定性比較から除外
+    const out = st;
+    for (let e = 0; e < eng.entityCount(); e++) {
+      const r = eng.entityRead(e);
+      if (r) for (let k = 0; k < r.length; k++) out.push(r[k]);
+    }
+    return out;
+  }
+  const a = run();
+  const b = run();
+  let same = a.length === b.length;
+  if (same) for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) { same = false; break; }
+  return { same, words: a.length };
+});
+summary.m3f = m3f;
+console.log(`m3f determinism replay: same=${m3f.same} words=${m3f.words}`);
+check(
+  "3f. 固定シード 128 ボディ 120 ステップの再生が 2 回ビット一致",
+  m3f.same && m3f.words > 1000,
+  m3f,
+);
+
 
 // ---- 4. ストレス: 256 entity / 128 awake body / 9 lights / 6 substeps ----
 

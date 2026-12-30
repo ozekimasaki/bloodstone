@@ -666,16 +666,32 @@ pub fn World.physics_substep(mut w: World) {
         let ad = w.body_ang_damp[b]
         w.body_omega[b] = w.body_omega[b].scale(1.0 / (1.0 + ad * h))
     }
-    // 3-4. 候補ペアと衝突検出
+    // 3-4. 候補ペアと衝突検出（包围球プリリジェクトは保守的: 接触結果は不変）
+    let mut_br: [f32; 128] = [0.0; 128]
+    for b in 0..w.body_count.to_u64() {
+        if w.body_active[b] == 0 { continue }
+        if w.body_shape[b] == 0u8 {
+            mut_br[b] = w.body_radius[b]
+        } else if w.body_shape[b] == 1u8 {
+            mut_br[b] = math.Vec3.length(w.body_half[b])
+        } else {
+            mut_br[b] = 1.0e30
+        }
+    }
     w.ct_n = 0
     for i in 0..w.body_count.to_u64() {
         if w.body_active[i] == 0 { continue }
         let ki = w.body_kind[i]
+        let pi = w.body_pos[i]
+        let ri = mut_br[i]
         for j in (i + 1)..w.body_count.to_u64() {
             if w.body_active[j] == 0 { continue }
             let kj = w.body_kind[j]
             if ki == 0u8 && kj == 0u8 { continue }
             if ki == 2u8 && kj == 2u8 { continue }
+            let rsum = ri + mut_br[j]
+            let d = pi.sub(w.body_pos[j])
+            if math.Vec3.length_sq(d) > rsum * rsum { continue }
             collide_pair(mut w, i, j)
         }
     }
