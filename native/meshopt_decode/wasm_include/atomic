@@ -1,0 +1,15 @@
+#ifndef BS_WASM_ATOMIC_H
+#define BS_WASM_ATOMIC_H
+namespace std {
+template <class T> struct atomic {
+    T v;
+    atomic() : v(0) {}
+    atomic(T x) : v(x) {}
+    T load() const { return v; }
+    void store(T x) { v = x; }
+    T exchange(T x) { T o = v; v = x; return o; }
+    T fetch_add(T x) { T o = v; v = o + x; return o; }
+    T fetch_sub(T x) { T o = v; v = o - x; return o; }
+};
+}
+#endif

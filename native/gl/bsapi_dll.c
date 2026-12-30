@@ -137,6 +137,9 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(anim_revision, bs_anim_revision);
     BSG_DLL_LOAD(anim_update, bs_anim_update);
     BSG_DLL_LOAD(texture_sampler_info, bs_texture_sampler_info);
+    BSG_DLL_LOAD(gltf_meshopt_count, bs_gltf_meshopt_count);
+    BSG_DLL_LOAD(gltf_meshopt_info, bs_gltf_meshopt_info);
+    BSG_DLL_LOAD(gltf_decoded_view, bs_gltf_decoded_view);
 
 #undef BSG_DLL_LOAD
     return 0;

@@ -53,6 +53,10 @@ python3 tests/image_check.py --width 800 --height 600 --nonblank \
     "$OUT/verify-native-normal.png" \
     "$OUT/verify-native-shadow.png"
 
+step "meshopt compressed glTF import"
+"$VIEWER" --offscreen "$TMP/meshopt.png" --gltf "$ROOT/tests/fixtures/meshopt/sample.glb" --width 400 --height 300
+echo "ok  meshopt glb imported"
+
 step "invalid arguments exit 2"
 expect_exit 2 "$VIEWER" --bogus
 expect_exit 2 "$VIEWER" --view nope

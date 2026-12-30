@@ -407,6 +407,11 @@ def make_files():
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
         if res.stdout.strip():
             print(res.stdout.strip())
+    res = run_node(["tools/make_m6_meshopt_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m6meshopt.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
     res = run_node(["tools/make_m5_scene.mjs"], capture_output=True)
     if res.returncode != 0:
         raise RuntimeError(f"parity_m5.bscene を作成できませんでした:\n" + res.stderr)
@@ -631,6 +636,12 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m5.bscene", "parity_m5gl")
         render_native_gl(OUT / "parity_m5.bscene", "parity_m5gl")
         results.extend(compare("parity_m5gl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m6meshopt.bscene", "parity_m6meshopt")
+        render_native(OUT / "parity_m6meshopt.bscene", "parity_m6meshopt")
+        results.extend(compare("parity_m6meshopt", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m6meshopt.bscene", "parity_m6meshoptgl")
+        render_native_gl(OUT / "parity_m6meshopt.bscene", "parity_m6meshoptgl")
+        results.extend(compare("parity_m6meshoptgl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

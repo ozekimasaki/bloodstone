@@ -85,6 +85,9 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.anim_revision = bs_anim_revision;
     bs_api.anim_update = bs_anim_update;
     bs_api.texture_sampler_info = bs_texture_sampler_info;
+    bs_api.gltf_meshopt_count = bs_gltf_meshopt_count;
+    bs_api.gltf_meshopt_info = bs_gltf_meshopt_info;
+    bs_api.gltf_decoded_view = bs_gltf_decoded_view;
 
     return 0;
 }

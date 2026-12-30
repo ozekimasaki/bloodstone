@@ -6,6 +6,50 @@
 #include "../gl/bsapi.h"
 
 int bs_decode_image(const uint8_t *data, size_t len, uint8_t *out, size_t out_cap, uint32_t *out_w, uint32_t *out_h);
+int bsm_decode_vertices(void *dst, size_t count, size_t stride, const void *src, size_t src_size, int filter);
+int bsm_decode_indices(void *dst, size_t count, size_t index_size, const void *src, size_t src_size, int sequence);
+
+// EXT_meshopt_compression: GLB 内の圧縮ビューをホスト側で復号してエンジンへ渡す。
+static int prepare_meshopt(struct bloodstone_World *w, const uint8_t *bytes, size_t len) {
+    int n = bs_api.gltf_meshopt_count(w, bytes, len);
+    if (n <= 0) return 0;
+    size_t bin_off = 0;
+    int has_bin = 0;
+    if (len >= 20 && bytes[0] == 'g' && bytes[1] == 'l' && bytes[2] == 'T' && bytes[3] == 'F') {
+        size_t off = 12;
+        while (off + 8 <= len) {
+            uint32_t clen = (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8) | ((uint32_t)bytes[off + 2] << 16) | ((uint32_t)bytes[off + 3] << 24);
+            uint32_t ctype = (uint32_t)bytes[off + 4] | ((uint32_t)bytes[off + 5] << 8) | ((uint32_t)bytes[off + 6] << 16) | ((uint32_t)bytes[off + 7] << 24);
+            if (ctype == 0x004E4942u) { bin_off = off + 8; has_bin = 1; break; }
+            off += 8 + ((clen + 3) & ~(uint32_t)3);
+        }
+    }
+    if (!has_bin) return -6;
+    for (int i = 0; i < n; i++) {
+        float info[9];
+        if (bs_api.gltf_meshopt_info(w, bytes, len, (uint32_t)i, info, 9) != 0) return -1;
+        uint32_t bv = (uint32_t)info[0];
+        uint32_t buffer = (uint32_t)info[1];
+        size_t coff = (size_t)info[2];
+        size_t clen = (size_t)info[3];
+        size_t stride = (size_t)info[4];
+        int mode = (int)info[5];
+        int filter = (int)info[6];
+        size_t count = (size_t)info[7];
+        size_t isize = (size_t)info[8];
+        if (buffer != 0 || coff + clen > len - bin_off) return -6;
+        size_t out_len = mode ? count * isize : count * stride;
+        uint8_t *out = (uint8_t *)malloc(out_len ? out_len : 1);
+        if (!out) return -3;
+        int rc = mode ? bsm_decode_indices(out, count, isize, bytes + bin_off + coff, clen, 0)
+                      : bsm_decode_vertices(out, count, stride, bytes + bin_off + coff, clen, filter);
+        if (rc != 0) { free(out); return -1; }
+        rc = bs_api.gltf_decoded_view(w, bv, out, out_len);
+        free(out);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
 
 enum {
     GLTF_MAX_IMAGES = 64,
@@ -14,6 +58,8 @@ enum {
 };
 
 int bs_gltf_import_images(struct bloodstone_World *w, const uint8_t *bytes, size_t len) {
+    int pm = prepare_meshopt(w, bytes, len);
+    if (pm != 0) return pm;
     float info[4];
     if (bs_api.gltf_image_info(w, bytes, len, 0, info, 4) != 0) {
         return bs_api.gltf_import(w, bytes, len);

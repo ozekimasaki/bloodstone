@@ -15,6 +15,6 @@ clang -O2 -Wall -Wextra -Wno-unused-parameter -I native/gl -I dist -c native/ima
 clang \
   -framework Foundation -framework AppKit -framework Metal -framework MetalKit \
   -framework QuartzCore -framework ImageIO -framework CoreGraphics \
-  dist/main.o dist/app.o dist/renderer.o dist/bsapi_static.o dist/gltf_images.o dist/image_decode.o dist/libbloodstone.a \
+  dist/main.o dist/app.o dist/renderer.o dist/bsapi_static.o dist/gltf_images.o dist/image_decode.o dist/meshopt_decode.o dist/meshopt_vertexcodec.o dist/meshopt_indexcodec.o dist/meshopt_vertexfilter.o dist/libbloodstone.a \
   -o dist/bloodstone-view
 echo "built dist/bloodstone-view"

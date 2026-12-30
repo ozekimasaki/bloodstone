@@ -7,7 +7,7 @@
 [Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux・Windows OpenGL 3.3 の 3 つのバックエンド。
 物理演算、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、エディタ UI、ネイティブビューアを含む。
 
-- コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、193 個の `bs_*` C ABI で公開する（ABI バージョン 7、フレームパケット version 2、シーン形式 version 6、マテリアル形式 version 2）。
+- コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、193 個の `bs_*` C ABI で公開する（ABI バージョン 8、フレームパケット version 2、シーン形式 version 6、マテリアル形式 version 2）。
 - 動的確保を行わない固定容量: エンティティ 1024、物理ボディ 128、メッシュ 128、マテリアル 256、カメラ 8、ライトスロット 32（種類別の上限は方向 4・点 8・スポット 8・半球 2）、影スロット 2（方向とスポット、2048²）、名前 64 バイト。`engine/` に `Vec<`、`HashMap`、`unsafe` は使わない。
 - M1 基盤: Group ノード付きの親子階層、16 ビットのレイヤー、8 台のカメラプール（orbit / perspective / orthographic）、レイヤー付きの 4 種類のライトと 2 枚の影マップ、レイヤーマスク付きの三角形メッシュレイキャスト、v1 も読める `.bscene` v2、glTF のノード階層。
 - M2 描画: PNG / JPEG テクスチャ（決定的ミップと sRGB）、albedo / metalRough / normal / occlusion / emissive マップ、頂点カラー、UV transform、MASK / BLEND（遠→近ソート）、アンリット Basic、環境キューブ 2 スロットの GGX スプリットサム IBL と CPU BRDF LUT、単色 / 手続き / キューブのスカイボックス、線形 / exp2 フォグ。3 ホストで同一。
@@ -362,7 +362,8 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | GPU スキニング（ジョイントパレット、影含む） | 対応 | 対応 |
 | モーフターゲット（メッシュあたり 8） | 対応 | 対応 |
 | glTF 2.0 取込（KHR_lights_punctual / カメラ / texture transform 含む） | 対応 | 対応（GLTFLoader） |
-| Draco / meshopt / KTX2 / Basis 圧縮 | 未対応（M6+） | 対応（デコーダ） |
+| Draco / KTX2 / Basis 圧縮 | 未対応（M6+） | 対応（デコーダ） |
+| meshopt 圧縮（EXT_meshopt_compression） | 対応（ホストデコーダ + wasm 分割） | 対応（デコーダ） |
 | OBJ+MTL / STL / PLY 取込 | 対応 | 対応（examples ローダー） |
 | コア内蔵の決定論的剛体物理 | 対応 | 本体なし |
 | レイヤー付き三角形レイキャスト / ピック | 対応 | 対応（Raycaster） |

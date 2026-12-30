@@ -963,6 +963,21 @@ pub fn bs_gltf_import_ext(mut w: World, bytes: [u8], ext: [u8], ext_offs: [u32],
     w.gltf_import_ext(bytes, ext, ext_offs, ext_lens, ext_n, tex_ids)
 }
 
+@export("bs_gltf_meshopt_count")
+pub fn bs_gltf_meshopt_count(w: World, bytes: [u8]) -> i32 {
+    w.gltf_meshopt_count(bytes)
+}
+
+@export("bs_gltf_meshopt_info")
+pub fn bs_gltf_meshopt_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32 {
+    w.gltf_meshopt_info(bytes, idx, mut out)
+}
+
+@export("bs_gltf_decoded_view")
+pub fn bs_gltf_decoded_view(mut w: World, bv: u32, bytes: [u8]) -> i32 {
+    w.gltf_decoded_view(bv, bytes)
+}
+
 @export("bs_camera_revision")
 pub fn bs_camera_revision(w: World) -> u32 {
     w.camera_revision

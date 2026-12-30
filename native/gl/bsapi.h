@@ -96,6 +96,9 @@ typedef struct BsApi {
     int32_t (*entity_morph_weights)(const struct bloodstone_World *w, int32_t ent, float *out_ptr, size_t out_len);
     uint32_t (*anim_revision)(const struct bloodstone_World *w);
     int32_t (*texture_sampler_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*gltf_meshopt_count)(const struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len);
+    int32_t (*gltf_meshopt_info)(const struct bloodstone_World *w, const uint8_t *bytes_ptr, size_t bytes_len, uint32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*gltf_decoded_view)(struct bloodstone_World *w, uint32_t bv, const uint8_t *bytes_ptr, size_t bytes_len);
     int32_t (*anim_update)(struct bloodstone_World *w, float dt);
 } BsApi;
 

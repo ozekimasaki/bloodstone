@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.blood/bin:$PATH"
-# debug テストは World (約 25.7MiB) 関連の大きなローカルが積層するため、スタック上限を引き上げる
+# debug テストは World (約 29.7MiB) 関連の大きなローカルが積層するため、スタック上限を引き上げる
 ulimit -s 65520 2>/dev/null || true
 EXPECTED_BLOOD="0.0.22"
 
@@ -43,7 +43,7 @@ blood test
 blood test --release
 
 step "7/11 Node ABI / M2 / decoder tests"
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/image_decode.test.mjs
 
 step "8/11 parity (WebGL2 vs Metal)"
 python3 tests/parity.py

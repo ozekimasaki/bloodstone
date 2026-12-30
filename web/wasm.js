@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 7) {
+    if (abi !== 8) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -639,6 +639,72 @@ export class Engine {
     return this.ex.bs_scene_load(this.world, this.scenePtr, bytes.length);
   }
 
+  // EXT_meshopt_compression: ホスト側デコーダで復号してからエンジンへ渡す。
+  _prepareMeshopt(bytes, extBytes, extOffs, extLens) {
+    let jsonText;
+    let binOff = -1;
+    let binLen = 0;
+    if (bytes.length >= 20 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const jlen = dv.getUint32(12, true);
+      jsonText = new TextDecoder().decode(bytes.subarray(20, 20 + jlen));
+      let off = 20 + ((jlen + 3) & ~3);
+      if (off + 8 <= bytes.length && dv.getUint32(off + 4, true) === 0x004e4942) {
+        binOff = off + 8;
+        binLen = dv.getUint32(off, true);
+      }
+    } else {
+      jsonText = new TextDecoder().decode(bytes);
+    }
+    let doc;
+    try {
+      doc = JSON.parse(jsonText);
+    } catch {
+      return BS_OK;
+    }
+    const views = doc.bufferViews || [];
+    const accessors = doc.accessors || [];
+    const buffers = doc.buffers || [];
+    for (let i = 0; i < views.length; i++) {
+      const ext = views[i].extensions && views[i].extensions.EXT_meshopt_compression;
+      if (!ext) continue;
+      if (!this.meshoptDecoder) return BS_ERR_UNSUPPORTED;
+      const bi = ext.buffer !== undefined ? ext.buffer : views[i].buffer;
+      const coff = ext.byteOffset !== undefined ? ext.byteOffset : views[i].byteOffset;
+      const clen = ext.byteLength !== undefined ? ext.byteLength : views[i].byteLength;
+      let src = null;
+      if (binOff >= 0 && bi === 0) {
+        src = bytes.subarray(binOff + coff, binOff + coff + clen);
+      } else if (buffers[bi] && typeof buffers[bi].uri === 'string' && buffers[bi].uri.startsWith('data:')) {
+        const b64 = buffers[bi].uri.slice(buffers[bi].uri.indexOf(',') + 1);
+        const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        src = bin.subarray(coff, coff + clen);
+      } else if (extBytes && bi < extOffs.length) {
+        src = extBytes.subarray(extOffs[bi] + coff, extOffs[bi] + coff + clen);
+      }
+      if (!src) return BS_ERR_UNSUPPORTED;
+      const acc = accessors.find((a) => a.bufferView === i);
+      if (!acc) return BS_ERR_FORMAT;
+      const stride = ext.byteStride || 0;
+      const filter = { none: 0, oct: 1, quaternion: 2, exp: 3 }[ext.filter || 'none'];
+      if (filter === undefined) return BS_ERR_UNSUPPORTED;
+      let decoded;
+      if (ext.mode === 'INDICES') {
+        const indexSize = acc.componentType === 5123 ? 2 : acc.componentType === 5125 ? 4 : 1;
+        decoded = this.meshoptDecoder.decodeIndices(src, acc.count, indexSize, 0);
+      } else {
+        if (stride <= 0 || stride > 252) return BS_ERR_FORMAT;
+        decoded = this.meshoptDecoder.decodeVertices(src, acc.count, stride, filter);
+      }
+      const ptr = this._alloc(decoded.length, 16);
+      if (!ptr) return BS_ERR_CAPACITY;
+      new Uint8Array(this.ex.memory.buffer, ptr, decoded.length).set(decoded);
+      const rc = this.ex.bs_gltf_decoded_view(this.world, i, ptr, decoded.length);
+      if (rc !== BS_OK) return rc;
+    }
+    return BS_OK;
+  }
+
   gltfImport(bytes) {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;
@@ -676,6 +742,8 @@ export class Engine {
         return this.gltfImportTex(bytes, ids);
       }
     }
+    const pm = this._prepareMeshopt(bytes, null, [], []);
+    if (pm !== BS_OK) return pm;
     this._putBytes(this.scenePtr, bytes);
     return this.ex.bs_gltf_import(this.world, this.scenePtr, bytes.length);
   }
@@ -706,6 +774,9 @@ export class Engine {
     return this.ex.bs_texture_remove(this.world, idx);
   }
 
+  textureSetSampler(idx, wrapS, wrapT, mag, min) {
+    return this.ex.bs_texture_set_sampler(this.world, idx, wrapS, wrapT, mag, min);
+  }
   textureSamplerInfo(idx) {
     const rc = this.ex.bs_texture_sampler_info(this.world, idx, this.scratch + this.off.info, 4);
     if (rc !== BS_OK) {
@@ -827,6 +898,9 @@ export class Engine {
   setImageDecoder(decoder) {
     this.imageDecoder = decoder;
   }
+  setMeshoptDecoder(decoder) {
+    this.meshoptDecoder = decoder;
+  }
 
   gltfImageInfo(bytes, idx) {
     if (bytes.length > this.sceneMaxBytes) {
@@ -866,6 +940,8 @@ export class Engine {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;
     }
+    const pm = this._prepareMeshopt(bytes, extBytes, extOffs, extLens);
+    if (pm !== BS_OK) return pm;
     this._putBytes(this.scenePtr, bytes);
     const extPtr = this._alloc(Math.max(extBytes.length, 16), 16);
     this._putBytesAt(extPtr, extBytes);
