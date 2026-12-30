@@ -294,6 +294,40 @@ fs.writeFileSync(__OUT__, scene);
 console.log("parity_m7rt.bscene bytes=" + scene.length + " rts=" + engine.rendertargetCount());
 """.replace("__OUT__", repr(str(OUT / "parity_m7rt.bscene")))
 
+NODE_MAKE_M8ROT = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const tid = engine.textureCreate(8, 8, true);
+const px = new Uint8Array(8 * 8 * 4);
+for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+  const c = ((x + y) & 1) ? 230 : 40; const i = (y * 8 + x) * 4;
+  px[i] = c; px[i + 1] = c; px[i + 2] = c; px[i + 3] = 255;
+}
+engine.textureUpload(tid, 0, px);
+const c = Math.cos(0.5), s = Math.sin(0.5);
+const spec = new Float32Array(32);
+spec[0] = 0; spec[1] = 1; spec[2] = 1; spec[3] = 1; spec[4] = 1;
+spec[5] = 0; spec[6] = 0.8; spec[15] = 16; spec[16] = tid;
+spec[24] = 0; spec[25] = 0; spec[26] = 3; spec[27] = 3;
+spec[28] = c; spec[29] = -s; spec[30] = s; spec[31] = c;
+const mat = engine.materialAdd(spec, "rot");
+fail("mat", mat);
+const mesh = engine.meshAddPrimitive(0, 0, 0, "plane");
+const ent = engine.entityAdd(mesh, mat);
+fail("ent", ent);
+engine.entitySetTransform(ent, new Float32Array([0, 0.02, 0, 0, 0, 0, 1, 8, 1, 8]));
+engine.setPaused(true);
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m8rot.bscene bytes=" + scene.length + " materials=" + engine.materialCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m8rot.bscene")))
+
 
 NODE_MAKE_M4 = r"""
 import fs from "node:fs";
@@ -421,7 +455,7 @@ console.log("parity_m5gltf.bscene bytes=" + scene.length + " entities=" + engine
 
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene"), (NODE_MAKE_M5GLTF, "parity_m5gltf.bscene"), (NODE_MAKE_M7RT, "parity_m7rt.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene"), (NODE_MAKE_M5GLTF, "parity_m5gltf.bscene"), (NODE_MAKE_M7RT, "parity_m7rt.bscene"), (NODE_MAKE_M8ROT, "parity_m8rot.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
@@ -669,6 +703,13 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m7rt.bscene", "parity_m7rtgl")
         render_native_gl(OUT / "parity_m7rt.bscene", "parity_m7rtgl")
         results.append(compare("parity_m7rtgl", "lit"))
+        # M8 rotation: core-computed UV rotation matrix, all 4 modes.
+        capture_web(port, "/tests/fixtures/out/parity_m8rot.bscene", "parity_m8rot")
+        render_native(OUT / "parity_m8rot.bscene", "parity_m8rot")
+        results.extend(compare("parity_m8rot", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m8rot.bscene", "parity_m8rotgl")
+        render_native_gl(OUT / "parity_m8rot.bscene", "parity_m8rotgl")
+        results.extend(compare("parity_m8rotgl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

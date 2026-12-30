@@ -252,7 +252,7 @@ test "m2 material prepare v2" {
     assert out[22] == 16.0
     assert out[23] == 0.0
     assert out[24] == 1024.0
-    assert out[28] == 0.0 && out[29] == 0.0 && out[30] == 0.0 && out[31] == 0.0
+    assert out[28] == 1.0 && out[29] == 0.0 && out[30] == 0.0 && out[31] == -1.0
 
     let mut_b: [f32; 32] = [0.0; 32]
     mut_b[15] = 2.0

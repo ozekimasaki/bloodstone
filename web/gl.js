@@ -881,6 +881,10 @@ export class Renderer {
               let uvy = 0;
               let uvz = 1;
               let uvw = 1;
+              let rx = 1;
+              let ry = 0;
+              let rz = 0;
+              let rw = 1;
               let albedoTex = this.whiteTex;
               if (matIdx >= 0) {
                 const moff = matBase + matIdx * MATERIAL_STRIDE;
@@ -891,6 +895,10 @@ export class Renderer {
                 uvy = frame[moff + 25];
                 uvz = frame[moff + 26];
                 uvw = frame[moff + 27];
+                rx = frame[moff + 28];
+                ry = frame[moff + 29];
+                rz = frame[moff + 30];
+                rw = frame[moff + 31];
                 if ((flags & MAT_FLAG_ALPHA_MASK) !== 0) {
                   maskOn = 1;
                   if ((flags & MAT_FLAG_MAP_ALBEDO) !== 0) {
@@ -904,6 +912,7 @@ export class Renderer {
               gl.uniform1f(this.uShadow.u_base_alpha, baseAlpha);
               gl.uniform1f(this.uShadow.u_mat_cutoff, cutoff);
               gl.uniform4f(this.uShadow.u_uv_transform, uvx, uvy, uvz, uvw);
+              gl.uniform4f(this.uShadow.u_uv_rotation, rx, ry, rz, rw);
               this._bind2D(UNIT_SHADOW_ALBEDO, albedoTex);
               boundMat = matIdx;
             }
@@ -918,13 +927,14 @@ export class Renderer {
             const vao = this._batchVao(d.mesh);
             if (!vao) continue;
             const sb = this.uShadowBatch;
-            let maskOn = 0; let baseAlpha = 1; let cutoff = 0.5; let uvt = [0, 0, 1, 1]; let albedoTex = this.whiteTex;
+            let maskOn = 0; let baseAlpha = 1; let cutoff = 0.5; let uvt = [0, 0, 1, 1]; let uvr = [1, 0, 0, 1]; let albedoTex = this.whiteTex;
             if (d.mat >= 0 && d.mat < matTotal) {
               const moff = matBase + d.mat * MATERIAL_STRIDE;
               const flags = frame[moff + 15] | 0;
               baseAlpha = frame[moff + 4];
               cutoff = frame[moff + 21];
               uvt = [frame[moff + 24], frame[moff + 25], frame[moff + 26], frame[moff + 27]];
+              uvr = [frame[moff + 28], frame[moff + 29], frame[moff + 30], frame[moff + 31]];
               if ((flags & MAT_FLAG_ALPHA_MASK) !== 0) {
                 maskOn = 1;
                 if ((flags & MAT_FLAG_MAP_ALBEDO) !== 0) {
@@ -938,6 +948,7 @@ export class Renderer {
             gl.uniform1f(sb.u_base_alpha, baseAlpha);
             gl.uniform1f(sb.u_mat_cutoff, cutoff);
             gl.uniform4f(sb.u_uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+            gl.uniform4f(sb.u_uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
             gl.uniform1i(sb.u_albedo_map, UNIT_SHADOW_ALBEDO);
             this._bind2D(UNIT_SHADOW_ALBEDO, albedoTex);
             gl.uniformMatrix4fv(sb.u_light_view_proj, false, frame.subarray(soff + 8, soff + 24));
@@ -1138,6 +1149,7 @@ export class Renderer {
           let normalScale = 1;
           let occlusionStrength = 1;
           let uvTransform = [0, 0, 1, 1];
+          let uvRotation = [1, 0, 0, 1];
           let mapIds = [0, 0, 0, 0, 0];
           if (matIdx >= 0) {
             const moff = matBase + matIdx * MATERIAL_STRIDE;
@@ -1154,6 +1166,7 @@ export class Renderer {
             normalScale = frame[moff + 22];
             occlusionStrength = frame[moff + 23];
             uvTransform = [frame[moff + 24], frame[moff + 25], frame[moff + 26], frame[moff + 27]];
+            uvRotation = [frame[moff + 28], frame[moff + 29], frame[moff + 30], frame[moff + 31]];
           }
           gl.uniform1i(u.u_mat_kind, matKind);
           gl.uniform1i(u.u_mat_flags, flags);
@@ -1167,6 +1180,7 @@ export class Renderer {
           gl.uniform1f(u.u_normal_scale, normalScale);
           gl.uniform1f(u.u_occlusion_strength, occlusionStrength);
           gl.uniform4f(u.u_uv_transform, uvTransform[0], uvTransform[1], uvTransform[2], uvTransform[3]);
+          gl.uniform4f(u.u_uv_rotation, uvRotation[0], uvRotation[1], uvRotation[2], uvRotation[3]);
           bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
           bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
           bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
@@ -1310,7 +1324,7 @@ export class Renderer {
     let emissive = [0, 0, 0]; let emissiveStrength = 0;
     let params = [0, 0, 0, 0]; let matKind = 0;
     let cutoff = 0.5; let normalScale = 1; let occlusionStrength = 1;
-    let uvTransform = [0, 0, 1, 1]; let mapIds = [0, 0, 0, 0, 0];
+    let uvTransform = [0, 0, 1, 1]; let uvRotation = [1, 0, 0, 1]; let mapIds = [0, 0, 0, 0, 0];
     if (matIdx >= 0) {
       const moff = matBase + matIdx * MATERIAL_STRIDE;
       matKind = frame[moff] | 0;
@@ -1326,6 +1340,7 @@ export class Renderer {
       normalScale = frame[moff + 22];
       occlusionStrength = frame[moff + 23];
       uvTransform = [frame[moff + 24], frame[moff + 25], frame[moff + 26], frame[moff + 27]];
+      uvRotation = [frame[moff + 28], frame[moff + 29], frame[moff + 30], frame[moff + 31]];
     }
     gl.uniform1i(u.u_mat_kind, matKind);
     gl.uniform1i(u.u_mat_flags, flags);
@@ -1339,6 +1354,7 @@ export class Renderer {
     gl.uniform1f(u.u_normal_scale, normalScale);
     gl.uniform1f(u.u_occlusion_strength, occlusionStrength);
     gl.uniform4f(u.u_uv_transform, uvTransform[0], uvTransform[1], uvTransform[2], uvTransform[3]);
+    gl.uniform4f(u.u_uv_rotation, uvRotation[0], uvRotation[1], uvRotation[2], uvRotation[3]);
     const bindMap = (unit, enabled, id) => {
       let tex = this.whiteTex;
       if (enabled && id > 0) {

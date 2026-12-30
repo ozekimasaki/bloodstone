@@ -119,6 +119,8 @@ function specFromBmat(json) {
   spec[23] = json.occlusionStrength ?? 1;
   const uv = json.uvTransform ?? [0, 0, 1, 1];
   for (let i = 0; i < 4; i++) spec[24 + i] = uv[i];
+  const rot = json.uvRotationMatrix ?? [1, 0, 0, 1];
+  for (let i = 0; i < 4; i++) spec[28 + i] = rot[i];
   return spec;
 }
 
@@ -163,7 +165,7 @@ test("2. ABI バージョンとサイズ定数", async () => {
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    9, 2, 7, 2,
+    9, 2, 7, 3,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
@@ -316,7 +318,7 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
     arrayNearly(entry.slice(15, 28), [
       0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1,
     ], 0, `material ${m} v2 fields`);
-    for (let k = 28; k < 32; k++) assert.equal(entry[k], 0, `material ${m} reserved[${k}]`);
+    arrayNearly(entry.slice(28, 32), [1, 0, 0, 1], 0, `material ${m} uv rotation identity`);
   }
   arrayNearly(frame.slice(MATERIAL_OFFSET, MATERIAL_OFFSET + 7), [0, 0.7, 0.7, 0.7, 1, 0, 0.6], 1e-5, "default material spec");
   arrayNearly(
@@ -793,7 +795,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.ok(exported && exported.length > 0, `export ${name}`);
     const outJson = JSON.parse(new TextDecoder().decode(exported));
     assert.equal(outJson.format, "bloodstone.material");
-    assert.equal(outJson.version, 2);
+    assert.equal(outJson.version, 3);
     assert.equal(outJson.name, parsed.name);
     assert.deepEqual(outJson.maps, parsed.maps);
     assert.equal(outJson.alphaMode, parsed.alphaMode);
@@ -821,7 +823,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
   sameBits(roundtrip.worldState(), before);
   assert.equal(roundtrip.materialCount(), files.length);
 
-  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":3,"name":"x","kind":"pbr"}');
+  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":4,"name":"x","kind":"pbr"}');
   assert.equal(roundtrip.materialImport(bad), BS_ERR_VERSION);
 
   const legacy = await freshEngine();
@@ -832,7 +834,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
   const legacySpec = legacy.materialRead(0);
   arrayNearly(legacySpec.slice(0, 7), [0, 0.2, 0.3, 0.4, 1, 0.5, 0.25], 1e-6, "v1 material spec");
   arrayNearly(legacySpec.slice(15, 28), [0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1], 0, "v1 material zero-extended fields");
-  for (let k = 28; k < 32; k++) assert.equal(legacySpec[k], 0, `v1 reserved[${k}]`);
+  arrayNearly(legacySpec.slice(28, 32), [1, 0, 0, 1], 0, "v1 uv rotation identity");
 });
 
 test("11. 無効入力のエラーコードと状態の保全", async () => {

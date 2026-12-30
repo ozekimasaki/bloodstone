@@ -88,10 +88,16 @@ pub fn mat_prepare(spec: [f32], mut out: [f32]) -> i32 {
     out[25] = clampf(spec[25], -1024.0, 1024.0)
     out[26] = clampf(spec[26], -1024.0, 1024.0)
     out[27] = clampf(spec[27], -1024.0, 1024.0)
-    out[28] = 0.0
-    out[29] = 0.0
-    out[30] = 0.0
-    out[31] = 0.0
+    out[28] = clampf(spec[28], -1.0, 1.0)
+    out[29] = clampf(spec[29], -1.0, 1.0)
+    out[30] = clampf(spec[30], -1.0, 1.0)
+    out[31] = clampf(spec[31], -1.0, 1.0)
+    if spec[28] == 0.0 && spec[29] == 0.0 && spec[30] == 0.0 && spec[31] == 0.0 {
+        out[28] = 1.0
+        out[29] = 0.0
+        out[30] = 0.0
+        out[31] = 1.0
+    }
     BS_OK
 }
 
@@ -345,6 +351,18 @@ pub fn mp_key(mut mp: MatParse, src: [u8], p: u64, keybuf: [u8], kn: i64) -> u64
         mp.spec[25] = tmp[1]
         mp.spec[26] = tmp[2]
         mp.spec[27] = tmp[3]
+        return r
+    }
+    if key_is(keybuf, kn, "uvRotationMatrix") {
+        if (mp.seen & 65536u32) != 0u32 { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.seen |= 65536u32
+        let tmp: [f32; 4] = [0.0; 4]
+        let r = json_read_f32_array(src, p, mut tmp, 4)
+        if r == JSON_ERR { mp.err = BS_ERR_FORMAT; return JSON_ERR }
+        mp.spec[28] = tmp[0]
+        mp.spec[29] = tmp[1]
+        mp.spec[30] = tmp[2]
+        mp.spec[31] = tmp[3]
         return r
     }
     if key_is(keybuf, kn, "vertexColors") {
@@ -623,7 +641,19 @@ pub fn mat_write_body(w: World, slot: u64, mut wr: Wr, mut out: [u8]) {
     wr_f32(mut wr, mut out, w.mat_spec[base + 26])
     wr_put(mut wr, mut out, ",")
     wr_f32(mut wr, mut out, w.mat_spec[base + 27])
-    wr_put(mut wr, mut out, "],\"vertexColors\":")
+    wr_put(mut wr, mut out, "]")
+    if w.mat_spec[base + 28] != 1.0 || w.mat_spec[base + 29] != 0.0 || w.mat_spec[base + 30] != 0.0 || w.mat_spec[base + 31] != 1.0 {
+        wr_put(mut wr, mut out, ",\"uvRotationMatrix\":[")
+        wr_f32(mut wr, mut out, w.mat_spec[base + 28])
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, w.mat_spec[base + 29])
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, w.mat_spec[base + 30])
+        wr_put(mut wr, mut out, ",")
+        wr_f32(mut wr, mut out, w.mat_spec[base + 31])
+        wr_put(mut wr, mut out, "]")
+    }
+    wr_put(mut wr, mut out, ",\"vertexColors\":")
     if (flags & MAT_FLAG_VERTEX_COLORS) != 0u32 {
         wr_put(mut wr, mut out, "true")
     } else {
@@ -635,7 +665,7 @@ pub fn World.material_export(w: World, idx: i32, mut out: [u8]) -> i32 {
     if idx < 0 || idx.to_u32() >= w.mat_count { return BS_ERR_RANGE }
     let slot = idx.to_u32().to_u64()
     let wr = wr_new(out.len())
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.material\",\"version\":2,")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.material\",\"version\":3,")
     mat_write_body(w, slot, mut wr, mut out)
     wr_put(mut wr, mut out, "}")
     wr_result(wr)
@@ -669,7 +699,7 @@ pub fn World.material_import(mut w: World, json: [u8]) -> i32 {
             let v: [f32; 1] = [0.0]
             let r = json_read_number(json, vp, mut v)
             if r == JSON_ERR { return BS_ERR_FORMAT }
-            if v[0] != 1.0 && v[0] != 2.0 { return BS_ERR_VERSION }
+            if v[0] != 1.0 && v[0] != 2.0 && v[0] != 3.0 { return BS_ERR_VERSION }
             mut_q = r
         } else {
             let r = mp_key(mut mp, json, vp, mut_keybuf, kr.val)

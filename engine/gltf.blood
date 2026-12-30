@@ -1871,7 +1871,12 @@ priv fn gv_tex_ref(src: [u8], p: u64, end: u64, mut m: GvMat, mut out: [f32; 2])
                                     let mut_rv: [f32; 1] = [0.0]
                                     mut_tnx = json_read_number(src, tvp, mut mut_rv)
                                     if mut_tnx == JSON_ERR || mut_tnx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
-                                    if mut_rv[0] != 0.0 { m.err = BS_ERR_UNSUPPORTED; return JSON_ERR }
+                                    let c = std.f32.cos(mut_rv[0])
+                                    let s = std.f32.sin(mut_rv[0])
+                                    m.spec[28] = c
+                                    m.spec[29] = -s
+                                    m.spec[30] = s
+                                    m.spec[31] = c
                                 } else {
                                     mut_tnx = json_skip_value(src, tvp, 6u64, GV_JSON_DEPTH)
                                 }

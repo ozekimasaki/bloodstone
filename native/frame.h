@@ -207,6 +207,7 @@ typedef struct {
     simd_float4x4 u_model;
     simd_float4x4 u_light_view_proj;
     simd_float4 u_uv_transform;
+    simd_float4 u_uv_rotation;
     int32_t u_skin;
     int32_t u_morph_count;
     float u_morph_weights[8];
@@ -296,7 +297,7 @@ typedef struct {
 } MainInstanceUniforms;
 
 _Static_assert(sizeof(MainVertexUniforms) == 224, "MainVertexUniforms size mismatch");
-_Static_assert(sizeof(ShadowVertexUniforms) == 192, "ShadowVertexUniforms size mismatch");
+_Static_assert(sizeof(ShadowVertexUniforms) == 208, "ShadowVertexUniforms size mismatch");
 _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms size mismatch");
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");

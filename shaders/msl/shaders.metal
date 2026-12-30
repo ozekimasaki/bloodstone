@@ -48,11 +48,12 @@ struct ShadowVertexUniforms {
     float4x4 u_model;
     float4x4 u_light_view_proj;
     float4 u_uv_transform;
+    float4 u_uv_rotation;
     int u_skin;
     int u_morph_count;
     float u_morph_weights[8];
 };
-static_assert(sizeof(ShadowVertexUniforms) == 192, "ShadowVertexUniforms size mismatch");
+static_assert(sizeof(ShadowVertexUniforms) == 208, "ShadowVertexUniforms size mismatch");
 
 struct ShadowFragmentUniforms {
     float4 u_mask_t;                 // x: mask 有効, y: ベースアルファ, z: カットオフ
@@ -331,7 +332,9 @@ vertex ShadowVertexOut shadow_vertex(MainVertexIn in [[stage_in]],
         pos = bs_skin_pos(float4(pos, 1.0), in.a_joints, in.a_weights, u_palette).xyz;
     }
     ShadowVertexOut out;
-    out.v_uv = in.a_uv * V.u_uv_transform.zw + V.u_uv_transform.xy;
+    float2 uv_s = in.a_uv * V.u_uv_transform.zw;
+    out.v_uv = float2(V.u_uv_rotation.x * uv_s.x + V.u_uv_rotation.y * uv_s.y,
+                      V.u_uv_rotation.z * uv_s.x + V.u_uv_rotation.w * uv_s.y) + V.u_uv_transform.xy;
     out.position = V.u_light_view_proj * V.u_model * float4(pos, 1.0);
     return out;
 }
@@ -643,7 +646,10 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     bool is_unlit = (flags & FLAG_UNLIT) != 0 || u_mat_kind == 3;
 
     float4 u_uv_transform = float4(M[24], M[25], M[26], M[27]);
-    float2 uv = in.v_uv * u_uv_transform.zw + u_uv_transform.xy;
+    float4 u_uv_rotation = float4(M[28], M[29], M[30], M[31]);
+    float2 uv_s = in.v_uv * u_uv_transform.zw;
+    float2 uv = float2(u_uv_rotation.x * uv_s.x + u_uv_rotation.y * uv_s.y,
+                       u_uv_rotation.z * uv_s.x + u_uv_rotation.w * uv_s.y) + u_uv_transform.xy;
     float3 base_color = I.u_base_color_t.rgb;
     float alpha = I.u_base_color_t.a;
     if ((flags & FLAG_VERTEX_COLORS) != 0) {
@@ -766,7 +772,9 @@ vertex ShadowVertexOut shadow_batch_vertex(MainVertexIn in [[stage_in]],
                                            uint iid [[instance_id]]) {
     float4x4 model = u_models[iid];
     ShadowVertexOut out;
-    out.v_uv = in.a_uv * V.u_uv_transform.zw + V.u_uv_transform.xy;
+    float2 uv_s = in.a_uv * V.u_uv_transform.zw;
+    out.v_uv = float2(V.u_uv_rotation.x * uv_s.x + V.u_uv_rotation.y * uv_s.y,
+                      V.u_uv_rotation.z * uv_s.x + V.u_uv_rotation.w * uv_s.y) + V.u_uv_transform.xy;
     out.position = V.u_light_view_proj * model * float4(in.a_position, 1.0);
     return out;
 }

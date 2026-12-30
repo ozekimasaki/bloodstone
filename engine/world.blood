@@ -3,7 +3,7 @@ namespace bloodstone
 pub const ABI_VERSION: u32 = 9
 pub const FRAME_VERSION: u32 = 2
 pub const SCENE_FORMAT_VERSION: u32 = 7
-pub const MATERIAL_FORMAT_VERSION: u32 = 2
+pub const MATERIAL_FORMAT_VERSION: u32 = 3
 
 pub const BS_OK: i32 = 0
 pub const BS_ERR_FORMAT: i32 = -1

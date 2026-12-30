@@ -163,7 +163,7 @@ test("m5 gltf samplers reach engine texture metadata", () => {
   assert.deepEqual(Array.from(f), [1, 2, 0, 0]);
 });
 
-test("m5 gltf KHR_texture_transform offset/scale", () => {
+test("m5 gltf KHR_texture_transform offset/scale/rotation", () => {
   const e = fresh();
   e.sceneClear();
   const tid = e.textureCreate(4, 4, true);
@@ -179,9 +179,15 @@ test("m5 gltf KHR_texture_transform offset/scale", () => {
   assert.ok(Math.abs(spec[26] - 2) < 1e-6, `scalex=${spec[26]}`);
   const e2 = fresh();
   e2.sceneClear();
-  const bad = gltfDoc({ uri: "placeholder", transform: { rotation: 0.5 } });
-  bad.json.buffers[0].uri = "data:application/octet-stream;base64," + b64(bin);
-  assert.equal(e2.gltfImportExt(docBytes(bad.json), new Uint8Array(0), [], [], [tid]), BS_ERR_UNSUPPORTED);
+  const rot = gltfDoc({ uri: "placeholder", transform: { rotation: 0.5 } });
+  rot.json.buffers[0].uri = "data:application/octet-stream;base64," + b64(bin);
+  const rc2 = e2.gltfImportExt(docBytes(rot.json), new Uint8Array(0), [], [], [tid]);
+  assert.ok(rc2 > 0, `rot rc=${rc2}`);
+  const rs = e2.materialRead(0);
+  assert.ok(Math.abs(rs[28] - Math.cos(0.5)) < 1e-5, `r00=${rs[28]}`);
+  assert.ok(Math.abs(rs[29] + Math.sin(0.5)) < 1e-5, `r01=${rs[29]}`);
+  assert.ok(Math.abs(rs[30] - Math.sin(0.5)) < 1e-5, `r10=${rs[30]}`);
+  assert.ok(Math.abs(rs[31] - Math.cos(0.5)) < 1e-5, `r11=${rs[31]}`);
 });
 
 test("m5 gltf cameras and KHR_lights_punctual", () => {

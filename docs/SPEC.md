@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 9, frame packet version 2, scene format version 7, material format version 2
+Target version: Bloodstone 0.1.0, ABI version 9, frame packet version 2, scene format version 7, material format version 3
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -282,7 +282,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | ABI | 9 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
 | Frame packet | 2 | Header word 0 |
 | Scene format | 7 | JSON `version`. Loading accepts 1-7. |
-| Material format | 2 | JSON `version`. Loading accepts 1 and 2. |
+| Material format | 3 | JSON `version`. Loading accepts 1, 2, and 3. |
 
 ## 5. Fixed Capacities and World
 
@@ -617,7 +617,7 @@ The 32 words of the material spec (v2):
 | 22 | normalScale |
 | 23 | occlusionStrength |
 | 24..27 | uvTransform: offset u, v / scale u, v |
-| 28..31 | Reserved (0) |
+| 28..31 | UV rotation matrix R00, R01, R10, R11 (identity 1,0,0,1 by default; M8) |
 
 Flag bits:
 
@@ -918,12 +918,12 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 
 - Accessors: sparse (indices / values bufferView and componentType), normalized (5120/5121/5122/5123 divided by 127/255/32767/65535), and signed 5120/5122 are supported.
 - Samplers: `samplers` magFilter / minFilter / wrapS / wrapT are mapped to the codes above and reflected into the engine at texture creation. The host applies them to GPU sampling state (§11.18).
-- `KHR_texture_transform`: offset / scale go to material spec 24..27. rotation != 0 is `BS_ERR_UNSUPPORTED`.
+- `KHR_texture_transform`: offset / scale go to material spec 24..27; rotation is converted to a core-computed 2×2 matrix in spec 28..31 (M8), applied as `uv = R * (uv * scale) + offset` in both GLSL and MSL.
 - `KHR_lights_punctual`: directional / point / spot become engine lights (position/direction from the node world matrix; spot cone angle converted to cos; unspecified range is 100).
 - `cameras`: perspective / orthographic are added to the camera pool (yfov / znear / zfar / ymag×2). The active camera is unchanged.
 - `EXT_meshopt_compression`: a host-side decoder (native/meshopt_decode, vendored meshoptimizer MIT) decodes and passes data to the engine via `bs_gltf_decoded_view`. Web uses dist/meshopt_decode.wasm; native uses linked objects. ATTRIBUTES (none/oct/quaternion/exp) and INDICES are supported. Without a decoder it is `BS_ERR_UNSUPPORTED`.
 - glTF `rotation` channel: quaternion tracks are supported (clip kind 2, LINEAR uses slerp).
-- Unsupported: `KHR_draco_mesh_compression` / `KHR_texture_basisu` / CUBICSPLINE / `KHR_texture_transform` rotation / kinematic bodies are `BS_ERR_UNSUPPORTED` or unimplemented (later M6).
+- Unsupported: `KHR_draco_mesh_compression` / `KHR_texture_basisu` / CUBICSPLINE / kinematic bodies are `BS_ERR_UNSUPPORTED` or unimplemented (later M6).
 
 #### 6.4.20 Loader (M5)
 
@@ -1544,7 +1544,7 @@ Final output for debug views (written directly without tone map / gamma / dither
 }
 ```
 
-- If `format` is not `"bloodstone.material"`, `BS_ERR_FORMAT`. `version` accepts 1 and 2; saving is always 2.
+- If `format` is not `"bloodstone.material"`, `BS_ERR_FORMAT`. `version` accepts 1, 2, and 3; saving is always 3. v3 adds an optional `uvRotationMatrix` [R00,R01,R10,R11] (omitted when identity).
 - Required: `name`, `kind`. Defaults when omitted: `baseColor` [1,1,1,1], `metallic` 0, `roughness` 0.5, `emissive` [0,0,0], `emissiveStrength` 0, `params` [0,0,0,0], `maps` all 0, `alphaMode` "OPAQUE", `alphaCutoff` 0.5, `doubleSided` true, `vertexColors` false, `normalScale` 1, `occlusionStrength` 1, `uvTransform` [0,0,1,1].
 - `kind` is one of `"pbr"`, `"grid"`, `"plasma"`, `"basic"`. Else `BS_ERR_UNSUPPORTED`.
 - `alphaMode` is `"OPAQUE"` / `"MASK"` / `"BLEND"`. `maps` values are texture ids (0 = none). When loading v1 these are filled with defaults.
@@ -2306,10 +2306,16 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Hosts: camera→RT drawing implemented on WebGL2 / Metal / OpenGL 3.3. The active camera renders into its bound RT; MSAA is resolved (WebGL2 blit, Metal multisample resolve, GL blit); the post chain consumes the resolved RT, or the RT is presented to the default target when post is inactive (RGBA8 blit, float tone-mapped). Metal creates per-format RT pipeline variants; GL loads `glRenderbufferStorageMultisample` / `glBlitFramebuffer` and RT function pointers.
 - `tests/m3.test.mjs` HDR RT round-trip + frame-word checks; `parity_m7rt` / `parity_m7rtgl` (RGBA16F + MSAA4 + post tonemap, lit mode) within strict thresholds.
 
+### Wave 17: M8 KHR_texture_transform rotation (MATERIAL 3)
+
+- Material spec words 28..31 carry a core-computed UV rotation matrix (R00,R01,R10,R11; identity default). glTF `KHR_texture_transform.rotation` is converted to the matrix in the core (no per-host trig); `.bmat` v3 adds an optional `uvRotationMatrix`.
+- UV transform becomes `uv = R * (uv * scale) + offset` in GLSL main/shadow and MSL main/shadow (1:1). Metal `ShadowVertexUniforms` gains `u_uv_rotation` (208 bytes); GL loads the `u_uv_rotation` uniform in main/shadow/batch programs.
+- `parity_m8rot` / `parity_m8rotgl` (rotated checker texture, all 4 modes) match at MAE 0.000 across hosts.
+
 ## 20. Known Constraints and Future Work
 
 - Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31096384 bytes as of ABI 9).
-- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6. Still unsupported (M6+): the glTF CUBICSPLINE channel, `KHR_texture_transform` rotation, Draco / KTX2 / Basis. Animation excludes entities with rigid bodies (kinematic handling is M6+). The glTF binary scratch area is fixed at 768KiB.
+- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation at M8. Still unsupported (M6+): the glTF CUBICSPLINE channel, Draco / KTX2 / Basis. Animation excludes entities with rigid bodies (kinematic handling is M6+). The glTF binary scratch area is fixed at 768KiB.
 - Shadows use up to 2 slots (directional and spot). Point lights have no shadows; hemisphere lights cast none. Cascaded shadow maps are not handled. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range).
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.
 - An entity with a rigid body must be a root (`bs_entity_set_body` on an entity with a parent is `BS_ERR_STATE`). Physics does not write a body's world pose directly into the entity's local pose; it syncs as the root's transform.

@@ -1063,6 +1063,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             u.u_light_view_proj = lightViewProj;
             u.u_uv_transform = simd_make_float4(M[BS_MAT_UV_TRANSFORM], M[BS_MAT_UV_TRANSFORM + 1],
                                                 M[BS_MAT_UV_TRANSFORM + 2], M[BS_MAT_UV_TRANSFORM + 3]);
+            u.u_uv_rotation = simd_make_float4(M[28], M[29], M[30], M[31]);
             int skinFlag = 0, morphCount = 0;
             float morphWeights[8];
             [self bindSkinMorphInEncoder:enc inst:inst world:world mesh:mesh
@@ -1104,6 +1105,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             bsu.u_light_view_proj = lightViewProj;
             bsu.u_uv_transform = simd_make_float4(BM[BS_MAT_UV_TRANSFORM], BM[BS_MAT_UV_TRANSFORM + 1],
                                                   BM[BS_MAT_UV_TRANSFORM + 2], BM[BS_MAT_UV_TRANSFORM + 3]);
+            bsu.u_uv_rotation = simd_make_float4(BM[28], BM[29], BM[30], BM[31]);
             bsu.u_skin = 0;
             bsu.u_morph_count = 0;
             for (int j = 0; j < 8; j++) {

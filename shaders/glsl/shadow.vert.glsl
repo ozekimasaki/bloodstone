@@ -60,6 +60,7 @@ vec3 bs_unused_skin_nrm(vec3 n) {
 uniform mat4 u_model;
 uniform mat4 u_light_view_proj;
 uniform vec4 u_uv_transform;
+uniform vec4 u_uv_rotation;
 
 out vec2 v_uv;
 
@@ -67,6 +68,8 @@ void main() {
     vec3 pos = a_position;
     if (u_morph_count > 0) pos = bs_morph_pos(pos);
     if (u_skin > 0) pos = bs_skin_pos(vec4(pos, 1.0)).xyz;
-    v_uv = a_uv * u_uv_transform.zw + u_uv_transform.xy;
+    vec2 uv_s = a_uv * u_uv_transform.zw;
+    v_uv = vec2(u_uv_rotation.x * uv_s.x + u_uv_rotation.y * uv_s.y,
+                u_uv_rotation.z * uv_s.x + u_uv_rotation.w * uv_s.y) + u_uv_transform.xy;
     gl_Position = u_light_view_proj * u_model * vec4(pos, 1.0);
 }

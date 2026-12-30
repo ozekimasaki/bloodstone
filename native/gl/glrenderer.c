@@ -52,6 +52,7 @@ typedef struct {
     GLint model;
     GLint light_view_proj;
     GLint uv_transform;
+    GLint uv_rotation;
     GLint mask_enabled;
     GLint base_alpha;
     GLint mat_cutoff;
@@ -114,6 +115,7 @@ typedef struct {
     GLint normal_scale;
     GLint occlusion_strength;
     GLint uv_transform;
+    GLint uv_rotation;
     GLint env_active;
     GLint env_map;
     GLint brdf_lut;
@@ -520,6 +522,7 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->normal_scale = uloc(prog, "u_normal_scale");
     m->occlusion_strength = uloc(prog, "u_occlusion_strength");
     m->uv_transform = uloc(prog, "u_uv_transform");
+    m->uv_rotation = uloc(prog, "u_uv_rotation");
     m->env_active = uloc(prog, "u_env_active");
     m->env_map = uloc(prog, "u_env_map");
     m->brdf_lut = uloc(prog, "u_brdf_lut");
@@ -603,6 +606,7 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->u_shadow_batch.model = uloc(r->prog_shadow_batch, "u_model");
     r->u_shadow_batch.light_view_proj = uloc(r->prog_shadow_batch, "u_light_view_proj");
     r->u_shadow_batch.uv_transform = uloc(r->prog_shadow_batch, "u_uv_transform");
+    r->u_shadow_batch.uv_rotation = uloc(r->prog_shadow_batch, "u_uv_rotation");
     r->u_shadow_batch.mask_enabled = uloc(r->prog_shadow_batch, "u_mask_enabled");
     r->u_shadow_batch.base_alpha = uloc(r->prog_shadow_batch, "u_base_alpha");
     r->u_shadow_batch.mat_cutoff = uloc(r->prog_shadow_batch, "u_mat_cutoff");
@@ -652,6 +656,7 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     r->u_shadow.model = uloc(r->prog_shadow, "u_model");
     r->u_shadow.light_view_proj = uloc(r->prog_shadow, "u_light_view_proj");
     r->u_shadow.uv_transform = uloc(r->prog_shadow, "u_uv_transform");
+    r->u_shadow.uv_rotation = uloc(r->prog_shadow, "u_uv_rotation");
     r->u_shadow.mask_enabled = uloc(r->prog_shadow, "u_mask_enabled");
     r->u_shadow.base_alpha = uloc(r->prog_shadow, "u_base_alpha");
     r->u_shadow.mat_cutoff = uloc(r->prog_shadow, "u_mat_cutoff");
@@ -1709,7 +1714,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
 static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int mat_base, int mat_idx) {
     int flags = 0;
     float bc[4] = {1,1,1,1}; float met = 0, rough = 0.5f; float em[3] = {0,0,0}; float ems = 0;
-    float params[4] = {0,0,0,0}; int kind = 0; float cutoff = 0.5f, ns = 1, os = 1; float uvt[4] = {0,0,1,1};
+    float params[4] = {0,0,0,0}; int kind = 0; float cutoff = 0.5f, ns = 1, os = 1; float uvt[4] = {0,0,1,1}; float uvr[4] = {1,0,0,1};
     int maps[5] = {0,0,0,0,0};
     if (mat_idx >= 0) {
         const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
@@ -1723,6 +1728,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
         for (int j = 0; j < 5; j++) maps[j] = (int)M[16 + j];
         cutoff = M[21]; ns = M[22]; os = M[23];
         for (int j = 0; j < 4; j++) uvt[j] = M[24 + j];
+        for (int j = 0; j < 4; j++) uvr[j] = M[28 + j];
     }
     glUniform1i(u->mat_kind, kind);
     glUniform1i(u->mat_flags, flags);
@@ -1736,6 +1742,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     glUniform1f(u->normal_scale, ns);
     glUniform1f(u->occlusion_strength, os);
     glUniform4f(u->uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+    glUniform4f(u->uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
     for (int j = 0; j < 5; j++) {
         GLuint tex = r->white_tex;
         if ((flags & (16 << j)) && maps[j] > 0 && maps[j] < MAX_TEXTURES && r->tex[maps[j]]) tex = r->tex[maps[j]];
@@ -2103,6 +2110,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                         float base_alpha = 1.0f;
                         float cutoff = 0.5f;
                         float uvt[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+                        float uvr[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
                         GLuint albedo = r->white_tex;
                         if (mat_idx >= 0) {
                             const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
@@ -2110,6 +2118,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                             base_alpha = M[BSG_MAT_BASE_COLOR + 3];
                             cutoff = M[BSG_MAT_ALPHA_CUTOFF];
                             for (int k = 0; k < 4; k++) uvt[k] = M[BSG_MAT_UV_TRANSFORM + k];
+                            for (int k = 0; k < 4; k++) uvr[k] = M[28 + k];
                             if ((flags & BSG_MAT_FLAG_ALPHA_MASK) != 0) {
                                 mask_on = 1;
                                 if ((flags & BSG_MAT_FLAG_MAP_ALBEDO) != 0) {
@@ -2121,6 +2130,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                         glUniform1f(r->u_shadow.base_alpha, base_alpha);
                         glUniform1f(r->u_shadow.mat_cutoff, cutoff);
                         glUniform4f(r->u_shadow.uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+                        glUniform4f(r->u_shadow.uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
                         bind_2d(r, 2, albedo);
                         bound_mat = mat_idx;
                     }
@@ -2143,6 +2153,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     glUniform1f(r->u_shadow_batch.base_alpha, BM[4]);
                     glUniform1f(r->u_shadow_batch.mat_cutoff, BM[21]);
                     glUniform4f(r->u_shadow_batch.uv_transform, BM[24], BM[25], BM[26], BM[27]);
+                    glUniform4f(r->u_shadow_batch.uv_rotation, BM[28], BM[29], BM[30], BM[31]);
                     glUniform1i(r->u_shadow_batch.albedo_map, 2);
                     GLuint balbedo = r->white_tex;
                     if ((bflags & 1) && (bflags & 16)) {
@@ -2316,6 +2327,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 float normal_scale = 1.0f;
                 float occlusion_strength = 1.0f;
                 float uvt[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+                float uvr[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
                 int map_ids[5] = { 0, 0, 0, 0, 0 };
                 flags = 0;
                 if (mat_idx >= 0) {
@@ -2333,6 +2345,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     normal_scale = M[BSG_MAT_NORMAL_SCALE];
                     occlusion_strength = M[BSG_MAT_OCCLUSION_STRENGTH];
                     for (int k = 0; k < 4; k++) uvt[k] = M[BSG_MAT_UV_TRANSFORM + k];
+                    for (int k = 0; k < 4; k++) uvr[k] = M[28 + k];
                 }
                 glUniform1i(u->mat_kind, mat_kind);
                 glUniform1i(u->mat_flags, flags);
@@ -2346,6 +2359,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glUniform1f(u->normal_scale, normal_scale);
                 glUniform1f(u->occlusion_strength, occlusion_strength);
                 glUniform4f(u->uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
+                glUniform4f(u->uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
                 bind_2d(r, 4, map_tex(r, (flags & BSG_MAT_FLAG_MAP_ALBEDO) != 0, map_ids[0]));
                 bind_2d(r, 5, map_tex(r, (flags & BSG_MAT_FLAG_MAP_METAL_ROUGH) != 0, map_ids[1]));
                 bind_2d(r, 6, map_tex(r, (flags & BSG_MAT_FLAG_MAP_NORMAL) != 0, map_ids[2]));

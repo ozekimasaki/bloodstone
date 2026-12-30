@@ -90,6 +90,7 @@ uniform float u_alpha_cutoff;
 uniform float u_normal_scale;
 uniform float u_occlusion_strength;
 uniform vec4 u_uv_transform;
+uniform vec4 u_uv_rotation;
 
 uniform int u_env_active;
 uniform samplerCube u_env_map;
@@ -359,7 +360,9 @@ void main() {
     bool blend = (flags & FLAG_ALPHA_BLEND) != 0;
     bool is_unlit = (flags & FLAG_UNLIT) != 0 || u_mat_kind == 3;
 
-    vec2 uv = v_uv * u_uv_transform.zw + u_uv_transform.xy;
+    vec2 uv_s = v_uv * u_uv_transform.zw;
+    vec2 uv = vec2(u_uv_rotation.x * uv_s.x + u_uv_rotation.y * uv_s.y,
+                   u_uv_rotation.z * uv_s.x + u_uv_rotation.w * uv_s.y) + u_uv_transform.xy;
     vec3 base_color = u_base_color.rgb;
     float alpha = u_base_color.a;
     if ((flags & FLAG_VERTEX_COLORS) != 0) {

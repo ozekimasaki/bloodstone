@@ -83,11 +83,13 @@ test("m2 material v2 export / import roundtrip and v1 import", () => {
   assert.equal(read.length, 32);
   assert.equal(read[15], 1 | 16);
   assert.ok(Math.abs(read[21] - 0.4) < 1e-6);
-  assert.equal(read[28], 0);
-  assert.equal(read[31], 0);
+  assert.equal(read[28], 1);
+  assert.equal(read[29], 0);
+  assert.equal(read[30], 0);
+  assert.equal(read[31], 1);
   const bytes = e.materialExport(idx);
   const json = JSON.parse(new TextDecoder().decode(bytes));
-  assert.equal(json.version, 2);
+  assert.equal(json.version, 3);
   assert.equal(json.alphaMode, "MASK");
   assert.equal(json.maps.albedo, 3);
   const e2 = fresh();
