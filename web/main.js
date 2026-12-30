@@ -899,7 +899,6 @@ async function bootInteractive() {
       cpuRing[ringPos] = performance.now() - cpuStart;
       recordFrame(dtMs);
     }
-    computeFrameStats();
     const st = engine.worldStateView();
     bs.stats.entities = st[13] | 0;
     bs.stats.bodies = st[15] | 0;
@@ -916,6 +915,7 @@ async function bootInteractive() {
     bs.fly.camera = engine.cameraActive();
     if (now - lastStatusAt >= STATUS_INTERVAL_MS) {
       lastStatusAt = now;
+      computeFrameStats();
       updateStatusBar(substeps, st);
     }
     if (!announcedReady) {
