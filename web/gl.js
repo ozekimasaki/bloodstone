@@ -21,6 +21,7 @@ const SHADER_FILES = [
 
 const SHADOW_SIZE = 2048;
 const VERTEX_STRIDE = 64;
+const ZERO_MORPH_WEIGHTS = new Float32Array(8);
 const SELECTION_COLOR = [0.30, 0.90, 1.00];
 const SELECTION_MARGIN = 0.04;
 
@@ -221,6 +222,7 @@ export class Renderer {
     this.meshes = [];
     this.meshRevision = -1;
     this._normalTmp = new Float32Array(9);
+    this._modelTmp = new Float32Array(16);
 
     this._dirDir = new Float32Array(4 * 3);
     this._dirColor = new Float32Array(4 * 3);
@@ -1080,6 +1082,7 @@ export class Renderer {
     };
 
     const normalTmp = this._normalTmp;
+    const modelTmp = this._modelTmp;
     const pass = (from, to, transparentPass) => {
       let boundVao = null;
       let boundMat = -1;
@@ -1093,7 +1096,8 @@ export class Renderer {
           gl.bindVertexArray(vao);
           boundVao = vao;
         }
-        const model = frame.subarray(off, off + 16);
+        const model = modelTmp;
+        for (let k = 0; k < 16; k++) model[k] = frame[off + k];
         gl.uniformMatrix4fv(u.u_model, false, model);
         gl.uniformMatrix3fv(u.u_normal_matrix, false, normalFromModel(model, normalTmp));
         let matIdx = frame[off + 16] | 0;
@@ -1538,7 +1542,7 @@ export class Renderer {
       const cnt = this.engine.meshMorphCount(morphMesh);
       this._bind2D(UNIT_MORPH, this.morphTex[morphMesh]);
       gl.uniform1i(u.u_morph_count, cnt);
-      const w = this.engine.entityMorphWeights(ent) || new Float32Array(8);
+      const w = this.engine.entityMorphWeights(ent) || ZERO_MORPH_WEIGHTS;
       gl.uniform1fv(u.u_morph_weights, w);
     } else {
       gl.uniform1i(u.u_morph_count, 0);

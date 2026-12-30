@@ -1277,6 +1277,7 @@ export class Engine {
   entityMorphWeights(ent) {
     const rc = this.ex.bs_entity_morph_weights(this.world, ent, this.scratch + this.off.insRead, 8);
     if (rc !== BS_OK) return null;
-    return this._readF32(this.scratch + this.off.insRead, 8);
+    // ゼロコピー view: 呼び出し側は即時消費すること（次の ABI 呼び出しで無効）
+    return new Float32Array(this.ex.memory.buffer, this.scratch + this.off.insRead, 8);
   }
 }
