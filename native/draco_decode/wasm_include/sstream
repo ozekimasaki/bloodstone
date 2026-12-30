@@ -1,0 +1,47 @@
+#ifndef BS_DRACO_SSTREAM
+#define BS_DRACO_SSTREAM
+#include <string>
+#include <cstddef>
+#include <cstdlib>
+namespace std {
+struct ostringstream {
+  string s;
+  ostringstream(){}
+  ostringstream(const string&x):s(x){}
+  string str()const{return s;}
+  void str(const string&x){s=x;}
+  ostringstream& operator<<(const string&x){s+=x;return *this;}
+  ostringstream& operator<<(const char*x){s+=x;return *this;}
+  ostringstream& operator<<(char c){s+=c;return *this;}
+  ostringstream& operator<<(int v){s+=to_string(v);return *this;}
+  ostringstream& operator<<(unsigned v){s+=to_string(v);return *this;}
+  ostringstream& operator<<(long v){s+=to_string(v);return *this;}
+  ostringstream& operator<<(double v){s+=to_string(v);return *this;}
+  ostringstream& operator<<(float v){s+=to_string(v);return *this;}
+  template<class T> ostringstream& operator<<(const T&){return *this;}
+};
+struct istringstream {
+  string s; size_t pos;
+  istringstream():pos(0){}
+  istringstream(const string&x):s(x),pos(0){}
+  void str(const string&x){s=x;pos=0;}
+  string str()const{return s;}
+  bool eof()const{return pos>=s.size();}
+  explicit operator bool()const{return pos<=s.size();}
+  istringstream& operator>>(string&out){ out.clear(); while(pos<s.size()&&(s[pos]==' '||s[pos]=='\t'||s[pos]=='\n'))pos++; while(pos<s.size()&&s[pos]!=' '&&s[pos]!='\t'&&s[pos]!='\n'){out+=s[pos];pos++;} return *this; }
+  istringstream& operator>>(int&out){ string t; *this>>t; out=atoi(t.c_str()); return *this; }
+  istringstream& operator>>(unsigned&out){ string t; *this>>t; out=(unsigned)atoi(t.c_str()); return *this; }
+  istringstream& operator>>(double&out){ string t; *this>>t; out=atof(t.c_str()); return *this; }
+  istringstream& operator>>(float&out){ double d; *this>>d; out=(float)d; return *this; }
+};
+struct stringstream : ostringstream {
+  size_t rpos;
+  stringstream():rpos(0){}
+  stringstream(const string&x):ostringstream(x),rpos(0){}
+  stringstream& operator>>(string&out){ out.clear(); while(rpos<s.size()&&(s[rpos]==' '||s[rpos]=='\t'||s[rpos]=='\n'))rpos++; while(rpos<s.size()&&s[rpos]!=' '&&s[rpos]!='\t'&&s[rpos]!='\n'){out+=s[rpos];rpos++;} return *this; }
+  stringstream& operator>>(int&out){ string t; *this>>t; out=atoi(t.c_str()); return *this; }
+  stringstream& operator>>(double&out){ string t; *this>>t; out=atof(t.c_str()); return *this; }
+  bool eof()const{return rpos>=s.size();}
+};
+}
+#endif

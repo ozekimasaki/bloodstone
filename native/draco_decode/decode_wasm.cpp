@@ -38,6 +38,7 @@ extern "C" void *realloc(void *ptr, size_t size) {
 }
 extern "C" void free(void *ptr) { (void)ptr; }
 extern "C" void abort(void) { for(;;){} }
+extern "C" void __cxa_pure_virtual(void) { for(;;){} }
 extern "C" void exit(int c) { (void)c; for(;;){} }
 extern "C" int abs(int x) { return x<0?-x:x; }
 
@@ -177,7 +178,5 @@ extern "C" int feclearexcept(int e) { (void)e; return 0; }
 extern "C" int fetestexcept(int e) { (void)e; return 0; }
 extern "C" int fegetenv(void *e) { (void)e; return 0; }
 extern "C" int fesetenv(const void *e) { (void)e; return 0; }
-#include <ostream>
-namespace std { ostream cout; ostream cerr; ostream clog; }
 struct timeval; struct timezone;
 extern "C" int gettimeofday(struct timeval *tv, struct timezone *tz) { (void)tv; (void)tz; return 0; }

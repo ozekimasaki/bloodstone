@@ -1,6 +1,8 @@
 #ifndef BS_DRACO_OSTREAM
 #define BS_DRACO_OSTREAM
-#include <stddef.h>
+#include <cstddef>
+#include <functional>
+#include <string>
 namespace std {
 struct ostream {
   ostream& operator<<(const char*){return *this;}
@@ -15,11 +17,16 @@ struct ostream {
   ostream& operator<<(float){return *this;}
   ostream& operator<<(bool){return *this;}
   ostream& operator<<(char){return *this;}
+  ostream& operator<<(const string&){return *this;}
+  template<class T> ostream& operator<<(const T&){return *this;}
   ostream& write(const char*,size_t){return *this;}
   ostream& put(char){return *this;}
   ostream& flush(){return *this;}
   explicit operator bool()const{return true;}
 };
 inline ostream& endl(ostream&o){return o;}
+inline ostream cout;
+inline ostream cerr;
+inline ostream clog;
 }
 #endif

@@ -19,5 +19,13 @@ int main(int argc, char **argv) {
                              uv.data(), 200000, idx.data(), 600000, &npts, &nidx);
     if (rc != 0 || npts == 0 || nidx == 0) { printf("selfcheck: decode fail rc=%d npts=%u nidx=%u\n", rc, npts, nidx); return 1; }
     printf("draco selfcheck: ok npts=%u nidx=%u pos0=%.3f,%.3f,%.3f\n", npts, nidx, pos[0], pos[1], pos[2]);
+    if (argc >= 3) {
+        FILE *o = fopen(argv[2], "wb");
+        if (!o) { printf("selfcheck: dump open fail\n"); return 1; }
+        fwrite(&npts, 4, 1, o); fwrite(&nidx, 4, 1, o);
+        fwrite(pos.data(), 4, npts * 3, o);
+        fwrite(idx.data(), 4, nidx, o);
+        fclose(o);
+    }
     return 0;
 }

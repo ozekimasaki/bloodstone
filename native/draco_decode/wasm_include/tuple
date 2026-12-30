@@ -1,18 +1,34 @@
 #ifndef BS_DRACO_TUPLE
 #define BS_DRACO_TUPLE
-#include <stddef.h>
+#include <cstddef>
 #include <type_traits>
+#include <utility>
 namespace std {
 template<class... T> struct tuple;
-template<> struct tuple<> {};
-template<class H,class... R> struct tuple<H,R...> { H h; tuple<R...> r; tuple():h(),r(){} tuple(const H&x,const R&... y):h(x),r(y...){} };
+template<> struct tuple<> { bool operator<(const tuple&)const{return false;} bool operator==(const tuple&)const{return true;} };
+template<class H,class... R> struct tuple<H,R...> {
+  H h; tuple<R...> r;
+  tuple():h(),r(){}
+  tuple(const H&x,const R&... y):h(x),r(y...){}
+  template<class U,class W> tuple& operator=(const pair<U,W>&p){ h=p.first; get<1>(*this)=p.second; return *this; }
+  template<class... U> tuple& operator=(const tuple<U...>&o){ h=o.h; r=o.r; return *this; }
+  bool operator<(const tuple&o)const{ if(h<o.h)return true; if(o.h<h)return false; return r<o.r; }
+  bool operator==(const tuple&o)const{ return h==o.h && r==o.r; }
+};
 template<size_t I,class T> struct tuple_element;
 template<class H,class... R> struct tuple_element<0,tuple<H,R...>> { typedef H type; };
 template<size_t I,class H,class... R> struct tuple_element<I,tuple<H,R...>> { typedef typename tuple_element<I-1,tuple<R...>>::type type; };
 template<class T> struct tuple_size;
 template<class... T> struct tuple_size<tuple<T...>> { static constexpr size_t value=sizeof...(T); };
-template<size_t I,class H,class... R> H& get(tuple<H,R...>&t){ return get<I-1>(t.r); }
-template<class H,class... R> H& get<0>(tuple<H,R...>&t){ return t.h; }
+template<size_t I,class T> struct tuple_get_helper;
+template<class H,class... R> struct tuple_get_helper<0,tuple<H,R...>> { static H& get(tuple<H,R...>&t){return t.h;} static const H& get(const tuple<H,R...>&t){return t.h;} };
+template<size_t I,class H,class... R> struct tuple_get_helper<I,tuple<H,R...>> {
+  static auto& get(tuple<H,R...>&t){ return tuple_get_helper<I-1,tuple<R...>>::get(t.r); }
+  static const auto& get(const tuple<H,R...>&t){ return tuple_get_helper<I-1,tuple<R...>>::get(t.r); }
+};
+template<size_t I,class... T> auto& get(tuple<T...>&t){ return tuple_get_helper<I,tuple<T...>>::get(t); }
+template<size_t I,class... T> const auto& get(const tuple<T...>&t){ return tuple_get_helper<I,tuple<T...>>::get(t); }
 template<class... T> tuple<T...> make_tuple(const T&... v){ return tuple<T...>(v...); }
+template<class... T> tuple<T&...> tie(T&... v){ return tuple<T&...>(v...); }
 }
 #endif

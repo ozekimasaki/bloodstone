@@ -8,5 +8,10 @@ template<class T> T& operator<<(T&o,const _setprecision&){return o;}
 template<class T> T& operator<<(T&o,const _setw&){return o;}
 template<class T> T& operator<<(T&o,const _setfill&){return o;}
 inline int hex(int v){return v;} inline int dec(int v){return v;} inline int oct(int v){return v;}
+struct _left{}; struct _right{}; struct _internal{};
+inline _left left; inline _right right; inline _internal internal;
+template<class T> T& operator<<(T&o,const _left&){return o;}
+template<class T> T& operator<<(T&o,const _right&){return o;}
+template<class T> T& operator<<(T&o,const _internal&){return o;}
 }
 #endif

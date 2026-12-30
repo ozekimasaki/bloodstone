@@ -1,5 +1,6 @@
 #ifndef BS_DRACO_CSTDDEF
 #define BS_DRACO_CSTDDEF
 #include <stddef.h>
+typedef decltype(nullptr) nullptr_t;
 namespace std { using ::size_t; using ::ptrdiff_t; using ::nullptr_t; }
 #endif

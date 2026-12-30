@@ -1,8 +1,21 @@
-#ifndef BS_BASIS_UTILITY
-#define BS_BASIS_UTILITY
+#ifndef BS_DRACO_UTILITY
+#define BS_DRACO_UTILITY
 #include <type_traits>
 namespace std {
-template<class A,class B> struct pair { A first; B second; pair():first(),second(){} pair(const A&a,const B&b):first(a),second(b){} };
+template<class A,class B> struct pair {
+  A first; B second;
+  pair():first(),second(){}
+  pair(const A&a,const B&b):first(a),second(b){}
+  template<class U1,class U2> pair(U1&&a,U2&&b):first(static_cast<U1&&>(a)),second(static_cast<U2&&>(b)){}
+  pair(const pair&)=default;
+  pair(pair&&o):first(static_cast<A&&>(o.first)),second(static_cast<B&&>(o.second)){}
+  template<class U,class W> pair(const pair<U,W>&o):first(o.first),second(o.second){}
+  template<class U,class W> pair(pair<U,W>&&o):first(static_cast<U&&>(o.first)),second(static_cast<W&&>(o.second)){}
+  pair& operator=(const pair&)=default;
+  pair& operator=(pair&&o){ first=static_cast<A&&>(o.first); second=static_cast<B&&>(o.second); return *this; }
+};
 template<class A,class B> pair<A,B> make_pair(const A&a,const B&b){return pair<A,B>(a,b);}
+template<class A,class B> bool operator==(const pair<A,B>&a,const pair<A,B>&b){return a.first==b.first&&a.second==b.second;}
+template<class A,class B> bool operator<(const pair<A,B>&a,const pair<A,B>&b){ if(a.first<b.first)return true; if(b.first<a.first)return false; return a.second<b.second; }
 }
 #endif

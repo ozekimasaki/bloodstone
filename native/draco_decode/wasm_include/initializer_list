@@ -1,0 +1,13 @@
+#ifndef BS_DRACO_INITIALIZER_LIST
+#define BS_DRACO_INITIALIZER_LIST
+#include <cstddef>
+namespace std {
+template<class T> struct initializer_list {
+  const T* a; size_t n;
+  initializer_list():a(0),n(0){}
+  initializer_list(const T* x,size_t m):a(x),n(m){}
+  const T* begin()const{return a;} const T* end()const{return a+n;}
+  size_t size()const{return n;} bool empty()const{return n==0;}
+};
+}
+#endif

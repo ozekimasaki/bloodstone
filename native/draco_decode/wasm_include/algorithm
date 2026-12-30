@@ -23,8 +23,6 @@ template<class It,class T> It find(It f,It l,const T&v){for(;f!=l;++f)if(*f==v)r
 template<class It> It min_element(It f,It l){if(f==l)return l;It m=f;for(++f;f!=l;++f)if(*f<*m)m=f;return m;}
 template<class It> It max_element(It f,It l){if(f==l)return l;It m=f;for(++f;f!=l;++f)if(*m<*f)m=f;return m;}
 template<class It,class T> void iota(It f,It l,T v){for(;f!=l;++f,++v)*f=v;}
-template<class It,class Cmp> void stable_sort(It f,It l,Cmp c){ sort(f,l,c); }
-template<class It> void stable_sort(It f,It l){ sort(f,l); }
 template<class C> struct back_insert_iterator { C* c; back_insert_iterator(C&x):c(&x){} back_insert_iterator& operator=(const typename C::value_type&v){c->push_back(v);return *this;} back_insert_iterator& operator=(typename C::value_type&&v){c->push_back(static_cast<typename C::value_type&&>(v));return *this;} back_insert_iterator& operator*(){return *this;} back_insert_iterator& operator++(){return *this;} back_insert_iterator operator++(int){return *this;} };
 template<class C> back_insert_iterator<C> back_inserter(C&c){ return back_insert_iterator<C>(c); }
 template<class It,class Cmp> void sort(It f,It l,Cmp c){
@@ -35,11 +33,26 @@ template<class It> void sort(It f,It l){
   size_t n=(size_t)(l-f); if(n<2)return;
   for(size_t i=1;i<n;i++){ size_t j=i; while(j>0&&f[j]<f[j-1]){ swap(f[j],f[j-1]); j--; } }
 }
-template<class It,class Cmp> bool is_sorted(It f,It l,Cmp c){for(It p=f;p!=l;++p){if(p!=f&&c(*p,*p==l?*p:*p)){} }return true;}
-template<class T> T abs(T a){return a<T(0)?-a:a;}
+template<class It,class Cmp> void stable_sort(It f,It l,Cmp c){ sort(f,l,c); }
+template<class It> void stable_sort(It f,It l){ sort(f,l); }
+template<class It,class Cmp> bool is_sorted(It f,It l,Cmp c){ if(f==l)return true; It p=f; for(++p;p!=l;++p,++f){ if(c(*p,*f))return false; } return true; }
+template<class It> bool is_sorted(It f,It l){ if(f==l)return true; It p=f; for(++p;p!=l;++p,++f){ if(*p<*f)return false; } return true; }
 template<class It> It unique(It f,It l){ if(f==l)return l; It r=f; for(++f;f!=l;++f){ if(!(*r==*f)){ ++r; *r=*f; } } ++r; return r; }
+template<class It,class T> It remove(It f,It l,const T&v){ It r=f; for(;f!=l;++f){ if(!(*f==v)){ if(r!=f)*r=static_cast<T&&>(*f); ++r; } } return r; }
+template<class It,class Pred> It remove_if(It f,It l,Pred p){ It r=f; for(;f!=l;++f){ if(!p(*f)){ if(r!=f)*r=static_cast<decltype(*f)&&>(*f); ++r; } } return r; }
 template<class It,class Cmp> It unique(It f,It l,Cmp c){ if(f==l)return l; It r=f; for(++f;f!=l;++f){ if(!c(*r,*f)){ ++r; *r=*f; } } ++r; return r; }
 template<class It,class T> T accumulate(It f,It l,T init){for(;f!=l;++f)init=init+*f;return init;}
 template<class It,class Ot,class T> Ot transform(It f,It l,Ot o,T(*fn)(T)){for(;f!=l;++f,++o)*o=fn(*f);return o;}
+template<class It,class Pred> bool all_of(It f,It l,Pred p){for(;f!=l;++f)if(!p(*f))return false;return true;}
+template<class It,class Pred> bool any_of(It f,It l,Pred p){for(;f!=l;++f)if(p(*f))return true;return false;}
+template<class It,class Pred> bool none_of(It f,It l,Pred p){return !any_of(f,l,p);}
+template<class It,class Pred> It find_if(It f,It l,Pred p){for(;f!=l;++f)if(p(*f))return f;return l;}
+template<class It,class Pred> It find_if_not(It f,It l,Pred p){for(;f!=l;++f)if(!p(*f))return f;return l;}
+template<class It,class T> It find_first_of(It f,It l,const T* sf,const T* sl){for(;f!=l;++f)for(const T* s=sf;s!=sl;++s)if(*f==*s)return f;return l;}
+template<class It> It find_end(It f,It l,It sf,It sl){ if(sf==sl)return l; It r=l; for(;f!=l;++f){ It a=f,b=sf; while(b!=sl&&a!=l&&*a==*b){++a;++b;} if(b==sl){ r=f; } } return r; }
+template<class It,class Ot> Ot move(It f,It l,Ot o){for(;f!=l;++f,++o)*o=static_cast<decltype(*f)&&>(*f);return o;}
+template<class It,class Ot> Ot copy_n(It f,size_t n,Ot o){for(size_t i=0;i<n;++i,++f,++o)*o=*f;return o;}
+template<class It,class T> size_t count(It f,It l,const T&v){size_t c=0;for(;f!=l;++f)if(*f==v)c++;return c;}
+template<class It,class Pred> size_t count_if(It f,It l,Pred p){size_t c=0;for(;f!=l;++f)if(p(*f))c++;return c;}
 }
 #endif

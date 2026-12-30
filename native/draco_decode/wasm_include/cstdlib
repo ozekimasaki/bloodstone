@@ -1,4 +1,18 @@
-#ifndef BS_BASIS_CSTDLIB
-#define BS_BASIS_CSTDLIB
+#ifndef BS_DRACO_CSTDLIB
+#define BS_DRACO_CSTDLIB
 #include <stdlib.h>
+#include <stddef.h>
+namespace std {
+using ::malloc; using ::free; using ::calloc; using ::realloc; using ::abort; using ::exit;
+using ::size_t;
+inline int atoi(const char* s){ int v=0; int sign=1; if(!s)return 0; while(*s==' '||*s=='\t')s++; if(*s=='-'){sign=-1;s++;}else if(*s=='+')s++; while(*s>='0'&&*s<='9'){v=v*10+(*s-'0');s++;} return v*sign; }
+inline long atol(const char* s){ return (long)atoi(s); }
+inline double atof(const char* s){ if(!s)return 0; double v=0; int sign=1; while(*s==' '||*s=='\t')s++; if(*s=='-'){sign=-1;s++;}else if(*s=='+')s++; while(*s>='0'&&*s<='9'){v=v*10+(*s-'0');s++;} if(*s=='.'){s++; double f=0.1; while(*s>='0'&&*s<='9'){v+=(*s-'0')*f; f*=0.1; s++;}} return v*sign; }
+inline long strtol(const char* s,char**,int){ return atol(s); }
+inline double strtod(const char* s,char**){ return atof(s); }
+inline float strtof(const char* s,char**){ return (float)atof(s); }
+inline long long strtoll(const char* s,char**,int){ return (long long)atol(s); }
+inline unsigned long long strtoull(const char* s,char**,int){ return (unsigned long long)atol(s); }
+template<class T> T abs(T a){ return a<T(0)?-a:a; }
+}
 #endif

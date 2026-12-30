@@ -1,6 +1,6 @@
 #ifndef BS_DRACO_ARRAY
 #define BS_DRACO_ARRAY
-#include <stddef.h>
+#include <cstddef>
 namespace std {
 template<class T,size_t N> struct array {
   T d[N?N:1];
@@ -12,5 +12,8 @@ template<class T,size_t N> struct array {
   T& front(){return d[0];} T& back(){return d[N-1];}
   void fill(const T&v){for(size_t i=0;i<N;i++)d[i]=v;}
 };
+template<class T,size_t N> bool operator==(const array<T,N>&a,const array<T,N>&b){ for(size_t i=0;i<N;i++)if(!(a[i]==b[i]))return false; return true; }
+template<class T,size_t N> bool operator!=(const array<T,N>&a,const array<T,N>&b){ return !(a==b); }
+template<class T,size_t N> bool operator<(const array<T,N>&a,const array<T,N>&b){ for(size_t i=0;i<N;i++){ if(a[i]<b[i])return true; if(b[i]<a[i])return false; } return false; }
 }
 #endif

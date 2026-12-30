@@ -1,8 +1,14 @@
-#ifndef BS_BASIS_NEW
-#define BS_BASIS_NEW
+#ifndef BS_DRACO_NEW
+#define BS_DRACO_NEW
 #include <stddef.h>
+namespace std { struct nothrow_t { explicit nothrow_t()=default; }; inline constexpr nothrow_t nothrow{}; }
+extern "C" void *malloc(size_t);
 inline void *operator new(size_t, void *p) noexcept { return p; }
 inline void *operator new[](size_t, void *p) noexcept { return p; }
+inline void *operator new(size_t s, const std::nothrow_t&) noexcept { return malloc(s); }
+inline void *operator new[](size_t s, const std::nothrow_t&) noexcept { return malloc(s); }
 inline void operator delete(void *, void *) noexcept {}
 inline void operator delete[](void *, void *) noexcept {}
+inline void operator delete(void *, const std::nothrow_t&) noexcept {}
+inline void operator delete[](void *, const std::nothrow_t&) noexcept {}
 #endif

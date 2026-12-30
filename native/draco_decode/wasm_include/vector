@@ -7,30 +7,36 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <initializer_list>
 namespace std {
 template<class T> struct vector {
   T* d; size_t n; size_t cap;
   vector():d(0),n(0),cap(0){}
+  vector(initializer_list<T> il):d(0),n(0),cap(0){ assign(il.begin(),il.end()); }
   explicit vector(size_t count):d(0),n(0),cap(0){ resize(count); }
   vector(size_t count,const T&v):d(0),n(0),cap(0){ assign(count,v); }
   vector(const vector&o):d(0),n(0),cap(0){ assign(o.begin(),o.end()); }
   vector(vector&&o):d(o.d),n(o.n),cap(o.cap){ o.d=0;o.n=0;o.cap=0; }
-  template<class It> vector(It f,It l):d(0),n(0),cap(0){ assign(f,l); }
+  template<class It,class=typename enable_if<!is_integral<It>::value>::type> vector(It f,It l):d(0),n(0),cap(0){ assign(f,l); }
   ~vector(){ clear(); if(d)free(d); }
   vector& operator=(const vector&o){ if(this!=&o)assign(o.begin(),o.end()); return *this; }
   vector& operator=(vector&&o){ if(this!=&o){ clear(); if(d)free(d); d=o.d;n=o.n;cap=o.cap; o.d=0;o.n=0;o.cap=0;} return *this; }
-  void reserve(size_t c){ if(c<=cap)return; T* nd=(T*)malloc(c*sizeof(T)); for(size_t i=0;i<n;i++){ new(nd+i) T(d[i]); d[i].~T(); } if(d)free(d); d=nd; cap=c; }
+  void reserve(size_t c){ if(c<=cap)return; T* nd=(T*)malloc(c*sizeof(T)); for(size_t i=0;i<n;i++){ new(nd+i) T(static_cast<T&&>(d[i])); d[i].~T(); } if(d)free(d); d=nd; cap=c; }
   void resize(size_t c){ if(c>n){ reserve(c); for(size_t i=n;i<c;i++)new(d+i) T(); } else { for(size_t i=c;i<n;i++)d[i].~T(); } n=c; }
   void resize(size_t c,const T&v){ if(c>n){ reserve(c); for(size_t i=n;i<c;i++)new(d+i) T(v); } else { for(size_t i=c;i<n;i++)d[i].~T(); } n=c; }
   void assign(size_t c,const T&v){ clear(); reserve(c); for(size_t i=0;i<c;i++)new(d+i) T(v); n=c; }
-  template<class It> void assign(It f,It l){ clear(); for(It it=f;it!=l;++it){ push_back(*it); } }
+  template<class It,class=typename enable_if<!is_integral<It>::value>::type> void assign(It f,It l){ clear(); for(It it=f;it!=l;++it){ push_back(*it); } }
   void push_back(const T&v){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(v); n++; }
   void push_back(T&&v){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(static_cast<T&&>(v)); n++; }
   template<class... A> void emplace_back(A&&... a){ if(n==cap)reserve(cap?cap*2:8); new(d+n) T(static_cast<A&&>(a)...); n++; }
   void pop_back(){ if(n){ n--; d[n].~T(); } }
   void clear(){ for(size_t i=0;i<n;i++)d[i].~T(); n=0; }
   void erase(size_t pos){ if(pos>=n)return; d[pos].~T(); for(size_t i=pos;i+1<n;i++){ new(d+i) T(static_cast<T&&>(d[i+1])); d[i+1].~T(); } n--; }
+  T* erase(T* pos){ size_t idx=(size_t)(pos-d); erase(idx); return d+idx; }
+  T* erase(T* f,T* l){ size_t a=(size_t)(f-d), b=(size_t)(l-d); if(b<=a||b>n)return f; for(size_t i=a;i<b;i++)d[i].~T(); size_t k=b-a; for(size_t i=b;i<n;i++){ new(d+i-k) T(static_cast<T&&>(d[i])); d[i].~T(); } n-=k; return d+a; }
   T* insert(T* pos,const T&v){ size_t idx=pos-d; if(n==cap)reserve(cap?cap*2:8); pos=d+idx; for(size_t i=n;i>idx;i--){ new(d+i) T(static_cast<T&&>(d[i-1])); d[i-1].~T(); } new(d+idx) T(v); n++; return d+idx; }
+  template<class It> T* insert(T* pos,It f,It l){ size_t idx=(size_t)(pos-d); size_t add=0; for(It it=f;it!=l;++it)add++; if(add==0)return d+idx; reserve(n+add); for(size_t i=n;i>idx;i--){ new(d+i+add-1) T(static_cast<T&&>(d[i-1])); d[i-1].~T(); } size_t k=idx; for(It it=f;it!=l;++it,++k){ new(d+k) T(*it); } n+=add; return d+idx; }
+  void shrink_to_fit(){}
   T& operator[](size_t i){ return d[i]; } const T& operator[](size_t i)const{ return d[i]; }
   T& at(size_t i){ return d[i]; } const T& at(size_t i)const{ return d[i]; }
   T& front(){ return d[0]; } const T& front()const{ return d[0]; }
@@ -43,5 +49,8 @@ template<class T> struct vector {
   const T* cbegin()const{ return d; } const T* cend()const{ return d+n; }
   void swap(vector&o){ T* td=d;size_t tn=n,tc=cap; d=o.d;n=o.n;cap=o.cap; o.d=td;o.n=tn;o.cap=tc; }
 };
+template<class T> bool operator==(const vector<T>&a,const vector<T>&b){ if(a.size()!=b.size())return false; for(size_t i=0;i<a.size();i++)if(!(a[i]==b[i]))return false; return true; }
+template<class T> bool operator!=(const vector<T>&a,const vector<T>&b){ return !(a==b); }
+template<class T> bool operator<(const vector<T>&a,const vector<T>&b){ size_t m=a.size()<b.size()?a.size():b.size(); for(size_t i=0;i<m;i++){ if(a[i]<b[i])return true; if(b[i]<a[i])return false; } return a.size()<b.size(); }
 }
 #endif

@@ -6,17 +6,24 @@
 namespace std {
 template<class K,class V,class Cmp=less<K>> struct map {
   vector<pair<K,V>> v;
-  struct iterator { pair<K,V>* p; pair<K,V>& operator*(){return *p;} pair<K,V>* operator->(){return p;} iterator& operator++(){++p;return *this;} bool operator!=(const iterator&o)const{return p!=o.p;} bool operator==(const iterator&o)const{return p==o.p;} };
+  Cmp cmp;
+  bool eq(const K&a,const K&b)const{ return !cmp(a,b)&&!cmp(b,a); }
+  struct iterator { pair<K,V>* p; pair<K,V>& operator*()const{return *p;} pair<K,V>* operator->()const{return p;} iterator& operator++(){++p;return *this;} iterator operator++(int){iterator t=*this;++p;return t;} bool operator!=(const iterator&o)const{return p!=o.p;} bool operator==(const iterator&o)const{return p==o.p;} };
+  struct const_iterator { const pair<K,V>* p; const pair<K,V>& operator*()const{return *p;} const pair<K,V>* operator->()const{return p;} const_iterator& operator++(){++p;return *this;} bool operator!=(const const_iterator&o)const{return p!=o.p;} bool operator==(const const_iterator&o)const{return p==o.p;} };
   iterator begin(){return {v.begin()};} iterator end(){return {v.end()};}
-  iterator begin()const{return {const_cast<vector<pair<K,V>>&>(v).begin()};} iterator end()const{return {const_cast<vector<pair<K,V>>&>(v).end()};}
+  const_iterator begin()const{return {v.begin()};} const_iterator end()const{return {v.end()};}
   size_t size()const{return v.size();} bool empty()const{return v.empty();}
-  V& operator[](const K&k){ for(auto&it:v)if(it.first==k)return it.second; v.push_back(pair<K,V>(k,V())); return v.back().second; }
-  pair<iterator,bool> insert(const pair<K,V>&kv){ for(auto&it:v)if(it.first==kv.first)return {iterator{&it},false}; v.push_back(kv); return {iterator{&v.back()},true}; }
-  iterator find(const K&k){ for(size_t i=0;i<v.size();i++)if(v[i].first==k)return {v.begin()+i}; return end(); }
-  iterator find(const K&k)const{ for(size_t i=0;i<v.size();i++)if(v[i].first==k)return {const_cast<vector<pair<K,V>>&>(v).begin()+i}; return end(); }
-  size_t count(const K&k){ size_t c=0; for(auto&it:v)if(it.first==k)c++; return c; }
+  V& operator[](const K&k){ for(auto&it:v)if(eq(it.first,k))return it.second; v.push_back(pair<K,V>(k,V())); return v.back().second; }
+  pair<iterator,bool> insert(const pair<K,V>&kv){ for(auto&it:v)if(eq(it.first,kv.first))return {iterator{&it},false}; v.push_back(kv); return {iterator{&v.back()},true}; }
+  pair<iterator,bool> insert(pair<K,V>&&kv){ for(auto&it:v)if(eq(it.first,kv.first))return {iterator{&it},false}; v.push_back(static_cast<pair<K,V>&&>(kv)); return {iterator{&v.back()},true}; }
+  pair<iterator,bool> insert(const K&k,const V&val){ return insert(pair<K,V>(k,val)); }
+  template<class It> void insert(It f,It l){ for(;f!=l;++f) insert(*f); }
+  template<class... A> pair<iterator,bool> emplace(A&&... a){ return insert(pair<K,V>(static_cast<A&&>(a)...)); }
+  iterator find(const K&k){ for(size_t i=0;i<v.size();i++)if(eq(v[i].first,k))return {v.begin()+i}; return end(); }
+  const_iterator find(const K&k)const{ for(size_t i=0;i<v.size();i++)if(eq(v[i].first,k))return {v.begin()+i}; return end(); }
+  size_t count(const K&k)const{ size_t c=0; for(const auto&it:v)if(eq(it.first,k))c++; return c; }
   void erase(iterator it){ for(size_t i=0;i<v.size();i++)if(&v[i]==it.p){ v.erase(i); return; } }
-  size_t erase(const K&k){ for(size_t i=0;i<v.size();i++)if(v[i].first==k){ v.erase(i); return 1; } return 0; }
+  size_t erase(const K&k){ for(size_t i=0;i<v.size();i++)if(eq(v[i].first,k)){ v.erase(i); return 1; } return 0; }
   void clear(){ v.clear(); }
 };
 }

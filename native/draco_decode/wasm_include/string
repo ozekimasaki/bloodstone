@@ -1,32 +1,67 @@
-#ifndef BS_BASIS_STRING
-#define BS_BASIS_STRING
-#include <stddef.h>
+#ifndef BS_DRACO_STRING
+#define BS_DRACO_STRING
+#include <cstddef>
+#include <cstdlib>
 #include <string.h>
+#include <functional>
 namespace std {
 struct string {
   char* d; size_t n;
+  typedef size_t size_type;
+  static constexpr size_t npos=(size_t)-1;
   string():d(0),n(0){}
+  string(size_t m,char c){ d=(char*)malloc(m+1); for(size_t i=0;i<m;i++)d[i]=c; d[m]=0; n=m; }
   string(const char* s){ n=0; if(s){while(s[n])n++;} d=(char*)malloc(n+1); for(size_t i=0;i<n;i++)d[i]=s[i]; d[n]=0; }
+  string(const char* s,size_t m){ d=(char*)malloc(m+1); for(size_t i=0;i<m;i++)d[i]=s[i]; d[m]=0; n=m; }
   string(const string&o):d(0),n(0){ if(o.n){ d=(char*)malloc(o.n+1); for(size_t i=0;i<o.n;i++)d[i]=o.d[i]; d[o.n]=0; n=o.n; } }
+  string(string&&o):d(o.d),n(o.n){ o.d=0; o.n=0; }
   ~string(){ if(d)free(d); }
   string& operator=(const string&o){ if(this!=&o){ if(d)free(d); d=0;n=0; if(o.n){ d=(char*)malloc(o.n+1); for(size_t i=0;i<o.n;i++)d[i]=o.d[i]; d[o.n]=0; n=o.n; } } return *this; }
+  string& operator=(string&&o){ if(this!=&o){ if(d)free(d); d=o.d; n=o.n; o.d=0; o.n=0; } return *this; }
+  string& operator=(const char* s){ if(d)free(d); n=0; if(s){while(s[n])n++;} d=(char*)malloc(n+1); for(size_t i=0;i<n;i++)d[i]=s[i]; d[n]=0; return *this; }
   const char* c_str()const{ return d?d:""; }
   size_t size()const{return n;} size_t length()const{return n;} bool empty()const{return n==0;}
   char& operator[](size_t i){return d[i];} const char& operator[](size_t i)const{return d[i];}
+  char& at(size_t i){return d[i];} const char& at(size_t i)const{return d[i];}
+  char& front(){return d[0];} char& back(){return d[n-1];}
+  const char* begin()const{return c_str();} const char* end()const{return c_str()+n;}
+  void resize(size_t m){ char* nd=(char*)malloc(m+1); for(size_t i=0;i<m;i++)nd[i]=(i<n&&d)?d[i]:0; nd[m]=0; if(d)free(d); d=nd; n=m; }
+  void reserve(size_t){}
+  void clear(){ if(d)free(d); d=0; n=0; }
   string& operator+=(const char* s){ size_t m=0; if(s){while(s[m])m++;} char* nd=(char*)malloc(n+m+1); for(size_t i=0;i<n;i++)nd[i]=d[i]; for(size_t i=0;i<m;i++)nd[n+i]=s[i]; nd[n+m]=0; if(d)free(d); d=nd; n+=m; return *this; }
   string& operator+=(const string&o){ return this->operator+=(o.c_str()); }
-  bool operator==(const string&o)const{ return strcmp(c_str(),o.c_str())==0; }
-  bool operator!=(const string&o)const{ return !(*this==o); }
-  bool operator<(const string&o)const{ return strcmp(c_str(),o.c_str())<0; }
-  void push_back(char c){ char* nd=(char*)malloc(n+2); for(size_t i=0;i<n;i++)nd[i]=d[i]; nd[n]=c; nd[n+1]=0; if(d)free(d); d=nd; n++; }
   string& operator+=(char c){ push_back(c); return *this; }
+  void push_back(char c){ char* nd=(char*)malloc(n+2); for(size_t i=0;i<n;i++)nd[i]=d[i]; nd[n]=c; nd[n+1]=0; if(d)free(d); d=nd; n++; }
+  void pop_back(){ if(n){ n--; d[n]=0; } }
   string& append(const char* s){ return this->operator+=(s); }
   string& append(const char* s,size_t m){ char* nd=(char*)malloc(n+m+1); for(size_t i=0;i<n;i++)nd[i]=d[i]; for(size_t i=0;i<m;i++)nd[n+i]=s[i]; nd[n+m]=0; if(d)free(d); d=nd; n+=m; return *this; }
-  void clear(){ if(d)free(d); d=0; n=0; }
+  string& append(const string&o){ return this->operator+=(o); }
   string substr(size_t pos,size_t len=(size_t)-1)const{ string r; if(pos>n)pos=n; size_t m=n-pos; if(len<m)m=len; char* nd=(char*)malloc(m+1); for(size_t i=0;i<m;i++)nd[i]=d[pos+i]; nd[m]=0; r.d=nd; r.n=m; return r; }
+  size_t find(const char* s,size_t pos=0)const{ if(!s||!d)return (size_t)-1; size_t m=0; while(s[m])m++; if(m==0)return pos<=n?pos:(size_t)-1; for(size_t i=pos;i+m<=n;i++){ size_t j=0; while(j<m&&d[i+j]==s[j])j++; if(j==m)return i; } return (size_t)-1; }
+  size_t find(char c,size_t pos=0)const{ if(!d)return (size_t)-1; for(size_t i=pos;i<n;i++)if(d[i]==c)return i; return (size_t)-1; }
+  int compare(const string&o)const{ return strcmp(c_str(),o.c_str()); }
+  int compare(const char* s)const{ return strcmp(c_str(),s); }
+  bool operator==(const string&o)const{ return strcmp(c_str(),o.c_str())==0; }
+  bool operator==(const char* s)const{ return strcmp(c_str(),s)==0; }
+  bool operator!=(const string&o)const{ return !(*this==o); }
+  bool operator!=(const char* s)const{ return !(*this==s); }
+  bool operator<(const string&o)const{ return strcmp(c_str(),o.c_str())<0; }
   const char* data()const{ return c_str(); }
+  string& erase(size_t pos=0,size_t len=npos){ if(pos>n)pos=n; size_t m=n-pos; if(len<m)m=len; for(size_t i=pos;i+m<n;i++)d[i]=d[i+m]; n-=m; if(d)d[n]=0; return *this; }
+  string& replace(size_t pos,size_t len,const char* s){ if(pos>n)pos=n; size_t m=n-pos; if(len<m)m=len; size_t sl=0; if(s)while(s[sl])sl++; size_t nn=n-m+sl; char* nd=(char*)malloc(nn+1); for(size_t i=0;i<pos;i++)nd[i]=d[i]; for(size_t i=0;i<sl;i++)nd[pos+i]=s[i]; for(size_t i=pos+m;i<n;i++)nd[pos+sl+(i-pos-m)]=d[i]; nd[nn]=0; if(d)free(d); d=nd; n=nn; return *this; }
+  size_t find_first_of(const char* s,size_t pos=0)const{ if(!d||!s)return npos; for(size_t i=pos;i<n;i++){ for(size_t j=0;s[j];j++)if(d[i]==s[j])return i; } return npos; }
+  size_t find_first_of(char c,size_t pos=0)const{ return find(c,pos); }
+  size_t find_last_of(char c)const{ if(!d)return npos; for(size_t i=n;i>0;i--)if(d[i-1]==c)return i-1; return npos; }
+  void shrink_to_fit(){}
+  string& assign(const char* s){ return this->operator=(s); }
+  string& assign(const string&o){ return this->operator=(o); }
+  int stoi()const{ return atoi(c_str()); }
 };
 inline string operator+(const string&a,const string&b){ string r=a; r+=b; return r; }
+inline string operator+(const string&a,const char*b){ string r=a; r+=b; return r; }
+inline string operator+(const char*a,const string&b){ string r(a); r+=b; return r; }
+inline bool operator==(const char*a,const string&b){ return b==a; }
+template<> struct hash<string> { size_t operator()(const string&s)const{ size_t h=1469598103934665603ULL; const char* p=s.c_str(); while(*p){ h^=(unsigned char)*p++; h*=1099511628211ULL; } return h; } };
 inline string to_string(int v){ char b[32]; int n=0; if(v<0){b[n++]='-';v=-v;} char t[32];int m=0; do{t[m++]='0'+v%10;v/=10;}while(v); for(int i=m-1;i>=0;i--)b[n++]=t[i]; b[n]=0; return string(b); }
 inline string to_string(unsigned v){ char b[32];int n=0; char t[32];int m=0; do{t[m++]='0'+v%10;v/=10;}while(v); for(int i=m-1;i>=0;i--)b[n++]=t[i]; b[n]=0; return string(b); }
 inline string to_string(long v){ return to_string((int)v); }
