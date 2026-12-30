@@ -1,0 +1,8 @@
+#ifndef BS_BASIS_UTILITY
+#define BS_BASIS_UTILITY
+#include <type_traits>
+namespace std {
+template<class A,class B> struct pair { A first; B second; pair():first(),second(){} pair(const A&a,const B&b):first(a),second(b){} };
+template<class A,class B> pair<A,B> make_pair(const A&a,const B&b){return pair<A,B>(a,b);}
+}
+#endif

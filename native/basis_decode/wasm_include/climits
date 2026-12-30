@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CLIMITS
+#define BS_BASIS_CLIMITS
+#include <limits.h>
+#endif

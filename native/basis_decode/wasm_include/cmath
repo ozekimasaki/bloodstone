@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CMATH
+#define BS_BASIS_CMATH
+#include <math.h>
+#endif

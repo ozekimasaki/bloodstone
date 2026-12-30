@@ -24,5 +24,6 @@ done
 
 sh native/image_decode/build.sh
 sh native/meshopt_decode/build.sh
+sh native/basis_decode/build.sh
 
 echo "build.sh: ok"

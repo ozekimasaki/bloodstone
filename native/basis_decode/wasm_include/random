@@ -1,0 +1,9 @@
+#ifndef BS_BASIS_RANDOM
+#define BS_BASIS_RANDOM
+#include <stdint.h>
+namespace std {
+struct mt19937 { typedef uint32_t result_type; uint32_t s; mt19937(uint32_t seed=0):s(seed){} static constexpr uint32_t min(){return 0;} static constexpr uint32_t max(){return 4294967295u;} uint32_t operator()(){ s=s*1664525u+1013904223u; return s; } void seed(uint32_t v){s=v;} };
+struct random_device { typedef uint32_t result_type; static constexpr uint32_t min(){return 0;} static constexpr uint32_t max(){return 4294967295u;} uint32_t operator()(){return 0;} };
+template<class T> struct uniform_int_distribution { T a,b; uniform_int_distribution(T lo,T hi):a(lo),b(hi){} template<class G> T operator()(G&g){ T r=(T)(g()% (uint32_t)(b-a+1)); return a+r; } };
+}
+#endif

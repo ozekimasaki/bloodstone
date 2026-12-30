@@ -1,0 +1,4 @@
+#ifndef BS_BASIS_CSTRING
+#define BS_BASIS_CSTRING
+#include <string.h>
+#endif
