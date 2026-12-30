@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 6) {
+    if (abi !== 7) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -163,6 +163,12 @@ export class Engine {
 
   sceneRevision() {
     return this.ex.bs_scene_revision(this.world) >>> 0;
+  }
+  cameraRevision() {
+    return this.ex.bs_camera_revision(this.world) >>> 0;
+  }
+  matrixRevision() {
+    return this.ex.bs_matrix_revision(this.world) >>> 0;
   }
 
   meshRevision() {

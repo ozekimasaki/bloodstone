@@ -276,3 +276,4 @@ test "m2 material prepare v2" {
     assert mat_has_nan(mut_bad4, 32u64)
     assert !mat_has_nan(spec, 32u64)
 }
+

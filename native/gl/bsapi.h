@@ -21,7 +21,7 @@ typedef struct BsApi {
     int32_t (*set_viewport)(struct bloodstone_World *w, uint32_t width, uint32_t height);
     int32_t (*set_view_mode)(struct bloodstone_World *w, uint32_t mode);
     int32_t (*set_paused)(struct bloodstone_World *w, uint32_t paused);
-    int32_t (*build_frame)(const struct bloodstone_World *w, uint32_t width, uint32_t height,
+    int32_t (*build_frame)(struct bloodstone_World *w, uint32_t width, uint32_t height,
                            uint32_t clip_zero_to_one, float *out_ptr, size_t out_len);
     int32_t (*camera_tick)(struct bloodstone_World *w, float dt, uint32_t input_hold);
     int32_t (*camera_orbit)(struct bloodstone_World *w, float dx, float dy);
@@ -43,7 +43,7 @@ typedef struct BsApi {
     uint32_t (*material_revision)(const struct bloodstone_World *w);
     uint32_t (*material_count)(const struct bloodstone_World *w);
     int32_t (*material_read)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
-    int32_t (*entity_world_matrix)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
+    int32_t (*entity_world_matrix)(struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     int32_t (*entity_add_group)(struct bloodstone_World *w);
     int32_t (*entity_set_parent)(struct bloodstone_World *w, int32_t idx, int32_t parent);
     int32_t (*entity_parent)(const struct bloodstone_World *w, int32_t idx);
@@ -84,7 +84,7 @@ typedef struct BsApi {
     uint32_t (*skin_revision)(const struct bloodstone_World *w);
     uint32_t (*skin_count)(const struct bloodstone_World *w);
     int32_t (*skin_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
-    int32_t (*skin_palette)(const struct bloodstone_World *w, int32_t skin, float *out_ptr, size_t out_len);
+    int32_t (*skin_palette)(struct bloodstone_World *w, int32_t skin, float *out_ptr, size_t out_len);
     int32_t (*mesh_skin)(const struct bloodstone_World *w, int32_t mesh);
     int32_t (*mesh_skin_read)(const struct bloodstone_World *w, int32_t mesh, uint16_t *joints_ptr, size_t joints_len,
                               float *weights_ptr, size_t weights_len);

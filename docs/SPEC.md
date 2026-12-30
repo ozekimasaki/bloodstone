@@ -1,7 +1,7 @@
 # Bloodstone 技術仕様書
 
 対応する製品要件: `docs/PRD.md`
-対象バージョン: Bloodstone 0.1.0、ABI バージョン 6、フレームパケットバージョン 2、シーン形式バージョン 6、マテリアル形式バージョン 2
+対象バージョン: Bloodstone 0.1.0、ABI バージョン 7、フレームパケットバージョン 2、シーン形式バージョン 6、マテリアル形式バージョン 2
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）
 ポータブル OpenGL 3.3 ホストの検証環境: Ubuntu 24.04（clang 18、Mesa llvmpipe の Xvfb 上）。Windows（Win32/WGL）はソースとビルドスクリプトのみで、実行検証は未実施。
 
@@ -277,7 +277,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 対象 | 値 | 取得方法 |
 | --- | --- | --- |
-| ABI | 6 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
+| ABI | 7 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
 | フレームパケット | 2 | ヘッダ語 0 |
 | シーン形式 | 6 | JSON の `version`。読み込みは 1〜6 を受け付ける。 |
 | マテリアル形式 | 2 | JSON の `version`。読み込みは 1 と 2 を受け付ける。 |
@@ -337,7 +337,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF メッシュ / ノード / プリミティブ / テクスチャ表上限。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 25.5MiB（26780948 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でテクスチャサンプラー metadata を追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 25.7MiB（26899740 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision を追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -2002,7 +2002,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 ### 17.2 Node ABI テスト（`tests/abi.test.mjs`）
 
 1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
-2. `bs_abi_version() == 6`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
+2. `bs_abi_version() == 7`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
 3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
 4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレーム v2 のヘッダ、セクション表、ライト（24 語）、マテリアル表、インスタンス（32 語）の行列とマテリアル値を検証する。
 5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。
@@ -2249,6 +2249,16 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - glTF animations / skins / morphs 取り込み（CUBICSPLINE / rotation は未対応エラー）。
 - `.bscene` v5、`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`、perf 8a、e2e 20a-20c、parity_m4 / parity_m4gl を追加し全ゲートを通す。
 
+### Wave 12: 監査最適化（ABI 7 / SCENE 6）
+
+- 影キャッシュハッシュ: コアが FNV-1a 2 系統で影入力をハッシュしヘッダ 87..90 へ書く（カメラ除外）。3 ホストは 4 語比較のみ（旧 revision + VP + キャスター比較は削除）。
+- ワールド行列キャッシュ: `matrix_revision` + スロット毎キャッシュで親子チェーン乗算をメモ化（root→leaf 順は維持、ビット一致）。
+- 物理: 包围球プリリジェクト（保守的）、ソルバ接線基底を prepass でキャッシュ。
+- `anim_update` はサンプリング結果が変化したときだけ revision を bump。Web パレットは revision ゲート + texSubImage2D。
+- `camera_revision` 新設（カメラ操作を scene_revision から分離）。`bs_camera_revision` / `bs_matrix_revision` 追加（export 193）。
+- wasm 境界: morph weights ゼロコピー view、model 行列 tmp 再利用。stats 集計は 5Hz。
+- エディタファイル上限 8MiB（コアと整合）。ドキュメント stale 修正、v6 サンプラー往復テスト、perf 3f/4g/8b/9a、e2e 16e。
+
 ### Wave 11: M5 ローダー / ユーティリティ（ABI 6 / SCENE 6）
 
 - glTF 2.0 完全版: `.gltf` 外部バッファ / data URI、sparse / normalized、samplers、`KHR_lights_punctual`、cameras、`KHR_texture_transform`、Draco / meshopt / KTX2 / Basis は未対応エラー。
@@ -2258,12 +2268,12 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 
 ## 20. 既知の制約と将来拡張
 
-- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 6 時点で 26780948 バイト）。
+- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 7 時点で 26899740 バイト）。
 - テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2、インスタンシング / LOD / スプライト / パーティクル / ポストは M3、アニメーション / スキニング / モーフは M4、glTF 完全版 / OBJ / STL / PLY / フライ操作は M5 で実装済み。glTF の rotation / CUBICSPLINE チャンネル、`KHR_texture_transform` の rotation、Draco / meshopt / KTX2 / Basis は未対応（M6+）。アニメーションは剛体付きエンティティを対象外とする（運動学的扱いは M6+）。glTF バイナリ作業領域は 768KiB 固定。
 - 影は最大 2 スロット（指向性とスポット）。ポイントライトに影はなく、半球ライトは影を落とさない。カスケードシャドウマップは扱わない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。
 - レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
 - 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
-- カメラ操作（orbit / pan / zoom / tick）は `scene_revision` を増やす。これは 3 ホストの影キャッシュをカメラ移動時にも無効化する（計画したキャッシュキーに `scene_revision` を含めたため）。静止したシーンとカメラでは影パスは省略される。
+- カメラ操作（orbit / pan / zoom / tick）は `camera_revision` を増やす（ABI 7 で `scene_revision` から分離）。影キャッシュはコア計算ハッシュ（ヘッダ 87..90、カメラ除外）で判定するため、カメラのみ移動では影を再描画しない。静止したシーンとカメラでは影パスは省略される。
 - エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。ファイル読み込み上限はコアと同じ 8MiB（埋め込み画像は 4MiB）。
 - オイラー角は XYZ 順のみ。
 - 物理は単一スレッドで、128 ボディの全ペア走査を行う。ブロードフェーズの空間分割は、この容量で性能不足が出た場合の拡張とする。

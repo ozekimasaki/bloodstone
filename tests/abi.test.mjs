@@ -150,19 +150,19 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 6);
+  assert.equal(instance.exports.bs_abi_version(), 7);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 6);
-  assert.equal(ex.bs_world_size(), 26780948, "world_size");
+  assert.equal(ex.bs_abi_version(), 7);
+  assert.equal(ex.bs_world_size(), 26899740, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    6, 2, 6, 2,
+    7, 2, 6, 2,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
@@ -996,25 +996,31 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   const sr6 = engine.sceneRevision();
   assert.ok(sr6 > sr5, "light_remove bumps scene revision");
 
+  const cr0 = engine.cameraRevision();
   const cam = engine.cameraAdd(2, 2);
   assert.equal(cam, 1);
   const sr7 = engine.sceneRevision();
-  assert.ok(sr7 > sr6, "camera_add bumps scene revision");
+  assert.equal(sr7, sr6, "camera_add does not bump scene revision (ABI 7)");
+  assert.ok(engine.cameraRevision() > cr0, "camera_add bumps camera revision");
+  const cr1 = engine.cameraRevision();
   assert.equal(engine.cameraSetTransform(cam, 0, 4, 10, 0, 1, 0, 1, 0.1, 50, 8), BS_OK);
-  const sr8 = engine.sceneRevision();
-  assert.ok(sr8 > sr7, "camera_set_transform bumps scene revision");
+  assert.ok(engine.cameraRevision() > cr1, "camera_set_transform bumps camera revision");
+  const cr2 = engine.cameraRevision();
   assert.equal(engine.cameraSetOrtho(cam, 12, 0.2, 60), BS_OK);
-  const sr9 = engine.sceneRevision();
-  assert.ok(sr9 > sr8, "camera_set_ortho bumps scene revision");
+  assert.ok(engine.cameraRevision() > cr2, "camera_set_ortho bumps camera revision");
+  const cr3 = engine.cameraRevision();
   assert.equal(engine.cameraSetLayers(cam, 4), BS_OK);
-  const sr10 = engine.sceneRevision();
-  assert.ok(sr10 > sr9, "camera_set_layers bumps scene revision");
+  assert.ok(engine.cameraRevision() > cr3, "camera_set_layers bumps camera revision");
+  const cr4 = engine.cameraRevision();
   assert.equal(engine.cameraSetActive(cam), BS_OK);
-  const sr11 = engine.sceneRevision();
-  assert.ok(sr11 > sr10, "camera_set_active bumps scene revision");
+  assert.ok(engine.cameraRevision() > cr4, "camera_set_active bumps camera revision");
+  const cr5 = engine.cameraRevision();
   assert.equal(engine.cameraRemove(cam), BS_OK);
-  const sr12 = engine.sceneRevision();
-  assert.ok(sr12 > sr11, "camera_remove bumps scene revision");
+  assert.ok(engine.cameraRevision() > cr5, "camera_remove bumps camera revision");
+  assert.equal(engine.sceneRevision(), sr7, "camera ops leave scene revision unchanged");
+  const mr0b = engine.matrixRevision();
+  assert.equal(engine.entitySetTransform(0, new Float32Array([1, 2, 3, 0, 0, 0, 1, 1, 1, 1])), BS_OK);
+  assert.ok(engine.matrixRevision() > mr0b, "entity_set_transform bumps matrix revision");
 
   const extraSpec = new Float32Array([0, 0.2, 0.3, 0.4, 1, 0.5, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0]);
   const m = engine.materialAdd(extraSpec, "extra");
@@ -1039,7 +1045,7 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
 
   assert.equal(engine.sceneClear(), BS_OK);
   assert.ok(engine.meshRevision() > mr1, "scene_clear bumps mesh revision");
-  assert.ok(engine.sceneRevision() > sr12, "scene_clear bumps scene revision");
+  assert.ok(engine.sceneRevision() > sr7, "scene_clear bumps scene revision");
   assert.ok(engine.materialRevision() > matr4, "scene_clear bumps material revision");
 
   const frame = engine.buildFrame(800, 600, 0);

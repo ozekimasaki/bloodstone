@@ -1,6 +1,6 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 6
+pub const ABI_VERSION: u32 = 7
 pub const FRAME_VERSION: u32 = 2
 pub const SCENE_FORMAT_VERSION: u32 = 6
 pub const MATERIAL_FORMAT_VERSION: u32 = 2
@@ -271,6 +271,8 @@ pub struct World {
     ct_accum_t1: [f32; 2048] = [0.0; 2048]
     ct_accum_t2: [f32; 2048] = [0.0; 2048]
     ct_bias: [f32; 2048] = [0.0; 2048]
+    ct_t1: [math.Vec3; 2048] = [math.Vec3 {}; 2048]
+    ct_t2: [math.Vec3; 2048] = [math.Vec3 {}; 2048]
     ct_eff_n: [f32; 2048] = [0.0; 2048]
     ct_eff_t1: [f32; 2048] = [0.0; 2048]
     ct_eff_t2: [f32; 2048] = [0.0; 2048]
@@ -445,6 +447,10 @@ pub struct World {
     mesh_morph_count: [u32; 128] = [0u32; 128]
     ent_morph_weights: [f32; 8192] = [0.0; 8192]
     morph_revision: u32 = 0u32
+    matrix_revision: u32 = 1u32
+    camera_revision: u32 = 0u32
+    mat_cache: [math.Mat4; 1024] = [math.Mat4 {}; 1024]
+    mat_cache_rev: [u32; 1024] = [0u32; 1024]
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -485,6 +491,14 @@ pub fn bump_anim_revision(mut w: World) {
 
 pub fn bump_skin_revision(mut w: World) {
     w.skin_revision += 1
+}
+
+pub fn bump_matrix_revision(mut w: World) {
+    w.matrix_revision += 1
+}
+
+pub fn bump_camera_revision(mut w: World) {
+    w.camera_revision += 1
 }
 
 pub fn bump_morph_revision(mut w: World) {

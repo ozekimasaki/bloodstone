@@ -692,7 +692,6 @@ export class Renderer {
     const frame = engine.buildFrameView(width, height, false);
     const viewMode = frame[7] | 0;
     const time = frame[6];
-    const sceneRev = engine.sceneRevision();
     const meshRev = engine.meshRevision();
     const matRev = engine.materialRevision();
     const texRev = this.texRevision;

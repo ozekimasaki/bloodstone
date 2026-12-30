@@ -1,6 +1,6 @@
 namespace bloodstone
 
-pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
+pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
     if width == 0u32 || height == 0u32 { return BS_ERR_RANGE }
     if out.len() < FRAME_MAX_WORDS { return BS_ERR_BUFFER_TOO_SMALL }
     for i in 0..FRAME_HEADER_WORDS { out[i] = 0.0 }

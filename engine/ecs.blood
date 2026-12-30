@@ -128,6 +128,7 @@ pub fn World.entity_add(mut w: World, mesh: i32, material: i32) -> i32 {
     let n = default_name_into(mut nb, "Entity ", slot + 1u64)
     let rc = name_slot_set_n(mut w.ent_names, slot, mut w.ent_name_len, nb, n)
     let _ = rc
+    bump_matrix_revision(mut w)
     bump_revision(mut w)
     slot_rc
 }
@@ -170,6 +171,7 @@ pub fn World.entity_remove(mut w: World, idx: i32) -> i32 {
         w.ent_body[slot] = -1
     }
     if w.pulse_light == idx { w.pulse_light = -1 }
+    bump_matrix_revision(mut w)
     bump_revision(mut w)
     BS_OK
 }
@@ -212,6 +214,7 @@ pub fn World.entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32 {
             w.body_prev_rot[bs] = q
         }
     }
+    bump_matrix_revision(mut w)
     bump_revision(mut w)
     BS_OK
 }
@@ -272,6 +275,7 @@ pub fn World.entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32 {
     } else {
         w.ent_parent[slot] = -1
     }
+    bump_matrix_revision(mut w)
     bump_revision(mut w)
     BS_OK
 }
@@ -315,35 +319,29 @@ pub fn World.ent_local_matrix(w: World, slot: u64) -> math.Mat4 {
     math.Mat4.from_scale_rotation_translation(w.ent_scale[slot], w.ent_rot[slot], w.ent_pos[slot])
 }
 
-pub fn World.ent_world_matrix_slot(w: World, slot: u64) -> math.Mat4 {
-    let mut_chain: [i32; 64] = [0i32; 64]
-    let mut_n: u64 = 0
-    let mut_cur: i32 = slot.to_i32()
-    while mut_cur >= 0 && mut_n < 64u64 {
-        mut_chain[mut_n] = mut_cur
-        mut_n += 1
-        let cs = mut_cur.to_u32().to_u64()
-        if cs >= w.entity_count.to_u64() { break }
-        mut_cur = w.ent_parent[cs]
+pub fn World.ent_world_matrix_slot(mut w: World, slot: u64) -> math.Mat4 {
+    if slot >= w.entity_count.to_u64() { return math.Mat4.IDENTITY }
+    if w.mat_cache_rev[slot] == w.matrix_revision { return w.mat_cache[slot] }
+    let local = w.ent_local_matrix(slot)
+    let p = w.ent_parent[slot]
+    let mut_m = local
+    if p >= 0 && p.to_u32().to_u64() < w.entity_count.to_u64() {
+        let pm = w.ent_world_matrix_slot(p.to_u32().to_u64())
+        mut_m = math.Mat4.mul(pm, local)
     }
-    let mut_m = math.Mat4.IDENTITY
-    let mut_k = mut_n
-    while mut_k > 0u64 {
-        mut_k -= 1
-        let cs = mut_chain[mut_k].to_u32().to_u64()
-        mut_m = math.Mat4.mul(mut_m, w.ent_local_matrix(cs))
-    }
+    w.mat_cache[slot] = mut_m
+    w.mat_cache_rev[slot] = w.matrix_revision
     mut_m
 }
 
-pub fn World.ent_world_matrix(w: World, idx: i32) -> math.Mat4 {
+pub fn World.ent_world_matrix(mut w: World, idx: i32) -> math.Mat4 {
     if ent_slot_ok(w, idx) != BS_OK { return math.Mat4.IDENTITY }
     let slot = idx.to_u32().to_u64()
     if w.ent_active[slot] == 0 { return math.Mat4.IDENTITY }
     w.ent_world_matrix_slot(slot)
 }
 
-pub fn World.entity_world_matrix(w: World, idx: i32, mut out: [f32]) -> i32 {
+pub fn World.entity_world_matrix(mut w: World, idx: i32, mut out: [f32]) -> i32 {
     if out.len() < 16u64 { return BS_ERR_BUFFER_TOO_SMALL }
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }

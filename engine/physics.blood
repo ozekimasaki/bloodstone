@@ -717,6 +717,8 @@ pub fn World.physics_substep(mut w: World) {
         if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
         let t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
         let t2 = math.Vec3.cross(n, t1)
+        w.ct_t1[k] = t1
+        w.ct_t2[k] = t2
         let en = effective_mass(w, a, b, ra, rb, n)
         let et1 = effective_mass(w, a, b, ra, rb, t1)
         let et2 = effective_mass(w, a, b, ra, rb, t2)
@@ -751,13 +753,9 @@ pub fn World.physics_substep(mut w: World) {
             let imb = eff_inv_mass(w, b)
             let et1 = w.ct_eff_t1[k]
             let et2 = w.ct_eff_t2[k]
-            let mut_t1 = math.Vec3.ZERO
-            let mut_t2 = math.Vec3.ZERO
+            let mut_t1 = w.ct_t1[k]
+            let mut_t2 = w.ct_t2[k]
             if et1 > 0.0 || et2 > 0.0 {
-                let mut_ref = math.Vec3.new(0.0, 1.0, 0.0)
-                if std.f32.abs(n.y) > 0.9 { mut_ref = math.Vec3.new(1.0, 0.0, 0.0) }
-                mut_t1 = math.Vec3.cross(mut_ref, n).normalize_or_zero()
-                mut_t2 = math.Vec3.cross(n, mut_t1)
             }
             // 法線
             let va = body_point_vel(w, a, ra)
@@ -873,6 +871,7 @@ pub fn World.physics_substep(mut w: World) {
             }
         }
     }
+    bump_matrix_revision(mut w)
     // 10. 時刻とパルス
     w.time += h
     pulse_apply(mut w)
@@ -933,6 +932,7 @@ pub fn World.physics_reset(mut w: World) -> i32 {
             }
         }
     }
+    bump_matrix_revision(mut w)
     w.accumulator = 0.0
     w.time = 0.0
     w.ct_n = 0

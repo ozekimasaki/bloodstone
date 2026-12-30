@@ -351,7 +351,7 @@ pub fn bs_entity_layer(w: World, idx: i32) -> i32 {
 }
 
 @export("bs_entity_world_matrix")
-pub fn bs_entity_world_matrix(w: World, idx: i32, mut out: [f32]) -> i32 {
+pub fn bs_entity_world_matrix(mut w: World, idx: i32, mut out: [f32]) -> i32 {
     w.entity_world_matrix(idx, mut out)
 }
 
@@ -576,7 +576,7 @@ pub fn bs_frame_max_words() -> u32 {
 }
 
 @export("bs_build_frame")
-pub fn bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
+pub fn bs_build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32 {
     w.build_frame(width, height, clip_zero_to_one, mut out)
 }
 
@@ -934,7 +934,7 @@ pub fn bs_skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32 {
 }
 
 @export("bs_skin_palette")
-pub fn bs_skin_palette(w: World, skin: i32, mut out: [f32]) -> i32 {
+pub fn bs_skin_palette(mut w: World, skin: i32, mut out: [f32]) -> i32 {
     w.skin_palette(skin, mut out)
 }
 
@@ -961,6 +961,16 @@ pub fn bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [
 @export("bs_gltf_import_ext")
 pub fn bs_gltf_import_ext(mut w: World, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32 {
     w.gltf_import_ext(bytes, ext, ext_offs, ext_lens, ext_n, tex_ids)
+}
+
+@export("bs_camera_revision")
+pub fn bs_camera_revision(w: World) -> u32 {
+    w.camera_revision
+}
+
+@export("bs_matrix_revision")
+pub fn bs_matrix_revision(w: World) -> u32 {
+    w.matrix_revision
 }
 
 @export("bs_texture_set_sampler")

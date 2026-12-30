@@ -271,6 +271,7 @@ pub fn World.anim_update(mut w: World, dt: f32) {
         if mut_changed { mut_any = true }
     }
     if mut_any {
+        bump_matrix_revision(mut w)
         bump_revision(mut w)
         bump_anim_revision(mut w)
     }

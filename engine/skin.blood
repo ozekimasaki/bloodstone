@@ -87,7 +87,7 @@ pub fn World.skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32
 }
 
 /// ジョイントパレット（jointWorld × inverseBind）を out[count*16] へ書く。
-pub fn World.skin_palette(w: World, skin: i32, mut out: [f32]) -> i32 {
+pub fn World.skin_palette(mut w: World, skin: i32, mut out: [f32]) -> i32 {
     let rc = skin_slot_ok(w, skin)
     if rc != BS_OK { return rc }
     let s = skin.to_u32().to_u64()

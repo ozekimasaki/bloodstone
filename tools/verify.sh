@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.blood/bin:$PATH"
-# debug テストは World (約 25.5MiB) 関連の大きなローカルが積層するため、スタック上限を引き上げる
+# debug テストは World (約 25.7MiB) 関連の大きなローカルが積層するため、スタック上限を引き上げる
 ulimit -s 65520 2>/dev/null || true
 EXPECTED_BLOOD="0.0.22"
 

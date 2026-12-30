@@ -78,7 +78,7 @@ pub fn World.camera_orbit(mut w: World, dx: f32, dy: f32) -> i32 {
     let mut_dy = clampf(dy, -100000.0, 100000.0)
     w.cam_yaw[s] -= mut_dx * 0.005
     w.cam_pitch[s] = clampf(w.cam_pitch[s] - mut_dy * 0.005, -0.10, 1.45)
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -95,7 +95,7 @@ pub fn World.camera_pan(mut w: World, dx: f32, dy: f32) -> i32 {
     let delta = math.Vec3.add(r.scale(-mut_dx), u.scale(mut_dy)).scale(w.cam_distance[s] * 0.0015)
     let t = math.Vec3.add(w.cam_targets[s], delta)
     w.cam_targets[s] = math.Vec3.new(clampf(t.x, -15.0, 15.0), clampf(t.y, -2.0, 12.0), clampf(t.z, -15.0, 15.0))
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -108,7 +108,7 @@ pub fn World.camera_zoom(mut w: World, delta: f32) -> i32 {
     let mut_d = clampf(delta, -500.0, 500.0)
     let f = std.f32.exp(mut_d * 0.0012)
     w.cam_distance[s] = clampf(w.cam_distance[s] * f, 3.0, 40.0)
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -120,7 +120,7 @@ pub fn World.camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32 {
     let s = mut_sl[0]
     if w.cam_auto[s] != 0 && input_hold == 0u32 {
         w.cam_yaw[s] += 0.12 * clampf(dt, -1.0, 1.0)
-        bump_revision(mut w)
+        bump_camera_revision(mut w)
     }
     BS_OK
 }
@@ -142,7 +142,7 @@ pub fn World.camera_reset(mut w: World) -> i32 {
         w.cam_far[s] = CAM_FAR
         w.cam_ortho_h[s] = CAM_ORTHO_DEFAULT_HEIGHT
     }
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -196,7 +196,7 @@ pub fn World.camera_add(mut w: World, kind: u32, layers: u32) -> i32 {
         if kind == 2u32 { w.cam_ortho_h[s] = CAM_ORTHO_DEFAULT_HEIGHT }
     }
     w.cam_count += 1
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     mut_slot.to_i32()
 }
 
@@ -215,7 +215,7 @@ pub fn World.camera_remove(mut w: World, idx: i32) -> i32 {
         if mut_next < 0 { return BS_ERR_STATE }
         w.cam_active_idx = mut_next.to_u32()
     }
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -224,7 +224,7 @@ pub fn World.camera_set_active(mut w: World, idx: i32) -> i32 {
     let s = idx.to_u32().to_u64()
     if w.cam_used[s] == 0 { return BS_ERR_RANGE }
     w.cam_active_idx = idx.to_u32()
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -243,7 +243,7 @@ pub fn World.camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32 {
     let mut_l = layers & 0xFFFFu32
     if mut_l == 0u32 { mut_l = LAYER_ALL }
     w.cam_layers[s] = mut_l
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -265,7 +265,7 @@ pub fn World.camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: 
     w.cam_near[s] = near
     w.cam_far[s] = far
     w.cam_ortho_h[s] = ortho_h
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
@@ -279,7 +279,7 @@ pub fn World.camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, fa
     w.cam_ortho_h[s] = height
     w.cam_near[s] = near
     w.cam_far[s] = far
-    bump_revision(mut w)
+    bump_camera_revision(mut w)
     BS_OK
 }
 
