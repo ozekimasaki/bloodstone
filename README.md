@@ -354,6 +354,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Multiple cameras, perspective / orthographic | Yes | Yes |
 | PBR with 5 texture maps, tangents, vertex colors | Yes | Yes (MeshStandardMaterial) |
 | Physical material: clearcoat + ior / specularIntensity Fresnel (64-word spec) | Yes (M10a) | Yes (MeshPhysicalMaterial) |
+| Transmission + dispersion + attenuation (scene-color refraction) | Yes (M10b) | Yes (MeshPhysicalMaterial) |
 | Alpha mask / blend with depth sorting | Yes | Yes |
 | IBL, skybox, fog | Yes | Yes (PMREMGenerator for IBL) |
 | Instancing (1024 instances = 1 draw, shadows included) | Yes | Yes (InstancedMesh) |

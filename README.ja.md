@@ -352,6 +352,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | 複数カメラ / 透視・正射 | 対応 | 対応 |
 | PBR 5 マップ / 接線 / 頂点色 | 対応 | 対応（MeshStandardMaterial） |
 | 物理マテリアル: clearcoat + ior / specularIntensity Fresnel（64 語 spec） | 対応（M10a） | 対応（MeshPhysicalMaterial） |
+| transmission + dispersion + attenuation（scene-color 屈折） | 対応（M10b） | 対応（MeshPhysicalMaterial） |
 | アルファマスク / ブレンドと深度ソート | 対応 | 対応 |
 | IBL / スカイボックス / フォグ | 対応 | 対応（IBL は PMREMGenerator） |
 | インスタンシング（1024 = 1 ドロー、影含む） | 対応 | 対応（InstancedMesh） |

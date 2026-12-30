@@ -352,6 +352,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 多相机 / 透视 / 正交 | 支持 | 支持 |
 | PBR 5 贴图 / 切线 / 顶点色 | 支持 | 支持（MeshStandardMaterial） |
 | 物理材质：clearcoat + ior / specularIntensity 菲涅尔（64 词 spec） | 支持（M10a） | 支持（MeshPhysicalMaterial） |
+| transmission + dispersion + attenuation（scene-color 折射） | 支持（M10b） | 支持（MeshPhysicalMaterial） |
 | Alpha mask / blend 与深度排序 | 支持 | 支持 |
 | IBL / 天空盒 / 雾 | 支持 | 支持（IBL 需 PMREMGenerator） |
 | 实例化（1024 = 1 draw，含阴影） | 支持 | 支持（InstancedMesh） |

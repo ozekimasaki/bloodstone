@@ -146,6 +146,12 @@ typedef struct {
     GLint iridescence_ior;
     GLint iridescence_thickness;
     GLint scene_color;
+    GLint resolution;
+    GLint transmission;
+    GLint thickness;
+    GLint attenuation_distance;
+    GLint attenuation_color;
+    GLint dispersion;
     GLint env_active;
     GLint env_map;
     GLint brdf_lut;
@@ -305,6 +311,10 @@ struct BsGlRenderer {
     GLuint post_depth[2];
     int post_w;
     int post_h;
+    GLuint scene_copy_fbo;
+    GLuint scene_copy_tex;
+    int scene_copy_w;
+    int scene_copy_h;
     GLuint rt_fbo[BSG_MAX_RTS];
     GLuint rt_tex[BSG_MAX_RTS];
     GLuint rt_depth[BSG_MAX_RTS];
@@ -585,6 +595,12 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->iridescence_ior = uloc(prog, "u_iridescence_ior");
     m->iridescence_thickness = uloc(prog, "u_iridescence_thickness");
     m->scene_color = uloc(prog, "u_scene_color");
+    m->resolution = uloc(prog, "u_resolution");
+    m->transmission = uloc(prog, "u_transmission");
+    m->thickness = uloc(prog, "u_thickness");
+    m->attenuation_distance = uloc(prog, "u_attenuation_distance");
+    m->attenuation_color = uloc(prog, "u_attenuation_color");
+    m->dispersion = uloc(prog, "u_dispersion");
     m->env_active = uloc(prog, "u_env_active");
     m->env_map = uloc(prog, "u_env_map");
     m->brdf_lut = uloc(prog, "u_brdf_lut");
@@ -1658,6 +1674,50 @@ static void ensure_post(BsGlRenderer *r, int w, int h) {
     r->active_unit = -1;
 }
 
+static void ensure_scene_copy(BsGlRenderer *r, int w, int h) {
+    if (r->scene_copy_w == w && r->scene_copy_h == h && r->scene_copy_fbo) return;
+    if (r->scene_copy_fbo) glDeleteFramebuffers(1, &r->scene_copy_fbo);
+    if (r->scene_copy_tex) glDeleteTextures(1, &r->scene_copy_tex);
+    glGenTextures(1, &r->scene_copy_tex);
+    glBindTexture(GL_TEXTURE_2D, r->scene_copy_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &r->scene_copy_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, r->scene_copy_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->scene_copy_tex, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    r->scene_copy_w = w;
+    r->scene_copy_h = h;
+    memset(r->bound_2d, 0, sizeof(r->bound_2d));
+    r->active_unit = -1;
+}
+
+static void present_linear_gl(BsGlRenderer *r, GLuint src, int w, int h, GLuint final_fbo) {
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(r->prog_post);
+    glUniform1i(r->po_src, 0);
+    glUniform2f(r->po_texel, 1.0f / (float)w, 1.0f / (float)h);
+    glUniform1i(r->po_op, 0);
+    glUniform1i(r->po_mode, 0);
+    glUniform4f(r->po_p0, 1.0f, 2.2f, 1.0f, 0.0f);
+    glUniform4f(r->po_p1, 0, 0, 0, 0);
+    glBindVertexArray(r->empty_vao);
+    glBindFramebuffer(GL_FRAMEBUFFER, final_fbo);
+    glViewport(0, 0, w, h);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, src);
+    r->bound_2d[0] = src;
+    r->active_unit = 0;
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDepthMask(GL_TRUE);
+}
+
 static void ensure_rt(BsGlRenderer *r, int slot, const float *info) {
     int w = (int)info[1], h = (int)info[2], samples = (int)info[3], format = (int)info[4], depth = (int)info[5];
     char sig[40];
@@ -1874,6 +1934,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     float spec_col[3] = {1,1,1}; float sh = 0, sh_r = 0; float sh_col[3] = {0,0,0};
     float aniso = 0, aniso_rot = 0;
     float irid = 0, irid_ior = 1, irid_thick = 0;
+    float trans = 0, thick = 0, att_dist = 0, att_col[3] = {0,0,0}, disp = 0;
     int maps[5] = {0,0,0,0,0};
     if (mat_idx >= 0) {
         const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
@@ -1894,6 +1955,8 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
         for (int j = 0; j < 3; j++) sh_col[j] = M[36 + j];
         aniso = M[43]; aniso_rot = M[44];
         irid = M[39]; irid_ior = M[40]; irid_thick = M[42];
+        trans = M[51]; thick = M[52]; att_dist = M[53]; disp = M[50];
+        for (int j = 0; j < 3; j++) att_col[j] = M[54 + j];
     }
     glUniform1i(u->mat_kind, kind);
     glUniform1i(u->mat_flags, flags);
@@ -1921,6 +1984,11 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     glUniform1f(u->iridescence, irid);
     glUniform1f(u->iridescence_ior, irid_ior);
     glUniform1f(u->iridescence_thickness, irid_thick);
+    glUniform1f(u->transmission, trans);
+    glUniform1f(u->thickness, thick);
+    glUniform1f(u->attenuation_distance, att_dist);
+    glUniform3f(u->attenuation_color, att_col[0], att_col[1], att_col[2]);
+    glUniform1f(u->dispersion, disp);
     for (int j = 0; j < 5; j++) {
         GLuint tex = r->white_tex;
         if ((flags & (16 << j)) && maps[j] > 0 && maps[j] < MAX_TEXTURES && r->tex[maps[j]]) tex = r->tex[maps[j]];
@@ -2119,6 +2187,11 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     int opaque_count = (int)frame[BSG_HDR_OPAQUE_COUNT];
     if (opaque_count < 0) opaque_count = 0;
     if (opaque_count > inst_count) opaque_count = inst_count;
+    int trans_count = (int)frame[92];
+    if (trans_count < 0) trans_count = 0;
+    if (opaque_count + trans_count > inst_count) trans_count = inst_count - opaque_count;
+    int trans_end = opaque_count + trans_count;
+    int has_trans = trans_count > 0 && view_mode == 0;
     int fog_mode = (int)frame[BSG_HDR_FOG];
     int bg_mode = (int)frame[BSG_HDR_BG_MODE];
     int env_active = (int)frame[BSG_HDR_ENV_MAP];
@@ -2142,7 +2215,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         rt_samples = (int)rt_info[3];
     }
     if (post_active) ensure_post(r, width, height);
-    int linear_out = (post_active || (rt_mode && rt_format > 0)) ? 1 : 0;
+    int scene_w = rt_mode ? (int)rt_info[1] : width;
+    int scene_h = rt_mode ? (int)rt_info[2] : height;
+    if (has_trans) { ensure_post(r, scene_w, scene_h); ensure_scene_copy(r, scene_w, scene_h); }
+    int linear_out = (post_active || (rt_mode && rt_format > 0) || has_trans) ? 1 : 0;
     GLuint env_cube = env_cube_for_frame(r, frame);
     float cam_info[20];
     memset(cam_info, 0, sizeof(cam_info));
@@ -2418,7 +2494,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, rt_mode ? r->rt_fbo[cam_rt] : (post_active ? r->post_fbo[0] : r->target_fbo));
+    glBindFramebuffer(GL_FRAMEBUFFER, rt_mode ? r->rt_fbo[cam_rt] : ((post_active || has_trans) ? r->post_fbo[0] : r->target_fbo));
     glViewport(0, 0, rt_mode ? (int)rt_info[1] : width, rt_mode ? (int)rt_info[2] : height);
 
     glDisable(GL_DEPTH_TEST);
@@ -2514,6 +2590,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     }
     glUniform1i(u->view_mode, view_mode);
     glUniform1i(u->linear_out, linear_out);
+    glUniform2f(u->resolution, (float)scene_w, (float)scene_h);
     glUniform1f(u->time, time);
     glUniformMatrix4fv(u->view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
     glUniform1i(u->env_active, env_active);
@@ -2541,6 +2618,17 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     int state_cull = 0;
     int state_depth = 1;
     for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && has_trans) {
+            GLuint src_fbo = rt_mode ? r->rt_fbo[cam_rt] : r->post_fbo[0];
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, src_fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r->scene_copy_fbo);
+            glBlitFramebuffer(0, 0, scene_w, scene_h, 0, 0, scene_w, scene_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            glBindFramebuffer(GL_FRAMEBUFFER, src_fbo);
+            glViewport(0, 0, scene_w, scene_h);
+            bind_2d(r, 13, r->scene_copy_tex);
+            glUniform1i(u->scene_color, 13);
+        }
         int from = pass == 0 ? 0 : opaque_count;
         int to = pass == 0 ? opaque_count : inst_count;
         GLuint bound_vao = 0;
@@ -2586,6 +2674,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 float spec_col[3] = {1,1,1}; float sh = 0, sh_r = 0; float sh_col[3] = {0,0,0};
                 float aniso = 0, aniso_rot = 0;
                 float irid = 0, irid_ior = 1, irid_thick = 0;
+                float trans = 0, thick = 0, att_dist = 0, att_col[3] = {0,0,0}, disp = 0;
                 int map_ids[5] = { 0, 0, 0, 0, 0 };
                 flags = 0;
                 if (mat_idx >= 0) {
@@ -2617,6 +2706,8 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     irid = M[BSG_MAT_IRIDESCENCE];
                     irid_ior = M[BSG_MAT_IRIDESCENCE_IOR];
                     irid_thick = M[BSG_MAT_IRIDESCENCE_THICKNESS];
+                    trans = M[51]; thick = M[52]; att_dist = M[53]; disp = M[50];
+                    for (int k = 0; k < 3; k++) att_col[k] = M[54 + k];
                 }
                 glUniform1i(u->mat_kind, mat_kind);
                 glUniform1i(u->mat_flags, flags);
@@ -2644,6 +2735,11 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glUniform1f(u->iridescence, irid);
                 glUniform1f(u->iridescence_ior, irid_ior);
                 glUniform1f(u->iridescence_thickness, irid_thick);
+                glUniform1f(u->transmission, trans);
+                glUniform1f(u->thickness, thick);
+                glUniform1f(u->attenuation_distance, att_dist);
+                glUniform3f(u->attenuation_color, att_col[0], att_col[1], att_col[2]);
+                glUniform1f(u->dispersion, disp);
                 bind_2d(r, 4, map_tex(r, (flags & BSG_MAT_FLAG_MAP_ALBEDO) != 0, map_ids[0]));
                 bind_2d(r, 5, map_tex(r, (flags & BSG_MAT_FLAG_MAP_METAL_ROUGH) != 0, map_ids[1]));
                 bind_2d(r, 6, map_tex(r, (flags & BSG_MAT_FLAG_MAP_NORMAL) != 0, map_ids[2]));
@@ -2714,11 +2810,15 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
         if (post_active) {
             run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo, r->rt_tex[cam_rt]);
+        } else if (has_trans) {
+            present_linear_gl(r, r->rt_tex[cam_rt], width, height, r->target_fbo);
         } else {
             present_rt(r, cam_rt, rt_info, width, height, r->target_fbo);
         }
     } else if (post_active) {
         run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo, 0);
+    } else if (has_trans) {
+        present_linear_gl(r, r->post_tex[0], width, height, r->target_fbo);
     }
     glBindVertexArray(0);
     return 0;
