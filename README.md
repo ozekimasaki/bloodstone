@@ -47,7 +47,7 @@ materials/       13 .bmat material definitions and index.json
 assets/          sample.glb (import test), brand/ (logos, banner, social preview), screenshots/ (real renders used in the README)
 tests/           Blood unit tests, Node ABI tests, parity, image checks, performance tests, fixtures
 tools/           build.sh, verify.sh, verify-native.sh, verify-gl.sh, e2e.mjs, serve.mjs, make_sample_glb.mjs
-docs/            PRD.md (requirements and acceptance criteria), SPEC.md (specification)
+docs/            PRD.md / SPEC.md (English), PRD.ja.md / SPEC.ja.md (Japanese originals)
 dist/            Build outputs (gitignored)
 ```
 
@@ -149,7 +149,7 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 - Font search order: environment variable `BLOODSTONE_FONT` → Linux: Noto Sans CJK, DejaVu Sans / Windows: Yu Gothic, Meiryo, MS Gothic, Arial / macOS: Hiragino Sans, Arial Unicode. All HUD text is English, so any TTF/OTF with Latin glyphs works and a Japanese font is not required. If none is found, the HUD is disabled and the program continues.
 - The Windows build searches for `bloodstone.dll` in `BLOODSTONE_DLL`, the EXE folder, then PATH.
 - Instead of the Metal viewer's popup, the HUD cycles display modes with a button (click, or keys 1–4): `Lighting`, `Albedo`, `Normal`, `Shadow`.
-- All UI text (web and native HUD, buttons, notifications, error messages and CLI messages) is English. PRD/SPEC documents and code comments remain Japanese.
+- All UI text (web and native HUD, buttons, notifications, error messages and CLI messages) is English. PRD/SPEC are maintained in English (Japanese originals preserved as docs/PRD.ja.md and docs/SPEC.ja.md); code comments remain Japanese.
 
 ## Controls
 
@@ -387,5 +387,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 
 ## Documentation
 
-- [docs/PRD.md](docs/PRD.md) — requirements, non-functional requirements, success metrics, and acceptance criteria (Japanese)
-- [docs/SPEC.md](docs/SPEC.md) — ABI, physics, rendering, shaders, asset formats, UI, verification, and performance specification (Japanese)
+- [docs/PRD.md](docs/PRD.md) — requirements, non-functional requirements, success metrics, and acceptance criteria (English)
+- [docs/SPEC.md](docs/SPEC.md) — ABI, physics, rendering, shaders, asset formats, UI, verification, and performance specification (English)
+- [docs/PRD.ja.md](docs/PRD.ja.md) — PRD Japanese original
+- [docs/SPEC.ja.md](docs/SPEC.ja.md) — SPEC Japanese original

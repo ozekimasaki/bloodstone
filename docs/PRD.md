@@ -1,325 +1,325 @@
-# Bloodstone 製品要件定義書
+# Bloodstone Product Requirements Document
 
-## 1. 概要
+## 1. Overview
 
-Bloodstone は、Blood 言語で書かれた 3D エンジンである。エンジンの中心部分（ECS、物理演算、シェーダーへ渡す描画データ、glTF 読み込み、シーン入出力、マテリアル資産、カメラ、ピッキング、ショーケースのシーン構築）をすべて Blood で実装する。画面描画と OS 連携だけを薄いホストに任せ、同じ Blood コアを WebGL2、macOS の Metal、Linux / Windows の OpenGL 3.3 のバックエンドで動かす。
+Bloodstone is a 3D engine written in the Blood language. The core of the engine (ECS, physics simulation, the draw data handed to shaders, glTF import, scene save/load, material assets, cameras, picking, and showcase scene construction) is implemented entirely in Blood. Only screen rendering and OS integration are delegated to thin hosts, and the same Blood core runs on WebGL2, macOS Metal, and Linux / Windows OpenGL 3.3 backends.
 
-提供物は次の 4 つ。
+There are four deliverables.
 
-- **ショーケース**: 物理演算と PBR シェーダーが同時に動く 3D デモ。ブラウザでそのまま操作できる。
-- **エディタ**: シーン一覧、インスペクタ、再生・一時停止・ステップ、マテリアル編集、glTF 取り込み、シーン保存・読み込みを備えた Web アプリ。
-- **ネイティブビューア（macOS）**: 同じ Blood コアを Metal で描画する macOS アプリ。操作系と HUD を持ち、オフスクリーン PNG 書き出しで検証にも使う。
-- **ネイティブビューア（Linux / Windows）**: 同じコアを OpenGL 3.3 で描画するポータブルホスト。OS 標準のウィンドウ機能（X11/GLX、Win32/WGL）だけで動き、Metal 版と同じ操作系、HUD、オフスクリーン書き出しを持つ。
+- **Showcase**: a 3D demo where physics simulation and PBR shaders run together. It can be operated directly in the browser.
+- **Editor**: a web app with a scene list, inspector, play / pause / step, material editing, glTF import, and scene save/load.
+- **Native viewer (macOS)**: a macOS app that renders the same Blood core with Metal. It has controls and a HUD, and is also used for verification through offscreen PNG export.
+- **Native viewer (Linux / Windows)**: a portable host that renders the same core with OpenGL 3.3. It runs using only the OS-standard windowing facilities (X11/GLX, Win32/WGL) and has the same controls, HUD, and offscreen export as the Metal version.
 
-エンジン名は Bloodstone、ABI のエクスポート接頭辞は `bs_`、ABI バージョンは 6 とする（M1 で 2、M2 で 3、M3 で 4、M4 で 5、M5 で 6 へ更新。フレームパケットは version 2、シーン形式は version 6、マテリアル形式は version 2）。
+The engine name is Bloodstone, the ABI export prefix is `bs_`, and the ABI version is 8 (2 at M1, 3 at M2, 4 at M3, 5 at M4, 6 at M5, and 7 then 8 during M6. The frame packet is version 2, the scene format is version 6, and the material format is version 2).
 
-## 2. 背景と狙い
+## 2. Background and Goals
 
-Blood 0.0.22 は、メモリ安全で GC を持たない言語であり、wasm32 とネイティブの両方を出力できる。公式パッケージには数学（`math`）、GPU の抽象化（`gpu`）、シェーダー記述（`shader`）、マテリアル定義（`materials`）があるが、3D エンジンそのものは存在しない。`gpu` にハードウェアバックエンドはなく、`shader` と `materials` は全画面 2D 向けである。
+Blood 0.0.22 is a memory-safe language without GC that can emit both wasm32 and native code. The official packages provide math (`math`), GPU abstraction (`gpu`), shader description (`shader`), and material definition (`materials`), but there is no 3D engine itself. `gpu` has no hardware backend, and `shader` and `materials` target full-screen 2D.
 
-Bloodstone の狙いは次の 3 点にある。
+Bloodstone has three goals.
 
-1. 3D エンジンの中核を Blood だけで成立させ、ホットパス（物理、ECS、描画データ生成）が Blood 上で動くことを実証する。
-2. 1 つのコアから WebGL2、Metal、OpenGL 3.3 を動かし、プラットフォーム間で同じ物理結果と見た目を得る。
-3. 物理演算、PBR シェーダー、エディタ、資産形式を一つのリポジトリで扱い、作品制作に使える水準にまとめる。
+1. Make the core of a 3D engine stand on Blood alone, and demonstrate that the hot paths (physics, ECS, draw-data generation) run on Blood.
+2. Drive WebGL2, Metal, and OpenGL 3.3 from a single core, obtaining the same physics results and appearance across platforms.
+3. Handle physics simulation, PBR shaders, the editor, and asset formats in one repository, brought to a level usable for production work.
 
-## 3. ターゲットと提供形態
+## 3. Targets and Delivery Forms
 
-| 形態 | 実行環境 | ホスト技術 | 役割 |
+| Form | Runtime environment | Host technology | Role |
 | --- | --- | --- | --- |
-| Web アプリ | WebGL2 対応のモダンブラウザ（macOS、Linux、Windows） | HTML、CSS、JavaScript（ES Modules）、WebGL2 | ショーケースとエディタの本体。インストール不要で動く。 |
-| ネイティブアプリ（macOS） | macOS（Apple Silicon） | Objective-C、AppKit、MetalKit、Metal | 共通コアの Metal 実行。ビューアと HUD、オフスクリーン書き出し。 |
-| ネイティブアプリ（Linux） | Linux（X11、OpenGL 3.3） | C、Xlib、GLX | 共通コアの OpenGL 実行。ウィンドウ、HUD、入力、オフスクリーン書き出し。 |
-| ネイティブアプリ（Windows） | Windows（OpenGL 3.3、x64） | C、Win32、WGL | 共通コアの OpenGL 実行。EXE が `bloodstone.dll` を実行時ロードする。ビルド手順とソースを提供し、実機検証は未実施。 |
-| エンジンライブラリ | wasm32、macOS staticlib、Linux staticlib、Windows cdylib | C ABI | 上記のホストがリンクまたはロードする共通コア。 |
+| Web app | Modern browsers with WebGL2 (macOS, Linux, Windows) | HTML, CSS, JavaScript (ES Modules), WebGL2 | The showcase and editor themselves. Runs without installation. |
+| Native app (macOS) | macOS (Apple Silicon) | Objective-C, AppKit, MetalKit, Metal | Metal execution of the shared core. Viewer and HUD, offscreen export. |
+| Native app (Linux) | Linux (X11, OpenGL 3.3) | C, Xlib, GLX | OpenGL execution of the shared core. Window, HUD, input, offscreen export. |
+| Native app (Windows) | Windows (OpenGL 3.3, x64) | C, Win32, WGL | OpenGL execution of the shared core. The EXE loads `bloodstone.dll` at runtime. Build steps and source are provided; real-hardware verification has not been performed. |
+| Engine library | wasm32, macOS staticlib, Linux staticlib, Windows cdylib | C ABI | The shared core that the hosts above link or load. |
 
-Blood コアは 1 つのパッケージ `bloodstone` として実装し、wasm の cdylib とネイティブの staticlib / cdylib を同じソースから生成する。
+The Blood core is implemented as a single package `bloodstone`, generating the wasm cdylib and the native staticlib / cdylib from the same source.
 
-## 4. 利用者と利用シーン
+## 4. Users and Usage Scenarios
 
-- **Blood でグラフィックスやゲーム制作を試す開発者**: エンジンを起動してシーンを操作し、必要なら Blood のソースを読み書きして機能を足す。
-- **3D 表現の確認やデモを見たい利用者**: ブラウザでショーケースを開き、カメラ操作と再生停止だけで見る。
-- **シーン編集者**: エディタでプリミティブや glTF モデルを配置し、マテリアルと物理プロパティを調整して `.bscene` に保存する。
-- **macOS でネイティブ実行を確認したい利用者**: ネイティブビューアを起動し、同じシーンが Metal で描画されることを確認する。
-- **Linux / Windows でネイティブ実行したい利用者**: OpenGL 3.3 ホストをビルドして起動し、ブラウザなしで同じショーケースを操作する。
+- **Developers trying graphics or game creation in Blood**: launch the engine and operate the scene, and read or write Blood source to add features when needed.
+- **Users who want to check 3D presentation or watch a demo**: open the showcase in the browser and watch with only camera control and play/pause.
+- **Scene editors**: place primitives and glTF models in the editor, adjust materials and physics properties, and save to `.bscene`.
+- **Users who want to confirm native execution on macOS**: launch the native viewer and confirm the same scene is rendered with Metal.
+- **Users who want native execution on Linux / Windows**: build and launch the OpenGL 3.3 host and operate the same showcase without a browser.
 
-## 5. 体験の柱
+## 5. Pillars of the Experience
 
-### 5.1 ショーケース
+### 5.1 Showcase
 
-暗いスタジオ風のアリーナで、物理演算された球と立方体が回転するパドルに攪拌される様子を見せる。床には手続き的グリッド、中央には脈動するプラズマ球とそれを取り巻く金属リングが浮かぶ。カメラはドラッグで周回、ホイールでズーム、右ドラッグまたは Shift ドラッグでパンできる。放置時はゆっくり自動周回する。
+In a dark studio-style arena, physics-simulated spheres and cubes are stirred by rotating paddles. The floor has a procedural grid, and a pulsing plasma sphere with metal rings around it floats in the center. The camera orbits by drag, zooms with the wheel, and pans with right-drag or Shift-drag. When idle it slowly auto-orbits.
 
-### 5.2 エディタ
+### 5.2 Editor
 
-ショーケースと同じ画面からエディタ表示に切り替えられる。シーン一覧で選択と表示切替を行い、階層を持つエンティティはインデント表示される。インスペクタで名前、位置・回転・スケール、親子（Parent）とレイヤー、表示、マテリアル、物理プロパティを編集できる。再生、一時停止、1 ステップ実行、リセット、重力・反発係数・タイムスケールの調整、デバッグ表示（ライティング、アルベド、法線、シャドウ係数）を備える。プリミティブとグループの追加、物理ボディ追加、削除、カメラプール（透視・正射の追加・切替）、ライト（スポット・半球の追加、色・強度・影の編集・削除）、glTF（GLB）取り込み、`.bscene` 保存・読み込み、`.bmat` 入出力ができる。
+The editor view can be toggled from the same screen as the showcase. The scene list handles selection and visibility toggling, and entities with hierarchy are shown indented. The inspector edits name, position / rotation / scale, parent and layer, visibility, material, and physics properties. It provides play, pause, single-step, reset, adjustment of gravity / restitution / time scale, and debug views (lighting, albedo, normal, shadow factor). It can add primitives and groups, add physics bodies, delete, manage the camera pool (add / switch perspective / orthographic), manage lights (add spot / hemisphere, edit color / intensity / shadow, delete), import glTF (GLB), save/load `.bscene`, and import/export `.bmat`.
 
-### 5.3 ネイティブビューア
+### 5.3 Native Viewer
 
-同じショーケースを Metal で表示する。上部バーに再生・一時停止、ステップ、リセット、自動周回、表示モード、統計表示を置く。マウス操作は Web 版と共通で、選択エンティティ名を HUD に出す。オフスクリーン描画モードでは指定解像度の PNG を書き出す。
+The same showcase is displayed with Metal. The top bar holds play / pause, step, reset, auto-orbit, display mode, and stats. Mouse controls are shared with the web version, and the selected entity name is shown in the HUD. In offscreen rendering mode it writes a PNG at the specified resolution.
 
-Linux / Windows 向けには、同じ操作系と HUD を持つ OpenGL 3.3 のネイティブビューアを提供する。Linux は X11 のウィンドウで動作し、Windows は Win32 のウィンドウと `bloodstone.dll` で動作する（Windows は実機検証前）。
+For Linux / Windows, an OpenGL 3.3 native viewer with the same controls and HUD is provided. Linux runs in an X11 window, and Windows runs in a Win32 window with `bloodstone.dll` (Windows is before real-hardware verification).
 
-## 6. 機能要件
+## 6. Functional Requirements
 
-### 6.1 共通コアと ABI
+### 6.1 Shared Core and ABI
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | すべての状態（メッシュ、マテリアル、エンティティ、物理ボディ、ライト、カメラ、シミュレーション状態）を固定容量のフラットな `World` 構造体に収め、ホストが確保したメモリ上で Blood が操作する。 |
-| 必須 | `World` は動的配列を含まず、wasm の cdylib とネイティブの staticlib の両方で同じ C ABI として公開する。 |
-| 必須 | エンジンはヒープによる動的確保を行わず、`World` とホスト提供バッファ、固定長配列だけで処理する。 |
-| 必須 | すべての公開関数は不正なインデックスや範囲外の値をエラーコードで返し、プロセスを落とさない。 |
-| 必須 | メッシュ、フレームパケット、シーン、マテリアルをホストと共有するための固定レイアウトを仕様化する。 |
-| 必須 | Blood の単体テストで物理、ECS、階層、カメラプール、レイキャスト、ライト、影、フレーム v2、JSON、シーン、マテリアル、プリミティブ生成を検証する。 |
-| 必須 | ABI のバージョンと容量・フレームのセクション表を `bs_abi_info`（32 語）で取得でき、ABI の変更はバージョン番号の更新と仕様書の改訂を伴う。 |
+| Must | All state (meshes, materials, entities, physics bodies, lights, cameras, simulation state) is held in a fixed-capacity flat `World` struct, and Blood operates on memory allocated by the host. |
+| Must | `World` contains no dynamic arrays and is exposed as the same C ABI for both the wasm cdylib and the native staticlib. |
+| Must | The engine performs no dynamic heap allocation and processes using only `World`, host-provided buffers, and fixed-length arrays. |
+| Must | Every public function returns an error code for invalid indices or out-of-range values and does not crash the process. |
+| Must | Fixed layouts for sharing meshes, frame packets, scenes, and materials with the host are specified. |
+| Must | Blood unit tests verify physics, ECS, hierarchy, camera pool, raycast, lights, shadows, frame v2, JSON, scene, material, and primitive generation. |
+| Must | The ABI version and the capacity / frame section table can be obtained via `bs_abi_info` (32 words), and ABI changes are accompanied by a version-number update and a specification revision. |
 
-### 6.2 物理演算
+### 6.2 Physics Simulation
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | 形状は球、有向ボックス（OBB）、無限平面（半空間）の 3 種。ボディ種別は動的、静的、キネマティック。 |
-| 必須 | 衝突検出は球と球、球と OBB、球と平面、OBB と平面、OBB と OBB に対応する。OBB 同士は分離軸判定と面クリッピングによる接触点列（最大 4 点）を使う。 |
-| 必須 | ソルバは逐次インパルス法。反発、クーロン摩擦、位置補正、スリープ、運動学的回転を扱う。 |
-| 必須 | 固定タイムステップ 1/120 秒。フレームレートに依存せず同じ入力列から同じ結果を返す。 |
-| 必須 | 重力、反発係数スケール、タイムスケール、一時停止、1 ステップ実行、初期状態へのリセットを提供する。 |
-| 必須 | 球が床をすり抜けない、NaN を出さない、静止時に震え続けないことをテストで確認する。 |
+| Must | Three shape types: sphere, oriented box (OBB), and infinite plane (half-space). Body types are dynamic, static, and kinematic. |
+| Must | Collision detection supports sphere-sphere, sphere-OBB, sphere-plane, OBB-plane, and OBB-OBB. OBB-OBB uses separating-axis tests and face clipping for a contact point set (up to 4 points). |
+| Must | The solver is sequential impulse. It handles restitution, Coulomb friction, position correction, sleep, and kinematic rotation. |
+| Must | Fixed time step of 1/120 second. The same input sequence yields the same result independent of frame rate. |
+| Must | Provides gravity, restitution scale, time scale, pause, single-step, and reset to the initial state. |
+| Must | Tests confirm that spheres do not pass through the floor, no NaN is produced, and bodies do not keep jittering at rest. |
 
-### 6.3 シェーダーとレンダリング
+### 6.3 Shaders and Rendering
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | PBR（Cook-Torrance、GGX、Smith、Schlick）による直接光と環境光。金属度・粗さ・放射色に対応する。 |
-| 必須 | ライトは指向性 4 灯、点光源 8 灯、スポット 8 灯、半球 2 灯（合計 22、スロット 32）まで扱え、レイヤーで対象を絞れる。 |
-| 必須 | 影は最大 2 スロット（指向性とスポット）を 2048 角のシャドウマップと 3×3 PCF で描画する。影の VP はカメラに依存せず、ライトの種類と向き・範囲から決まる。影を落とすライトからの寄与は影係数で減衰し、影のないライトはそのまま加算する。 |
-| 必須 | 影の入力（シャドウライト、影行列、キャスターのメッシュとモデル行列、シーン・メッシュ・マテリアルの改訂番号）が変わらないフレームでは、3 ホストがシャドウパスの再描画を省略する。 |
-| 必須 | マテリアル種別として標準 PBR、グリッド床、プラズマ（アニメーション付き発光）の 3 種を持つ。 |
-| 必須 | 空のグラデーション背景、ACES トーンマップ、ガンマ補正、ディザを入れる。 |
-| 必須 | 表示モードとしてライティング、アルベド、ワールド法線、シャドウ係数の 4 種を持つ。 |
-| 必須 | GLSL ES 3.00（WebGL2）と MSL（Metal）を 1 対 1 で実装し、同じシーン状態・カメラ・時刻から同等の画像を出す。 |
-| 必須 | 同じ GLSL を GLSL 330 core へ変換して動かす OpenGL 3.3 レンダラを提供し、WebGL2 / Metal と同じフレームパケットを描画する。 |
-| 必須 | エディタの選択エンティティにワイヤフレームのバウンディングボックスを表示する。 |
+| Must | Direct and ambient light via PBR (Cook-Torrance, GGX, Smith, Schlick). Supports metallic, roughness, and emissive color. |
+| Must | Lights handle up to 4 directional, 8 point, 8 spot, and 2 hemisphere (22 total, 32 slots), and targets can be filtered by layer. |
+| Must | Shadows use up to 2 slots (directional and spot) rendered with a 2048-square shadow map and 3x3 PCF. The shadow VP does not depend on the camera and is determined by the light type, direction, and range. Contribution from a shadow-casting light is attenuated by the shadow factor; lights without shadows are added as-is. |
+| Must | On frames where the shadow inputs (shadow lights, shadow matrices, caster meshes and model matrices, and the core-computed shadow hash) are unchanged, all three hosts skip re-rendering the shadow pass. |
+| Must | Three material kinds: standard PBR, grid floor, and plasma (animated emission). |
+| Must | Includes a sky gradient background, ACES tone mapping, gamma correction, and dithering. |
+| Must | Four display modes: lighting, albedo, world normal, and shadow factor. |
+| Must | GLSL ES 3.00 (WebGL2) and MSL (Metal) are implemented one-to-one, producing equivalent images from the same scene state, camera, and time. |
+| Must | An OpenGL 3.3 renderer runs the same GLSL converted to GLSL 330 core and draws the same frame packet as WebGL2 / Metal. |
+| Must | A wireframe bounding box is shown for the entity selected in the editor. |
 
 ### 6.4 ECS
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | エンティティはトランスフォーム、名前、表示属性、親子関係、レイヤー（16 ビット）、任意のメッシュレンダラ、任意の物理ボディを持つ。 |
-| 必須 | 親子階層は最大 64 段の祖先連鎖で評価し、ワールド行列をフレーム生成・ピッキング・影に使う。メッシュを持たない Group ノードは描画・ピック対象外で、子のトランスフォームの基準になる。循環・自己親・深さ超過はエラーとし、親を削除したときは子を親の親へ付け替える。 |
-| 必須 | 物理ボディを持つエンティティはルートでなければならない（違反は `BS_ERR_STATE`）。 |
-| 必須 | ピッキングとレイキャストは三角形交差（Möller–Trumbore）で行い、レイヤーマスク、可視・アクティブ状態、最大距離で絞り込む。`bs_pick` は最近の 1 件を返し、`bs_raycast` は最大 16 件を近い順に返す。 |
-| 必須 | 固定容量の列指向配列で保持し、走査順はインデックス順で決定的とする。 |
-| 必須 | 追加、削除、再利用、コンポーネント設定を ABI から行う。削除はスロットを無効化し、追加は空きスロットを再利用する。 |
-| 必須 | プレイ中は物理ボディの姿勢がトランスフォームへ書き戻される。編集でトランスフォームを変えると対応するボディも更新する。 |
+| Must | An entity has a transform, name, visibility attributes, parent-child relationship, layer (16 bits), an optional mesh renderer, and an optional physics body. |
+| Must | The parent-child hierarchy is evaluated over an ancestor chain of up to 64 levels, and the world matrix is used for frame generation, picking, and shadows. Group nodes without a mesh are excluded from drawing and picking and serve as the transform reference for children. Cycles, self-parenting, and depth overflow are errors; deleting a parent reparents its children to the parent's parent. |
+| Must | An entity with a physics body must be a root (violation is `BS_ERR_STATE`). |
+| Must | Picking and raycast use triangle intersection (Moller-Trumbore), filtered by layer mask, visibility / active state, and maximum distance. `bs_pick` returns the nearest single hit; `bs_raycast` returns up to 16 hits in nearest order. |
+| Must | Held in fixed-capacity column-oriented arrays, with deterministic index-order traversal. |
+| Must | Add, delete, reuse, and component configuration are done through the ABI. Deletion invalidates a slot; addition reuses a free slot. |
+| Must | During play, physics body poses are written back to transforms. Editing a transform updates the corresponding body. |
 
-### 6.5 glTF 読み込み
+### 6.5 glTF Import
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | 自己完結した GLB（glTF 2.0 バイナリ）を取り込める。 |
-| 必須 | メッシュプリミティブ（三角形）、POSITION、NORMAL、TEXCOORD_0、TANGENT、COLOR_0、インデックス、ノードのローカル TRS と親子階層、PBR メタリック・ラフネス係数、放射色、アルファモード、埋め込み画像（bufferView / data URI の PNG・JPEG）を取り込む。 |
-| 必須 | 法線がない場合は面積加重で生成する。ノード階層は Group と親子リンクとして保持し、単一プリミティブのメッシュノードは 1 エンティティ、メッシュのないノードと複数プリミティブのノードは Group にする。ノード名は 64 バイト（UTF-8）で切り詰める。 |
-| 必須 | 取り込み失敗時は取り込み前のシーンへ戻す。容量超過はエラーコードで返す。 |
-| 対象外 | Draco / meshopt / KTX2 / Basis 圧縮、`KHR_materials_*` のうち放射強度・アンリット・texture transform 以外の拡張、glTF rotation / CUBICSPLINE チャンネル（M6+）。スキニング / アニメーション / モーフは M4 で実施済み。 |
+| Must | Imports self-contained GLB (glTF 2.0 binary). |
+| Must | Imports mesh primitives (triangles), POSITION, NORMAL, TEXCOORD_0, TANGENT, COLOR_0, indices, node local TRS and parent-child hierarchy, PBR metallic-roughness factors, emissive color, alpha mode, and embedded images (PNG / JPEG via bufferView / data URI). |
+| Must | When normals are absent they are generated with area weighting. The node hierarchy is preserved as Groups and parent-child links; a single-primitive mesh node becomes one entity, and nodes without a mesh or with multiple primitives become Groups. Node names are truncated to 64 bytes (UTF-8). |
+| Must | On import failure the scene is restored to its pre-import state. Capacity overflow is returned as an error code. |
+| Out of scope | Draco / KTX2 / Basis compression, `KHR_materials_*` extensions other than emissive strength / unlit / texture transform, the glTF CUBICSPLINE channel, and `KHR_texture_transform` rotation (M6+). Skinning / animation / morphs were implemented at M4; EXT_meshopt_compression and the glTF rotation channel were implemented during M6. |
 
-### 6.6 マテリアル資産パイプライン
+### 6.6 Material Asset Pipeline
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | `.bmat` JSON 形式でマテリアルを定義し、インポートとエクスポートができる。 |
-| 必須 | 色はリニア RGB で保持し、エディタ表示時に sRGB へ変換する。 |
-| 必須 | 標準 PBR、グリッド、プラズマ、Basic（アンリット）のパラメータを `.bmat` とエディタの両方から編集できる。 |
-| 必須 | アルファモード（OPAQUE / MASK / BLEND）、カットオフ、両面、頂点カラー、5 種のテクスチャマップ、法線スケール、オクルージョン強度、UV transform を `.bmat` v2 とエディタから編集できる。 |
-| 必須 | ショーケースで使うマテリアル一式を `materials/` に同梱し、組み込み定義と一致することをテストで確認する。 |
-| 必須 | マテリアルはエンティティから参照され、同じマテリアルを複数エンティティで共有できる。 |
+| Must | Materials are defined in the `.bmat` JSON format and can be imported and exported. |
+| Must | Colors are held in linear RGB and converted to sRGB for editor display. |
+| Must | Parameters for standard PBR, grid, plasma, and Basic (unlit) can be edited from both `.bmat` and the editor. |
+| Must | Alpha mode (OPAQUE / MASK / BLEND), cutoff, double-sided, vertex color, five texture maps, normal scale, occlusion strength, and UV transform can be edited from `.bmat` v2 and the editor. |
+| Must | The full set of materials used by the showcase is bundled in `materials/`, and tests confirm they match the built-in definitions. |
+| Must | Materials are referenced from entities, and the same material can be shared by multiple entities. |
 
-### 6.7 シーン入出力
+### 6.7 Scene Save/Load
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | `.bscene` JSON 形式で、カメラプール（orbit / perspective / orthographic）、重力、時刻、マテリアル、ライト（指向性・点・スポット・半球）、メッシュの頂点・インデックスデータ、エンティティ（名前・TRS・可視・影・レイヤー・親子・Group）、ボディを自己完結で保存・復元する。 |
-| 必須 | 保存形式は version 6 とし、version 1〜6 を読み込める。保存はホスト提供バッファへ書き、容量不足はエラーコードで返す（上限 8MiB）。 |
-| 必須 | 読み込みは既存シーンを置き換え、失敗時は元のシーンを保つ。参照範囲外・循環・親を持つボディ・容量超過を読み込み時に拒否する。 |
+| Must | The `.bscene` JSON format self-containedly saves and restores the camera pool (orbit / perspective / orthographic), gravity, time, materials, lights (directional / point / spot / hemisphere), mesh vertex / index data, entities (name / TRS / visibility / shadow / layer / parent / Group), and bodies. |
+| Must | The save format is version 6 and versions 1-6 can be loaded. Saving writes to a host-provided buffer, and insufficient capacity is returned as an error code (limit 8MiB). |
+| Must | Loading replaces the existing scene and preserves the original scene on failure. Out-of-range references, cycles, bodies with a parent, and capacity overflow are rejected at load time. |
 
-### 6.8 エディタ
+### 6.8 Editor
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | ショーケース表示とエディタ表示を切り替えられる。 |
-| 必須 | シーン一覧（選択、表示切替、名前、削除、階層のインデント、Group の目印）、インスペクタ（名前、トランスフォーム、Hierarchy、表示、レンダリング、マテリアル、物理、Group 注記、Simulation、Cameras、Lights）、再生制御、シミュレーション調整、表示モード切替、統計表示を持つ。 |
-| 必須 | プリミティブとグループの追加、マテリアル複製、物理ボディ追加・削除、カメラの追加・削除・アクティブ切替・視野角と正射高さの調整、スポットと半球ライトの追加・編集・削除、glTF 取り込み、シーン保存・読み込み、マテリアル入出力を UI から実行できる。 |
-| 必須 | 3D ビューのクリックでエンティティを選択できる（アクティブカメラのレイヤーで絞り込む）。カメラ操作はドラッグ周回、ホイールズーム、右または Shift ドラッグのパン。追加した透視・正射カメラをアクティブにすると、その視点で描画・選択される。 |
-| 必須 | エラー（容量超過、形式不正、読み込み失敗）を英語のメッセージで表示する。 |
-| 必須 | 絵文字を使わず、Lucide のアイコンをインライン SVG で使う。キーボード操作、フォーカス表示、AA コントラスト、`prefers-reduced-motion` に対応する。 |
-| 必須 | 画面幅 900px 未満ではパネルを折りたためるようにする。 |
-| 対象外 | 3D トランスフォームギズモ、アンドゥ・リドゥ、複数シーン管理、マルチビューポート。 |
+| Must | The showcase view and editor view can be toggled. |
+| Must | Has a scene list (selection, visibility toggle, name, delete, hierarchy indent, Group marker), inspector (name, transform, Hierarchy, visibility, rendering, material, physics, Group note, Simulation, Cameras, Lights), playback controls, simulation adjustment, display-mode switching, and stats. |
+| Must | Adding primitives and groups, duplicating materials, adding / removing physics bodies, adding / deleting / activating cameras and adjusting FOV and orthographic height, adding / editing / deleting spot and hemisphere lights, glTF import, scene save/load, and material import/export can be performed from the UI. |
+| Must | Clicking in the 3D view selects an entity (filtered by the active camera's layer). Camera control is drag-orbit, wheel-zoom, and right- or Shift-drag pan. Activating an added perspective / orthographic camera renders and selects from that viewpoint. |
+| Must | Errors (capacity overflow, malformed format, load failure) are shown with English messages. |
+| Must | No emojis; Lucide icons are used as inline SVG. Supports keyboard operation, focus indication, AA contrast, and `prefers-reduced-motion`. |
+| Must | Panels can be collapsed below a screen width of 900px. |
+| Out of scope | Multi-scene management and multi-viewport. (The 3D transform gizmo and undo/redo were implemented during M6.) |
 
-### 6.9 ネイティブビューア
+### 6.9 Native Viewer
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | 起動すると同一のショーケースを Metal のウィンドウに表示する。 |
-| 必須 | 再生・一時停止、ステップ、リセット、自動周回、表示モード、選択名と FPS を表示する HUD を持つ。 |
-| 必須 | Web 版と同じカメラ操作、ピッキング、キーボードショートカットを受け付ける。 |
-| 必須 | オフスクリーン描画引数で `bs_demo_build`、指定ステップ数、指定表示モード、指定解像度の PNG を書き出す。 |
-| 必須 | オフスクリーン実行は描画や入力の失敗時に非ゼロ終了コードを返す。 |
-| 必須 | 同じシーン状態の `.bscene` を読み込んで描画できる。 |
-| 必須 | Linux では X11/GLX の OpenGL 3.3 ホストで同じショーケースを表示し、Metal 版と同じ HUD、入力、オフスクリーン書き出しを提供する。追加のランタイムや外部ライブラリを必要としない。 |
-| 必須 | Windows では Win32/WGL の OpenGL 3.3 ホストと `bloodstone.dll` をビルドするスクリプトを提供する。実機での実行検証は対象外とする。 |
-| 必須 | OpenGL ホストは macOS では CGL のオフスクリーン専用として動き、Metal 版との比較に使える。 |
+| Must | On launch, displays the same showcase in a Metal window. |
+| Must | Has a HUD showing play / pause, step, reset, auto-orbit, display mode, selected name, and FPS. |
+| Must | Accepts the same camera controls, picking, and keyboard shortcuts as the web version. |
+| Must | With offscreen rendering arguments, writes a PNG via `bs_demo_build` at the specified step count, display mode, and resolution. |
+| Must | Offscreen execution returns a non-zero exit code on rendering or input failure. |
+| Must | Can load and render a `.bscene` of the same scene state. |
+| Must | On Linux, displays the same showcase with an X11/GLX OpenGL 3.3 host and provides the same HUD, input, and offscreen export as the Metal version. Requires no additional runtime or external libraries. |
+| Must | On Windows, provides a script to build the Win32/WGL OpenGL 3.3 host and `bloodstone.dll`. Real-hardware execution verification is out of scope. |
+| Must | On macOS the OpenGL host runs as CGL offscreen-only and can be used for comparison with the Metal version. |
 
-### 6.10 ツールと配布
+### 6.10 Tools and Distribution
 
-| 優先度 | 要件 |
+| Priority | Requirement |
 | --- | --- |
-| 必須 | wasm と staticlib を 1 コマンドでビルドできる。 |
-| 必須 | ローカル静的サーバーで Web アプリを起動できる。 |
-| 必須 | ブラウザ自動検証、ABI 検証、画像比較、ネイティブビルドをまとめた検証スクリプトを用意する。 |
-| 必須 | Web アプリは外部 CDN やネットワーク接続なしで動作する。 |
-| 必須 | ポータブル OpenGL ホストのビルドスクリプト（Linux / macOS 用 `build.sh`、Windows 用 `build_windows.ps1`）と検証スクリプト `verify-gl.sh` を用意する。 |
+| Must | wasm and staticlib can be built with a single command. |
+| Must | The web app can be launched with a local static server. |
+| Must | Provides verification scripts covering browser automation, ABI verification, image comparison, and native builds. |
+| Must | The web app runs without external CDNs or network connections. |
+| Must | Provides build scripts for the portable OpenGL host (`build.sh` for Linux / macOS, `build_windows.ps1` for Windows) and the verification script `verify-gl.sh`. |
 
-## 7. ショーケースの内容
+## 7. Showcase Contents
 
-### 7.1 舞台
+### 7.1 Stage
 
-- 24m 四方の床（高さ 0、グリッドマテリアル）。外周に高さ 1.2m、厚さ 0.4m の低い壁を 4 面。
-- 左右に 2 本の真鍮製パドル。長さ 6m、高さ 1.6m、厚さ 0.5m の直方体で、中心を軸に逆回転するキネマティックボディ。角速度は ±0.55 rad/s。
-- 動的ボディとして半径 0.35〜0.60m の球を 20 個、一辺 0.55〜0.75m の立方体を 4 個。高さ 3〜7m の位置から開始し、重力で落ちてパドルに攪拌される。
-- 中央上空に半径 0.8m のプラズマ球（物理なし、放射マテリアル）。周囲に真鍮のトーラス 2 本を傾けて配置。プラズマ球の位置に点光源を置き、時間に応じて強度を脈動させる。
+- A 24m-square floor (height 0, grid material). Four low walls around the perimeter, 1.2m high and 0.4m thick.
+- Two brass paddles on the left and right. Cuboids 6m long, 1.6m high, and 0.5m thick, kinematic bodies counter-rotating about their centers. Angular velocity is +/-0.55 rad/s.
+- As dynamic bodies, 20 spheres of radius 0.35-0.60m and 4 cubes of side 0.55-0.75m. They start at heights of 3-7m, fall under gravity, and are stirred by the paddles.
+- A plasma sphere of radius 0.8m above the center (no physics, emissive material). Two brass tori tilted around it. A point light at the plasma sphere position pulses in intensity over time.
 
-### 7.2 ライティングと色
+### 7.2 Lighting and Color
 
-- 指向性キーライト: 暖色寄りの白、上方やや左から、シャドウマップあり。
-- 環境光: 空色寄りの上半球と暖色寄りの下半球の半球補間。
-- 点光源: プラズマ球のシアン系発光に連動し、強度が 1±0.35 の範囲で周期的に変化する。
-- 質感: 真鍮、銅、クローム、アイボリー、青緑エナメル、朱色、テラコッタ、濃いスレートの床と壁。
-- 背景: 暗い藍色から黒に近い紺へのグラデーション。
+- Directional key light: warm-tinted white, from above and slightly left, with a shadow map.
+- Ambient light: hemisphere interpolation between a sky-tinted upper hemisphere and a warm-tinted lower hemisphere.
+- Point light: linked to the cyan emission of the plasma sphere, intensity varying periodically in the range 1+/-0.35.
+- Materials: brass, copper, chrome, ivory, teal enamel, vermilion, terracotta, and dark slate floor and walls.
+- Background: a gradient from dark indigo to near-black navy.
 
-### 7.3 カメラと操作
+### 7.3 Camera and Controls
 
-- 既定カメラは注視点 (0, 1.6, 0)、方位約 37 度、仰角約 24 度、距離 13.5m、垂直視野角 45 度。
-- ドラッグで周回、ホイールでズーム、右ドラッグまたは Shift ドラッグでパン。自動周回は毎秒 0.12 ラジアン。
-- 共通操作: ドラッグ、ホイール、Shift、クリック。キーボード: Space で再生・一時停止、`.` でステップ、R でリセット、A で自動周回、1〜4 で表示モード、Esc で選択解除、Delete または Backspace で選択削除（エディタ）。入力欄にフォーカス中はショートカットを無効化する。
+- The default camera targets (0, 1.6, 0), azimuth about 37 degrees, elevation about 24 degrees, distance 13.5m, vertical FOV 45 degrees.
+- Drag to orbit, wheel to zoom, right-drag or Shift-drag to pan. Auto-orbit is 0.12 radians per second.
+- Shared controls: drag, wheel, Shift, click. Keyboard: Space for play/pause, `.` for step, R for reset, A for auto-orbit, 1-4 for display mode, Esc to deselect, Delete or Backspace to delete the selection (editor). Shortcuts are disabled while an input field is focused.
 
-## 8. 非機能要件
+## 8. Non-Functional Requirements
 
-### 8.1 性能
+### 8.1 Performance
 
-- Apple M5、1440×900 のウィンドウで、WebGL2 と Metal の双方がショーケースを平均 60fps 以上、95 パーセンタイルのフレーム時間 16.7ms 以下で描画することを目標とする。
-- 物理演算は 128 ボディ、1 フレーム最大 6 サブステップで 1ms 未満を目標とする。
-- フレームごとの Blood 呼び出しは、物理ステップ、カメラ更新、フレームパケット生成の 3 回に抑える。エンティティごとの ABI 呼び出しは行わない。
-- 影の入力（シャドウライト、影行列、キャスターのメッシュとモデル行列、シーン・メッシュ・マテリアル改訂番号）が変わらないフレームでは、すべてのホストがシャドウパスを省略する。静止シーンでは影の再描画を 0 回にする。
-- フレームパケットは version 2 のセクション表でライト・マテリアル・インスタンス・影の位置と件数を示し、最大 131072 語とする。
-- 配布物と性能計測は `--release` ビルドを使う。メッシュ同期は `mesh_revision` が変わったときだけ、シーン情報の再走査は `scene_revision` が変わったときだけ行う。
-- ストレス条件（256 エンティティ、128 ボディ、9 ライト）でも、6 サブステップの物理が平均 1ms 未満、`buildFrame` が平均 0.5ms 未満、Web の描画提出が平均 0.5ms 未満であること。
+- On Apple M5 with a 1440x900 window, both WebGL2 and Metal target rendering the showcase at an average of 60fps or more and a 95th-percentile frame time of 16.7ms or less.
+- Physics targets under 1ms for 128 bodies with up to 6 substeps per frame.
+- Per-frame Blood calls are limited to three: physics step, camera update, and frame-packet generation. No per-entity ABI calls are made.
+- On frames where the shadow inputs (shadow lights, shadow matrices, caster meshes and model matrices, and the core-computed shadow hash) are unchanged, all hosts skip the shadow pass. A static scene renders shadows zero times.
+- The frame packet uses the version 2 section table to indicate the positions and counts of lights, materials, instances, and shadows, with a maximum of 131072 words.
+- Distribution and performance measurement use `--release` builds. Mesh sync occurs only when `mesh_revision` changes, and scene-info rescan only when `scene_revision` changes.
+- Under stress (256 entities, 128 bodies, 9 lights), 6-substep physics averages under 1ms, `buildFrame` averages under 0.5ms, and web draw submission averages under 0.5ms.
 
-### 8.2 決定性
+### 8.2 Determinism
 
-- 固定ステップ列に対する物理状態は、同一プラットフォーム・同一バイナリでビット単位に再現できる。
-- フレームレートが変わっても、実行された固定ステップ数が同じなら同じ状態になる。
-- wasm とネイティブの間では浮動小数点超越関数の差があり得るため、物理状態の完全一致は要求しない。描画の一致は、同じシーン状態を `.bscene` で共有して評価する。
+- Physics state for a fixed step sequence is reproducible bit-for-bit on the same platform and same binary.
+- Even if the frame rate changes, the same state results when the number of executed fixed steps is the same.
+- Because floating-point transcendental functions may differ between wasm and native, exact physics-state agreement is not required. Rendering agreement is evaluated by sharing the same scene state via `.bscene`.
 
-### 8.3 信頼性と安全性
+### 8.3 Reliability and Safety
 
-- すべてのホスト入力（ファイル、ポインタ、長さ、インデックス、数値）は ABI 境界で検証する。
-- 任意のバイト列を glTF、シーン、マテリアルの読み込みに渡しても、メモリ破壊やプロセス終了を起こさずエラーコードを返す。
-- 読み込み処理は途中で失敗しても `World` の一貫性を保つ。
-- 外部への送信、テレメトリ、自動更新は行わない。
+- All host inputs (files, pointers, lengths, indices, numbers) are validated at the ABI boundary.
+- Passing arbitrary byte sequences to glTF, scene, or material loading returns an error code without memory corruption or process termination.
+- Loading preserves `World` consistency even if it fails partway.
+- No external transmission, telemetry, or auto-update is performed.
 
-### 8.4 アクセシビリティと UI 品質
+### 8.4 Accessibility and UI Quality
 
-- すべての操作要素はキーボードで到達でき、可視のフォーカスリングを持つ。
-- テキストと背景のコントラストは WCAG AA（通常文字 4.5:1 以上）を満たす。
-- 色だけで状態を伝えない（選択、一時停止、エラーには文言またはアイコンを併用）。
-- `prefers-reduced-motion: reduce` では自動周回を止め、UI のトランジションをなくす。
-- 絵文字は使わない。アイコンは Lucide の線画で統一する。
-- UI の表示文言（ラベル、通知、エラー、HUD）は英語に統一する。
+- All interactive elements are reachable by keyboard and have a visible focus ring.
+- Text/background contrast meets WCAG AA (4.5:1 or more for normal text).
+- State is not conveyed by color alone (selection, pause, and errors use text or icons as well).
+- Under `prefers-reduced-motion: reduce`, auto-orbit stops and UI transitions are removed.
+- No emojis. Icons are unified as Lucide line art.
+- UI display text (labels, notifications, errors, HUD) is unified in English.
 
-### 8.5 保守性
+### 8.5 Maintainability
 
-- Blood モジュールは責務ごとに 1 ファイルとし、`World` のレイアウト定義、物理、カメラ、メッシュ、マテリアル、JSON、glTF、シーン、フレーム生成、ショーケース、ABI を分離する。
-- GLSL と MSL は同じ関数名と式の構造を保ち、定数は両方で同じ値を使う。
-- ABI の変更はバージョン番号と仕様書の更新を伴う。
+- Each Blood module is one file per responsibility, separating the `World` layout definition, physics, camera, mesh, material, JSON, glTF, scene, frame generation, showcase, and ABI.
+- GLSL and MSL keep the same function names and expression structure, and constants use the same values in both.
+- ABI changes are accompanied by version-number and specification updates.
 
-### 8.6 動作環境
+### 8.6 Runtime Environment
 
-- 開発と検証の基準環境: macOS 27.2、Apple M5、Xcode 27.3、Apple clang 21、Node.js 26.13、Blood 0.0.22。
-- Linux の検証環境: Ubuntu 24.04（x86_64）、clang 18、X11（Xvfb）、Mesa llvmpipe、Blood 0.0.22。実 GPU での性能計測は対象外。
-- Windows のビルド環境: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22。実機での実行は未検証。
-- ネイティブアプリは macOS の Apple Silicon を対象とする。OpenGL ホストは Linux（X11、OpenGL 3.3）と Windows（x64、OpenGL 3.3）を対象とする。
-- ネイティブアプリは追加のランタイムや外部ライブラリを必要としない（Linux は X11 と OpenGL の標準ライブラリ、Windows は opengl32 / user32 / gdi32 のみ）。
-- Web アプリは WebGL2 と ES Modules に対応する現行の Chrome、Edge、Firefox、Safari を対象とする。自動検証は Chromium 158 系で行う。
+- Baseline development and verification environment: macOS 27.2, Apple M5, Xcode 27.3, Apple clang 21, Node.js 26.13, Blood 0.0.22.
+- Linux verification environment: Ubuntu 24.04 (x86_64), clang 18, X11 (Xvfb), Mesa llvmpipe, Blood 0.0.22. Real-GPU performance measurement is out of scope.
+- Windows build environment: Visual Studio Build Tools (`cl` or `clang-cl`), Blood 0.0.22. Real-hardware execution is unverified.
+- The native app targets macOS Apple Silicon. The OpenGL host targets Linux (X11, OpenGL 3.3) and Windows (x64, OpenGL 3.3).
+- The native app requires no additional runtime or external libraries (Linux uses only the X11 and OpenGL standard libraries; Windows uses only opengl32 / user32 / gdi32).
+- The web app targets current Chrome, Edge, Firefox, and Safari with WebGL2 and ES Modules. Automated verification uses Chromium 158-series.
 
-## 9. 成功指標と受け入れ条件
+## 9. Success Metrics and Acceptance Criteria
 
-1. `blood check`、`blood lint`、`blood test` がエンジンパッケージで成功する。
-2. wasm の cdylib と staticlib が同一ソースからビルドでき、ヘッダの構造体サイズ検証が通る。
-3. Node の ABI 検証で、World 初期化、ショーケース構築、固定ステップ、フレームパケット生成、シーン保存・読み込み、glTF 取り込み、マテリアル入出力が成功する。
-4. ブラウザでショーケースが表示され、物理が動き、カメラ操作、再生制御、表示モード切替が動作し、コンソールエラーが 0 件である。
-5. エディタで選択、トランスフォーム編集、マテリアル編集、プリミティブ追加、削除、物理ボディ追加、glTF 取り込み、保存・読み込みが動作する。
-6. ブラウザのスクリーンショットを取得して目視確認し、レイアウト崩れ、文字化け、はみ出し、操作不能がない。
-7. ネイティブビューアが起動し、ショーケースを表示し、HUD とマウス・キーボード操作が動作する。
-8. 同じ `.bscene` を WebGL2 と Metal で 800×600 に描画した画像の平均絶対誤差が 4/255 以下、差の 99 パーセンタイルが 24/255 以下である。
-9. 物理テストで、球と立方体が床をすり抜けず、300 ステップ後に NaN がなく、同一バイナリの 2 回実行がビット単位で一致する。
-10. ショーケースの Web 版とネイティブ版のフレーム時間が性能目標を満たす。
-11. Linux で OpenGL ホストがビルドでき、オフスクリーン 4 表示モード、終了コード、決定性、ウィンドウ付き起動と HUD の表示・操作が動作する。lit / albedo / normal の描画は WebGL2 / Metal と同等で、shadow の差は仕様書に記録する。
-12. M1 基盤: 階層（Group、親子、ワールド行列、循環と深さの拒否）、レイヤー、カメラプール（透視・正射）、スポットと半球ライト、影 2 スロット、三角形レイキャスト、`.bscene` v2 がコアと 3 ホストで動作し、WebGL2 と Metal のパリティが M1 シーンでも閾値内に入る。エディタで Group・親子・カメラ・ライトを操作でき、コンソールエラーが 0 件である。
-13. M2: テクスチャ（PNG / JPEG、決定的ミップ、sRGB）、PBR マップ（albedo / metalRough / normal / occlusion / emissive）、MASK / BLEND、Basic、環境キューブ IBL、スカイボックス、フォグがコアと 3 ホストで動作し、WebGL2 と Metal のパリティが M2 シーンでも閾値内に入る（OpenGL 3.3 はフィルタ誤差として同じ閾値）。`.bmat` v2 / `.bscene` v3 の往復と glTF 埋め込み画像の取り込みが動作する。
-14. M3: インスタンシング（1024 インスタンス = 1 ドロー / 影 1 ドロー）、LOD の距離選択、スプライト / ポイント / ライン、パーティクル（決定論的）、レンダーターゲット / ポストがコアと 3 ホストで動作し、パリティが閾値内に入る。`.bscene` v4 の往復が動作する。
-15. M4: クリップ / ミキサー（STEP / LINEAR / crossfade）、スキニング（RGBA32F パレット、影含む）、モーフターゲット（重み 8）がコアと 3 ホストで動作し、固定時刻パリティが閾値内に入る。glTF の animations / skins / morphs を取り込み、`.bscene` v5 の往復が動作する。
-16. M5: glTF 2.0 完全版（`.gltf` 外部バッファ / data URI / sparse / normalized / samplers / カメラ / `KHR_lights_punctual` / `KHR_texture_transform`）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライが 3 ホストで動作し、パリティが閾値内に入る。`.bscene` v6 の往復が動作する。
+1. `blood check`, `blood lint`, and `blood test` succeed for the engine package.
+2. The wasm cdylib and staticlib build from the same source, and header struct-size verification passes.
+3. Node ABI verification succeeds for World initialization, showcase construction, fixed stepping, frame-packet generation, scene save/load, glTF import, and material import/export.
+4. The showcase displays in the browser, physics runs, camera control / playback control / display-mode switching work, and there are zero console errors.
+5. In the editor, selection, transform editing, material editing, primitive addition, deletion, physics-body addition, glTF import, and save/load work.
+6. Browser screenshots are captured and visually checked for layout breakage, garbled text, overflow, or inoperable controls.
+7. The native viewer launches, displays the showcase, and the HUD and mouse / keyboard controls work.
+8. Rendering the same `.bscene` at 800x600 in WebGL2 and Metal yields a mean absolute error of 4/255 or less and a 99th-percentile difference of 24/255 or less.
+9. Physics tests confirm spheres and cubes do not pass through the floor, no NaN after 300 steps, and two runs of the same binary agree bit-for-bit.
+10. The web and native showcase frame times meet the performance targets.
+11. On Linux the OpenGL host builds, and offscreen 4 display modes, exit codes, determinism, and windowed launch with HUD display / operation work. lit / albedo / normal rendering is equivalent to WebGL2 / Metal, and shadow differences are recorded in the specification.
+12. M1 foundation: hierarchy (Group, parent-child, world matrix, cycle and depth rejection), layers, camera pool (perspective / orthographic), spot and hemisphere lights, 2 shadow slots, triangle raycast, and `.bscene` v2 work in the core and all three hosts, and WebGL2 / Metal parity stays within thresholds for M1 scenes too. Group / parent-child / camera / light can be operated in the editor with zero console errors.
+13. M2: textures (PNG / JPEG, deterministic mips, sRGB), PBR maps (albedo / metalRough / normal / occlusion / emissive), MASK / BLEND, Basic, environment-cube IBL, skybox, and fog work in the core and all three hosts, and WebGL2 / Metal parity stays within thresholds for M2 scenes too (OpenGL 3.3 uses the same thresholds as filter error). `.bmat` v2 / `.bscene` v3 round-trip and glTF embedded-image import work.
+14. M3: instancing (1024 instances = 1 draw / 1 shadow draw), LOD distance selection, sprites / points / lines, particles (deterministic), and render targets / post work in the core and all three hosts, with parity within thresholds. `.bscene` v4 round-trip works.
+15. M4: clips / mixer (STEP / LINEAR / crossfade), skinning (RGBA32F palette, including shadows), and morph targets (8 weights) work in the core and all three hosts, with fixed-time parity within thresholds. glTF animations / skins / morphs are imported, and `.bscene` v5 round-trip works.
+16. M5: full glTF 2.0 (`.gltf` external buffers / data URI / sparse / normalized / samplers / cameras / `KHR_lights_punctual` / `KHR_texture_transform`), OBJ+MTL / STL / PLY, and pointer-lock + WASD fly work in all three hosts, with parity within thresholds. `.bscene` v6 round-trip works.
 
-## 10. スコープ外
+## 10. Out of Scope
 
-- 画像テクスチャのアニメーション、動画テクスチャ、3D / 2D 配列テクスチャ、圧縮テクスチャ（BC / ASTC）。
-- レイトレーシング、スクリーンスpace 反射（ブルーム / FXAA / ビネット / トーンマップは M3 で実装済み、IBL は M2）。
-- 3 灯以上の影、点光源の影、半球ライトの影、カスケードシャドウ。
-- ソフトボディ、布、流体、関節拘束、キャラクタコントローラ。
-- オーディオ、入力デバイス管理、ゲームプレイ用スクリプト実行環境。
-- マルチプレイヤー、ネットワーク同期。
-- モバイルネイティブ、Wayland ネイティブ、EGL のサーフェスレス描画。
-- Windows 実機でのネイティブ動作検証（ソースとビルドスクリプトは提供する）。
-- 3D トランスフォームギズモ、アンドゥ・リドゥ、プレハブ、複数シーン管理。
+- Image-texture animation, video textures, 3D / 2D array textures, compressed textures (BC / ASTC).
+- Ray tracing, screen-space reflections (bloom / FXAA / vignette / tone mapping were implemented at M3; IBL at M2).
+- Shadows for more than 2 lights, point-light shadows, hemisphere-light shadows, cascaded shadows.
+- Soft bodies, cloth, fluids, joint constraints, character controllers.
+- Audio, input-device management, gameplay scripting runtime.
+- Multiplayer, network synchronization.
+- Mobile native, Wayland native, EGL surfaceless rendering.
+- Native execution verification on real Windows hardware (source and build scripts are provided).
+- Prefabs and multi-scene management. (The 3D transform gizmo and undo/redo were implemented during M6.)
 
-## 11. 制約と前提
+## 11. Constraints and Assumptions
 
-- Blood は 0.0.22 の時点で pre-alpha であり、言語仕様や標準ライブラリが変わる可能性がある。依存するツールチェーンと `math` パッケージのバージョンは固定し、更新は別作業として扱う。
-- Blood にはプロセス全体で共有する可変グローバル状態がなく、`@export` の引数に動的配列を含む構造体を渡せない。このため、エンジン状態はホストが確保した固定容量のフラットな `World` に置く。容量は仕様で定め、超過はエラーとして扱う。
-- 固定容量配列の長さは数値リテラルである必要がある。容量定数と構造体定義の対応は仕様書で管理する。
-- 描画はホストが行う。Blood コアは GPU を直接呼ばず、描画に必要な行列、ライト、インスタンス、マテリアルパラメータをフレームパケットとして供給する。
-- ネイティブホストは macOS では Objective-C と Metal で書き、Blood の staticlib を C ヘッダ経由でリンクする。
-- Linux / Windows のホストは C と OS 標準のウィンドウ API（X11/GLX、Win32/WGL）だけで書き、OpenGL 3.3 core を使う。追加のライブラリは使わない。Linux は staticlib を直接リンクし、Windows は cdylib（`bloodstone.dll`）を実行時ロードする。
-- Linux でのビルドには Clang 16 以上が必要（Blood の要件）。
-- ポータブル OpenGL ホストは WebGL2 と同じ GLSL を GLSL 330 core へ変換して使う。影の境界では OpenGL と Metal / ANGLE のポリゴンオフセットの差による 1 テクセル幅の差が出る。
-- カメラ操作は `scene_revision` を増やすため、カメラを動かす間は 3 ホストの影キャッシュが無効化される。静止カメラでは影パスを省略する。
-- Web ホストはビルドツールを使わない素の ES Modules とし、HTTP 配信を前提とする。
+- Blood is pre-alpha as of 0.0.22, and the language specification or standard library may change. The dependent toolchain and `math` package versions are pinned, and updates are treated as separate work.
+- Blood has no process-wide shared mutable global state, and structs containing dynamic arrays cannot be passed as `@export` arguments. Therefore engine state lives in a fixed-capacity flat `World` allocated by the host. Capacities are defined by the specification, and overflow is treated as an error.
+- Fixed-capacity array lengths must be numeric literals. The correspondence between capacity constants and struct definitions is managed in the specification.
+- Rendering is done by the host. The Blood core does not call the GPU directly; it supplies the matrices, lights, instances, and material parameters needed for drawing as a frame packet.
+- The native host on macOS is written in Objective-C and Metal, linking the Blood staticlib through a C header.
+- The Linux / Windows hosts are written in C using only the OS-standard windowing APIs (X11/GLX, Win32/WGL) and use OpenGL 3.3 core. No additional libraries are used. Linux links the staticlib directly; Windows loads the cdylib (`bloodstone.dll`) at runtime.
+- Building on Linux requires Clang 16 or later (a Blood requirement).
+- The portable OpenGL host converts the same GLSL as WebGL2 to GLSL 330 core. At shadow boundaries, a one-texel-wide difference appears due to polygon-offset differences between OpenGL and Metal / ANGLE.
+- Camera operations bump `camera_revision` (separated from `scene_revision` at ABI 7). The shadow cache is decided by a core-computed hash (header words 87..90, camera excluded), so moving only the camera does not re-render shadows. With a static scene and camera the shadow pass is skipped.
+- The web host uses plain ES Modules without build tools and assumes HTTP delivery.
 
-## 12. リリース計画
+## 12. Release Plan
 
-| ウェーブ | 内容 | 完了の目安 |
+| Wave | Contents | Completion criterion |
 | --- | --- | --- |
-| Wave 0 | リポジトリ基盤、PRD と SPEC、ビルドスクリプトの骨組み、Blood ワークスペースと `math` 依存の固定 | 仕様の承認後、空のエンジンが wasm と staticlib にビルドできる。 |
-| Wave 1 | コア（World、ECS、カメラ、メッシュ、マテリアル、物理、ショーケース）と WebGL2 ショーケース | ブラウザで物理付きショーケースが動き、操作できる。 |
-| Wave 2 | Metal バックエンドとネイティブビューア、オフスクリーン書き出し、描画パリティ検証 | 同一シーンの WebGL2 と Metal の画像が許容差内で一致する。 |
-| Wave 3 | マテリアル資産、JSON 基盤、`.bscene` 保存・読み込み、glTF（GLB）取り込み | 保存・復元と GLB 取り込みが ABI テストと画面で確認できる。 |
-| Wave 4 | エディタ UI の完成、ネイティブ HUD と操作の仕上げ、アクセシビリティとレスポンシブ対応 | 編集、保存、読み込み、取り込みの一連の操作がブラウザで完結する。 |
-| Wave 5 | 物理の安定化と性能改善、全テスト、画像検証、README と操作説明の整備 | 受け入れ条件 1〜10 を満たす。 |
-| Wave 6 | Linux（X11/GLX）と Windows（Win32/WGL）の OpenGL 3.3 ネイティブホスト、HUD、ビルド手順、Linux 検証 | 受け入れ条件 11 を満たす。Windows はソースとビルドスクリプトを提供し、実行は未検証と明記する。 |
-| Wave 7（M1 基盤） | 階層と Group、レイヤー、カメラプール、スポット・半球ライト、影 2 スロット、三角形レイキャスト、フレーム v2 と ABI 2、シーン v2、3 ホストとエディタの対応 | 受け入れ条件 12 を満たす。ABI 2 / FRAME 2 / SCENE 2。 |
-| Wave 8（M2） | テクスチャ・PBR マップ・透過・IBL・フォグ・スカイボックス、`.bmat` v2 / `.bscene` v3、glTF 埋め込み画像、3 ホストとエディタの対応 | 受け入れ条件 13 を満たす。ABI 3 / SCENE 3 / MATERIAL 2。 |
-| Wave 9（M3） | インスタンシング・LOD・スプライト・ポイント・ライン・パーティクル・RT・ポスト、`.bscene` v4、3 ホストの対応 | 受け入れ条件 14 を満たす。ABI 4 / SCENE 4。 |
-| Wave 10（M4） | アニメーションクリップ / ミキサー・スキニング・モーフ、glTF animations / skins / morphs、`.bscene` v5、3 ホストの対応 | 受け入れ条件 15 を満たす。ABI 5 / SCENE 5。 |
-| Wave 11（M5） | glTF 完全版・OBJ/STL/PLY・フライ操作・README 対比表・SPEC 確定、`.bscene` v6 | 受け入れ条件 16 を満たす。ABI 6 / SCENE 6。 |
-| M4〜M5（実施済み） | M4 アニメーション / スキニング / モーフ、M5 glTF 完全版 / OBJ / STL / PLY / フライ | M4 で ABI 5 / SCENE 5、M5 で ABI 6 / SCENE 6。受け入れ条件 15・16 充足。 |
+| Wave 0 | Repository foundation, PRD and SPEC, build-script skeleton, Blood workspace and pinned `math` dependency | After specification approval, an empty engine builds to wasm and staticlib. |
+| Wave 1 | Core (World, ECS, camera, mesh, material, physics, showcase) and WebGL2 showcase | The physics showcase runs and is operable in the browser. |
+| Wave 2 | Metal backend and native viewer, offscreen export, rendering parity verification | WebGL2 and Metal images of the same scene agree within tolerance. |
+| Wave 3 | Material assets, JSON foundation, `.bscene` save/load, glTF (GLB) import | Save/restore and GLB import are confirmed by ABI tests and on screen. |
+| Wave 4 | Editor UI completion, native HUD and control polish, accessibility and responsive support | The full sequence of edit, save, load, and import completes in the browser. |
+| Wave 5 | Physics stabilization and performance improvement, all tests, image verification, README and control documentation | Acceptance criteria 1-10 are met. |
+| Wave 6 | Linux (X11/GLX) and Windows (Win32/WGL) OpenGL 3.3 native hosts, HUD, build steps, Linux verification | Acceptance criterion 11 is met. Windows provides source and build scripts, with execution marked unverified. |
+| Wave 7 (M1 foundation) | Hierarchy and Group, layers, camera pool, spot / hemisphere lights, 2 shadow slots, triangle raycast, frame v2 and ABI 2, scene v2, three-host and editor support | Acceptance criterion 12 is met. ABI 2 / FRAME 2 / SCENE 2. |
+| Wave 8 (M2) | Textures / PBR maps / transparency / IBL / fog / skybox, `.bmat` v2 / `.bscene` v3, glTF embedded images, three-host and editor support | Acceptance criterion 13 is met. ABI 3 / SCENE 3 / MATERIAL 2. |
+| Wave 9 (M3) | Instancing / LOD / sprites / points / lines / particles / RT / post, `.bscene` v4, three-host support | Acceptance criterion 14 is met. ABI 4 / SCENE 4. |
+| Wave 10 (M4) | Animation clips / mixer / skinning / morphs, glTF animations / skins / morphs, `.bscene` v5, three-host support | Acceptance criterion 15 is met. ABI 5 / SCENE 5. |
+| Wave 11 (M5) | Full glTF / OBJ/STL/PLY / fly controls / README comparison table / SPEC finalization, `.bscene` v6 | Acceptance criterion 16 is met. ABI 6 / SCENE 6. |
+| M4-M6 (implemented) | M4 animation / skinning / morphs; M5 full glTF / OBJ / STL / PLY / fly; M6 EXT_meshopt_compression / glTF rotation channel / editor UX (gizmo, undo/redo, Euler orders, sampler UI) / audit optimizations | ABI 5 / SCENE 5 at M4, ABI 6 / SCENE 6 at M5, ABI 7 then 8 during M6. Acceptance criteria 15 and 16 satisfied. |
 
-## 13. リスクと対策
+## 13. Risks and Mitigations
 
-| リスク | 影響 | 対策 |
+| Risk | Impact | Mitigation |
 | --- | --- | --- |
-| Blood の言語制約で想定した構造体や配列が使えない | コア設計の手戻り | 固定配列のフラットな `World`、C ABI、wasm 実行、staticlib リンク、Metal オフスクリーン描画を事前に実証済み。実装中は小さな検証を先に通す。 |
-| Blood の数値・数学関数の精度差で物理が発散する | ショーケースの破綻 | 固定ステップ、速度と位置のクランプ、NaN 検査、範囲外の自動復帰、物理単体テストを各ウェーブで実行する。 |
-| 2 バックエンドのシェーダー差異で見た目がずれる | パリティ不合格 | 色空間、トーンマップ、ライティング式、定数を仕様で固定し、同一 `.bscene` の画像比較を自動化する。 |
-| 固定容量の超過 | 大きなモデルの取り込み失敗 | 容量を仕様に明記し、取り込み前に必要量を計算して容量超過を返す。エディタでは英語で理由を表示する。 |
-| ブラウザの GPU 差やヘッドレス環境での描画差 | 検証の不安定化 | オフスクリーン比較は等倍・MSAA なし・固定解像度で行い、性能測定は対話実行で行う。 |
-| Objective-C ホストの実装量が増える | スケジュール遅延 | ホストは描画、入力、ファイル入出力、HUD に限定し、ロジックはすべて Blood コアへ置く。 |
-| Linux / Windows の GPU ドライバー差や未検証環境 | ネイティブの見た目や動作の差 | OS 標準 API と OpenGL 3.3 core に限定し、Linux は Xvfb と Mesa llvmpipe で自動検証する。Windows はソースとビルドスクリプトのみを提供し、実行検証は未実施と明記する。 |
-| pre-alpha の Blood の更新でビルドが壊れる | 再現性低下 | ツールチェーンと `math` のタグを固定し、検証スクリプトでバージョンを確認する。 |
+| Blood language constraints prevent the intended structs or arrays | Core-design rework | A fixed-array flat `World`, C ABI, wasm execution, staticlib linking, and Metal offscreen rendering were proven in advance. Small verifications are passed first during implementation. |
+| Physics diverges due to Blood numeric / math precision differences | Showcase breakdown | Fixed stepping, velocity and position clamping, NaN checks, automatic out-of-range recovery, and physics unit tests are run each wave. |
+| Appearance drifts due to shader differences between the two backends | Parity failure | Color space, tone mapping, lighting equations, and constants are fixed by the specification, and image comparison of the same `.bscene` is automated. |
+| Fixed-capacity overflow | Import failure for large models | Capacities are stated in the specification, required amounts are computed before import, and overflow is returned. The editor shows the reason in English. |
+| Browser GPU differences or headless rendering differences | Verification instability | Offscreen comparison is done at 1x, without MSAA, at fixed resolution; performance measurement is done interactively. |
+| Objective-C host implementation grows | Schedule delay | The host is limited to rendering, input, file I/O, and HUD; all logic lives in the Blood core. |
+| Linux / Windows GPU driver differences or unverified environments | Native appearance or behavior differences | Limited to OS-standard APIs and OpenGL 3.3 core; Linux is auto-verified with Xvfb and Mesa llvmpipe. Windows provides only source and build scripts, with execution verification marked not performed. |
+| pre-alpha Blood updates break the build | Reduced reproducibility | The toolchain and `math` tags are pinned, and verification scripts check versions. |

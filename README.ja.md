@@ -46,7 +46,7 @@ materials/       .bmat マテリアル定義 13 種と index.json
 assets/          sample.glb（取り込み検証用）、brand/（ロゴ、バナー、ソーシャルプレビュー）、screenshots/（README 掲載用の実描画画像）
 tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
 tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
-docs/            PRD.md（要件と受け入れ条件）、SPEC.md（仕様）
+docs/            PRD.md / SPEC.md（英語）、PRD.ja.md / SPEC.ja.md（日本語原版）
 dist/            ビルド生成物（.gitignore 対象）
 ```
 
@@ -149,7 +149,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
 - フォントの探索順: 環境変数 `BLOODSTONE_FONT` → Linux は Noto Sans CJK、DejaVu Sans / Windows は Yu Gothic、Meiryo、MS Gothic、Arial / macOS は Hiragino Sans、Arial Unicode。HUD の文言はすべて英語なので、ラテン文字の字形を持つ TTF / OTF であればよく、日本語フォントは必須ではない。見つからない場合は HUD を無効にして続行する。
 - Windows 版は `bloodstone.dll` を環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH の順に探す。
 - HUD の表示モードは Metal 版のポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタン（クリックまたはキー 1〜4）。
-- Web とネイティブの UI 文言（HUD、ボタン、通知、エラーメッセージ、CLI メッセージ）はすべて英語。PRD / SPEC の文書とコードコメントは日本語のまま。
+- Web とネイティブの UI 文言（HUD、ボタン、通知、エラーメッセージ、CLI メッセージ）はすべて英語。PRD / SPEC は英語で管理し、日本語原版は docs/PRD.ja.md / docs/SPEC.ja.md として保存。コードコメントは日本語のまま。
 
 ## 操作
 
@@ -386,5 +386,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 ## ドキュメント
 
-- [docs/PRD.md](docs/PRD.md) — 要件、非機能要件、成功指標と受け入れ条件
-- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、レンダリング、シェーダー、アセット形式、UI、検証、性能計測の仕様
+- [docs/PRD.md](docs/PRD.md) — 要件、非機能要件、成功指標と受け入れ条件（英語）
+- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、レンダリング、シェーダー、アセット形式、UI、検証、性能計測の仕様（英語）
+- [docs/PRD.ja.md](docs/PRD.ja.md) — PRD 日本語原版
+- [docs/SPEC.ja.md](docs/SPEC.ja.md) — SPEC 日本語原版

@@ -46,7 +46,7 @@ materials/       13 种 .bmat 材质定义与 index.json
 assets/          sample.glb（导入验证用）、brand/（Logo、横幅、社交预览图）、screenshots/（README 使用的实际渲染图片）
 tests/           Blood 单元测试、Node ABI 测试、一致性、图像检查、性能测试、fixtures
 tools/           build.sh、verify.sh、verify-native.sh、verify-gl.sh、e2e.mjs、serve.mjs、make_sample_glb.mjs
-docs/            PRD.md（需求与验收条件）、SPEC.md（规范）
+docs/            PRD.md / SPEC.md（英文）、PRD.ja.md / SPEC.ja.md（日文原版）
 dist/            构建产物（已加入 .gitignore）
 ```
 
@@ -149,7 +149,7 @@ xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
 - 字体查找顺序: 环境变量 `BLOODSTONE_FONT` → Linux 为 Noto Sans CJK、DejaVu Sans / Windows 为 Yu Gothic、Meiryo、MS Gothic、Arial / macOS 为 Hiragino Sans、Arial Unicode。HUD 文字全部为英文，因此任何含拉丁字形的 TTF/OTF 均可使用，不要求日文字体。找不到时禁用 HUD 并继续运行。
 - Windows 版按环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH 的顺序查找 `bloodstone.dll`。
 - HUD 的显示模式不使用 Metal 版的弹出菜单，而是用循环按钮（点击或按键 1〜4）在 `Lighting` `Albedo` `Normal` `Shadow` 之间切换。
-- Web 与原生 UI 的文字（HUD、按钮、通知、错误消息、CLI 消息）全部为英文。PRD / SPEC 文档与代码注释仍为日文。
+- Web 与原生 UI 的文字（HUD、按钮、通知、错误消息、CLI 消息）全部为英文。PRD / SPEC 以英文维护，日文原版保存为 docs/PRD.ja.md / docs/SPEC.ja.md；代码注释仍为日文。
 
 ## 操作
 
@@ -386,5 +386,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 
 ## 文档
 
-- [docs/PRD.md](docs/PRD.md) — 需求、非功能需求、成功指标与验收条件（日文）
-- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、渲染、着色器、资源格式、UI、验证、性能测试的规范（日文）
+- [docs/PRD.md](docs/PRD.md) — 需求、非功能需求、成功指标与验收条件（英文）
+- [docs/SPEC.md](docs/SPEC.md) — ABI、物理、渲染、着色器、资源格式、UI、验证、性能测试的规范（英文）
+- [docs/PRD.ja.md](docs/PRD.ja.md) — PRD 日文原版
+- [docs/SPEC.ja.md](docs/SPEC.ja.md) — SPEC 日文原版
