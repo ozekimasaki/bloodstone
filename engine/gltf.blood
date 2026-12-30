@@ -183,7 +183,7 @@ struct GvPrim {
 }
 
 struct GvMat {
-    spec: [f32; 32] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    spec: [f32; 64] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     name_len: u64 = 0
     has_name: u8 = 0
     name_buf: [u8; 256] = [0u8; 256]
@@ -2013,6 +2013,73 @@ priv fn gv_mat_pbr(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
     }
 }
 
+priv fn gv_mat_phys_obj(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
+    let mut_kb: [u8; 48] = [0u8; 48]
+    if p >= end || src[p] != 123u8 { m.err = BS_ERR_FORMAT; return JSON_ERR }
+    let mut_q = json_skip_ws(src, p + 1u64)
+    if mut_q < end && src[mut_q] == 125u8 { return mut_q + 1u64 }
+    loop {
+        let kr = gv_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR || kr.pos > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        let vp = json_skip_ws(src, kr.pos)
+        if vp >= end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        let mut_word: i32 = -1
+        let mut_color: bool = false
+        if key_is(mut_kb, kr.val, "clearcoatFactor") { mut_word = 32 }
+        else if key_is(mut_kb, kr.val, "clearcoatRoughnessFactor") { mut_word = 33 }
+        else if key_is(mut_kb, kr.val, "sheenRoughnessFactor") { mut_word = 35 }
+        else if key_is(mut_kb, kr.val, "sheenColorFactor") {
+            mut_word = 36
+            mut_color = true
+        }
+        else if key_is(mut_kb, kr.val, "iridescenceFactor") { mut_word = 39 }
+        else if key_is(mut_kb, kr.val, "iridescenceIor") { mut_word = 40 }
+        else if key_is(mut_kb, kr.val, "iridescenceThicknessMinimum") { mut_word = 41 }
+        else if key_is(mut_kb, kr.val, "iridescenceThicknessMaximum") { mut_word = 42 }
+        else if key_is(mut_kb, kr.val, "anisotropyStrength") { mut_word = 43 }
+        else if key_is(mut_kb, kr.val, "anisotropyRotation") { mut_word = 44 }
+        else if key_is(mut_kb, kr.val, "ior") { mut_word = 45 }
+        else if key_is(mut_kb, kr.val, "specularFactor") { mut_word = 46 }
+        else if key_is(mut_kb, kr.val, "specularColorFactor") {
+            mut_word = 47
+            mut_color = true
+        }
+        else if key_is(mut_kb, kr.val, "transmissionFactor") { mut_word = 51 }
+        else if key_is(mut_kb, kr.val, "thicknessFactor") { mut_word = 52 }
+        else if key_is(mut_kb, kr.val, "attenuationDistance") { mut_word = 53 }
+        else if key_is(mut_kb, kr.val, "attenuationColor") {
+            mut_word = 54
+            mut_color = true
+        }
+        let mut_nx: u64 = JSON_ERR
+        if mut_word >= 0 {
+            if mut_color {
+                let tmp: [f32; 3] = [0.0, 0.0, 0.0]
+                mut_nx = json_read_f32_array(src, vp, mut tmp, 3u64)
+                if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+                let w = mut_word.to_u64()
+                m.spec[w] = tmp[0]
+                m.spec[w + 1u64] = tmp[1]
+                m.spec[w + 2u64] = tmp[2]
+            } else {
+                let tmp: [f32; 1] = [0.0]
+                mut_nx = json_read_number(src, vp, mut tmp)
+                if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+                m.spec[mut_word.to_u64()] = tmp[0]
+            }
+        } else {
+            mut_nx = json_skip_value(src, vp, 5u64, GV_JSON_DEPTH)
+        }
+        if mut_nx == JSON_ERR || mut_nx > end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        mut_q = json_skip_ws(src, mut_nx)
+        if mut_q >= end { m.err = BS_ERR_FORMAT; return JSON_ERR }
+        if src[mut_q] == 44u8 { mut_q = json_skip_ws(src, mut_q + 1u64); continue }
+        if src[mut_q] == 125u8 { return mut_q + 1u64 }
+        m.err = BS_ERR_FORMAT
+        return JSON_ERR
+    }
+}
+
 priv fn gv_mat_ext(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
     let mut_kb: [u8; 48] = [0u8; 48]
     if p >= end || src[p] != 123u8 { m.err = BS_ERR_FORMAT; return JSON_ERR }
@@ -2061,6 +2128,31 @@ priv fn gv_mat_ext(src: [u8], p: u64, end: u64, mut m: GvMat) -> u64 {
             if gv_mark(mut mut_es, 2u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
             m.spec[15] = (m.spec[15].to_u32() | MAT_FLAG_UNLIT).to_f32()
             mut_nx = json_skip_value(src, vp, 4u64, GV_JSON_DEPTH)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_clearcoat") {
+            if gv_mark(mut mut_es, 4u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_sheen") {
+            if gv_mark(mut mut_es, 8u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            m.spec[34] = 1.0
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_ior") {
+            if gv_mark(mut mut_es, 16u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_specular") {
+            if gv_mark(mut mut_es, 32u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_iridescence") {
+            if gv_mark(mut mut_es, 64u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_anisotropy") {
+            if gv_mark(mut mut_es, 128u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_transmission") {
+            if gv_mark(mut mut_es, 256u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
+        } else if key_is(mut_kb, kr.val, "KHR_materials_volume") {
+            if gv_mark(mut mut_es, 512u32) { m.err = BS_ERR_FORMAT; return JSON_ERR }
+            mut_nx = gv_mat_phys_obj(src, vp, end, mut m)
         } else {
             mut_nx = json_skip_value(src, vp, 4u64, GV_JSON_DEPTH)
         }
@@ -3116,7 +3208,7 @@ priv fn gv_add_prim_entity(src: [u8], data: [u8], dec: [u8], end: u64, mut w: Wo
             let mm = GvMat {}
             gv_parse_material(src, end, g, mid, mut mm)
             if mm.err != 0 { return mm.err }
-            let mut_spec: [f32; 32] = mm.spec
+            let mut_spec: [f32; 64] = mm.spec
             let mut_pre: [i32; 5] = [-1i32; 5]
             for k in 0..5u64 { mut_pre[k] = mut_spec[16u64 + k].to_i32() - 1 }
             let mut_tids: [u32; 256] = a.tex_ids
@@ -3143,7 +3235,7 @@ priv fn gv_add_prim_entity(src: [u8], data: [u8], dec: [u8], end: u64, mut w: Wo
         if a.default_slot < 0 {
             let mut_fd = w.material_find("glTF Default")
             if mut_fd < 0 {
-                let mut_dspec: [f32; 32] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+                let mut_dspec: [f32; 64] = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
                 if a.default_vcol != 0u8 { mut_dspec[15] = 12.0 }
                 mut_fd = w.material_add(mut_dspec, "glTF Default")
             } else if a.default_vcol != 0u8 {
