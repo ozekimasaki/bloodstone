@@ -10,8 +10,15 @@ priv fn rt_slot_ok(w: World, idx: i32) -> i32 {
 
 /// RGBA8 + D24S8 のレンダーターゲットを追加する。samples は 1 / 2 / 4。
 pub fn World.rendertarget_add(mut w: World, width: u32, height: u32, samples: u32) -> i32 {
+    w.rendertarget_add_fmt(width, height, samples, RT_FORMAT_RGBA8, RT_DEPTH_D24S8)
+}
+
+/// format: 0 RGBA8 / 1 RGBA16F / 2 RGBA32F。depth: 0 D24S8 / 1 D32F。samples は 1 / 2 / 4。
+pub fn World.rendertarget_add_fmt(mut w: World, width: u32, height: u32, samples: u32, format: u32, depth: u32) -> i32 {
     if width == 0u32 || height == 0u32 || width > 8192u32 || height > 8192u32 { return BS_ERR_RANGE }
     if samples != 1u32 && samples != 2u32 && samples != 4u32 { return BS_ERR_RANGE }
+    if format > RT_FORMAT_RGBA32F { return BS_ERR_RANGE }
+    if depth > RT_DEPTH_D32F { return BS_ERR_RANGE }
     let mut_slot: i64 = -1
     for i in 0..MAX_RTS {
         if w.rt_used[i] == 0u8 { mut_slot = i.to_i64(); break }
@@ -22,6 +29,8 @@ pub fn World.rendertarget_add(mut w: World, width: u32, height: u32, samples: u3
     w.rt_w[s] = width
     w.rt_h[s] = height
     w.rt_samples[s] = samples
+    w.rt_format[s] = format
+    w.rt_depth[s] = depth
     w.rt_count += 1
     bump_post_revision(mut w)
     bump_revision(mut w)
@@ -42,7 +51,7 @@ pub fn World.rendertarget_remove(mut w: World, idx: i32) -> i32 {
     BS_OK
 }
 
-/// out 8 語: used, width, height, samples, 予約 0×4
+/// out 8 語: used, width, height, samples, format, depth, 予約 0×2
 pub fn World.rendertarget_info(w: World, idx: i32, mut out: [f32]) -> i32 {
     if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
     if idx < 0 || idx.to_u32().to_u64() >= MAX_RTS { return BS_ERR_RANGE }
@@ -51,8 +60,8 @@ pub fn World.rendertarget_info(w: World, idx: i32, mut out: [f32]) -> i32 {
     out[1] = w.rt_w[s].to_f32()
     out[2] = w.rt_h[s].to_f32()
     out[3] = w.rt_samples[s].to_f32()
-    out[4] = 0.0
-    out[5] = 0.0
+    out[4] = w.rt_format[s].to_f32()
+    out[5] = w.rt_depth[s].to_f32()
     out[6] = 0.0
     out[7] = 0.0
     BS_OK

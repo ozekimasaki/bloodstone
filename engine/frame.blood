@@ -440,6 +440,7 @@ priv fn frame_write_m3(w: World, mut out: [f32], cam_layers: u32) {
     out[113] = ln.to_f32()
     // RT / ポスト / カメラバインド
     let mut_rn: u64 = 0
+    let mut_hdr: f32 = 0.0
     for i in 0..MAX_RTS {
         if w.rt_used[i] == 0u8 { continue }
         let b = FRAME_RT_OFFSET + mut_rn * FRAME_RT_WORDS
@@ -447,9 +448,14 @@ priv fn frame_write_m3(w: World, mut out: [f32], cam_layers: u32) {
         out[b + 1] = w.rt_w[i].to_f32()
         out[b + 2] = w.rt_h[i].to_f32()
         out[b + 3] = w.rt_samples[i].to_f32()
-        for j in 4..8u64 { out[b + j] = 0.0 }
+        out[b + 4] = w.rt_format[i].to_f32()
+        out[b + 5] = w.rt_depth[i].to_f32()
+        out[b + 6] = 0.0
+        out[b + 7] = 0.0
+        if w.rt_format[i] != RT_FORMAT_RGBA8 { mut_hdr = 1.0 }
         mut_rn += 1
     }
+    out[91] = mut_hdr
     out[114] = FRAME_RT_OFFSET.to_f32()
     out[115] = mut_rn.to_f32()
     let pc = w.post_count.to_u64()

@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 8, frame packet version 2, scene format version 6, material format version 2
+Target version: Bloodstone 0.1.0, ABI version 9, frame packet version 2, scene format version 7, material format version 2
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -279,9 +279,9 @@ This policy lets wasm and staticlib use the same state representation and remove
 
 | Item | Value | How to obtain |
 | --- | --- | --- |
-| ABI | 8 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
+| ABI | 9 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
 | Frame packet | 2 | Header word 0 |
-| Scene format | 6 | JSON `version`. Loading accepts 1-6. |
+| Scene format | 7 | JSON `version`. Loading accepts 1-7. |
 | Material format | 2 | JSON `version`. Loading accepts 1 and 2. |
 
 ## 5. Fixed Capacities and World
@@ -339,7 +339,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF mesh / node / primitive / texture table limits. |
 
 - Capacities are written as numeric literals for the fixed array lengths inside `World`. The capacity constants and array lengths in `engine/world.blood` must match. The frame packet offset constants (`FRAME_*`) are defined in the same file.
-- The approximate size of `World` is about 29.7 MiB (31,096,352 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, and the meshopt decoded-view arena at ABI 8). The exact value is returned by `bs_world_size()`.
+- The approximate size of `World` is about 29.7 MiB (31,096,384 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, and RT format/depth columns at ABI 9). The exact value is returned by `bs_world_size()`.
 - The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
 - On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
 - The internal field layout of `World` follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read `World` values through the generated header.
@@ -762,8 +762,8 @@ Per-kind limits are directional 4, point 8, spot 8, hemisphere 2 (up to 22 total
 
 | Function | Return | Meaning |
 | --- | --- | --- |
-| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | byte count | Writes `.bscene` JSON (format version 6). Insufficient `out` is `BS_ERR_BUFFER_TOO_SMALL`; beyond `MAX_SCENE_BYTES` is `BS_ERR_CAPACITY`. |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | active entity count | Replaces after validation. Preserves the original scene on failure. Accepts format versions 1-6. |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | byte count | Writes `.bscene` JSON (format version 7). Insufficient `out` is `BS_ERR_BUFFER_TOO_SMALL`; beyond `MAX_SCENE_BYTES` is `BS_ERR_CAPACITY`. |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | active entity count | Replaces after validation. Preserves the original scene on failure. Accepts format versions 1-7. |
 | `bs_scene_max_bytes() -> u32` | 8388608 | Maximum save-buffer bytes. The load-input limit is the same (overflow is `BS_ERR_CAPACITY`). |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | added entity count | Imports a GLB (images are not decoded). Preserves the original scene on failure. |
 | `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 words: image count, encoded byte count of idx, mime (0 PNG / 1 JPEG), srgb (0/1). |
@@ -865,12 +865,13 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 | Function | Return | Meaning |
 | --- | --- | --- |
 | `bs_rendertarget_add(width, height, samples) -> i32` | number | RGBA8 + D24S8. samples is 1/2/4. |
-| `bs_rendertarget_remove / info / count` | - | Remove / read (8 words) / count. |
+| `bs_rendertarget_add_fmt(width, height, samples, format, depth) -> i32` | number | format 0 RGBA8 / 1 RGBA16F / 2 RGBA32F; depth 0 D24S8 / 1 D32F. samples is 1/2/4. |
+| `bs_rendertarget_remove / info / count` | - | Remove / read (8 words: used, width, height, samples, format, depth, 0, 0) / count. |
 | `bs_camera_set_target(cam, rt)` / `bs_camera_target(cam)` | 0 / number | Camera→RT binding (-1 for default). |
 | `bs_post_clear / add(kind, mode, params[6]) / read / count / revision` | - | Post steps. kind 0 tonemap (mode 0 ACES / 1 Reinhard / 2 Linear / 3 None), 1 bloom, 2 fxaa, 3 vignette. |
 
 - With post disabled the existing direct-draw path is maintained (preserving parity across the 4 display modes). With post enabled the scene is drawn linearly offscreen and composited via full-screen passes (`u_linear_out`).
-- Offscreen / parity output uses the same path with MSAA-less RGBA8 + D24S8. MSAA is only on the default Web / Metal path. HDR float RT is M6+.
+- Offscreen / parity output uses the same path with MSAA-less RGBA8 + D24S8. MSAA is only on the default Web / Metal path. RT formats RGBA8 / RGBA16F / RGBA32F and depth D24S8 / D32F are supported in the engine / API / `.bscene` (M7); host-side RT drawing (camera→RT bind + MSAA resolve) is unimplemented on all three hosts, so the camera always draws to the default target. The frame RT section words 4/5 carry format/depth and header word 91 is the HDR flag.
 
 #### 6.4.16 Animation Clip and Mixer (M4)
 
@@ -984,7 +985,8 @@ All words are 32-bit `f32`. Integers are stored as exactly representable values.
 | 85 | fog_mode (0-2) |
 | 86 | bg_mode (mirror) |
 | 87..90 | Core-computed shadow-input hash (FNV-1a, two seeds split into 16-bit halves; camera excluded). Hosts compare these 4 words to decide shadow-cache hits. |
-| 91..95 | Reserved. 0 |
+| 91 | HDR flag (1 if any used RT has a float format, else 0) |
+| 92..95 | Reserved. 0 |
 | 96..127 | Section table (16 offset/count pairs; table below) |
 
 Section table:
@@ -1467,7 +1469,7 @@ Final output for debug views (written directly without tone map / gamma / dither
 
 ### 11.14 Render Target and Post (M3)
 
-- RT is RGBA8 + D24S8 with an MSAA sample count (engine / API / `.bscene` only). **Host-side RT drawing (camera→RT binding and MSAA resolve) is unimplemented on all three hosts (M6)**. Currently the camera always draws to the default target.
+- RT supports RGBA8 / RGBA16F / RGBA32F color and D24S8 / D32F depth with an MSAA sample count (engine / API / `.bscene`; M7). **Host-side RT drawing (camera→RT binding and MSAA resolve) is unimplemented on all three hosts**. Currently the camera always draws to the default target.
 - Up to 8 post steps. tonemap / bloom / fxaa / vignette are composited via full-screen passes. With post enabled the scene outputs linear (`u_linear_out=1`), and the composite stage applies tone map + gamma + dither.
 - Metal post flips UV Y when sampling because its texture origin is top-left.
 
@@ -1746,7 +1748,7 @@ Top-level example (v3; v1/v2 also loadable):
 }
 ```
 
-- `format` is `"bloodstone.scene"`. `version` accepts 1-6 (and omitted); saving is always 6. v6 adds texture `sampler` (wrapS / wrapT / mag / min codes). v4 adds `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` and entity `lod`. v5 adds `clips` / `players` / `skins`, mesh `skin` / `morphs`, and entity `morphWeights`. The difference between v1 and v2 is only how the camera is written; both fields are read by the same parser. v3 adds `textures` and `environment`. A format mismatch is `BS_ERR_FORMAT`; a version outside 1-6 is `BS_ERR_VERSION`.
+- `format` is `"bloodstone.scene"`. `version` accepts 1-7 (and omitted); saving is always 7. v7 adds render-target `format` (0 RGBA8 / 1 RGBA16F / 2 RGBA32F) and `depth` (0 D24S8 / 1 D32F). v6 adds texture `sampler` (wrapS / wrapT / mag / min codes). v4 adds `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` and entity `lod`. v5 adds `clips` / `players` / `skins`, mesh `skin` / `morphs`, and entity `morphWeights`. The difference between v1 and v2 is only how the camera is written; both fields are read by the same parser. v3 adds `textures` and `environment`. A format mismatch is `BS_ERR_FORMAT`; a version outside 1-7 is `BS_ERR_VERSION`.
 - `textures` is an array of `{ id, width, height, srgb, pixels }`. `pixels` is level-0 RGBA8 written as base64 (`null` means no pixels). ids are ascending and unique. On load, slots are allocated via `texture_create_slot`, pixels decoded, and mips regenerated. Beyond arena capacity (16 MiB) is `BS_ERR_CAPACITY`.
 - `environment` is `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`. `faces` is 6 faces × 64×64 linear RGBA8 concatenated as base64 (`null` means that cube is not restored). After loading, `env_set_active` / `env_set_background` / `fog_set` are applied.
 - References use array indices. `entities[].mesh` is an index into `meshes`; `entities[].material` into `materials`. Out of range is `BS_ERR_RANGE`.
@@ -1882,7 +1884,7 @@ The following can be edited for the selected entity. Section order is Name, Tran
 - On startup, first calls `bs_demo_build`, then registers the `.bmat` listed in `materials/index.json` via `bs_material_import`. Same-name entries are overwritten to match the built-in values. Additional materials in `index.json` join the editor's choices. `index.json` format is `{"materials": ["name", ...]}`, each name corresponding to `materials/<name>.bmat`.
 - A new scene calls `bs_scene_default`, deselects, and updates the panels.
 - Saving downloads the result of `bs_scene_save` as `scene.bscene`. The save format is version 6, including the camera pool, light kinds, hierarchy (`parent`), layers, textures (including samplers), environment/fog/background, and clips/players/skins/morphs (§13.2). When the save result is at or above `MAX_SCENE_BYTES` (8MiB), `bs_scene_save` returns `BS_ERR_CAPACITY` and an error is notified.
-- Loading reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes/textures/environment, and updates the list and inspector. `.bscene` versions 1-6 are read by the same parser (§13.2).
+- Loading reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes/textures/environment, and updates the list and inspector. `.bscene` versions 1-7 are read by the same parser (§13.2).
 - Material export downloads the result of `bs_material_export` as `<name>.bmat`. Import reads a `.bmat`, calls `bs_material_import`, updates the dropdown, and applies it to the selected entity.
 - File loading rejects files above 8MiB (`size > 8 * 1024 * 1024`) UI-side (same as core `MAX_SCENE_BYTES`, §13.2). The glTF embedded-image decode buffer is limited to 4MiB. Files at or below 8MiB are accepted and then validated; invalid content produces an error notification. Error notifications do not auto-dismiss. Success notifications disappear after about 4 seconds.
 - All failures (capacity, format, load error, WebGL error) are shown in English in the top-center notification area with a close button (`aria-label` `Close notification`, `title` `Close`). Notifications use `role="status"`, errors `role="alert"`.
@@ -1965,7 +1967,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 - Hierarchy: `bs_entity_set_parent` rejects self, cycle, ancestor chain beyond 64 levels, or setting on a child with an active body with `BS_ERR_STATE`, and inactive or out-of-range parents with `BS_ERR_RANGE`. `bs_entity_set_body` returns `BS_ERR_STATE` for an entity with a parent, and `BS_ERR_BUFFER_TOO_SMALL` for input below the required length (16 words).
 - Lights: adding beyond the per-kind limit (directional 4, point 8, spot 8, hemisphere 2, total 22) is `BS_ERR_CAPACITY`; `range <= 0` or out-of-range cone angles are `BS_ERR_RANGE`. `bs_light_set` excludes the target slot itself from the limit calculation.
 - A slice shorter than specified is `BS_ERR_BUFFER_TOO_SMALL`. `bs_raycast` returns `BS_ERR_BUFFER_TOO_SMALL` if output is below 2 words (one hit).
-- `bs_scene_load` and `bs_gltf_import` preserve the original scene on failure. `bs_scene_load` guarantees this via two-pass validation; `bs_gltf_import` via rollback of additions. `bs_scene_load`'s input-size limit is `MAX_SCENE_BYTES` (8MiB); overflow is `BS_ERR_CAPACITY`. `bs_scene_save` returns `BS_ERR_CAPACITY` if the output buffer is at or above 8MiB. `bs_scene_load` accepts versions 1-6 and omitted; others are `BS_ERR_VERSION`; a `format` mismatch is `BS_ERR_FORMAT`.
+- `bs_scene_load` and `bs_gltf_import` preserve the original scene on failure. `bs_scene_load` guarantees this via two-pass validation; `bs_gltf_import` via rollback of additions. `bs_scene_load`'s input-size limit is `MAX_SCENE_BYTES` (8MiB); overflow is `BS_ERR_CAPACITY`. `bs_scene_save` returns `BS_ERR_CAPACITY` if the output buffer is at or above 8MiB. `bs_scene_load` accepts versions 1-7 and omitted; others are `BS_ERR_VERSION`; a `format` mismatch is `BS_ERR_FORMAT`.
 - If a physics computation becomes non-finite, that body's velocity is zeroed, position and pose restored to the last valid values, and it is put to sleep. No NaN is left in `World`.
 - During frame generation, `width` or `height` of 0 is `BS_ERR_RANGE`. out shorter than `bs_frame_max_words()` (131072 words) is `BS_ERR_BUFFER_TOO_SMALL`. The frame packet is version 2 (§6.5).
 - The host catches traps from Blood calls, aborts the current operation, and notifies. If state is unknown, it recovers via `bs_demo_build` or `bs_scene_load`.
@@ -2300,7 +2302,7 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 
 ## 20. Known Constraints and Future Work
 
-- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31096352 bytes as of ABI 8).
+- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31096384 bytes as of ABI 9).
 - Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6. Still unsupported (M6+): the glTF CUBICSPLINE channel, `KHR_texture_transform` rotation, Draco / KTX2 / Basis. Animation excludes entities with rigid bodies (kinematic handling is M6+). The glTF binary scratch area is fixed at 768KiB.
 - Shadows use up to 2 slots (directional and spot). Point lights have no shadows; hemisphere lights cast none. Cascaded shadow maps are not handled. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range).
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.

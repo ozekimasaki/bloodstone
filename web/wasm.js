@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 8) {
+    if (abi !== 9) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -1187,6 +1187,10 @@ export class Engine {
     return this.ex.bs_rendertarget_add(this.world, width, height, samples);
   }
 
+  rendertargetAddFmt(width, height, samples, format, depth) {
+    return this.ex.bs_rendertarget_add_fmt(this.world, width, height, samples, format, depth);
+  }
+
   rendertargetRemove(idx) {
     return this.ex.bs_rendertarget_remove(this.world, idx);
   }
@@ -1195,7 +1199,7 @@ export class Engine {
     const rc = this.ex.bs_rendertarget_info(this.world, idx, this.scratch + this.off.rtInfo, 8);
     if (rc !== BS_OK) return null;
     const f = this._readF32(this.scratch + this.off.rtInfo, 8);
-    return { used: f[0] !== 0, width: f[1], height: f[2], samples: f[3] };
+    return { used: f[0] !== 0, width: f[1], height: f[2], samples: f[3], format: f[4], depth: f[5] };
   }
 
   rendertargetCount() {

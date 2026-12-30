@@ -144,6 +144,8 @@ test("m3 render targets / post / camera bind roundtrip", () => {
   const info = e2.rendertargetInfo(0);
   assert.equal(info.width, 320);
   assert.equal(info.samples, 4);
+  assert.equal(info.format, 0);
+  assert.equal(info.depth, 0);
   assert.equal(e2.cameraTarget(0), 0);
   assert.equal(e2.postCount(), 2);
   const p0 = e2.postRead(0);
@@ -153,6 +155,42 @@ test("m3 render targets / post / camera bind roundtrip", () => {
   assert.equal(frame[115], 1);
   assert.equal(frame[117], 2);
   assert.equal(frame[119], 8);
+});
+
+test("m3 rendertarget HDR format (RGBA16F / D32F) roundtrip + frame words", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const rt = e.rendertargetAddFmt(128, 96, 2, 1, 1);
+  assert.equal(rt, 0);
+  assert.equal(e.rendertargetAddFmt(64, 64, 1, 3, 0), -4);
+  assert.equal(e.rendertargetAddFmt(64, 64, 1, 0, 2), -4);
+  const info = e.rendertargetInfo(0);
+  assert.equal(info.format, 1);
+  assert.equal(info.depth, 1);
+  assert.equal(info.samples, 2);
+  e.cameraSetTarget(0, rt);
+  const frame = e.buildFrameView(64, 64, false);
+  assert.equal(frame[91], 1);
+  const rtBase = frame[114];
+  assert.equal(frame[rtBase + 4], 1);
+  assert.equal(frame[rtBase + 5], 1);
+  const saved = e.sceneSave();
+  const json = JSON.parse(new TextDecoder().decode(saved));
+  assert.equal(json.version, 7);
+  assert.equal(json.rendertargets[0].format, 1);
+  assert.equal(json.rendertargets[0].depth, 1);
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
+  const info2 = e2.rendertargetInfo(0);
+  assert.equal(info2.format, 1);
+  assert.equal(info2.depth, 1);
+  const e3 = fresh();
+  e3.sceneClear();
+  e3.sceneDefault();
+  e3.rendertargetAdd(64, 64, 1);
+  const f3 = e3.buildFrameView(64, 64, false);
+  assert.equal(f3[91], 0);
 });
 
 test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines / particles", () => {
@@ -180,7 +218,7 @@ test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines 
   e.particleEmit(5, [0, 2, 0], 0.5, 1, 2, 0.1, [1, 1, 0, 1]);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 6);
+  assert.equal(json.version, 7);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.instancerCount(), 1);

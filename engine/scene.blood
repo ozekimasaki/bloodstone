@@ -1250,7 +1250,7 @@ pub fn scene_count_arrays(src: [u8], mut counts: [u32; 10]) -> i32 {
     BS_OK
 }
 
-/// トップレベルの version を読む（1/2/3/4 のみ有効）。
+/// トップレベルの version を読む（1〜7 のみ有効）。
 priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
     let mut_i = json_skip_ws(src, 0)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
@@ -1281,6 +1281,8 @@ priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
                     out[0] = 5u32
                 } else if mut_t1[0] == 6.0 {
                     out[0] = 6u32
+                } else if mut_t1[0] == 7.0 {
+                    out[0] = 7u32
                 } else {
                     return BS_ERR_VERSION
                 }
@@ -1462,6 +1464,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 } else if mut_t1[0] == 4.0 {
                 } else if mut_t1[0] == 5.0 {
                 } else if mut_t1[0] == 6.0 {
+                } else if mut_t1[0] == 7.0 {
                 } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
@@ -2589,7 +2592,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             mut_saved += 1u64
         }
     }
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":6")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":7")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")
@@ -3255,6 +3258,10 @@ priv fn scene_write_m3(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
         wr_u64(mut wr, mut out, w.rt_h[i].to_u64())
         wr_put(mut wr, mut out, ",\"samples\":")
         wr_u64(mut wr, mut out, w.rt_samples[i].to_u64())
+        wr_put(mut wr, mut out, ",\"format\":")
+        wr_u64(mut wr, mut out, w.rt_format[i].to_u64())
+        wr_put(mut wr, mut out, ",\"depth\":")
+        wr_u64(mut wr, mut out, w.rt_depth[i].to_u64())
         wr_put(mut wr, mut out, "}")
     }
     wr_put(mut wr, mut out, "],\"cameraTargets\":[")
@@ -3806,6 +3813,8 @@ priv fn scene_parse_rts(mut w: World, src: [u8], p: u64) -> i64 {
         let mut_w: u32 = 0
         let mut_h: u32 = 0
         let mut_s: u32 = 1
+        let mut_fmt: u32 = 0
+        let mut_dep: u32 = 0
         let mut_oq = m3_obj_begin(src, mut_q)
         if mut_oq == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
         mut_q = mut_oq
@@ -3827,6 +3836,14 @@ priv fn scene_parse_rts(mut w: World, src: [u8], p: u64) -> i64 {
                 mut_nx = json_int_at(src, vp, mut mut_ti)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
                 mut_s = mut_ti[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "format") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_fmt = mut_ti[0].to_u32()
+            } else if key_is(mut_kb, kr.val, "depth") {
+                mut_nx = json_int_at(src, vp, mut mut_ti)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_dep = mut_ti[0].to_u32()
             } else {
                 mut_nx = json_skip_value(src, vp, 1, 8)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -3837,7 +3854,7 @@ priv fn scene_parse_rts(mut w: World, src: [u8], p: u64) -> i64 {
             mut_q = mut_nq[0]
             if st == 1i64 { break }
         }
-        let idx = w.rendertarget_add(mut_w, mut_h, mut_s)
+        let idx = w.rendertarget_add_fmt(mut_w, mut_h, mut_s, mut_fmt, mut_dep)
         if idx < 0 { return idx.to_i64() }
         let q3 = json_skip_ws(src, mut_q)
         if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }

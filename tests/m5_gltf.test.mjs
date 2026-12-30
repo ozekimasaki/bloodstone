@@ -220,7 +220,7 @@ test("m5 glb regression: sample.glb still imports", () => {
   const rc = e.gltfImport(bytes);
   assert.ok(rc > 0, `rc=${rc}`);
 });
-test("m5 bscene v6 roundtrip keeps texture sampler metadata", () => {
+test("m5 bscene v7 roundtrip keeps texture sampler metadata", () => {
   const e = fresh();
   e.sceneClear();
   e.sceneDefault();
@@ -229,7 +229,7 @@ test("m5 bscene v6 roundtrip keeps texture sampler metadata", () => {
   assert.equal(e.ex.bs_texture_set_sampler(e.world, tid, 1, 2, 0, 0), 0);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 6);
+  assert.equal(json.version, 7);
   const t = json.textures.find((x) => x.id === tid);
   assert.deepEqual(t.sampler, [1, 2, 0, 0]);
   const e2 = fresh();

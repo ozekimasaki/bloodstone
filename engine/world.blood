@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 8
+pub const ABI_VERSION: u32 = 9
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 6
+pub const SCENE_FORMAT_VERSION: u32 = 7
 pub const MATERIAL_FORMAT_VERSION: u32 = 2
 
 pub const BS_OK: i32 = 0
@@ -83,6 +83,11 @@ pub const MAX_LINE_VERTS: u64 = 8192
 pub const MAX_PARTICLES: u64 = 4096
 pub const MAX_RTS: u64 = 4
 pub const MAX_POST_STEPS: u64 = 8
+pub const RT_FORMAT_RGBA8: u32 = 0
+pub const RT_FORMAT_RGBA16F: u32 = 1
+pub const RT_FORMAT_RGBA32F: u32 = 2
+pub const RT_DEPTH_D24S8: u32 = 0
+pub const RT_DEPTH_D32F: u32 = 1
 pub const MAX_CLIPS: u64 = 64
 pub const MAX_KEYS: u64 = 16384
 pub const MAX_PLAYERS: u64 = 64
@@ -395,6 +400,8 @@ pub struct World {
     rt_w: [u32; 4] = [0u32; 4]
     rt_h: [u32; 4] = [0u32; 4]
     rt_samples: [u32; 4] = [0u32; 4]
+    rt_format: [u32; 4] = [0u32; 4]
+    rt_depth: [u32; 4] = [0u32; 4]
     rt_count: u32 = 0u32
     cam_rt: [i32; 8] = [0i32; 8]
     post_kind: [u32; 8] = [0u32; 8]
@@ -637,6 +644,8 @@ pub fn World.m3_defaults(mut w: World) {
         w.rt_w[i] = 0
         w.rt_h[i] = 0
         w.rt_samples[i] = 1
+        w.rt_format[i] = 0
+        w.rt_depth[i] = 0
     }
     w.rt_count = 0
     for i in 0..8u64 { w.cam_rt[i] = -1 }

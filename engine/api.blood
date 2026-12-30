@@ -779,6 +779,11 @@ pub fn bs_rendertarget_add(mut w: World, width: u32, height: u32, samples: u32) 
     w.rendertarget_add(width, height, samples)
 }
 
+@export("bs_rendertarget_add_fmt")
+pub fn bs_rendertarget_add_fmt(mut w: World, width: u32, height: u32, samples: u32, format: u32, depth: u32) -> i32 {
+    w.rendertarget_add_fmt(width, height, samples, format, depth)
+}
+
 @export("bs_rendertarget_remove")
 pub fn bs_rendertarget_remove(mut w: World, idx: i32) -> i32 {
     w.rendertarget_remove(idx)
