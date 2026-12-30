@@ -1301,6 +1301,10 @@ priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
                     out[0] = 7u32
                 } else if mut_t1[0] == 8.0 {
                     out[0] = 8u32
+                } else if mut_t1[0] == 9.0 {
+                    out[0] = 9u32
+                } else if mut_t1[0] == 10.0 {
+                    out[0] = 10u32
                 } else {
                     return BS_ERR_VERSION
                 }
@@ -1484,6 +1488,8 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 } else if mut_t1[0] == 6.0 {
                 } else if mut_t1[0] == 7.0 {
                 } else if mut_t1[0] == 8.0 {
+                } else if mut_t1[0] == 9.0 {
+                } else if mut_t1[0] == 10.0 {
                 } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
@@ -2611,7 +2617,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             mut_saved += 1u64
         }
     }
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":8")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":10")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")

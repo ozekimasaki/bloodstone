@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 13, frame packet version 4, scene format version 8, material format version 4
+Target version: Bloodstone 0.1.0, ABI version 13, frame packet version 4, scene format version 10, material format version 4
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -782,7 +782,7 @@ Per-kind limits are directional 4, point 8, spot 8, hemisphere 2 (up to 22 total
 | Function | Return | Meaning |
 | --- | --- | --- |
 | `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | byte count | Writes `.bscene` JSON (format version 8). Insufficient `out` is `BS_ERR_BUFFER_TOO_SMALL`; beyond `MAX_SCENE_BYTES` is `BS_ERR_CAPACITY`. |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | active entity count | Replaces after validation. Preserves the original scene on failure. Accepts format versions 1-8. |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | active entity count | Replaces after validation. Preserves the original scene on failure. Accepts format versions 1-10. |
 | `bs_scene_max_bytes() -> u32` | 8388608 | Maximum save-buffer bytes. The load-input limit is the same (overflow is `BS_ERR_CAPACITY`). |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | added entity count | Imports a GLB (images are not decoded). Preserves the original scene on failure. |
 | `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 words: image count, encoded byte count of idx, mime (0 PNG / 1 JPEG), srgb (0/1). |
@@ -1777,7 +1777,7 @@ Top-level example (v3; v1/v2 also loadable):
 }
 ```
 
-- `format` is `"bloodstone.scene"`. `version` accepts 1-8 (and omitted); saving is always 8. v8 stores CUBICSPLINE clip keys as 13 words/key (time, in-tangent, value, out-tangent). v7 adds render-target `format` (0 RGBA8 / 1 RGBA16F / 2 RGBA32F) and `depth` (0 D24S8 / 1 D32F). v6 adds texture `sampler` (wrapS / wrapT / mag / min codes). v4 adds `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` and entity `lod`. v5 adds `clips` / `players` / `skins`, mesh `skin` / `morphs`, and entity `morphWeights`. The difference between v1 and v2 is only how the camera is written; both fields are read by the same parser. v3 adds `textures` and `environment`. A format mismatch is `BS_ERR_FORMAT`; a version outside 1-8 is `BS_ERR_VERSION`.
+- `format` is `"bloodstone.scene"`. `version` accepts 1-10 (and omitted); saving is always 10. v10 adds the material `physical` array (spec words 32..56). v8 stores CUBICSPLINE clip keys as 13 words/key (time, in-tangent, value, out-tangent). v7 adds render-target `format` (0 RGBA8 / 1 RGBA16F / 2 RGBA32F) and `depth` (0 D24S8 / 1 D32F). v6 adds texture `sampler` (wrapS / wrapT / mag / min codes). v4 adds `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` and entity `lod`. v5 adds `clips` / `players` / `skins`, mesh `skin` / `morphs`, and entity `morphWeights`. The difference between v1 and v2 is only how the camera is written; both fields are read by the same parser. v3 adds `textures` and `environment`. A format mismatch is `BS_ERR_FORMAT`; a version outside 1-10 is `BS_ERR_VERSION`.
 - `textures` is an array of `{ id, width, height, srgb, pixels }`. `pixels` is level-0 RGBA8 written as base64 (`null` means no pixels). ids are ascending and unique. On load, slots are allocated via `texture_create_slot`, pixels decoded, and mips regenerated. Beyond arena capacity (16 MiB) is `BS_ERR_CAPACITY`.
 - `environment` is `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`. `faces` is 6 faces × 64×64 linear RGBA8 concatenated as base64 (`null` means that cube is not restored). After loading, `env_set_active` / `env_set_background` / `fog_set` are applied.
 - References use array indices. `entities[].mesh` is an index into `meshes`; `entities[].material` into `materials`. Out of range is `BS_ERR_RANGE`.
@@ -1913,7 +1913,7 @@ The following can be edited for the selected entity. Section order is Name, Tran
 - On startup, first calls `bs_demo_build`, then registers the `.bmat` listed in `materials/index.json` via `bs_material_import`. Same-name entries are overwritten to match the built-in values. Additional materials in `index.json` join the editor's choices. `index.json` format is `{"materials": ["name", ...]}`, each name corresponding to `materials/<name>.bmat`.
 - A new scene calls `bs_scene_default`, deselects, and updates the panels.
 - Saving downloads the result of `bs_scene_save` as `scene.bscene`. The save format is version 6, including the camera pool, light kinds, hierarchy (`parent`), layers, textures (including samplers), environment/fog/background, and clips/players/skins/morphs (§13.2). When the save result is at or above `MAX_SCENE_BYTES` (8MiB), `bs_scene_save` returns `BS_ERR_CAPACITY` and an error is notified.
-- Loading reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes/textures/environment, and updates the list and inspector. `.bscene` versions 1-8 are read by the same parser (§13.2).
+- Loading reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes/textures/environment, and updates the list and inspector. `.bscene` versions 1-10 are read by the same parser (§13.2).
 - Material export downloads the result of `bs_material_export` as `<name>.bmat`. Import reads a `.bmat`, calls `bs_material_import`, updates the dropdown, and applies it to the selected entity.
 - File loading rejects files above 8MiB (`size > 8 * 1024 * 1024`) UI-side (same as core `MAX_SCENE_BYTES`, §13.2). The glTF embedded-image decode buffer is limited to 4MiB. Files at or below 8MiB are accepted and then validated; invalid content produces an error notification. Error notifications do not auto-dismiss. Success notifications disappear after about 4 seconds.
 - All failures (capacity, format, load error, WebGL error) are shown in English in the top-center notification area with a close button (`aria-label` `Close notification`, `title` `Close`). Notifications use `role="status"`, errors `role="alert"`.
@@ -1996,7 +1996,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 - Hierarchy: `bs_entity_set_parent` rejects self, cycle, ancestor chain beyond 64 levels, or setting on a child with an active body with `BS_ERR_STATE`, and inactive or out-of-range parents with `BS_ERR_RANGE`. `bs_entity_set_body` returns `BS_ERR_STATE` for an entity with a parent, and `BS_ERR_BUFFER_TOO_SMALL` for input below the required length (16 words).
 - Lights: adding beyond the per-kind limit (directional 4, point 8, spot 8, hemisphere 2, total 22) is `BS_ERR_CAPACITY`; `range <= 0` or out-of-range cone angles are `BS_ERR_RANGE`. `bs_light_set` excludes the target slot itself from the limit calculation.
 - A slice shorter than specified is `BS_ERR_BUFFER_TOO_SMALL`. `bs_raycast` returns `BS_ERR_BUFFER_TOO_SMALL` if output is below 2 words (one hit).
-- `bs_scene_load` and `bs_gltf_import` preserve the original scene on failure. `bs_scene_load` guarantees this via two-pass validation; `bs_gltf_import` via rollback of additions. `bs_scene_load`'s input-size limit is `MAX_SCENE_BYTES` (8MiB); overflow is `BS_ERR_CAPACITY`. `bs_scene_save` returns `BS_ERR_CAPACITY` if the output buffer is at or above 8MiB. `bs_scene_load` accepts versions 1-8 and omitted; others are `BS_ERR_VERSION`; a `format` mismatch is `BS_ERR_FORMAT`.
+- `bs_scene_load` and `bs_gltf_import` preserve the original scene on failure. `bs_scene_load` guarantees this via two-pass validation; `bs_gltf_import` via rollback of additions. `bs_scene_load`'s input-size limit is `MAX_SCENE_BYTES` (8MiB); overflow is `BS_ERR_CAPACITY`. `bs_scene_save` returns `BS_ERR_CAPACITY` if the output buffer is at or above 8MiB. `bs_scene_load` accepts versions 1-10 and omitted; others are `BS_ERR_VERSION`; a `format` mismatch is `BS_ERR_FORMAT`.
 - If a physics computation becomes non-finite, that body's velocity is zeroed, position and pose restored to the last valid values, and it is put to sleep. No NaN is left in `World`.
 - During frame generation, `width` or `height` of 0 is `BS_ERR_RANGE`. out shorter than `bs_frame_max_words()` (131072 words) is `BS_ERR_BUFFER_TOO_SMALL`. The frame packet is version 2 (§6.5).
 - The host catches traps from Blood calls, aborts the current operation, and notifies. If state is unknown, it recovers via `bs_demo_build` or `bs_scene_load`.
@@ -2364,7 +2364,7 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Hosts bind 2D-array depth/color per face (WebGL2 `framebufferTextureLayer`, Metal attachment slice, GL `glFramebufferTextureLayer`); GLSL/MSL shadow sampling 1:1 (MSL y-flip). CSM flag in light spec word 16, VSM flag word 17 (shadow value 2); `.bscene` round-trips `cascades` / `vsm`.
 - `parity_m9point` / `parity_m9csm` / `parity_m9vsm` (+ `gl` variants) within strict thresholds (Web↔Metal MAE 0.000, VSM 0.006).
 
-### Wave 22: M10a physical material foundation (ABI 13 / FRAME 4 / MATERIAL 4)
+### Wave 22: M10a physical material foundation (ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10)
 
 - Material spec expands 32→64 words (`MAT_SPEC_WORDS` 64, `mat_spec [f32;16384]`); Instance and downstream frame sections shift (+8192 words). Words 32..63 reserve clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission. `mat_prepare` accepts 32–64 words; omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1). `.bmat` v4 adds a `physical` array (words 32..56); import accepts v1–4.
 - Implemented shading (GLSL↔MSL 1:1): clearcoat GGX lobe (words 32/33), dielectric F0 from ior/specularIntensity (`F0 = ((ior-1)/(ior+1))²·specularIntensity`, words 45/46) tinted by specularColor (words 47..49), and a sheen lobe (words 34/35/36..38) using the Charlie microfacet distribution + Neubert visibility (energy-conserving approximation), and anisotropic GGX (words 43/44) using the tangent frame rotated by anisotropyRotation (D_GGX_Anisotropic + Smith-correlated anisotropic visibility), and thin-film iridescence (words 39/40/42) tinting the specular Fresnel with an Airy two-interface interference reflectance at RGB wavelengths 650/550/450 nm. Dispersion/transmission words are stored and round-tripped but not yet shaded (M10b).
