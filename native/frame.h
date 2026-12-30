@@ -314,6 +314,12 @@ _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms siz
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 _Static_assert(sizeof(SkyFragmentUniforms) == 112, "SkyFragmentUniforms size mismatch");
+typedef struct {
+    simd_float4 u_dir_texel;
+    simd_float4 u_layer;
+} BlurUniforms;
+_Static_assert(sizeof(BlurUniforms) == 32, "BlurUniforms size mismatch");
+
 _Static_assert(sizeof(MainFrameUniforms) == 3008, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 _Static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");

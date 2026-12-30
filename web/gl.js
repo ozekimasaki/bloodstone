@@ -3,6 +3,8 @@ const SHADER_FILES = [
   'sky.frag.glsl',
   'shadow.vert.glsl',
   'shadow.frag.glsl',
+  'shadow_vsm.frag.glsl',
+  'blur.frag.glsl',
   'main.vert.glsl',
   'main.frag.glsl',
   'line.vert.glsl',
@@ -318,6 +320,14 @@ export class Renderer {
     this.progShadowBatch = linkProgram(gl, s['shadow_inst.vert.glsl'], s['shadow.frag.glsl'], [
       [0, 'a_position'], [2, 'a_uv'], [5, 'a_model0'], [6, 'a_model1'], [7, 'a_model2'], [8, 'a_model3'],
     ], 'ShadowBatch');
+    this.progShadowVsm = linkProgram(gl, s['shadow.vert.glsl'], s['shadow_vsm.frag.glsl'], [[0, 'a_position'], [2, 'a_uv'], [5, 'a_joints'], [6, 'a_weights']], 'ShadowVSM');
+    this.progShadowVsmBatch = linkProgram(gl, s['shadow_inst.vert.glsl'], s['shadow_vsm.frag.glsl'], [
+      [0, 'a_position'], [2, 'a_uv'], [5, 'a_model0'], [6, 'a_model1'], [7, 'a_model2'], [8, 'a_model3'],
+    ], 'ShadowVSMBatch');
+    this.progBlur = linkProgram(gl, s['fullscreen.vert.glsl'], s['blur.frag.glsl'], [], 'Blur');
+    this.uBlur = collectUniforms(gl, this.progBlur);
+    this.uShadowVsm = collectUniforms(gl, this.progShadowVsm);
+    this.uShadowVsmBatch = collectUniforms(gl, this.progShadowVsmBatch);
     this.progSprite = linkProgram(gl, s['sprite.vert.glsl'], s['sprite.frag.glsl'], [], 'Sprite');
     this.progPoint = linkProgram(gl, s['point.vert.glsl'], s['point.frag.glsl'], [[0, 'a_position'], [1, 'a_size'], [2, 'a_color']], 'Point');
     this.progLine2 = linkProgram(gl, s['line2.vert.glsl'], s['line2.frag.glsl'], [[0, 'a_position'], [1, 'a_color']], 'Lines2');
@@ -385,10 +395,14 @@ export class Renderer {
 
     this.shadowTex = [];
     this.shadowFbo = [];
+    this.shadowTexB = [];
+    this.shadowFboB = [];
     this._shadowAlloc = [];
     for (let slot = 0; slot < MAX_SHADOWS; slot++) {
       this.shadowTex.push(null);
       this.shadowFbo.push(null);
+      this.shadowTexB.push(null);
+      this.shadowFboB.push(null);
       this._shadowAlloc.push(null);
     }
     this._ensureShadowSlot(0, 0);
@@ -490,26 +504,54 @@ export class Renderer {
     const size = type === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
     const layers = type === 1 ? SHADOW_FACES : (type === 2 ? CSM_FACES : 1);
     const cur = this._shadowAlloc[slot];
-    if (cur && cur.size === size && cur.layers === layers) {
+    if (cur && cur.size === size && cur.layers === layers && cur.type === type) {
       return;
     }
     if (this.shadowTex[slot]) {
       gl.deleteTexture(this.shadowTex[slot]);
       gl.deleteFramebuffer(this.shadowFbo[slot]);
     }
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.DEPTH_COMPONENT24, size, size, layers, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_COMPARE_MODE, gl.NONE);
-    const fbo = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D_ARRAY, tex, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
+    if (this.shadowTexB[slot]) {
+      gl.deleteTexture(this.shadowTexB[slot]);
+      gl.deleteFramebuffer(this.shadowFboB[slot]);
+      this.shadowTexB[slot] = null;
+      this.shadowFboB[slot] = null;
+    }
+    const mkTex = (internal, format, texType, filter) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, internal, size, size, layers, 0, format, texType, null);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    let tex;
+    let fbo;
+    if (type === 3) {
+      tex = mkTex(gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.LINEAR);
+      const texB = mkTex(gl.RG16F, gl.RG, gl.HALF_FLOAT, gl.LINEAR);
+      fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D_ARRAY, tex, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      const fboB = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fboB);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D_ARRAY, texB, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      this.shadowTexB[slot] = texB;
+      this.shadowFboB[slot] = fboB;
+    } else {
+      tex = mkTex(gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+      fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D_ARRAY, tex, 0);
+      gl.drawBuffers([gl.NONE]);
+      gl.readBuffer(gl.NONE);
+    }
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
@@ -517,7 +559,7 @@ export class Renderer {
     }
     this.shadowTex[slot] = tex;
     this.shadowFbo[slot] = fbo;
-    this._shadowAlloc[slot] = { size, layers };
+    this._shadowAlloc[slot] = { size, layers, type };
     this._shadowKeyValid = false;
   }
 
@@ -909,14 +951,26 @@ export class Renderer {
           const stype = shadowType[s];
           const faces = stype === 1 ? SHADOW_FACES : (stype === 2 ? CSM_FACES : 1);
           const ssize = stype === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
+          const isVsm = stype === 3;
+          const su = isVsm ? this.uShadowVsm : this.uShadow;
+          const sprog = isVsm ? this.progShadowVsm : this.progShadow;
+          const sbu = isVsm ? this.uShadowVsmBatch : this.uShadowBatch;
+          const sbprog = isVsm ? this.progShadowVsmBatch : this.progShadowBatch;
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo[s]);
           gl.viewport(0, 0, ssize, ssize);
           for (let f = 0; f < faces; f++) {
-          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.shadowTex[s], 0, f);
-          gl.clear(gl.DEPTH_BUFFER_BIT);
-          gl.useProgram(this.progShadow);
-          gl.uniform1i(this.uShadow.u_face, f);
-          gl.uniformMatrix4fv(this.uShadow.u_light_view_proj, false, frame.subarray(soff + 8 + f * 16, soff + 24 + f * 16));
+          if (isVsm) {
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D_ARRAY, this.shadowTex[s], 0);
+            gl.clearColor(1.0, 1.0, 0.0, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+          } else {
+            gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.shadowTex[s], 0, f);
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+          }
+          gl.useProgram(sprog);
+          gl.uniform1i(su.u_albedo_map, UNIT_SHADOW_ALBEDO);
+          gl.uniform1i(su.u_face, f);
+          gl.uniformMatrix4fv(su.u_light_view_proj, false, frame.subarray(soff + 8 + f * 16, soff + 24 + f * 16));
           let boundVao = null;
           let boundMat = -1;
           for (let i = 0; i < instTotal; i++) {
@@ -925,7 +979,7 @@ export class Renderer {
             const meshIdx = frame[off + 17] | 0;
             const mesh = this.meshes[meshIdx];
             if (!mesh) continue;
-            const vao = this._bindSkinMorph(this.uShadow, frame, off, meshIdx);
+            const vao = this._bindSkinMorph(su, frame, off, meshIdx);
             if (boundVao !== vao) {
               gl.bindVertexArray(vao);
               boundVao = vao;
@@ -971,15 +1025,15 @@ export class Renderer {
                   }
                 }
               }
-              gl.uniform1i(this.uShadow.u_mask_enabled, maskOn);
-              gl.uniform1f(this.uShadow.u_base_alpha, baseAlpha);
-              gl.uniform1f(this.uShadow.u_mat_cutoff, cutoff);
-              gl.uniform4f(this.uShadow.u_uv_transform, uvx, uvy, uvz, uvw);
-              gl.uniform4f(this.uShadow.u_uv_rotation, rx, ry, rz, rw);
+              gl.uniform1i(su.u_mask_enabled, maskOn);
+              gl.uniform1f(su.u_base_alpha, baseAlpha);
+              gl.uniform1f(su.u_mat_cutoff, cutoff);
+              gl.uniform4f(su.u_uv_transform, uvx, uvy, uvz, uvw);
+              gl.uniform4f(su.u_uv_rotation, rx, ry, rz, rw);
               this._bind2D(UNIT_SHADOW_ALBEDO, albedoTex);
               boundMat = matIdx;
             }
-            gl.uniformMatrix4fv(this.uShadow.u_model, false, frame.subarray(off, off + 16));
+            gl.uniformMatrix4fv(su.u_model, false, frame.subarray(off, off + 16));
             gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
             draws.shadowDraws += 1;
           }
@@ -989,7 +1043,7 @@ export class Renderer {
             if (!bmesh) continue;
             const vao = this._batchVao(d.mesh);
             if (!vao) continue;
-            const sb = this.uShadowBatch;
+            const sb = sbu;
             let maskOn = 0; let baseAlpha = 1; let cutoff = 0.5; let uvt = [0, 0, 1, 1]; let uvr = [1, 0, 0, 1]; let albedoTex = this.whiteTex;
             if (d.mat >= 0 && d.mat < matTotal) {
               const moff = matBase + d.mat * MATERIAL_STRIDE;
@@ -1006,7 +1060,7 @@ export class Renderer {
                 }
               }
             }
-            gl.useProgram(this.progShadowBatch);
+            gl.useProgram(sbprog);
             gl.uniform1i(sb.u_mask_enabled, maskOn);
             gl.uniform1f(sb.u_base_alpha, baseAlpha);
             gl.uniform1f(sb.u_mat_cutoff, cutoff);
@@ -1020,6 +1074,27 @@ export class Renderer {
             gl.drawElementsInstanced(gl.TRIANGLES, bmesh.indexCount, gl.UNSIGNED_INT, 0, d.count);
             draws.shadowDraws += 1;
           }
+          }
+          if (isVsm) {
+            const texel = 1.0 / ssize;
+            gl.disable(gl.DEPTH_TEST);
+            gl.useProgram(this.progBlur);
+            gl.bindVertexArray(null);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFboB[s]);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D_ARRAY, this.shadowTexB[s], 0);
+            gl.viewport(0, 0, ssize, ssize);
+            this._bind2DArray(UNIT_SHADOW0, this.shadowTex[s]);
+            gl.uniform1i(this.uBlur.u_moment_tex, UNIT_SHADOW0);
+            gl.uniform1f(this.uBlur.u_layer, 0);
+            gl.uniform2f(this.uBlur.u_texel, texel, texel);
+            gl.uniform2f(this.uBlur.u_dir, 1, 0);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo[s]);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D_ARRAY, this.shadowTex[s], 0);
+            this._bind2DArray(UNIT_SHADOW0, this.shadowTexB[s]);
+            gl.uniform2f(this.uBlur.u_dir, 0, 1);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.enable(gl.DEPTH_TEST);
           }
         }
         gl.disable(gl.POLYGON_OFFSET_FILL);

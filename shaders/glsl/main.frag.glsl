@@ -150,6 +150,13 @@ float sample_shadow(int slot, vec2 uv, float layer) {
     return texture(u_shadow_map3, vec3(uv, layer)).r;
 }
 
+vec2 sample_shadow_rg(int slot, vec2 uv, float layer) {
+    if (slot == 0) { return texture(u_shadow_map0, vec3(uv, layer)).rg; }
+    if (slot == 1) { return texture(u_shadow_map1, vec3(uv, layer)).rg; }
+    if (slot == 2) { return texture(u_shadow_map2, vec3(uv, layer)).rg; }
+    return texture(u_shadow_map3, vec3(uv, layer)).rg;
+}
+
 float shadow_pcf(int slot, int face, vec3 world_pos, vec3 N) {
     mat4 svp = u_shadow_vp[slot * 6 + face];
     vec4 texel = u_shadow_texel[slot];
@@ -191,6 +198,24 @@ float eval_shadow(int slot, vec3 world_pos, vec3 N) {
             }
         }
         return s;
+    }
+    if (type == 3) {
+        mat4 svp = u_shadow_vp[slot * 6];
+        vec4 texel = u_shadow_texel[slot];
+        vec4 sp = svp * vec4(world_pos + N * texel.z, 1.0);
+        vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
+        if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+            return 1.0;
+        }
+        vec2 mom = sample_shadow_rg(slot, uvz.xy, 0.0);
+        float m1 = mom.x;
+        if (uvz.z <= m1) {
+            return 1.0;
+        }
+        float variance = max(mom.y - m1 * m1, 0.0001);
+        float d = uvz.z - m1;
+        float p = variance / (variance + d * d);
+        return clamp((p - 0.3) / 0.7, 0.0, 1.0);
     }
     return shadow_pcf(slot, 0, world_pos, N);
 }

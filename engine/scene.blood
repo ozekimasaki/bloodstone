@@ -782,6 +782,7 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
     let mut_inner: f32 = 0.5
     let mut_outer: f32 = 0.7
     let mut_cascades: f32 = 0.0
+    let mut_vsm: f32 = 0.0
     let mut_ground: [f32; 3] = [0.25, 0.25, 0.25]
     let mut_spot_dir: [f32; 3] = [0.0, -1.0, 0.0]
     let mut_kb: [u8; 128] = [0u8; 128]
@@ -869,6 +870,11 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
                 mut_nx = json_read_number(src, vp, mut mut_t1)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
                 mut_cascades = mut_t1[0]
+            } else if key_is(mut_kb, kr.val, "vsm") {
+                if seen_dup(mut mut_seen, 8192u32) { return BS_ERR_FORMAT.to_i64() }
+                mut_nx = json_read_bool(src, vp, mut mut_tb)
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+                mut_vsm = mut_tb[0].to_f32()
             } else {
                 mut_nx = json_skip_value(src, vp, 4, 32)
                 if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
@@ -927,6 +933,7 @@ pub fn scene_parse_light(src: [u8], p: u64, mut spec_out: [f32; 24]) -> i64 {
     if mut_kind == 0 {
         mut_spec[16] = mut_cascades
     }
+    mut_spec[17] = mut_vsm
     let tmp: [f32; 24] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     let rc = light_prepare(mut_spec, mut tmp)
     if rc != BS_OK { return rc.to_i64() }
@@ -2847,6 +2854,8 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
         wr_f32(mut wr, mut out, w.light_range[i])
         wr_put(mut wr, mut out, ",\"castsShadow\":")
         wr_bool(mut wr, mut out, w.light_shadow[i] != 0)
+        wr_put(mut wr, mut out, ",\"vsm\":")
+        wr_bool(mut wr, mut out, w.light_shadow[i] == 2)
         wr_put(mut wr, mut out, ",\"layer\":")
         wr_u64(mut wr, mut out, w.light_layer[i].to_u64())
         wr_put(mut wr, mut out, ",\"innerCos\":")

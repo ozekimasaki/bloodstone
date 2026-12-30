@@ -110,6 +110,7 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
             } else {
                 out[sb + 5] = 0.0
                 out[sb + 6] = 1.0
+                if mut_ls[base + 9] >= 2.0 { out[sb + 5] = 3.0 }
                 let mut_svp = math.Mat4.IDENTITY
                 if kind == 0 {
                     let d = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])

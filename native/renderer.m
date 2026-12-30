@@ -286,6 +286,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLLibrary> _library;
     id<MTLRenderPipelineState> _skyPipeline;
     id<MTLRenderPipelineState> _shadowPipeline;
+    id<MTLRenderPipelineState> _shadowVsmPipeline;
+    id<MTLRenderPipelineState> _shadowVsmBatchPipeline;
+    id<MTLRenderPipelineState> _blurPipeline;
     id<MTLRenderPipelineState> _mainOpaquePipeline;
     id<MTLRenderPipelineState> _mainBlendPipeline;
     id<MTLRenderPipelineState> _linePipeline;
@@ -295,7 +298,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLDepthStencilState> _depthBlend;
     id<MTLDepthStencilState> _depthLine;
     id<MTLTexture> _shadowTexture[BS_FRAME_MAX_SHADOWS];
+    id<MTLTexture> _shadowTextureB[BS_FRAME_MAX_SHADOWS];
+    id<MTLTexture> _vsmDummy;
     int _shadowAllocSize[BS_FRAME_MAX_SHADOWS];
+    int _shadowAllocType[BS_FRAME_MAX_SHADOWS];
     int _shadowAllocLayers[BS_FRAME_MAX_SHADOWS];
     MTLPixelFormat _colorPixelFormat;
     NSUInteger _sampleCount;
@@ -343,6 +349,8 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint8_t *_texStage;
 
     MTLRenderPassDescriptor *_shadowPass[BS_FRAME_MAX_SHADOWS];
+    MTLRenderPassDescriptor *_vsmPass[BS_FRAME_MAX_SHADOWS];
+    MTLRenderPassDescriptor *_vsmPassB[BS_FRAME_MAX_SHADOWS];
     BOOL _shadowCacheValid;
     int _shadowCacheCount;
     float _shadowCacheH0;
@@ -452,6 +460,16 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (!_shadowPipeline) {
         return nil;
     }
+    _shadowVsmPipeline = bs_pipeline(device, _library, @"shadow_vertex", @"shadow_vsm_fragment",
+                                     MTLPixelFormatRG16Float, mainVD, 1, NO, outError);
+    if (!_shadowVsmPipeline) {
+        return nil;
+    }
+    _blurPipeline = bs_pipeline(device, _library, @"post_vertex", @"blur_fragment",
+                                MTLPixelFormatRG16Float, nil, 1, NO, outError);
+    if (!_blurPipeline) {
+        return nil;
+    }
     _mainOpaquePipeline = bs_pipeline(device, _library, @"main_vertex", @"main_fragment",
                                       colorFormat, mainVD, sampleCount, NO, outError);
     if (!_mainOpaquePipeline) {
@@ -479,6 +497,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _shadowBatchPipeline = bs_pipeline(device, _library, @"shadow_batch_vertex", @"shadow_fragment",
                                        MTLPixelFormatInvalid, batchVD, 1, NO, outError);
     if (!_shadowBatchPipeline) { return nil; }
+    _shadowVsmBatchPipeline = bs_pipeline(device, _library, @"shadow_batch_vertex", @"shadow_vsm_fragment",
+                                          MTLPixelFormatRG16Float, batchVD, 1, NO, outError);
+    if (!_shadowVsmBatchPipeline) { return nil; }
     _spritePipeline = bs_pipeline(device, _library, @"sprite_vertex", @"sprite_fragment",
                                   colorFormat, nil, sampleCount, YES, outError);
     if (!_spritePipeline) { return nil; }
@@ -574,6 +595,14 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         _shadowPass[s].depthAttachment.storeAction = MTLStoreActionStore;
     }
     [self ensureShadowSlot:0 type:0];
+    {
+        MTLTextureDescriptor *vd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:1 height:1 mipmapped:NO];
+        vd.textureType = MTLTextureType2DArray;
+        vd.arrayLength = 1;
+        vd.storageMode = MTLStorageModePrivate;
+        vd.usage = MTLTextureUsageShaderRead;
+        _vsmDummy = [_device newTextureWithDescriptor:vd];
+    }
     _shadowCacheValid = NO;
     _meshesValid = NO;
     _meshRevision = 0;
@@ -960,24 +989,55 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _shadowCacheH3 = frame[90];
 }
 
+- (void)bindVsmTextures:(id<MTLRenderCommandEncoder>)enc {
+    for (int s = 0; s < BS_FRAME_MAX_SHADOWS; s++) {
+        id<MTLTexture> t = (_shadowAllocType[s] == 3 && _shadowTexture[s]) ? _shadowTexture[s] : _vsmDummy;
+        [enc setFragmentTexture:t atIndex:(NSUInteger)(13 + s)];
+    }
+}
+
 - (void)ensureShadowSlot:(int)s type:(int)type {
     int size = type == 1 ? BS_POINT_SHADOW_SIZE : BS_SHADOW_SIZE;
     int layers = type == 1 ? BS_SHADOW_FACES : (type == 2 ? BS_CSM_FACES : 1);
-    if (_shadowTexture[s] && _shadowAllocSize[s] == size && _shadowAllocLayers[s] == layers) {
+    if (_shadowTexture[s] && _shadowAllocSize[s] == size && _shadowAllocLayers[s] == layers && _shadowAllocType[s] == type) {
         return;
     }
-    MTLTextureDescriptor *desc =
-        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
-                                                           width:(NSUInteger)size
-                                                          height:(NSUInteger)size
-                                                       mipmapped:NO];
-    desc.textureType = MTLTextureType2DArray;
-    desc.arrayLength = (NSUInteger)layers;
-    desc.storageMode = MTLStorageModePrivate;
-    desc.usage = MTLTextureUsageRenderTarget;
-    _shadowTexture[s] = [_device newTextureWithDescriptor:desc];
+    if (type == 3) {
+        MTLTextureDescriptor *desc =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
+                                                               width:(NSUInteger)size
+                                                              height:(NSUInteger)size
+                                                           mipmapped:NO];
+        desc.textureType = MTLTextureType2DArray;
+        desc.arrayLength = (NSUInteger)layers;
+        desc.storageMode = MTLStorageModePrivate;
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        _shadowTexture[s] = [_device newTextureWithDescriptor:desc];
+        _shadowTextureB[s] = [_device newTextureWithDescriptor:desc];
+        _vsmPass[s] = [MTLRenderPassDescriptor renderPassDescriptor];
+        _vsmPass[s].colorAttachments[0].texture = _shadowTexture[s];
+        _vsmPass[s].colorAttachments[0].loadAction = MTLLoadActionClear;
+        _vsmPass[s].colorAttachments[0].clearColor = MTLClearColorMake(1.0, 1.0, 0.0, 1.0);
+        _vsmPass[s].colorAttachments[0].storeAction = MTLStoreActionStore;
+        _vsmPassB[s] = [MTLRenderPassDescriptor renderPassDescriptor];
+        _vsmPassB[s].colorAttachments[0].texture = _shadowTextureB[s];
+        _vsmPassB[s].colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        _vsmPassB[s].colorAttachments[0].storeAction = MTLStoreActionStore;
+    } else {
+        MTLTextureDescriptor *desc =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                               width:(NSUInteger)size
+                                                              height:(NSUInteger)size
+                                                           mipmapped:NO];
+        desc.textureType = MTLTextureType2DArray;
+        desc.arrayLength = (NSUInteger)layers;
+        desc.storageMode = MTLStorageModePrivate;
+        desc.usage = MTLTextureUsageRenderTarget;
+        _shadowTexture[s] = [_device newTextureWithDescriptor:desc];
+    }
     _shadowAllocSize[s] = size;
     _shadowAllocLayers[s] = layers;
+    _shadowAllocType[s] = type;
     _shadowCacheValid = NO;
 }
 
@@ -1022,14 +1082,26 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         int stype = (int)sh[BS_SHADOW_TYPE];
         int faces = stype == 1 ? BS_SHADOW_FACES : (stype == 2 ? BS_CSM_FACES : 1);
         int ssize = stype == 1 ? BS_POINT_SHADOW_SIZE : BS_SHADOW_SIZE;
+        int isVsm = stype == 3;
         [self ensureShadowSlot:s type:stype];
         for (int f = 0; f < faces; f++) {
-        _shadowPass[s].depthAttachment.texture = _shadowTexture[s];
-        _shadowPass[s].depthAttachment.slice = (NSUInteger)f;
-        _shadowPass[s].renderTargetWidth = (NSUInteger)ssize;
-        _shadowPass[s].renderTargetHeight = (NSUInteger)ssize;
-        _shadowPass[s].renderTargetArrayLength = 1;
-        id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:_shadowPass[s]];
+        MTLRenderPassDescriptor *pass;
+        if (isVsm) {
+            _vsmPass[s].colorAttachments[0].texture = _shadowTexture[s];
+            _vsmPass[s].colorAttachments[0].slice = (NSUInteger)f;
+            _vsmPass[s].renderTargetWidth = (NSUInteger)ssize;
+            _vsmPass[s].renderTargetHeight = (NSUInteger)ssize;
+            _vsmPass[s].renderTargetArrayLength = 1;
+            pass = _vsmPass[s];
+        } else {
+            _shadowPass[s].depthAttachment.texture = _shadowTexture[s];
+            _shadowPass[s].depthAttachment.slice = (NSUInteger)f;
+            _shadowPass[s].renderTargetWidth = (NSUInteger)ssize;
+            _shadowPass[s].renderTargetHeight = (NSUInteger)ssize;
+            _shadowPass[s].renderTargetArrayLength = 1;
+            pass = _shadowPass[s];
+        }
+        id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
         if (!enc) {
             if (error) {
                 *error = bs_error(BSRendererErrorMetal, @"Could not create the shadow pass encoder.");
@@ -1039,9 +1111,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         enc.label = @"Shadow";
         MTLViewport vp = { 0.0, 0.0, (double)ssize, (double)ssize, 0.0, 1.0 };
         [enc setViewport:vp];
-        [enc setRenderPipelineState:_shadowPipeline];
-        [enc setDepthStencilState:_depthShadow];
-        [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
+        [enc setRenderPipelineState:isVsm ? _shadowVsmPipeline : _shadowPipeline];
+        if (!isVsm) {
+            [enc setDepthStencilState:_depthShadow];
+            [enc setDepthBias:2.0 slopeScale:1.5 clamp:0.0];
+        }
         [enc setCullMode:MTLCullModeNone];
         [enc setFragmentTexture:_whiteTex atIndex:2];
 
@@ -1131,7 +1205,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
             for (int j = 0; j < 8; j++) {
                 bsu.u_morph_weights[j] = 0.0f;
             }
-            [enc setRenderPipelineState:_shadowBatchPipeline];
+            [enc setRenderPipelineState:isVsm ? _shadowVsmBatchPipeline : _shadowBatchPipeline];
             [enc setVertexBuffer:_meshVB[bmesh] offset:0 atIndex:0];
             [enc setVertexBuffer:_batchInstanceBuf offset:(NSUInteger)(_batchDescs[bi].off * 16 * sizeof(float)) atIndex:2];
             [enc setVertexBytes:&bsu length:sizeof(bsu) atIndex:1];
@@ -1143,6 +1217,28 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                         instanceCount:(NSUInteger)_batchDescs[bi].count];
         }
         [enc endEncoding];
+        }
+        if (isVsm) {
+            float texel = 1.0f / (float)ssize;
+            for (int pass_i = 0; pass_i < 2; pass_i++) {
+                MTLRenderPassDescriptor *bp = pass_i == 0 ? _vsmPassB[s] : _vsmPass[s];
+                bp.colorAttachments[0].texture = pass_i == 0 ? _shadowTextureB[s] : _shadowTexture[s];
+                bp.colorAttachments[0].slice = 0;
+                bp.renderTargetWidth = (NSUInteger)ssize;
+                bp.renderTargetHeight = (NSUInteger)ssize;
+                bp.renderTargetArrayLength = 1;
+                id<MTLRenderCommandEncoder> be = [cmd renderCommandEncoderWithDescriptor:bp];
+                MTLViewport bvp = { 0.0, 0.0, (double)ssize, (double)ssize, 0.0, 1.0 };
+                [be setViewport:bvp];
+                [be setRenderPipelineState:_blurPipeline];
+                BlurUniforms bu;
+                bu.u_dir_texel = simd_make_float4(pass_i == 0 ? 1.0f : 0.0f, pass_i == 0 ? 0.0f : 1.0f, texel, texel);
+                bu.u_layer = simd_make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+                [be setFragmentBytes:&bu length:sizeof(bu) atIndex:0];
+                [be setFragmentTexture:pass_i == 0 ? _shadowTexture[s] : _shadowTextureB[s] atIndex:0];
+                [be drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [be endEncoding];
+            }
         }
     }
     [self storeShadowCacheForFrame:frame shadowCount:shadowCount];
@@ -1347,6 +1443,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setFrontFacingWinding:MTLWindingCounterClockwise];
     [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
     [enc setFragmentTexture:(_shadowTexture[1] ? _shadowTexture[1] : _shadowTexture[0]) atIndex:1];
+    [self bindVsmTextures:enc];
     [enc setFragmentTexture:(_shadowTexture[2] ? _shadowTexture[2] : _shadowTexture[0]) atIndex:11];
     [enc setFragmentTexture:(_shadowTexture[3] ? _shadowTexture[3] : _shadowTexture[0]) atIndex:12];
     [enc setFragmentTexture:envCube atIndex:2];
@@ -1538,6 +1635,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setVertexBytes:&bvu length:sizeof(bvu) atIndex:1];
     [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
     [enc setFragmentTexture:(_shadowTexture[1] ? _shadowTexture[1] : _shadowTexture[0]) atIndex:1];
+    [self bindVsmTextures:enc];
     [enc setFragmentTexture:(_shadowTexture[2] ? _shadowTexture[2] : _shadowTexture[0]) atIndex:11];
     [enc setFragmentTexture:(_shadowTexture[3] ? _shadowTexture[3] : _shadowTexture[0]) atIndex:12];
     [enc setFragmentTexture:[self envCubeForFrame:frame] atIndex:2];

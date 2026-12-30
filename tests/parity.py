@@ -491,6 +491,11 @@ def make_files():
         raise RuntimeError(f"parity_m9csm.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m9_vsm_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m9vsm.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -740,6 +745,12 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m9csm.bscene", "parity_m9csmgl")
         render_native_gl(OUT / "parity_m9csm.bscene", "parity_m9csmgl")
         results.extend(compare("parity_m9csmgl", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m9vsm.bscene", "parity_m9vsm")
+        render_native(OUT / "parity_m9vsm.bscene", "parity_m9vsm")
+        results.extend(compare("parity_m9vsm", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m9vsm.bscene", "parity_m9vsmgl")
+        render_native_gl(OUT / "parity_m9vsm.bscene", "parity_m9vsmgl")
+        results.extend(compare("parity_m9vsmgl", mode) for mode in MODES)
         # M7 RT: RGBA16F + MSAA4 + post tonemap. lit のみ比較（debug view は RT present の対象外）。
         capture_web(port, "/tests/fixtures/out/parity_m7rt.bscene", "parity_m7rt")
         render_native(OUT / "parity_m7rt.bscene", "parity_m7rt")

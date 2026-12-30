@@ -26,7 +26,7 @@ pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
         let mut_d = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
         let len = mut_d.length()
         if len > 1.0e-8 { mut_v = mut_d.scale(1.0 / len) }
-        if muts[9] != 0.0 { mut_shadow = 1.0 }
+        if muts[9] >= 2.0 { mut_shadow = 2.0 } else if muts[9] != 0.0 { mut_shadow = 1.0 }
         let mut_csm = muts[16]
         if muts[11] > mut_csm { mut_csm = muts[11] }
         if mut_csm >= 4.0 { mut_aux = math.Vec3.new(4.0, 0.0, 0.0) }
@@ -35,7 +35,7 @@ pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
         if !(muts[8] > 0.0) { return BS_ERR_RANGE }
         mut_range = clampf(muts[8], 0.001, 1000.0)
         mut_color = apply_color(muts)
-        if muts[9] != 0.0 { mut_shadow = 1.0 }
+        if muts[9] >= 2.0 { mut_shadow = 2.0 } else if muts[9] != 0.0 { mut_shadow = 1.0 }
     } else if kind == 2 {
         mut_v = math.Vec3.new(clampf(muts[1], -1000.0, 1000.0), clampf(muts[2], -1000.0, 1000.0), clampf(muts[3], -1000.0, 1000.0))
         if !(muts[8] > 0.0) { return BS_ERR_RANGE }
@@ -44,12 +44,13 @@ pub fn light_prepare(spec: [f32], mut out: [f32]) -> i32 {
         if mut_d.length_sq() > 1.0e-12 { mut_aux = mut_d.normalize_or_zero() } else { mut_aux = math.Vec3.new(0.0, -1.0, 0.0) }
         mut_outer = clampf(muts[15], 0.001, 1.0)
         mut_inner = clampf(muts[14], mut_outer, 1.0)
-        if muts[9] != 0.0 { mut_shadow = 1.0 }
+        if muts[9] >= 2.0 { mut_shadow = 2.0 } else if muts[9] != 0.0 { mut_shadow = 1.0 }
     } else {
         mut_v = math.Vec3.ZERO
         mut_color = math.Vec3.new(clampf(muts[4], 0.0, 64.0), clampf(muts[5], 0.0, 64.0), clampf(muts[6], 0.0, 64.0))
         mut_aux = math.Vec3.new(clampf(muts[11], 0.0, 64.0), clampf(muts[12], 0.0, 64.0), clampf(muts[13], 0.0, 64.0))
     }
+    if muts[17] != 0.0 && mut_shadow != 0.0 { mut_shadow = 2.0 }
     let mut_layer: u32 = LAYER_ALL
     if muts[10] > 0.0 {
         let lv = muts[10].to_i32().to_u32() & 0xFFFFu32
@@ -121,7 +122,7 @@ priv fn World.light_apply(mut w: World, s: u64, tmp: [f32; 24]) {
     w.light_intensity[s] = tmp[7]
     w.light_range[s] = tmp[8]
     w.light_shadow[s] = 0
-    if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
+    if tmp[9] >= 2.0 { w.light_shadow[s] = 2 } else if tmp[9] != 0.0 { w.light_shadow[s] = 1 }
     w.light_layer[s] = tmp[10].to_i32().to_u32()
     w.light_aux[s] = math.Vec3.new(tmp[11], tmp[12], tmp[13])
     w.light_inner[s] = tmp[14]

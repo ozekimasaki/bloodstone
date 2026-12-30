@@ -355,6 +355,20 @@ fragment float4 shadow_fragment(ShadowVertexOut in [[stage_in]],
     return float4(0.0);
 }
 
+fragment float4 shadow_vsm_fragment(ShadowVertexOut in [[stage_in]],
+                                constant ShadowFragmentUniforms &F [[buffer(0)]],
+                                texture2d<float> u_albedo_map [[texture(2)]],
+                                sampler s [[sampler(0)]]) {
+    if (int(F.u_mask_t.x) != 0) {
+        float a = F.u_mask_t.y * u_albedo_map.sample(s, in.v_uv).a;
+        if (a < F.u_mask_t.z) {
+            discard_fragment();
+        }
+    }
+    float z = in.position.z;
+    return float4(z, z * z, 0.0, 1.0);
+}
+
 // ---- メイン ----
 
 vertex MainVertexOut main_vertex(MainVertexIn in [[stage_in]],
@@ -394,6 +408,16 @@ static inline float sample_shadow_arr(int slot, float2 uv, uint layer,
     return m3.sample(s, uv, layer);
 }
 
+static inline float2 sample_shadow_rg(int slot, float2 uv, uint layer,
+                                      texture2d_array<float> v0, texture2d_array<float> v1,
+                                      texture2d_array<float> v2, texture2d_array<float> v3) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    if (slot == 0) { return v0.sample(s, uv, layer).rg; }
+    if (slot == 1) { return v1.sample(s, uv, layer).rg; }
+    if (slot == 2) { return v2.sample(s, uv, layer).rg; }
+    return v3.sample(s, uv, layer).rg;
+}
+
 static inline float shadow_pcf(constant MainFrameUniforms &U, int slot, int face, float3 world_pos, float3 N,
                                depth2d_array<float> m0, depth2d_array<float> m1,
                                depth2d_array<float> m2, depth2d_array<float> m3) {
@@ -418,12 +442,33 @@ static inline float shadow_pcf(constant MainFrameUniforms &U, int slot, int face
 
 static inline float eval_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N,
                                 depth2d_array<float> m0, depth2d_array<float> m1,
-                                depth2d_array<float> m2, depth2d_array<float> m3) {
+                                depth2d_array<float> m2, depth2d_array<float> m3,
+                                texture2d_array<float> v0, texture2d_array<float> v1,
+                                texture2d_array<float> v2, texture2d_array<float> v3) {
     int u_shadow_count = int(U.u_shadow_info_t.x);
     if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
         return 1.0;
     }
     int type = int(U.u_shadow_meta_t[slot].x);
+    if (type == 3) {
+        float4x4 vp = float4x4(U.u_shadow_vp_t[slot][0][0], U.u_shadow_vp_t[slot][0][1], U.u_shadow_vp_t[slot][0][2], U.u_shadow_vp_t[slot][0][3]);
+        float4 texel = U.u_shadow_texel_t[slot];
+        float4 sp = vp * float4(world_pos + N * texel.z, 1.0);
+        float2 uv = sp.xy / sp.w * 0.5 + 0.5;
+        float z = sp.z / sp.w;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || z < 0.0 || z > 1.0) {
+            return 1.0;
+        }
+        float2 mom = sample_shadow_rg(slot, float2(uv.x, 1.0 - uv.y), 0, v0, v1, v2, v3);
+        float m1 = mom.x;
+        if (z <= m1) {
+            return 1.0;
+        }
+        float variance = max(mom.y - m1 * m1, 0.0001);
+        float d = z - m1;
+        float p = variance / (variance + d * d);
+        return clamp((p - 0.3) / 0.7, 0.0, 1.0);
+    }
     if (type == 2) {
         float depth = dot(world_pos - U.u_camera_pos_t.xyz, U.u_csm_cam_fwd_t.xyz);
         int c = 3;
@@ -543,7 +588,8 @@ static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, 
 }
 
 static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha,
-                                      depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3) {
+                                      depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3,
+                                      texture2d_array<float> v0, texture2d_array<float> v1, texture2d_array<float> v2, texture2d_array<float> v3) {
     int u_spot_count = int(U.u_spot_count_t.x);
     float3 sum = float3(0.0);
     for (int i = 0; i < 8; i++) {
@@ -578,7 +624,7 @@ static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, f
         }
         float3 H = half_vector(L, V, N);
         int slot = int(U.u_spot_dir_t[i].w) - 1;
-        float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3);
+        float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3, v0, v1, v2, v3);
         float3 radiance = U.u_spot_color_t[i].xyz * U.u_spot_color_t[i].w * atten * cone * shadow;
         sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
     }
@@ -677,6 +723,10 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
                               depth2d_array<float> m1 [[texture(1)]],
                               depth2d_array<float> m2 [[texture(11)]],
                               depth2d_array<float> m3 [[texture(12)]],
+                              texture2d_array<float> v0 [[texture(13)]],
+                              texture2d_array<float> v1 [[texture(14)]],
+                              texture2d_array<float> v2 [[texture(15)]],
+                              texture2d_array<float> v3 [[texture(16)]],
                               texturecube<float> u_env_map [[texture(2)]],
                               texture2d<float> u_brdf_lut [[texture(3)]],
                               texture2d<float> u_albedo_map [[texture(4)]],
@@ -709,7 +759,7 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
             if (U.u_shadow_meta_t[0].x > 0.5) {
                 s0 = eval_point_shadow(U, 0, world_pos, N, U.u_shadow_meta_t[0].yzw, m0, m1, m2, m3);
             } else {
-                s0 = eval_shadow(U, 0, world_pos, N, m0, m1, m2, m3);
+                s0 = eval_shadow(U, 0, world_pos, N, m0, m1, m2, m3, v0, v1, v2, v3);
             }
         }
         return float4(float3(s0), 1.0);
@@ -795,13 +845,13 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         if (ndl > 0.0) {
             float3 H = half_vector(L, V, N);
             int slot = int(U.u_dir_direction_t[i].w) - 1;
-            float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3);
+            float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3, v0, v1, v2, v3);
             float3 radiance = U.u_dir_color_t[i].xyz * U.u_dir_color_t[i].w * shadow;
             direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx) * radiance;
         }
     }
     direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, m0, m1, m2, m3);
-    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, m0, m1, m2, m3);
+    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, m0, m1, m2, m3, v0, v1, v2, v3);
     float3 ambient;
     if (int(U.u_env_t.x) > 0) {
         ambient = eval_ibl(U, N, V, f0, base_color, metallic, rough, u_env_map, u_brdf_lut);
@@ -988,6 +1038,29 @@ vertex SkyVertexOut post_vertex(uint vid [[vertex_id]]) {
     out.v_ndc = p;
     out.position = float4(p, 0.0, 1.0);
     return out;
+}
+
+struct BlurUniforms {
+    float4 u_dir_texel;
+    float4 u_layer;
+};
+
+fragment float4 blur_fragment(SkyVertexOut in [[stage_in]],
+                              constant BlurUniforms &B [[buffer(0)]],
+                              texture2d_array<float> u_moment_tex [[texture(0)]]) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = in.v_ndc * 0.5 + 0.5;
+    float2 dir = B.u_dir_texel.xy;
+    float2 texel = B.u_dir_texel.zw;
+    uint layer = uint(B.u_layer.x);
+    float w0 = 0.227027, w1 = 0.1945946, w2 = 0.1216216, w3 = 0.054054, w4 = 0.016216;
+    float2 sum = u_moment_tex.sample(s, uv, layer).rg * w0;
+    float2 o1 = dir * texel * 1.0, o2 = dir * texel * 2.0, o3 = dir * texel * 3.0, o4 = dir * texel * 4.0;
+    sum += (u_moment_tex.sample(s, uv + o1, layer).rg + u_moment_tex.sample(s, uv - o1, layer).rg) * w1;
+    sum += (u_moment_tex.sample(s, uv + o2, layer).rg + u_moment_tex.sample(s, uv - o2, layer).rg) * w2;
+    sum += (u_moment_tex.sample(s, uv + o3, layer).rg + u_moment_tex.sample(s, uv - o3, layer).rg) * w3;
+    sum += (u_moment_tex.sample(s, uv + o4, layer).rg + u_moment_tex.sample(s, uv - o4, layer).rg) * w4;
+    return float4(sum, 0.0, 1.0);
 }
 
 static inline float3 post_tonemap(float3 c, int mode) {
