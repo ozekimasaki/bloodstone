@@ -2391,6 +2391,11 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Post depth attachments converted from renderbuffer to texture (WebGL2 / GL) so they are sampleable; Metal `_sceneDepth` stored (`MTLStoreActionStore`) and bound at texture 1 in post / present passes. `u_depth` sampler added to post shader.
 - `parity_m11ssao` / `parity_m11ssaogl` (contact occlusion, lit) match within tolerance (Web↔Metal MAE 0.94, Web↔GL 2.21). Depth precision ratio (near/far) kept tight to avoid cross-clip-mode SSAO noise. `tools/make_m11_ssao_scene.mjs`.
 
+### Wave 26: M11 depth of field (post op 5)
+
+- Post op 5 = depth of field: clip-mode-aware view depth → circle of confusion `clamp(|z-focus|·aperture, 0, maxCoC)`, 12-sample Poisson-disk gather blur (symmetric kernel, orientation-independent). Params `u_p0=(focus, aperture, maxCoC, 0)`, `u_p1=(near, far, clipzo, 0)`. `POST_DOF` constant; `post_add` accepts kind ≤ 5. Reuses the SSAO depth-texture binding.
+- `parity_m11dof` / `parity_m11dofgl` (focus on middle row, lit) match within tolerance (Web↔Metal MAE 0.99, Web↔GL 1.17). Blur strength kept moderate to limit cross-clip-mode edge divergence. `tools/make_m11_dof_scene.mjs`.
+
 ## 20. Known Constraints and Future Work
 
 - Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31653828 bytes as of ABI 13).

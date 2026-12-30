@@ -1308,6 +1308,34 @@ fragment float4 post_fragment(SkyVertexOut in [[stage_in]],
         float fade = clamp(1.0 - z / (far * 0.3), 0.0, 1.0);
         ao = mix(1.0, ao, fade);
         c *= clamp(ao, 0.0, 1.0);
+    } else if (op == 5) {
+        float focus = U.u_p0.x;
+        float aperture = U.u_p0.y;
+        float maxCoC = U.u_p0.z;
+        float near = U.u_p1.x;
+        float far = U.u_p1.y;
+        float d = u_depth.sample(ds, uv).r;
+        float z;
+        if (U.u_p1.z > 0.5) {
+            z = near * far / (far - d * (far - near));
+        } else {
+            float ndc = 2.0 * d - 1.0;
+            z = 2.0 * near * far / (far + near - ndc * (far - near));
+        }
+        float coc = clamp(abs(z - focus) * aperture, 0.0, maxCoC);
+        const float2 poisson[12] = {
+            float2(-0.326, -0.406), float2(-0.840, -0.074), float2(-0.696, 0.457),
+            float2(-0.203, 0.621), float2(0.962, -0.195), float2(0.473, -0.480),
+            float2(0.519, 0.767), float2(0.185, -0.893), float2(0.507, 0.064),
+            float2(0.896, 0.412), float2(-0.322, -0.933), float2(-0.792, -0.598)};
+        float3 sum = c;
+        float w = 1.0;
+        for (int i = 0; i < 12; i++) {
+            float2 off = poisson[i] * coc * texel;
+            sum += u_src.sample(s, clamp(uv + off, float2(0.0), float2(1.0))).rgb;
+            w += 1.0;
+        }
+        c = sum / w;
     }
     return float4(c, 1.0);
 }

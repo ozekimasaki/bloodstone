@@ -142,6 +142,34 @@ void main() {
         float fade = clamp(1.0 - z / (far * 0.3), 0.0, 1.0);
         ao = mix(1.0, ao, fade);
         c *= clamp(ao, 0.0, 1.0);
+    } else if (u_op == 5) {
+        float focus = u_p0.x;
+        float aperture = u_p0.y;
+        float maxCoC = u_p0.z;
+        float near = u_p1.x;
+        float far = u_p1.y;
+        float d = texture(u_depth, uv).r;
+        float z;
+        if (u_p1.z > 0.5) {
+            z = near * far / (far - d * (far - near));
+        } else {
+            float ndc = 2.0 * d - 1.0;
+            z = 2.0 * near * far / (far + near - ndc * (far - near));
+        }
+        float coc = clamp(abs(z - focus) * aperture, 0.0, maxCoC);
+        const vec2 poisson[12] = vec2[12](
+            vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457),
+            vec2(-0.203, 0.621), vec2(0.962, -0.195), vec2(0.473, -0.480),
+            vec2(0.519, 0.767), vec2(0.185, -0.893), vec2(0.507, 0.064),
+            vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+        vec3 sum = c;
+        float w = 1.0;
+        for (int i = 0; i < 12; i++) {
+            vec2 off = poisson[i] * coc * u_texel;
+            sum += texture(u_src, clamp(uv + off, vec2(0.0), vec2(1.0))).rgb;
+            w += 1.0;
+        }
+        c = sum / w;
     }
     frag_color = vec4(c, 1.0);
 }
