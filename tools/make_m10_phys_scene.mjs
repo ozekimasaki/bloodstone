@@ -8,7 +8,7 @@ function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); pro
 engine.sceneClear();
 fail("sceneDefault", engine.sceneDefault());
 
-function physMat(name, base, metallic, rough, clearcoat, ccr, ior, specInt) {
+function physMat(name, base, metallic, rough, clearcoat, ccr, ior, specInt, opts = {}) {
   const s = new Float32Array(64);
   s[0] = 0;
   s[1] = base[0]; s[2] = base[1]; s[3] = base[2]; s[4] = 1;
@@ -19,6 +19,13 @@ function physMat(name, base, metallic, rough, clearcoat, ccr, ior, specInt) {
   s[32] = clearcoat; s[33] = ccr;
   s[45] = ior; s[46] = specInt;
   s[47] = 1; s[48] = 1; s[49] = 1;
+  if (opts.specColor) { s[47] = opts.specColor[0]; s[48] = opts.specColor[1]; s[49] = opts.specColor[2]; }
+  if (opts.sheen !== undefined) {
+    s[34] = opts.sheen;
+    s[35] = opts.sheenRough ?? 0.5;
+    const sc = opts.sheenColor ?? [1, 1, 1];
+    s[36] = sc[0]; s[37] = sc[1]; s[38] = sc[2];
+  }
   const idx = engine.materialAdd(s, name);
   fail("mat " + name, idx);
   return idx;
@@ -30,14 +37,18 @@ const mCoatRough = physMat("m10-coatrough", [0.2, 0.5, 0.7], 0.0, 0.6, 1.0, 0.4,
 const mIor = physMat("m10-ior", [0.9, 0.9, 0.9], 0.0, 0.2, 0.0, 0.0, 2.4, 1.0);
 const mSpec = physMat("m10-spec", [0.9, 0.9, 0.9], 0.0, 0.2, 0.0, 0.0, 1.5, 0.2);
 const mMetal = physMat("m10-metal", [0.9, 0.6, 0.2], 1.0, 0.25, 0.6, 0.1, 1.5, 1.0);
+const mSheen = physMat("m10-sheen", [0.15, 0.1, 0.3], 0.0, 0.9, 0.0, 0.0, 1.5, 1.0,
+  { sheen: 1.0, sheenRough: 0.4, sheenColor: [0.9, 0.5, 0.7] });
+const mSpecCol = physMat("m10-speccol", [0.9, 0.9, 0.9], 0.0, 0.15, 0.0, 0.0, 1.5, 1.0,
+  { specColor: [1.0, 0.3, 0.2] });
 
 const sphMesh = engine.meshAddPrimitive(2, 0, 0, "m10-sphere");
-const mats = [mBase, mCoat, mCoatRough, mIor, mSpec, mMetal];
+const mats = [mBase, mCoat, mCoatRough, mIor, mSpec, mMetal, mSheen, mSpecCol];
 for (let i = 0; i < mats.length; i++) {
   const e = engine.entityAdd(sphMesh, mats[i]);
   fail("e" + i, e);
-  const x = (i - 2.5) * 2.2;
-  fail("eT" + i, engine.entitySetTransform(e, new Float32Array([x, 0.9, 0, 0, 0, 0, 1, 0.85, 0.85, 0.85])));
+  const x = (i - 3.5) * 2.0;
+  fail("eT" + i, engine.entitySetTransform(e, new Float32Array([x, 0.9, 0, 0, 0, 0, 1, 0.8, 0.8, 0.8])));
   fail("eF" + i, engine.entitySetFlags(e, true, true));
 }
 

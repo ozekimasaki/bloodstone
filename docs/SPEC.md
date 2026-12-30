@@ -620,9 +620,9 @@ The 64 words of the material spec (v4):
 | 28..31 | UV rotation matrix R00, R01, R10, R11 (identity 1,0,0,1 by default; M8) |
 | 32 | clearcoat [0,1] (M10a; extra GGX lobe) |
 | 33 | clearcoatRoughness [0,1] (M10a) |
-| 34 | sheen [0,1] (reserved; M10a) |
-| 35 | sheenRoughness [0,1] (reserved) |
-| 36..38 | sheenColor r, g, b (reserved) |
+| 34 | sheen [0,1] (M10a; Charlie/Neubert lobe) |
+| 35 | sheenRoughness [0,1] (M10a) |
+| 36..38 | sheenColor r, g, b (M10a) |
 | 39 | iridescence [0,1] (reserved) |
 | 40 | iridescenceIOR [1,2.5] (reserved; default 1.0 after clamp) |
 | 41..42 | iridescenceThickness min/max [0,2000] (reserved) |
@@ -630,7 +630,7 @@ The 64 words of the material spec (v4):
 | 44 | anisotropyRotation [-2π,2π] (reserved) |
 | 45 | ior [1,2.5] (M10a; dielectric F0 = ((ior-1)/(ior+1))²·specularIntensity; default 1.5) |
 | 46 | specularIntensity [0,1] (M10a; default 1.0) |
-| 47..49 | specularColor r, g, b (reserved; default 1,1,1) |
+| 47..49 | specularColor r, g, b (M10a; tints dielectric F0; default 1,1,1) |
 | 50 | dispersion [0,1] (reserved; M10b) |
 | 51 | transmission [0,1] (reserved; M10b) |
 | 52 | thickness [0,64] (reserved; M10b) |
@@ -653,7 +653,7 @@ Flag bits:
 | 8 | 256 | MAP_EMISSIVE |
 | 9 | 512 | UNLIT (auto-set for kind 3) |
 
-Normalization: metallic and roughness clamped to [0,1], base_color to [0,1], emissive to [0,8], emissiveStrength to [0,32], params to [-64,64], alphaCutoff and occlusionStrength to [0,1], normalScale to [-16,16], uvTransform to [-1024,1024]. kind outside 0-3 is `BS_ERR_RANGE`. Map id outside 0-63 is `BS_ERR_RANGE`. If MASK and BLEND are both set, MASK wins (the BLEND bit is cleared). A spec containing NaN is `BS_ERR_RANGE`. Physical words (32..63) are clamped per the table above; when a spec shorter than 64 words is supplied, omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1, iridescenceIOR clamped to 1.0, all others 0). Words marked reserved are stored and round-tripped but not yet shaded (M10a implements clearcoat + ior/specularIntensity; sheen/iridescence/anisotropy/dispersion/transmission land in later M10 waves).
+Normalization: metallic and roughness clamped to [0,1], base_color to [0,1], emissive to [0,8], emissiveStrength to [0,32], params to [-64,64], alphaCutoff and occlusionStrength to [0,1], normalScale to [-16,16], uvTransform to [-1024,1024]. kind outside 0-3 is `BS_ERR_RANGE`. Map id outside 0-63 is `BS_ERR_RANGE`. If MASK and BLEND are both set, MASK wins (the BLEND bit is cleared). A spec containing NaN is `BS_ERR_RANGE`. Physical words (32..63) are clamped per the table above; when a spec shorter than 64 words is supplied, omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1, iridescenceIOR clamped to 1.0, all others 0). Words marked reserved are stored and round-tripped but not yet shaded (M10a implements clearcoat + ior/specularIntensity + specularColor + sheen; iridescence/anisotropy/dispersion/transmission land in later M10 waves).
 
 #### 6.4.6 Entity
 
@@ -2367,7 +2367,7 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 ### Wave 22: M10a physical material foundation (ABI 13 / FRAME 4 / MATERIAL 4)
 
 - Material spec expands 32→64 words (`MAT_SPEC_WORDS` 64, `mat_spec [f32;16384]`); Instance and downstream frame sections shift (+8192 words). Words 32..63 reserve clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission. `mat_prepare` accepts 32–64 words; omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1). `.bmat` v4 adds a `physical` array (words 32..56); import accepts v1–4.
-- Implemented shading (GLSL↔MSL 1:1): clearcoat GGX lobe (words 32/33) and dielectric F0 from ior/specularIntensity (`F0 = ((ior-1)/(ior+1))²·specularIntensity`, words 45/46). Sheen/iridescence/anisotropy/dispersion/transmission words are stored and round-tripped but not yet shaded (later M10 waves).
+- Implemented shading (GLSL↔MSL 1:1): clearcoat GGX lobe (words 32/33), dielectric F0 from ior/specularIntensity (`F0 = ((ior-1)/(ior+1))²·specularIntensity`, words 45/46) tinted by specularColor (words 47..49), and a sheen lobe (words 34/35/36..38) using the Charlie microfacet distribution + Neubert visibility (energy-conserving approximation). Iridescence/anisotropy/dispersion/transmission words are stored and round-tripped but not yet shaded (later M10 waves).
 - Hosts upload the physical uniforms (WebGL2 main/batch, GL main/batch) or read the 64-word material table (Metal). `web/wasm.js` ABI gate 13 and 64-word material API; native frame headers shifted.
 - `parity_m10phys` / `parity_m10physgl` (clearcoat + ior/specular spheres, all 4 modes) match at MAE 0.000 (Web↔Metal). `tests/abi.test.mjs` / `m2` / `perf` updated to ABI 13 / FRAME 4 / MATERIAL 4 / 64-word spec.
 

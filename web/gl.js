@@ -1302,6 +1302,10 @@ export class Renderer {
           let clearcoatRoughness = 0;
           let specularIntensity = 1;
           let ior = 1.5;
+          let specularColor = [1, 1, 1];
+          let sheen = 0;
+          let sheenRoughness = 0;
+          let sheenColor = [0, 0, 0];
           if (matIdx >= 0) {
             const moff = matBase + matIdx * MATERIAL_STRIDE;
             matKind = frame[moff] | 0;
@@ -1322,6 +1326,10 @@ export class Renderer {
             clearcoatRoughness = frame[moff + 33];
             ior = frame[moff + 45];
             specularIntensity = frame[moff + 46];
+            specularColor = [frame[moff + 47], frame[moff + 48], frame[moff + 49]];
+            sheen = frame[moff + 34];
+            sheenRoughness = frame[moff + 35];
+            sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
           }
           gl.uniform1i(u.u_mat_kind, matKind);
           gl.uniform1i(u.u_mat_flags, flags);
@@ -1340,6 +1348,10 @@ export class Renderer {
           gl.uniform1f(u.u_clearcoat_roughness, clearcoatRoughness);
           gl.uniform1f(u.u_specular_intensity, specularIntensity);
           gl.uniform1f(u.u_ior, ior);
+          gl.uniform3f(u.u_specular_color, specularColor[0], specularColor[1], specularColor[2]);
+          gl.uniform1f(u.u_sheen, sheen);
+          gl.uniform1f(u.u_sheen_roughness, sheenRoughness);
+          gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
           bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
           bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
           bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
@@ -1485,6 +1497,7 @@ export class Renderer {
     let cutoff = 0.5; let normalScale = 1; let occlusionStrength = 1;
     let uvTransform = [0, 0, 1, 1]; let uvRotation = [1, 0, 0, 1]; let mapIds = [0, 0, 0, 0, 0];
     let clearcoat = 0; let clearcoatRoughness = 0; let specularIntensity = 1; let ior = 1.5;
+    let specularColor = [1, 1, 1]; let sheen = 0; let sheenRoughness = 0; let sheenColor = [0, 0, 0];
     if (matIdx >= 0) {
       const moff = matBase + matIdx * MATERIAL_STRIDE;
       matKind = frame[moff] | 0;
@@ -1505,6 +1518,10 @@ export class Renderer {
       clearcoatRoughness = frame[moff + 33];
       ior = frame[moff + 45];
       specularIntensity = frame[moff + 46];
+      specularColor = [frame[moff + 47], frame[moff + 48], frame[moff + 49]];
+      sheen = frame[moff + 34];
+      sheenRoughness = frame[moff + 35];
+      sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
     }
     gl.uniform1i(u.u_mat_kind, matKind);
     gl.uniform1i(u.u_mat_flags, flags);
@@ -1523,6 +1540,10 @@ export class Renderer {
     gl.uniform1f(u.u_clearcoat_roughness, clearcoatRoughness);
     gl.uniform1f(u.u_specular_intensity, specularIntensity);
     gl.uniform1f(u.u_ior, ior);
+    gl.uniform3f(u.u_specular_color, specularColor[0], specularColor[1], specularColor[2]);
+    gl.uniform1f(u.u_sheen, sheen);
+    gl.uniform1f(u.u_sheen_roughness, sheenRoughness);
+    gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
     const bindMap = (unit, enabled, id) => {
       let tex = this.whiteTex;
       if (enabled && id > 0) {

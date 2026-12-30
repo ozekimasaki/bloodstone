@@ -100,6 +100,10 @@ uniform float u_clearcoat;
 uniform float u_clearcoat_roughness;
 uniform float u_specular_intensity;
 uniform float u_ior;
+uniform vec3 u_specular_color;
+uniform float u_sheen;
+uniform float u_sheen_roughness;
+uniform vec3 u_sheen_color;
 uniform vec4 u_uv_transform;
 uniform vec4 u_uv_rotation;
 
@@ -286,6 +290,15 @@ vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_col
         float cd = cca / (PI * cden * cden);
         float cf = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
         spec += vec3(cd * cf * u_clearcoat);
+    }
+    if (u_sheen > 0.0) {
+        float sr = clamp(u_sheen_roughness, ROUGH_MIN, 1.0);
+        float salpha = sr * sr;
+        float sinv = 1.0 / salpha;
+        float sin2h = max(1.0 - ndh * ndh, 0.0078125);
+        float dcharlie = (2.0 + sinv) * pow(sin2h, sinv * 0.5) / (2.0 * PI);
+        float vneubert = clamp(1.0 / (4.0 * (ndl + ndv - ndl * ndv) + SPEC_DENOM_EPS), 0.0, 1.0);
+        spec += u_sheen_color * (u_sheen * dcharlie * vneubert);
     }
     vec3 diff = (1.0 - f) * (1.0 - metallic) * base_color / PI;
     return (spec + diff) * ndl;
@@ -531,7 +544,7 @@ void main() {
         emissive_term = u_emissive * u_emissive_strength * texture(u_emissive_map, uv).rgb;
     }
     float f0d = pow((u_ior - 1.0) / (u_ior + 1.0), 2.0) * u_specular_intensity;
-    vec3 f0 = mix(vec3(f0d), base_color, metallic);
+    vec3 f0 = mix(vec3(f0d) * u_specular_color, base_color, metallic);
 
     vec3 direct = vec3(0.0);
     for (int i = 0; i < 4; i++) {
