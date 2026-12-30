@@ -30,6 +30,12 @@ function physMat(name, base, metallic, rough, clearcoat, ccr, ior, specInt, opts
     s[43] = opts.aniso;
     s[44] = opts.anisoRot ?? 0;
   }
+  if (opts.irid !== undefined) {
+    s[39] = opts.irid;
+    s[40] = opts.iridIor ?? 1.3;
+    s[41] = opts.iridMin ?? 100;
+    s[42] = opts.iridMax ?? 400;
+  }
   const idx = engine.materialAdd(s, name);
   fail("mat " + name, idx);
   return idx;
@@ -47,14 +53,16 @@ const mSpecCol = physMat("m10-speccol", [0.9, 0.9, 0.9], 0.0, 0.15, 0.0, 0.0, 1.
   { specColor: [1.0, 0.3, 0.2] });
 const mAniso = physMat("m10-aniso", [0.85, 0.85, 0.9], 1.0, 0.3, 0.0, 0.0, 1.5, 1.0,
   { aniso: 0.85, anisoRot: 0.6 });
+const mIrid = physMat("m10-irid", [0.9, 0.9, 0.9], 0.0, 0.1, 0.0, 0.0, 1.5, 1.0,
+  { irid: 1.0, iridIor: 1.3, iridMin: 100, iridMax: 400 });
 
 const sphMesh = engine.meshAddPrimitive(2, 0, 0, "m10-sphere");
-const mats = [mBase, mCoat, mCoatRough, mIor, mSpec, mMetal, mSheen, mSpecCol, mAniso];
+const mats = [mBase, mCoat, mCoatRough, mIor, mSpec, mMetal, mSheen, mSpecCol, mAniso, mIrid];
 for (let i = 0; i < mats.length; i++) {
   const e = engine.entityAdd(sphMesh, mats[i]);
   fail("e" + i, e);
-  const x = (i - 4.0) * 1.9;
-  fail("eT" + i, engine.entitySetTransform(e, new Float32Array([x, 0.9, 0, 0, 0, 0, 1, 0.78, 0.78, 0.78])));
+  const x = (i - 4.5) * 1.8;
+  fail("eT" + i, engine.entitySetTransform(e, new Float32Array([x, 0.9, 0, 0, 0, 0, 1, 0.75, 0.75, 0.75])));
   fail("eF" + i, engine.entitySetFlags(e, true, true));
 }
 

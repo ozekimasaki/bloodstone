@@ -535,7 +535,28 @@ static inline float3 half_vector(float3 L, float3 V, float3 N) {
     return N;
 }
 
-static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B) {
+static inline float3 eval_iridescence(float eta1, float cosTheta1, float eta2, float thickness, float3 baseF0) {
+    float ratio = eta1 / eta2;
+    float sinTheta2Sq = ratio * ratio * (1.0 - cosTheta1 * cosTheta1);
+    float cosTheta2Sq = 1.0 - sinTheta2Sq;
+    if (cosTheta2Sq < 0.0) {
+        return float3(1.0);
+    }
+    float cosTheta2 = sqrt(cosTheta2Sq);
+    float opd = 2.0 * eta2 * thickness * cosTheta2;
+    float rs = (eta1 * cosTheta1 - eta2 * cosTheta2) / (eta1 * cosTheta1 + eta2 * cosTheta2);
+    float rp = (eta1 * cosTheta2 - eta2 * cosTheta1) / (eta1 * cosTheta2 + eta2 * cosTheta1);
+    float r1 = 0.5 * (rs * rs + rp * rp);
+    float3 r2 = clamp(baseF0, 0.0, 1.0);
+    float3 sr = sqrt(float3(r1) * r2);
+    float3 phi = 2.0 * PI * opd / float3(650.0, 550.0, 450.0) + PI;
+    float3 c = cos(phi);
+    float3 num = float3(r1) + r2 + 2.0 * sr * c;
+    float3 den = float3(1.0) + float3(r1) * r2 + 2.0 * sr * c;
+    return clamp(num / max(den, float3(1e-4)), 0.0, 1.0);
+}
+
+static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B, float irid, float irid_ior, float irid_thick) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float ndh = clamp(dot(N, H), 0.0, 1.0);
     float vdh = clamp(dot(V, H), 0.0, 1.0);
@@ -547,6 +568,10 @@ static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl
     float g1_nv = ndv / (ndv * (1.0 - k) + k);
     float g = g1_nl * g1_nv;
     float3 f = f0 + (float3(1.0) - f0) * pow(1.0 - vdh, 5.0);
+    if (irid > 0.0) {
+        float3 ir = eval_iridescence(1.0, ndv, irid_ior, irid_thick, f0);
+        f = mix(f, ir, irid);
+    }
     float3 spec = d * g * f / (4.0 * ndl * ndv + SPEC_DENOM_EPS);
     if (aniso > 0.0) {
         float aspect = sqrt(1.0 - aniso * 0.9);
@@ -583,7 +608,7 @@ static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl
     return (spec + diff) * ndl;
 }
 
-static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B,
+static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B, float irid, float irid_ior, float irid_thick,
                                        depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3) {
     int u_point_count = int(U.u_point_count_t.x);
     float3 sum = float3(0.0);
@@ -613,12 +638,12 @@ static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, 
         int slot = int(U.u_point_range_t[i].y) - 1;
         float sh = eval_point_shadow(U, slot, world_pos, N, U.u_point_pos_t[i].xyz, m0, m1, m2, m3);
         float3 radiance = U.u_point_color_t[i].xyz * U.u_point_color_t[i].w * atten * sh;
-        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, cc, ccr, sheen, sheen_rough, sheen_color, aniso, T, B) * radiance;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, cc, ccr, sheen, sheen_rough, sheen_color, aniso, T, B, irid, irid_ior, irid_thick) * radiance;
     }
     return sum;
 }
 
-static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B,
+static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha, float cc, float ccr, float sheen, float sheen_rough, float3 sheen_color, float aniso, float3 T, float3 B, float irid, float irid_ior, float irid_thick,
                                       depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3,
                                       texture2d_array<float> v0, texture2d_array<float> v1, texture2d_array<float> v2, texture2d_array<float> v3) {
     int u_spot_count = int(U.u_spot_count_t.x);
@@ -657,7 +682,7 @@ static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, f
         int slot = int(U.u_spot_dir_t[i].w) - 1;
         float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3, v0, v1, v2, v3);
         float3 radiance = U.u_spot_color_t[i].xyz * U.u_spot_color_t[i].w * atten * cone * shadow;
-        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, cc, ccr, sheen, sheen_rough, sheen_color, aniso, T, B) * radiance;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, cc, ccr, sheen, sheen_rough, sheen_color, aniso, T, B, irid, irid_ior, irid_thick) * radiance;
     }
     return sum;
 }
@@ -891,6 +916,10 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         Ban = -sa * T0 + ca * B0;
     }
 
+    float irid = M[39];
+    float irid_ior = M[40];
+    float irid_thick = M[42];
+
     float3 direct = float3(0.0);
     int u_dir_count = int(U.u_dir_count_t.x);
     for (int i = 0; i < 4; i++) {
@@ -904,11 +933,11 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
             int slot = int(U.u_dir_direction_t[i].w) - 1;
             float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3, v0, v1, v2, v3);
             float3 radiance = U.u_dir_color_t[i].xyz * U.u_dir_color_t[i].w * shadow;
-            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban) * radiance;
+            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban, irid, irid_ior, irid_thick) * radiance;
         }
     }
-    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban, m0, m1, m2, m3);
-    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban, m0, m1, m2, m3, v0, v1, v2, v3);
+    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban, irid, irid_ior, irid_thick, m0, m1, m2, m3);
+    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, cc, ccr, sheen, sheen_rough, sheen_color, aniso, Tan, Ban, irid, irid_ior, irid_thick, m0, m1, m2, m3, v0, v1, v2, v3);
     float3 ambient;
     if (int(U.u_env_t.x) > 0) {
         ambient = eval_ibl(U, N, V, f0, base_color, metallic, rough, u_env_map, u_brdf_lut);

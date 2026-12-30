@@ -1308,6 +1308,9 @@ export class Renderer {
           let sheenColor = [0, 0, 0];
           let anisotropy = 0;
           let anisotropyRotation = 0;
+          let iridescence = 0;
+          let iridescenceIor = 1;
+          let iridescenceThickness = 0;
           if (matIdx >= 0) {
             const moff = matBase + matIdx * MATERIAL_STRIDE;
             matKind = frame[moff] | 0;
@@ -1334,6 +1337,9 @@ export class Renderer {
             sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
             anisotropy = frame[moff + 43];
             anisotropyRotation = frame[moff + 44];
+            iridescence = frame[moff + 39];
+            iridescenceIor = frame[moff + 40];
+            iridescenceThickness = frame[moff + 42];
           }
           gl.uniform1i(u.u_mat_kind, matKind);
           gl.uniform1i(u.u_mat_flags, flags);
@@ -1358,6 +1364,9 @@ export class Renderer {
           gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
           gl.uniform1f(u.u_anisotropy, anisotropy);
           gl.uniform1f(u.u_anisotropy_rotation, anisotropyRotation);
+          gl.uniform1f(u.u_iridescence, iridescence);
+          gl.uniform1f(u.u_iridescence_ior, iridescenceIor);
+          gl.uniform1f(u.u_iridescence_thickness, iridescenceThickness);
           bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
           bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
           bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
@@ -1505,6 +1514,7 @@ export class Renderer {
     let clearcoat = 0; let clearcoatRoughness = 0; let specularIntensity = 1; let ior = 1.5;
     let specularColor = [1, 1, 1]; let sheen = 0; let sheenRoughness = 0; let sheenColor = [0, 0, 0];
     let anisotropy = 0; let anisotropyRotation = 0;
+    let iridescence = 0; let iridescenceIor = 1; let iridescenceThickness = 0;
     if (matIdx >= 0) {
       const moff = matBase + matIdx * MATERIAL_STRIDE;
       matKind = frame[moff] | 0;
@@ -1531,6 +1541,9 @@ export class Renderer {
       sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
       anisotropy = frame[moff + 43];
       anisotropyRotation = frame[moff + 44];
+      iridescence = frame[moff + 39];
+      iridescenceIor = frame[moff + 40];
+      iridescenceThickness = frame[moff + 42];
     }
     gl.uniform1i(u.u_mat_kind, matKind);
     gl.uniform1i(u.u_mat_flags, flags);
@@ -1555,6 +1568,9 @@ export class Renderer {
     gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
     gl.uniform1f(u.u_anisotropy, anisotropy);
     gl.uniform1f(u.u_anisotropy_rotation, anisotropyRotation);
+    gl.uniform1f(u.u_iridescence, iridescence);
+    gl.uniform1f(u.u_iridescence_ior, iridescenceIor);
+    gl.uniform1f(u.u_iridescence_thickness, iridescenceThickness);
     const bindMap = (unit, enabled, id) => {
       let tex = this.whiteTex;
       if (enabled && id > 0) {
