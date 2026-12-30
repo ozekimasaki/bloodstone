@@ -1,9 +1,9 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 12
-pub const FRAME_VERSION: u32 = 3
+pub const ABI_VERSION: u32 = 13
+pub const FRAME_VERSION: u32 = 4
 pub const SCENE_FORMAT_VERSION: u32 = 8
-pub const MATERIAL_FORMAT_VERSION: u32 = 3
+pub const MATERIAL_FORMAT_VERSION: u32 = 4
 
 pub const BS_OK: i32 = 0
 pub const BS_ERR_FORMAT: i32 = -1
@@ -28,7 +28,7 @@ pub const MAX_CAMERAS: u64 = 8
 pub const MAX_SHADOWS: u64 = 4
 pub const LAYER_ALL: u32 = 0xFFFF
 pub const LAYER_DEFAULT: u32 = 1
-pub const MAT_SPEC_WORDS: u64 = 32
+pub const MAT_SPEC_WORDS: u64 = 64
 pub const MAX_TEXTURES: u64 = 64
 pub const MAX_TEXTURE_DIM: u64 = 1024
 pub const TEXTURE_ARENA_BYTES: u64 = 16777216
@@ -63,12 +63,12 @@ pub const FRAME_LIGHT_OFFSET: u64 = 128
 pub const FRAME_LIGHT_WORDS: u64 = 24
 pub const FRAME_MAX_LIGHTS: u64 = 32
 pub const FRAME_MATERIAL_OFFSET: u64 = 896
-pub const FRAME_MATERIAL_WORDS: u64 = 32
+pub const FRAME_MATERIAL_WORDS: u64 = 64
 pub const FRAME_MAX_MATERIALS: u64 = 256
-pub const FRAME_INSTANCE_OFFSET: u64 = 9088
+pub const FRAME_INSTANCE_OFFSET: u64 = 17280
 pub const FRAME_INSTANCE_WORDS: u64 = 32
 pub const FRAME_MAX_INSTANCES: u64 = 1024
-pub const FRAME_SHADOW_OFFSET: u64 = 41856
+pub const FRAME_SHADOW_OFFSET: u64 = 50048
 pub const FRAME_SHADOW_WORDS: u64 = 128
 pub const FRAME_MAX_SHADOWS: u64 = 4
 pub const FRAME_MAX_WORDS: u64 = 131072
@@ -103,20 +103,20 @@ pub const ANIM_ROT: u32 = 2
 pub const INTERP_STEP: u32 = 0
 pub const INTERP_LINEAR: u32 = 1
 pub const INTERP_CUBIC: u32 = 2
-pub const FRAME_BATCH_OFFSET: u64 = 42368
+pub const FRAME_BATCH_OFFSET: u64 = 50560
 pub const FRAME_BATCH_WORDS: u64 = 5
-pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 42704
-pub const FRAME_SPRITE_OFFSET: u64 = 59088
+pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 50896
+pub const FRAME_SPRITE_OFFSET: u64 = 67280
 pub const FRAME_SPRITE_WORDS: u64 = 10
-pub const FRAME_POINT_OFFSET: u64 = 69328
+pub const FRAME_POINT_OFFSET: u64 = 77520
 pub const FRAME_POINT_WORDS: u64 = 5
-pub const FRAME_LINE_OFFSET: u64 = 89808
+pub const FRAME_LINE_OFFSET: u64 = 98000
 pub const FRAME_LINE_WORDS: u64 = 4
-pub const FRAME_RT_OFFSET: u64 = 122576
+pub const FRAME_RT_OFFSET: u64 = 130768
 pub const FRAME_RT_WORDS: u64 = 8
-pub const FRAME_POST_OFFSET: u64 = 122608
+pub const FRAME_POST_OFFSET: u64 = 130800
 pub const FRAME_POST_WORDS: u64 = 8
-pub const FRAME_CAMTARGET_OFFSET: u64 = 122672
+pub const FRAME_CAMTARGET_OFFSET: u64 = 130864
 pub const FRAME_CAMTARGET_WORDS: u64 = 2
 pub const POST_TONEMAP: u32 = 0
 pub const POST_BLOOM: u32 = 1
@@ -192,7 +192,7 @@ pub struct World {
     vert_total: u32 = 0u32
     index_total: u32 = 0u32
     // マテリアル表（32 語 × 256）
-    mat_spec: [f32; 8192] = [0.0; 8192]
+    mat_spec: [f32; 16384] = [0.0; 16384]
     mat_names: [u8; 16384] = [0u8; 16384]
     mat_name_len: [u8; 256] = [0u8; 256]
     mat_count: u32 = 0u32
@@ -782,7 +782,7 @@ pub fn World.zero_and_default(mut w: World) {
     for i in 0..256 {
         w.mat_name_len[i] = 0
         for j in 0..64 { w.mat_names[i * 64 + j] = 0 }
-        for j in 0..32 { w.mat_spec[i * 32 + j] = 0.0 }
+        for j in 0..64 { w.mat_spec[i * 64 + j] = 0.0 }
     }
     w.mesh_count = 0
     w.vert_total = 0

@@ -496,6 +496,11 @@ def make_files():
         raise RuntimeError(f"parity_m9vsm.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m10_phys_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m10phys.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -765,6 +770,13 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m8rot.bscene", "parity_m8rotgl")
         render_native_gl(OUT / "parity_m8rot.bscene", "parity_m8rotgl")
         results.extend(compare("parity_m8rotgl", mode) for mode in MODES)
+        # M10a physical: clearcoat lobe + ior/specularIntensity Fresnel, all 4 modes.
+        capture_web(port, "/tests/fixtures/out/parity_m10phys.bscene", "parity_m10phys")
+        render_native(OUT / "parity_m10phys.bscene", "parity_m10phys")
+        results.extend(compare("parity_m10phys", mode) for mode in MODES)
+        capture_web(port, "/tests/fixtures/out/parity_m10phys.bscene", "parity_m10physgl")
+        render_native_gl(OUT / "parity_m10phys.bscene", "parity_m10physgl")
+        results.extend(compare("parity_m10physgl", mode) for mode in MODES)
     finally:
         if server_proc is not None:
             server_proc.terminate()

@@ -225,7 +225,7 @@ test "m2 material prepare v2" {
     assert mat_tex_id(1.0 / 0.0) == -1
 
     let spec: [f32; 32] = [0.0; 32]
-    let out: [f32; 32] = [0.0; 32]
+    let out: [f32; 64] = [0.0; 64]
     let small: [f32; 16] = [0.0; 16]
     assert mat_prepare(spec, mut out) == BS_OK
     assert out[15] == 0.0 && out[16] == 0.0

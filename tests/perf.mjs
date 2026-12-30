@@ -724,7 +724,7 @@ check(
     m1.trc === 0 &&
     m1.spotIdx >= 0 &&
     m1.lightsAfterAdd === 2 &&
-    m1.version === 3 &&
+    m1.version === 4 &&
     m1.headerShadowCount === 2 &&
     m1.emittedLights === 2 &&
     m1.sectionLightCount === 2 &&

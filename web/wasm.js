@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 12) {
+    if (abi !== 13) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -81,28 +81,28 @@ export class Engine {
       camInfo: 320,
       ray: 416,
       mat: 512,
-      lightSpec: 640,
-      light: 736,
-      ent: 832,
-      info: 992,
-      name: 1024,
-      matJson: 1152,
-      trs: 5248,
-      body: 5288,
-      worldMat: 5352,
-      rayOut: 5440,
-      abiInfo: 5568,
-      texInfo: 5696,
-      envInfo: 5728,
-      imgInfo: 5760,
-      insRead: 5776,
-      insMat: 5808,
-      lodRead: 5872,
-      sprRead: 5904,
-      ptRead: 5944,
-      pRead: 5976,
-      rtInfo: 6016,
-      postRead: 6048,
+      lightSpec: 768,
+      light: 864,
+      ent: 960,
+      info: 1120,
+      name: 1152,
+      matJson: 1280,
+      trs: 5376,
+      body: 5416,
+      worldMat: 5480,
+      rayOut: 5568,
+      abiInfo: 5696,
+      texInfo: 5824,
+      envInfo: 5856,
+      imgInfo: 5888,
+      insRead: 5904,
+      insMat: 5936,
+      lodRead: 6000,
+      sprRead: 6032,
+      ptRead: 6072,
+      pRead: 6104,
+      rtInfo: 6144,
+      postRead: 6176,
     };
   }
 
@@ -413,33 +413,34 @@ export class Engine {
   }
 
   _putMatSpec(spec) {
-    const src = spec.subarray ? spec.subarray(0, 32) : spec.slice(0, 32);
-    const tmp = new Float32Array(32);
+    const n = Math.min(spec.length, 64);
+    const src = spec.subarray ? spec.subarray(0, n) : spec.slice(0, n);
+    const tmp = new Float32Array(64);
     tmp.set(src);
     this._writeF32(this.scratch + this.off.mat, tmp);
-    return 32;
+    return n;
   }
 
   materialAdd(spec, name) {
-    this._putMatSpec(spec);
-    const n = this._putName(name);
-    if (n < 0) {
+    const n = this._putMatSpec(spec);
+    const nl = this._putName(name);
+    if (nl < 0) {
       return BS_ERR_RANGE;
     }
-    return this.ex.bs_material_add(this.world, this.scratch + this.off.mat, 32, this.scratch + this.off.name, n);
+    return this.ex.bs_material_add(this.world, this.scratch + this.off.mat, n, this.scratch + this.off.name, nl);
   }
 
   materialSet(idx, spec) {
-    this._putMatSpec(spec);
-    return this.ex.bs_material_set(this.world, idx, this.scratch + this.off.mat, 32);
+    const n = this._putMatSpec(spec);
+    return this.ex.bs_material_set(this.world, idx, this.scratch + this.off.mat, n);
   }
 
   materialRead(idx) {
-    const rc = this.ex.bs_material_read(this.world, idx, this.scratch + this.off.mat, 32);
+    const rc = this.ex.bs_material_read(this.world, idx, this.scratch + this.off.mat, 64);
     if (rc !== BS_OK) {
       return null;
     }
-    return this._readF32(this.scratch + this.off.mat, 32);
+    return this._readF32(this.scratch + this.off.mat, 64);
   }
 
   materialName(idx) {

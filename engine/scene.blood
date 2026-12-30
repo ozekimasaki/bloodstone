@@ -1554,7 +1554,7 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                     loop {
                         let mut_mnb: [u8; 256] = [0u8; 256]
                         let mut_mnl: [u64; 1] = [0u64; 1]
-                        let mut_msp: [f32; 32] = [0.0; 32]
+                        let mut_msp: [f32; 64] = [0.0; 64]
                         let r = mat_parse_body(src, mut_q2, mut mut_mnb, mut mut_mnl, mut mut_msp, 3, 32, false)
                         if r < 0 { return r.to_i32() }
                         mut_q2 = json_skip_ws(src, r.to_u64())
@@ -1861,7 +1861,7 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                         loop {
                             let mut_mnb: [u8; 256] = [0u8; 256]
                             let mut_mnl: [u64; 1] = [0u64; 1]
-                            let mut_msp: [f32; 32] = [0.0; 32]
+                            let mut_msp: [f32; 64] = [0.0; 64]
                             let r = mat_parse_body(src, mut_q2, mut mut_mnb, mut mut_mnl, mut mut_msp, 3, 32, false)
                             if r < 0 { return r.to_i32() }
                             let nl = mut_mnl[0]

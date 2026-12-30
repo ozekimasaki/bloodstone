@@ -228,7 +228,7 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
         let mut_mi = w.ent_mat[i]
         let mi = mut_mi.to_u64()
         if mi < MAX_MATERIALS {
-            let fl = w.mat_spec[mi * 32 + 15].to_i32().to_u32()
+            let fl = w.mat_spec[mi * 64 + 15].to_i32().to_u32()
             if (fl & MAT_FLAG_ALPHA_BLEND) != 0u32 { mut_blend = true }
         }
         if mut_blend {
@@ -306,13 +306,13 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
     out[102] = FRAME_SHADOW_OFFSET.to_f32()
     out[103] = mut_shadow_count.to_f32()
 
-    // マテリアル表（32 語 × mat_count）
+    // マテリアル表（64 語 × mat_count）
     let mut_mn = w.mat_count.to_u64()
     if mut_mn > FRAME_MAX_MATERIALS { mut_mn = FRAME_MAX_MATERIALS }
     for m in 0..mut_mn {
         let db = FRAME_MATERIAL_OFFSET + m * FRAME_MATERIAL_WORDS
-        let sb = m * 32u64
-        for j in 0..32u64 { out[db + j] = w.mat_spec[sb + j] }
+        let sb = m * 64u64
+        for j in 0..64u64 { out[db + j] = w.mat_spec[sb + j] }
     }
 
     // インスタンス: 不透明（元順）→ 半透明（奥から手前）

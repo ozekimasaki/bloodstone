@@ -7,8 +7,8 @@
 使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux 和 Windows 的 OpenGL 3.3。
 支持物理演算、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、编辑器 UI 和原生查看器。
 
-- 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 194 个 `bs_*` C ABI 函数对外提供（ABI 版本 11、帧数据包 version 2、场景格式 version 8、材质格式 version 3）。
-- 固定容量，不做动态分配：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽（每类上限为方向光 4、点光源 8、聚光灯 8、半球光 2）、2 个阴影槽（方向光与聚光灯，2048²）、名称 64 字节。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
+- 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 194 个 `bs_*` C ABI 函数对外提供（ABI 版本 13、帧数据包 version 4、场景格式 version 8、材质格式 version 4）。
+- 固定容量，不做动态分配：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽（每类上限为方向光 4、点光源 8、聚光灯 8、半球光 2）、4 个阴影槽（方向/聚光 2048²、点光 6 面 1024² 立方体、CSM/VSM）、名称 64 字节。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
 - M1 基础：带 Group 节点的父子层级、16 位图层、8 台相机池（orbit / perspective / orthographic）、带图层的 4 种灯光与 2 张阴影贴图、带图层掩码的三角形网格射线检测、仍可读取 v1 的 `.bscene` v2、glTF 节点层级。
 - M2 渲染：PNG / JPEG 纹理（确定性 mipmap 与 sRGB）、albedo / metalRough / normal / occlusion / emissive 贴图、顶点色、UV 变换、MASK / BLEND（远→近排序）、无光照 Basic、双环境立方体槽的 GGX split-sum IBL 与 CPU BRDF LUT、单色 / 程序化 / 立方体天空盒、线性 / exp2 雾。三个后端一致。
 - WebGL2 与 Metal 渲染相同的帧数据包，在物理展示场景和 M1 场景（层级、聚光灯、半球光、2 个阴影槽）的 4 种显示模式下均逐像素一致（MAE 0.000/255）。
@@ -351,6 +351,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 场景图 / 组 / 图层 | 支持 | 支持 |
 | 多相机 / 透视 / 正交 | 支持 | 支持 |
 | PBR 5 贴图 / 切线 / 顶点色 | 支持 | 支持（MeshStandardMaterial） |
+| 物理材质：clearcoat + ior / specularIntensity 菲涅尔（64 词 spec） | 支持（M10a） | 支持（MeshPhysicalMaterial） |
 | Alpha mask / blend 与深度排序 | 支持 | 支持 |
 | IBL / 天空盒 / 雾 | 支持 | 支持（IBL 需 PMREMGenerator） |
 | 实例化（1024 = 1 draw，含阴影） | 支持 | 支持（InstancedMesh） |

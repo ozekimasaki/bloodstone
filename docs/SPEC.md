@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 12, frame packet version 3, scene format version 8, material format version 3
+Target version: Bloodstone 0.1.0, ABI version 13, frame packet version 4, scene format version 8, material format version 4
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -592,15 +592,15 @@ When `p0` or `p1` is 0 or less, the default is used.
 | Function | Return | Meaning |
 | --- | --- | --- |
 | `bs_material_count(w: World) -> u32` | count | Number of materials. |
-| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | number | Adds with a 32-word spec (16 to below 32 words is zero-padded, v1 compatible). |
+| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | number | Adds with a 32–64-word spec. Words 32..63 (physical) are optional; omitted words take defaults. Below 32 words is `BS_ERR_BUFFER_TOO_SMALL`. |
 | `bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | Replaces parameters. Name is preserved. |
-| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes the 32-word spec. |
+| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes the 64-word spec. Below 64 words is `BS_ERR_BUFFER_TOO_SMALL`. |
 | `bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32` | byte count | Writes the name. Insufficient out length is an error. |
 | `bs_material_find(w: World, name: [u8]) -> i32` | number or -1 | First material whose name matches. |
 | `bs_material_import(mut w: World, json: [u8]) -> i32` | number | Imports a `.bmat`. Updates if the name exists, else adds. |
 | `bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32` | byte count | Writes `.bmat` JSON. Insufficient buffer is `BS_ERR_BUFFER_TOO_SMALL`. |
 
-The 32 words of the material spec (v2):
+The 64 words of the material spec (v4):
 
 | Word | Content |
 | --- | --- |
@@ -618,6 +618,25 @@ The 32 words of the material spec (v2):
 | 23 | occlusionStrength |
 | 24..27 | uvTransform: offset u, v / scale u, v |
 | 28..31 | UV rotation matrix R00, R01, R10, R11 (identity 1,0,0,1 by default; M8) |
+| 32 | clearcoat [0,1] (M10a; extra GGX lobe) |
+| 33 | clearcoatRoughness [0,1] (M10a) |
+| 34 | sheen [0,1] (reserved; M10a) |
+| 35 | sheenRoughness [0,1] (reserved) |
+| 36..38 | sheenColor r, g, b (reserved) |
+| 39 | iridescence [0,1] (reserved) |
+| 40 | iridescenceIOR [1,2.5] (reserved; default 1.0 after clamp) |
+| 41..42 | iridescenceThickness min/max [0,2000] (reserved) |
+| 43 | anisotropy [0,1] (reserved) |
+| 44 | anisotropyRotation [-2π,2π] (reserved) |
+| 45 | ior [1,2.5] (M10a; dielectric F0 = ((ior-1)/(ior+1))²·specularIntensity; default 1.5) |
+| 46 | specularIntensity [0,1] (M10a; default 1.0) |
+| 47..49 | specularColor r, g, b (reserved; default 1,1,1) |
+| 50 | dispersion [0,1] (reserved; M10b) |
+| 51 | transmission [0,1] (reserved; M10b) |
+| 52 | thickness [0,64] (reserved; M10b) |
+| 53 | attenuationDistance [0,1000] (reserved; M10b) |
+| 54..56 | attenuationColor r, g, b (reserved; M10b) |
+| 57..63 | reserved (0) |
 
 Flag bits:
 
@@ -634,7 +653,7 @@ Flag bits:
 | 8 | 256 | MAP_EMISSIVE |
 | 9 | 512 | UNLIT (auto-set for kind 3) |
 
-Normalization: metallic and roughness clamped to [0,1], base_color to [0,1], emissive to [0,8], emissiveStrength to [0,32], params to [-64,64], alphaCutoff and occlusionStrength to [0,1], normalScale to [-16,16], uvTransform to [-1024,1024]. kind outside 0-3 is `BS_ERR_RANGE`. Map id outside 0-63 is `BS_ERR_RANGE`. If MASK and BLEND are both set, MASK wins (the BLEND bit is cleared). A spec containing NaN is `BS_ERR_RANGE`.
+Normalization: metallic and roughness clamped to [0,1], base_color to [0,1], emissive to [0,8], emissiveStrength to [0,32], params to [-64,64], alphaCutoff and occlusionStrength to [0,1], normalScale to [-16,16], uvTransform to [-1024,1024]. kind outside 0-3 is `BS_ERR_RANGE`. Map id outside 0-63 is `BS_ERR_RANGE`. If MASK and BLEND are both set, MASK wins (the BLEND bit is cleared). A spec containing NaN is `BS_ERR_RANGE`. Physical words (32..63) are clamped per the table above; when a spec shorter than 64 words is supplied, omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1, iridescenceIOR clamped to 1.0, all others 0). Words marked reserved are stored and round-tripped but not yet shaded (M10a implements clearcoat + ior/specularIntensity; sheen/iridescence/anisotropy/dispersion/transmission land in later M10 waves).
 
 #### 6.4.6 Entity
 
@@ -783,7 +802,7 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 | Function | Return | Meaning |
 | --- | --- | --- |
 | `bs_frame_max_words() -> u32` | 131072 | Maximum frame-packet words (`f32` units, `FRAME_MAX_WORDS`). |
-| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | words written | Writes the packet of 6.5. `width` or `height` of 0 is `BS_ERR_RANGE`. `out` below 131072 words is `BS_ERR_BUFFER_TOO_SMALL`. `clip_zero_to_one` is 0 for WebGL2 and 1 for Metal and OpenGL 3.3 hosts. The return value is `9088 + 32 * instance_count`. |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | words written | Writes the packet of 6.5. `width` or `height` of 0 is `BS_ERR_RANGE`. `out` below 131072 words is `BS_ERR_BUFFER_TOO_SMALL`. `clip_zero_to_one` is 0 for WebGL2 and 1 for Metal and OpenGL 3.3 hosts. The return value is `17280 + 32 * instance_count`. |
 
 #### 6.4.10 Texture
 
@@ -937,15 +956,15 @@ Parsers live in `engine/loaders.blood` (§17.2.4). Overflow of fixed limits guar
 
 ### 6.5 Frame Packet
 
-All words are 32-bit `f32`. Integers are stored as exactly representable values. Packet version is 2. Sections are placed at fixed offsets.
+All words are 32-bit `f32`. Integers are stored as exactly representable values. Packet version is 4. Sections are placed at fixed offsets.
 
 | Section | Start word | Words per item | Max items | Content |
 | --- | --- | --- | --- | --- |
 | Header | 0 | 128 | 1 | 6.5.1 |
 | Light | 128 (`FRAME_LIGHT_OFFSET`) | 24 | 32 | 6.5.2 |
-| Material | 896 (`FRAME_MATERIAL_OFFSET`) | 32 | 256 | 6.5.3 |
-| Instance | 9088 (`FRAME_INSTANCE_OFFSET`) | 32 | 1024 | 6.5.4 |
-| Shadow | 41856 (`FRAME_SHADOW_OFFSET`) | 24 | 2 | 6.5.5 |
+| Material | 896 (`FRAME_MATERIAL_OFFSET`) | 64 | 256 | 6.5.3 |
+| Instance | 17280 (`FRAME_INSTANCE_OFFSET`) | 32 | 1024 | 6.5.4 |
+| Shadow | 50048 (`FRAME_SHADOW_OFFSET`) | 128 | 4 | 6.5.5 |
 
 - Maximum words is `FRAME_MAX_WORDS` = 131072.
 - On each write the 128 header words (0..127) are zero-initialized and only the words listed below are written. Words for unused slots within a section are not written.
@@ -995,16 +1014,16 @@ Section table:
 | --- | --- |
 | 96 / 97 | Light: offset 128, count light_count |
 | 98 / 99 | Material: offset 896, count `mat_count` (≤ 256) |
-| 100 / 101 | Instance: offset 9088, count instance_count |
-| 102 / 103 | Shadow: offset 41856, count shadow_count |
-| 104 / 105 | Batch descriptor: offset 42368, count instancer count |
-| 106 / 107 | Batch matrix: offset 42704, count total instances |
-| 108 / 109 | Sprite: offset 59088, count |
-| 110 / 111 | Point: offset 69328, count (user points + particles) |
-| 112 / 113 | Line: offset 89808, count vertex count |
-| 114 / 115 | Render target: offset 122576, count |
-| 116 / 117 | Post: offset 122608, count steps |
-| 118 / 119 | Camera→RT: offset 122672, count 8 |
+| 100 / 101 | Instance: offset 17280, count instance_count |
+| 102 / 103 | Shadow: offset 50048, count shadow_count |
+| 104 / 105 | Batch descriptor: offset 50560, count instancer count |
+| 106 / 107 | Batch matrix: offset 50896, count total instances |
+| 108 / 109 | Sprite: offset 67280, count |
+| 110 / 111 | Point: offset 77520, count (user points + particles) |
+| 112 / 113 | Line: offset 98000, count vertex count |
+| 114 / 115 | Render target: offset 130768, count |
+| 116 / 117 | Post: offset 130800, count steps |
+| 118 / 119 | Camera→RT: offset 130864, count 8 |
 | 120..127 | Reserved. 0 |
 
 `view_proj` is the matrix of 10.1. Orbit/perspective cameras use `perspective_rh_no` (`clip_zero_to_one == 0`) or `perspective_rh_zo` (`1`); orthographic cameras use `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`, `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`. Aspect ratio is `width / height`.
@@ -1028,9 +1047,9 @@ Active lights are listed in slot order, writing only those with `(light_layer & 
 | 16 | shadow slot number (0 or 1). Lights that cast no shadow are -1. |
 | 17..23 | Reserved. 0 |
 
-#### 6.5.3 Material (32 words each, from word 896)
+#### 6.5.3 Material (64 words each, from word 896)
 
-Writes `mat_count` (max 256) items in material-number order. Content is the same as the 32-word spec of 6.4.5 (normalized).
+Writes `mat_count` (max 256) items in material-number order. Content is the same as the 64-word spec of 6.4.5 (normalized).
 
 | Relative word | Content |
 | --- | --- |
@@ -1041,9 +1060,10 @@ Writes `mat_count` (max 256) items in material-number order. Content is the same
 | 22 | normalScale |
 | 23 | occlusionStrength |
 | 24..27 | uvTransform |
-| 28..31 | Reserved. 0 |
+| 28..31 | UV rotation matrix R00, R01, R10, R11 |
+| 32..63 | physical words (clearcoat / sheen / iridescence / anisotropy / ior / specular / dispersion / transmission; see 6.4.5) |
 
-#### 6.5.4 Instance (32 words each, from word 9088)
+#### 6.5.4 Instance (32 words each, from word 17280)
 
 Writes up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and `(entity_layer & camera layer mask) != 0`. Groups are excluded. Order: opaque (no BLEND flag) first in original ascending-entity order, then transparent (BLEND flag) in descending view depth `dot(pos - eye, forward)` (ties by ascending entity). Header 80/81 hold the respective counts.
 
@@ -1061,7 +1081,7 @@ Writes up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and
 | 24..27 | Reserved. Write 1.0. |
 | 28..31 | Reserved. 0 |
 
-#### 6.5.5 Shadow (128 words each, from word 41856)
+#### 6.5.5 Shadow (128 words each, from word 50048)
 
 In emission order, assigns up to 4 slots (`MAX_SHADOWS`) to lights with the `cast_shadow` flag set and kind directional (0), point (1), or spot (2). The slot number is reflected in light-section relative word 16 and the header shadow_count. Directional/spot use a single 2048² face; point uses a 6-layer 1024² 2D-array atlas (one 90° face per cube direction, +X,-X,+Y,-Y,+Z,-Z).
 
@@ -1287,7 +1307,7 @@ For each contact, compute the relative velocity at the contact point.
 4. **Main pass (transparent)**: draws the remaining `transparent_count` items back-to-front. Depth test on, depth write off, blend `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`, alpha channel `ZERO / ONE` (output alpha always stays 1, preserving the PNG alpha-255 contract).
 5. **Selection pass** (editor and native viewer only): draws 12 line segments of the selected entity's world AABB expanded by 0.04m. Color (0.30, 0.90, 1.00). Depth test on, depth write off. Selection state is not in `World`; the host holds it.
 
-- Materials are looked up from the frame material table (32 words). The fragment shader flips the normal for double-sided rendering based on view direction.
+- Materials are looked up from the frame material table (64 words). The fragment shader flips the normal for double-sided rendering based on view direction.
 - There are 9 texture units: 0 shadow 0, 1 shadow 1, 2 environment cube (2D albedo or white in the shadow pass), 3 BRDF LUT, 4 albedo, 5 metalRough, 6 normal, 7 occlusion, 8 emissive. Units without a map bind 1×1 white.
 - The shadow pass discards by albedo alpha for MASK-material casters (`u_mask_enabled` / `u_base_alpha` / `u_mat_cutoff` / `u_uv_transform`). OPAQUE is depth-only as before.
 - `texture_revision` is folded into the core shadow hash (M2).
@@ -1524,7 +1544,7 @@ Final output for debug views (written directly without tone map / gamma / dither
 - The vertex shader computes `world = model * vec4(position, 1)`, `gl_Position = view_proj * world`, and passes world position, world normal, and UV to the fragment. View-projection uses frame header `[32..47]` (§6.5.1) directly.
 - The sky shader generates 3 full-screen vertices in the vertex shader and draws without a geometry buffer.
 - The vertex shader passes the world tangent (`normal_matrix * a_tangent.xyz`, not normalized), tangent sign, and vertex color to the fragment.
-- Metal `MainInstanceUniforms` stays 64 bytes (`u_material_t.z` holds the material-table index). The material table is passed in a separate buffer (index 2), and the fragment reads 32 words. `MainFrameUniforms` is 1456 bytes (adding fog / fog_color / env).
+- Metal `MainInstanceUniforms` stays 64 bytes (`u_material_t.z` holds the material-table index). The material table is passed in a separate buffer (index 2), and the fragment reads 64 words. `MainFrameUniforms` is 1456 bytes (adding fog / fog_color / env).
 
 ## 13. Asset Formats
 
@@ -2338,11 +2358,24 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Engine: `KHR_texture_basisu` texture extension parsed (`source` → KTX2 image), image mime 2 (`image/ktx2`). Host transcodes KTX2 → RGBA8 then `texture_create`/`texture_upload` (web `basis_decode.js`, native `gltf_images.c`). Without a decoder, KTX2 import returns `BS_ERR_UNSUPPORTED`.
 - wasm transcoder output is byte-identical to native. `tests/ktx2_decode.test.mjs` (7), `tests/m8_ktx2.test.mjs` (3), `parity_m8ktx2` / `parity_m8ktx2gl` (all 4 modes, MAE 0.000).
 
+### Wave 21: M9 advanced shadows (ABI 12 / FRAME 3)
+
+- Shadow record grows to 128 words; `MAX_SHADOWS` 4. Type 0 single-face (directional/spot 2048²), type 1 point cube (6-face 1024² 2D-array atlas, major-axis face select), type 2 CSM (4 cascades fit to the camera frustum with 10% boundary blend), type 3 VSM (RG16F moments z/z² + 9-tap separable Gaussian blur + Chebyshev variance clamp with light-bleed reduction).
+- Hosts bind 2D-array depth/color per face (WebGL2 `framebufferTextureLayer`, Metal attachment slice, GL `glFramebufferTextureLayer`); GLSL/MSL shadow sampling 1:1 (MSL y-flip). CSM flag in light spec word 16, VSM flag word 17 (shadow value 2); `.bscene` round-trips `cascades` / `vsm`.
+- `parity_m9point` / `parity_m9csm` / `parity_m9vsm` (+ `gl` variants) within strict thresholds (Web↔Metal MAE 0.000, VSM 0.006).
+
+### Wave 22: M10a physical material foundation (ABI 13 / FRAME 4 / MATERIAL 4)
+
+- Material spec expands 32→64 words (`MAT_SPEC_WORDS` 64, `mat_spec [f32;16384]`); Instance and downstream frame sections shift (+8192 words). Words 32..63 reserve clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission. `mat_prepare` accepts 32–64 words; omitted physical words take defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1). `.bmat` v4 adds a `physical` array (words 32..56); import accepts v1–4.
+- Implemented shading (GLSL↔MSL 1:1): clearcoat GGX lobe (words 32/33) and dielectric F0 from ior/specularIntensity (`F0 = ((ior-1)/(ior+1))²·specularIntensity`, words 45/46). Sheen/iridescence/anisotropy/dispersion/transmission words are stored and round-tripped but not yet shaded (later M10 waves).
+- Hosts upload the physical uniforms (WebGL2 main/batch, GL main/batch) or read the 64-word material table (Metal). `web/wasm.js` ABI gate 13 and 64-word material API; native frame headers shifted.
+- `parity_m10phys` / `parity_m10physgl` (clearcoat + ior/specular spheres, all 4 modes) match at MAE 0.000 (Web↔Metal). `tests/abi.test.mjs` / `m2` / `perf` updated to ABI 13 / FRAME 4 / MATERIAL 4 / 64-word spec.
+
 ## 20. Known Constraints and Future Work
 
-- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31621060 bytes as of ABI 11).
-- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, animation-driven kinematic bodies, and KTX2/Basis compression at M8; Draco mesh compression (host decoder + engine accessor remap) at M8a. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
-- Shadows use up to 2 slots (directional and spot). Point lights have no shadows; hemisphere lights cast none. Cascaded shadow maps are not handled. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range).
+- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31653828 bytes as of ABI 13).
+- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, animation-driven kinematic bodies, and KTX2/Basis compression at M8; Draco mesh compression (host decoder + engine accessor remap) at M8a; point-cube / cascaded / variance shadows at M9; the 64-word physical material spec with clearcoat + ior/specularIntensity Fresnel at M10a. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
+- Shadows use up to 4 slots (`MAX_SHADOWS`). Directional/spot use a single 2048² face; point lights use a 6-face 1024² cube atlas (M9a); directional lights may use cascaded shadow maps (4 cascades, M9b) or variance shadow maps (RG16F moments + separable blur + Chebyshev clamp, M9c). Hemisphere lights cast none. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range); CSM cascades fit the camera frustum and re-render on camera move.
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.
 - An entity with a rigid body must be a root (`bs_entity_set_body` on an entity with a parent is `BS_ERR_STATE`). Physics does not write a body's world pose directly into the entity's local pose; it syncs as the root's transform.
 - Camera operations (orbit/pan/zoom/tick) increase `camera_revision` (separated from `scene_revision` at ABI 7). The shadow cache is decided by the core-computed hash (header words 87..90, camera excluded), so moving only the camera does not re-render shadows. With a static scene and camera the shadow pass is skipped.

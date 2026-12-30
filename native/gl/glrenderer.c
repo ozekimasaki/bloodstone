@@ -132,6 +132,10 @@ typedef struct {
     GLint occlusion_strength;
     GLint uv_transform;
     GLint uv_rotation;
+    GLint clearcoat;
+    GLint clearcoat_roughness;
+    GLint specular_intensity;
+    GLint ior;
     GLint env_active;
     GLint env_map;
     GLint brdf_lut;
@@ -557,6 +561,10 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->occlusion_strength = uloc(prog, "u_occlusion_strength");
     m->uv_transform = uloc(prog, "u_uv_transform");
     m->uv_rotation = uloc(prog, "u_uv_rotation");
+    m->clearcoat = uloc(prog, "u_clearcoat");
+    m->clearcoat_roughness = uloc(prog, "u_clearcoat_roughness");
+    m->specular_intensity = uloc(prog, "u_specular_intensity");
+    m->ior = uloc(prog, "u_ior");
     m->env_active = uloc(prog, "u_env_active");
     m->env_map = uloc(prog, "u_env_map");
     m->brdf_lut = uloc(prog, "u_brdf_lut");
@@ -1842,6 +1850,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     int flags = 0;
     float bc[4] = {1,1,1,1}; float met = 0, rough = 0.5f; float em[3] = {0,0,0}; float ems = 0;
     float params[4] = {0,0,0,0}; int kind = 0; float cutoff = 0.5f, ns = 1, os = 1; float uvt[4] = {0,0,1,1}; float uvr[4] = {1,0,0,1};
+    float cc = 0, ccr = 0, spec_int = 1, ior = 1.5f;
     int maps[5] = {0,0,0,0,0};
     if (mat_idx >= 0) {
         const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
@@ -1856,6 +1865,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
         cutoff = M[21]; ns = M[22]; os = M[23];
         for (int j = 0; j < 4; j++) uvt[j] = M[24 + j];
         for (int j = 0; j < 4; j++) uvr[j] = M[28 + j];
+        cc = M[32]; ccr = M[33]; ior = M[45]; spec_int = M[46];
     }
     glUniform1i(u->mat_kind, kind);
     glUniform1i(u->mat_flags, flags);
@@ -1870,6 +1880,10 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     glUniform1f(u->occlusion_strength, os);
     glUniform4f(u->uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
     glUniform4f(u->uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
+    glUniform1f(u->clearcoat, cc);
+    glUniform1f(u->clearcoat_roughness, ccr);
+    glUniform1f(u->specular_intensity, spec_int);
+    glUniform1f(u->ior, ior);
     for (int j = 0; j < 5; j++) {
         GLuint tex = r->white_tex;
         if ((flags & (16 << j)) && maps[j] > 0 && maps[j] < MAX_TEXTURES && r->tex[maps[j]]) tex = r->tex[maps[j]];
@@ -2524,6 +2538,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 float occlusion_strength = 1.0f;
                 float uvt[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
                 float uvr[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+                float cc = 0.0f, ccr = 0.0f, spec_int = 1.0f, ior_v = 1.5f;
                 int map_ids[5] = { 0, 0, 0, 0, 0 };
                 flags = 0;
                 if (mat_idx >= 0) {
@@ -2542,6 +2557,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     occlusion_strength = M[BSG_MAT_OCCLUSION_STRENGTH];
                     for (int k = 0; k < 4; k++) uvt[k] = M[BSG_MAT_UV_TRANSFORM + k];
                     for (int k = 0; k < 4; k++) uvr[k] = M[28 + k];
+                    cc = M[BSG_MAT_CLEARCOAT];
+                    ccr = M[BSG_MAT_CLEARCOAT_ROUGHNESS];
+                    ior_v = M[BSG_MAT_IOR];
+                    spec_int = M[BSG_MAT_SPECULAR_INTENSITY];
                 }
                 glUniform1i(u->mat_kind, mat_kind);
                 glUniform1i(u->mat_flags, flags);
@@ -2556,6 +2575,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glUniform1f(u->occlusion_strength, occlusion_strength);
                 glUniform4f(u->uv_transform, uvt[0], uvt[1], uvt[2], uvt[3]);
                 glUniform4f(u->uv_rotation, uvr[0], uvr[1], uvr[2], uvr[3]);
+                glUniform1f(u->clearcoat, cc);
+                glUniform1f(u->clearcoat_roughness, ccr);
+                glUniform1f(u->specular_intensity, spec_int);
+                glUniform1f(u->ior, ior_v);
                 bind_2d(r, 4, map_tex(r, (flags & BSG_MAT_FLAG_MAP_ALBEDO) != 0, map_ids[0]));
                 bind_2d(r, 5, map_tex(r, (flags & BSG_MAT_FLAG_MAP_METAL_ROUGH) != 0, map_ids[1]));
                 bind_2d(r, 6, map_tex(r, (flags & BSG_MAT_FLAG_MAP_NORMAL) != 0, map_ids[2]));

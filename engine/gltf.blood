@@ -3147,7 +3147,7 @@ priv fn gv_add_prim_entity(src: [u8], data: [u8], dec: [u8], end: u64, mut w: Wo
                 if a.default_vcol != 0u8 { mut_dspec[15] = 12.0 }
                 mut_fd = w.material_add(mut_dspec, "glTF Default")
             } else if a.default_vcol != 0u8 {
-                let mut_ds: [f32; 32] = [0.0; 32]
+                let mut_ds: [f32; 64] = [0.0; 64]
                 let rcr = w.material_read(mut_fd, mut mut_ds)
                 if rcr == BS_OK {
                     let mut_dfl = mut_ds[15].to_u32()

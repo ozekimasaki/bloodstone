@@ -7,7 +7,7 @@
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
 It includes rigid-body physics, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI, and native viewers.
 
-- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 194 `bs_*` C ABI functions (ABI version 12, frame packet version 3, scene format version 8, material format version 3).
+- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 194 `bs_*` C ABI functions (ABI version 13, frame packet version 4, scene format version 8, material format version 4).
 - Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 4 shadow slots (directional/spot 2048², point 6-face 1024² cube atlas), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
 - M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
 - M2 rendering: PNG/JPEG textures with deterministic mipmaps and sRGB handling, albedo/metalRough/normal/occlusion/emissive maps, vertex colors, UV transforms, MASK/BLEND alpha modes with far-to-near sorting, an unlit Basic material, two environment cube slots with GGX split-sum IBL and a CPU BRDF LUT, solid/procedural/cube skyboxes, and linear/exp2 fog — identical across all three hosts.
@@ -353,6 +353,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Scene graph, groups, layers | Yes | Yes |
 | Multiple cameras, perspective / orthographic | Yes | Yes |
 | PBR with 5 texture maps, tangents, vertex colors | Yes | Yes (MeshStandardMaterial) |
+| Physical material: clearcoat + ior / specularIntensity Fresnel (64-word spec) | Yes (M10a) | Yes (MeshPhysicalMaterial) |
 | Alpha mask / blend with depth sorting | Yes | Yes |
 | IBL, skybox, fog | Yes | Yes (PMREMGenerator for IBL) |
 | Instancing (1024 instances = 1 draw, shadows included) | Yes | Yes (InstancedMesh) |
@@ -376,7 +377,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 
 ## Known limitations
 
-- Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
+- Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 4 shadow slots). Exceeding it is an error.
 - Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp), EXT_meshopt_compression, CUBICSPLINE animation, texture-transform rotation, animation-driven kinematic bodies, and KTX2/Basis compression (host transcoder to RGBA8) are supported. Draco mesh compression (host decoder + engine accessor remap, 3-host parity) is supported (M8a). Point-light cube shadows (6-face 2D-array atlas, 4 shadow slots, major-axis face selection identical across hosts) are supported (M9a). Cascaded shadow maps (4 camera-frustum-fit cascades with boundary blending) are supported (M9b). Variance shadow maps (RG16F moments + separable blur + variance clamp) are supported (M9c).
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.

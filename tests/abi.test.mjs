@@ -1,4 +1,4 @@
-// SPEC 17.2 Node ABI テスト（ABI 3 / frame v2）。
+// SPEC 17.2 Node ABI テスト（ABI 13 / frame v4）。
 // dist/bloodstone.wasm を node --test で直接検証する。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,10 +27,10 @@ const SCENE_MAX_BYTES = 8388608;
 const LIGHT_OFFSET = 128;
 const LIGHT_WORDS = 24;
 const MATERIAL_OFFSET = 896;
-const MATERIAL_WORDS = 32;
-const INSTANCE_OFFSET = 9088;
+const MATERIAL_WORDS = 64;
+const INSTANCE_OFFSET = 17280;
 const INSTANCE_WORDS = 32;
-const SHADOW_OFFSET = 41856;
+const SHADOW_OFFSET = 50048;
 const SHADOW_WORDS = 128;
 const LAYER_ALL = 0xffff;
 
@@ -84,7 +84,7 @@ function materialKindId(kind) {
 }
 
 function specFromBmat(json) {
-  const spec = new Array(32).fill(0);
+  const spec = new Array(64).fill(0);
   spec[0] = materialKindId(json.kind ?? "pbr");
   const baseColor = json.baseColor ?? [1, 1, 1, 1];
   for (let i = 0; i < 4; i++) spec[1 + i] = baseColor[i];
@@ -121,6 +121,15 @@ function specFromBmat(json) {
   for (let i = 0; i < 4; i++) spec[24 + i] = uv[i];
   const rot = json.uvRotationMatrix ?? [1, 0, 0, 1];
   for (let i = 0; i < 4; i++) spec[28 + i] = rot[i];
+  spec[40] = 1;
+  spec[45] = 1.5;
+  spec[46] = 1;
+  spec[47] = 1;
+  spec[48] = 1;
+  spec[49] = 1;
+  if (Array.isArray(json.physical)) {
+    for (let i = 0; i < 25 && i < json.physical.length; i++) spec[32 + i] = json.physical[i];
+  }
   return spec;
 }
 
@@ -153,23 +162,23 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 12);
+  assert.equal(instance.exports.bs_abi_version(), 13);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 12);
-  assert.equal(ex.bs_world_size(), 31621060, "world_size");
+  assert.equal(ex.bs_abi_version(), 13);
+  assert.equal(ex.bs_world_size(), 31653828, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    12, 3, 8, 3,
+    13, 4, 8, 4,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 4, 8388608, 131072,
-    128, 128, 24, 32, 896, 32, 256,
-    9088, 32, 1024, 41856, 128, 4, 16, 2048, 64,
+    128, 128, 24, 32, 896, 64, 256,
+    17280, 32, 1024, 50048, 128, 4, 16, 2048, 64,
   ], 0, "abi info");
 });
 
@@ -241,7 +250,7 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame.length, INSTANCE_OFFSET + 34 * INSTANCE_WORDS);
   const full = engine.buildFrameView(800, 600, 0);
   assert.equal(full.length, FRAME_MAX_WORDS);
-  assert.equal(frame[0], 3, "packet version");
+  assert.equal(frame[0], 4, "packet version");
   assert.equal(frame[1], 34, "instance_count");
   assert.equal(frame[2], 2, "light_count");
   assert.equal(frame[3], 1, "shadow_count");
@@ -270,7 +279,7 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.ok(frame[87] + frame[88] + frame[89] + frame[90] > 0, "shadow hash nonzero");
   for (let i = 91; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
 
-  arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 9088, 34, 41856, 1], 0, "section table");
+  arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 17280, 34, 50048, 1], 0, "section table");
   for (let i = 12; i < 16; i++) {
     assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
     assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
@@ -321,6 +330,10 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
       0, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 0, 1, 1,
     ], 0, `material ${m} v2 fields`);
     arrayNearly(entry.slice(28, 32), [1, 0, 0, 1], 0, `material ${m} uv rotation identity`);
+    arrayNearly(entry.slice(32, 64), [
+      0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1.5, 1, 1,
+      1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ], 0, `material ${m} physical defaults`);
   }
   arrayNearly(frame.slice(MATERIAL_OFFSET, MATERIAL_OFFSET + 7), [0, 0.7, 0.7, 0.7, 1, 0, 0.6], 1e-5, "default material spec");
   arrayNearly(
@@ -779,8 +792,8 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     const demoIdx = engine.materialFind(name);
     assert.equal(demoIdx, i, `demo material index of ${name}`);
     const demoSpec = engine.materialRead(i);
-    assert.equal(demoSpec.length, 32);
-    for (let k = 0; k < 32; k++) {
+    assert.equal(demoSpec.length, 64);
+    for (let k = 0; k < 64; k++) {
       nearly(demoSpec[k], expected[k], 1e-6, `demo ${name} spec[${k}]`);
     }
 
@@ -789,7 +802,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.equal(idx, 0, `import ${name} into empty world`);
     assert.equal(fresh.materialName(idx), parsed.name);
     const spec = fresh.materialRead(idx);
-    for (let k = 0; k < 32; k++) {
+    for (let k = 0; k < 64; k++) {
       nearly(spec[k], expected[k], 1e-6, `imported ${name} spec[${k}]`);
     }
 
@@ -797,7 +810,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.ok(exported && exported.length > 0, `export ${name}`);
     const outJson = JSON.parse(new TextDecoder().decode(exported));
     assert.equal(outJson.format, "bloodstone.material");
-    assert.equal(outJson.version, 3);
+    assert.equal(outJson.version, 4);
     assert.equal(outJson.name, parsed.name);
     assert.deepEqual(outJson.maps, parsed.maps);
     assert.equal(outJson.alphaMode, parsed.alphaMode);
@@ -812,7 +825,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
     assert.equal(idx2, i, `roundtrip index for ${name}`);
     assert.equal(roundtrip.materialName(idx2), parsed.name);
     const spec2 = roundtrip.materialRead(idx2);
-    for (let k = 0; k < 32; k++) {
+    for (let k = 0; k < 64; k++) {
       assert.ok(Object.is(spec2[k], spec[k]), `roundtrip ${name} spec[${k}]: ${spec2[k]} !== ${spec[k]}`);
     }
     sameBits(roundtrip.materialExport(idx2), exported);
@@ -825,7 +838,7 @@ test("10. マテリアル出力と .bmat ファイル群の値一致", async () 
   sameBits(roundtrip.worldState(), before);
   assert.equal(roundtrip.materialCount(), files.length);
 
-  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":4,"name":"x","kind":"pbr"}');
+  const bad = new TextEncoder().encode('{"format":"bloodstone.material","version":5,"name":"x","kind":"pbr"}');
   assert.equal(roundtrip.materialImport(bad), BS_ERR_VERSION);
 
   const legacy = await freshEngine();
@@ -848,7 +861,7 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
   const scratch = engine._alloc(8192, 16);
   const scratch2 = engine._alloc(4096, 16);
   const name65 = engine._alloc(80, 16);
-  const f32Buf = engine._alloc(128, 16);
+  const f32Buf = engine._alloc(256, 16);
   new Uint8Array(ex.memory.buffer, name65, 65).fill(0x41);
 
   const snapshot = () => ({
@@ -935,7 +948,7 @@ test("11. 無効入力のエラーコードと状態の保全", async () => {
 
   // 巨大な名前
   assert.equal(ex.bs_entity_set_name(w, 0, name65, 65), BS_ERR_RANGE);
-  new Float32Array(ex.memory.buffer, f32Buf, 32).set(specFromBmat({
+  new Float32Array(ex.memory.buffer, f32Buf, 64).set(specFromBmat({
     kind: "pbr", baseColor: [1, 1, 1, 1], metallic: 0, roughness: 0.5,
     emissive: [0, 0, 0], emissiveStrength: 0, params: [0, 0, 0, 0],
   }));
