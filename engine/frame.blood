@@ -56,58 +56,101 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
         out[ob + 14] = mut_ls[base + 14]
         out[ob + 15] = mut_ls[base + 15]
         out[ob + 16] = -1.0
-        let wants_shadow = mut_ls[base + 9] != 0.0 && (kind == 0 || kind == 2)
+        let wants_shadow = mut_ls[base + 9] != 0.0 && (kind == 0 || kind == 1 || kind == 2)
         if wants_shadow && mut_shadow_count < FRAME_MAX_SHADOWS {
             let sh = mut_shadow_count
             out[ob + 1] = 1.0
             out[ob + 16] = sh.to_f32()
-            let sb = FRAME_SHADOW_OFFSET + sh * 24u64
-            for j in 0..24u64 { out[sb + j] = 0.0 }
+            let sb = FRAME_SHADOW_OFFSET + sh * 128u64
+            for j in 0..128u64 { out[sb + j] = 0.0 }
             out[sb] = mut_emitted.to_f32()
             out[sb + 1] = SHADOW_TEXEL
             out[sb + 2] = SHADOW_TEXEL
             out[sb + 3] = SHADOW_NORMAL_BIAS
             out[sb + 4] = SHADOW_DEPTH_BIAS
-            let mut_svp = math.Mat4.IDENTITY
-            if kind == 0 {
-                let d = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
-                let focus = math.Vec3.new(0.0, 0.5, 0.0)
-                let light_pos = focus.add(d.scale(30.0))
-                let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
-                if std.f32.abs(d.x) < 0.0001 && std.f32.abs(d.z) < 0.0001 {
-                    mut_up = math.Vec3.new(0.0, 0.0, 1.0)
-                }
-                let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
-                let mut_sp = math.Mat4.IDENTITY
-                if clip_zero_to_one != 0u32 {
-                    mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
-                } else {
-                    mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
-                }
-                mut_svp = math.Mat4.mul(mut_sp, sv)
-            } else {
+            if kind == 1 {
+                out[sb + 5] = 1.0
+                out[sb + 6] = 6.0
                 let lp = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
-                let mut_d = math.Vec3.new(mut_ls[base + 11], mut_ls[base + 12], mut_ls[base + 13]).normalize_or_zero()
-                if mut_d.length_sq() < 1.0e-12 { mut_d = math.Vec3.new(0.0, -1.0, 0.0) }
-                let tgt = lp.add(mut_d.scale(10.0))
-                let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
-                if std.f32.abs(mut_d.y) > 0.999 { mut_up = math.Vec3.new(0.0, 0.0, 1.0) }
-                let sv = math.Mat4.look_at_rh(lp, tgt, mut_up)
                 let mut_range = mut_ls[base + 8]
                 if mut_range < 0.2 { mut_range = 0.2 }
-                let mut_outer = mut_ls[base + 15]
-                if mut_outer < 0.001 { mut_outer = 0.001 }
-                if mut_outer > 1.0 { mut_outer = 1.0 }
-                let fov = 2.0 * std.f32.acos(mut_outer)
-                let mut_sp = math.Mat4.IDENTITY
-                if clip_zero_to_one != 0u32 {
-                    mut_sp = math.Mat4.perspective_rh_zo(fov, 1.0, 0.1, mut_range)
-                } else {
-                    mut_sp = math.Mat4.perspective_rh_no(fov, 1.0, 0.1, mut_range)
+                out[sb + 104] = lp.x
+                out[sb + 105] = lp.y
+                out[sb + 106] = lp.z
+                out[sb + 107] = mut_range
+                let mut_face: u64 = 0
+                while mut_face < 6u64 {
+                    let mut_fd = math.Vec3.new(0.0, 0.0, 0.0)
+                    let mut_fu = math.Vec3.new(0.0, 0.0, 0.0)
+                    if mut_face == 0u64 {
+                        mut_fd = math.Vec3.new(1.0, 0.0, 0.0); mut_fu = math.Vec3.new(0.0, -1.0, 0.0)
+                    } else if mut_face == 1u64 {
+                        mut_fd = math.Vec3.new(-1.0, 0.0, 0.0); mut_fu = math.Vec3.new(0.0, -1.0, 0.0)
+                    } else if mut_face == 2u64 {
+                        mut_fd = math.Vec3.new(0.0, 1.0, 0.0); mut_fu = math.Vec3.new(0.0, 0.0, 1.0)
+                    } else if mut_face == 3u64 {
+                        mut_fd = math.Vec3.new(0.0, -1.0, 0.0); mut_fu = math.Vec3.new(0.0, 0.0, -1.0)
+                    } else if mut_face == 4u64 {
+                        mut_fd = math.Vec3.new(0.0, 0.0, 1.0); mut_fu = math.Vec3.new(0.0, -1.0, 0.0)
+                    } else {
+                        mut_fd = math.Vec3.new(0.0, 0.0, -1.0); mut_fu = math.Vec3.new(0.0, -1.0, 0.0)
+                    }
+                    let tgt = lp.add(mut_fd)
+                    let sv = math.Mat4.look_at_rh(lp, tgt, mut_fu)
+                    let mut_sp = math.Mat4.IDENTITY
+                    if clip_zero_to_one != 0u32 {
+                        mut_sp = math.Mat4.perspective_rh_zo(1.5707963, 1.0, 0.1, mut_range)
+                    } else {
+                        mut_sp = math.Mat4.perspective_rh_no(1.5707963, 1.0, 0.1, mut_range)
+                    }
+                    let fvp = math.Mat4.mul(mut_sp, sv)
+                    mat4_write(fvp, mut out, sb + 8u64 + mut_face * 16u64)
+                    mut_face += 1u64
                 }
-                mut_svp = math.Mat4.mul(mut_sp, sv)
+            } else {
+                out[sb + 5] = 0.0
+                out[sb + 6] = 1.0
+                let mut_svp = math.Mat4.IDENTITY
+                if kind == 0 {
+                    let d = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
+                    let focus = math.Vec3.new(0.0, 0.5, 0.0)
+                    let light_pos = focus.add(d.scale(30.0))
+                    let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
+                    if std.f32.abs(d.x) < 0.0001 && std.f32.abs(d.z) < 0.0001 {
+                        mut_up = math.Vec3.new(0.0, 0.0, 1.0)
+                    }
+                    let sv = math.Mat4.look_at_rh(light_pos, focus, mut_up)
+                    let mut_sp = math.Mat4.IDENTITY
+                    if clip_zero_to_one != 0u32 {
+                        mut_sp = math.Mat4.orthographic_rh_zo(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                    } else {
+                        mut_sp = math.Mat4.orthographic_rh_no(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+                    }
+                    mut_svp = math.Mat4.mul(mut_sp, sv)
+                } else {
+                    let lp = math.Vec3.new(mut_ls[base + 1], mut_ls[base + 2], mut_ls[base + 3])
+                    let mut_d = math.Vec3.new(mut_ls[base + 11], mut_ls[base + 12], mut_ls[base + 13]).normalize_or_zero()
+                    if mut_d.length_sq() < 1.0e-12 { mut_d = math.Vec3.new(0.0, -1.0, 0.0) }
+                    let tgt = lp.add(mut_d.scale(10.0))
+                    let mut_up = math.Vec3.new(0.0, 1.0, 0.0)
+                    if std.f32.abs(mut_d.y) > 0.999 { mut_up = math.Vec3.new(0.0, 0.0, 1.0) }
+                    let sv = math.Mat4.look_at_rh(lp, tgt, mut_up)
+                    let mut_range = mut_ls[base + 8]
+                    if mut_range < 0.2 { mut_range = 0.2 }
+                    let mut_outer = mut_ls[base + 15]
+                    if mut_outer < 0.001 { mut_outer = 0.001 }
+                    if mut_outer > 1.0 { mut_outer = 1.0 }
+                    let fov = 2.0 * std.f32.acos(mut_outer)
+                    let mut_sp = math.Mat4.IDENTITY
+                    if clip_zero_to_one != 0u32 {
+                        mut_sp = math.Mat4.perspective_rh_zo(fov, 1.0, 0.1, mut_range)
+                    } else {
+                        mut_sp = math.Mat4.perspective_rh_no(fov, 1.0, 0.1, mut_range)
+                    }
+                    mut_svp = math.Mat4.mul(mut_sp, sv)
+                }
+                mat4_write(mut_svp, mut out, sb + 8u64)
             }
-            mat4_write(mut_svp, mut out, sb + 8u64)
             mut_shadow_count += 1
         }
         mut_emitted += 1
@@ -303,10 +346,10 @@ priv fn frame_write_shadow_hash(w: World, mut out: [f32]) {
     mut_h2 = fnv_word(mut_h2, sc.to_u32())
     let mut_s: u64 = 0
     while mut_s < sc {
-        let sb = FRAME_SHADOW_OFFSET + mut_s * 24u64
+        let sb = FRAME_SHADOW_OFFSET + mut_s * 128u64
         let mut_j: u64 = 0
-        while mut_j < 24u64 {
-            if mut_j == 5u64 || mut_j == 6u64 || mut_j == 7u64 { mut_j += 1u64; continue }
+        while mut_j < 108u64 {
+            if mut_j == 7u64 { mut_j += 1u64; continue }
             mut_h1 = fnv_f32(mut_h1, out[sb + mut_j])
             mut_h2 = fnv_f32(mut_h2, out[sb + mut_j] + 1.0)
             mut_j += 1u64

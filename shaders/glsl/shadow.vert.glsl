@@ -61,6 +61,7 @@ uniform mat4 u_model;
 uniform mat4 u_light_view_proj;
 uniform vec4 u_uv_transform;
 uniform vec4 u_uv_rotation;
+uniform int u_face;
 
 out vec2 v_uv;
 

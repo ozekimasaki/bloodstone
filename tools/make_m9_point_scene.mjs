@@ -1,0 +1,36 @@
+// Point-light cube shadow parity scene (M9a).
+import fs from "node:fs";
+import { Engine } from "../web/wasm.js";
+const bytes = fs.readFileSync(new URL("../dist/bloodstone.wasm", import.meta.url));
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("sceneDefault", engine.sceneDefault());
+const mat = Math.max(0, engine.materialFind("default"));
+const boxMesh = engine.meshAddPrimitive(1, 0, 0, "m9-box");
+const sphMesh = engine.meshAddPrimitive(2, 0, 0, "m9-sphere");
+const b1 = engine.entityAdd(boxMesh, mat);
+fail("b1", b1);
+fail("b1T", engine.entitySetTransform(b1, new Float32Array([0, 0.6, 0, 0, 0, 0, 1, 1, 1, 1])));
+fail("b1F", engine.entitySetFlags(b1, true, true));
+const b2 = engine.entityAdd(boxMesh, mat);
+fail("b2", b2);
+fail("b2T", engine.entitySetTransform(b2, new Float32Array([2, 0.5, 1.2, 0, 0, 0, 1, 0.8, 0.8, 0.8])));
+fail("b2F", engine.entitySetFlags(b2, true, true));
+const sph = engine.entityAdd(sphMesh, mat);
+fail("sph", sph);
+fail("sphT", engine.entitySetTransform(sph, new Float32Array([-1.8, 0.6, -1.2, 0, 0, 0, 1, 0.9, 0.9, 0.9])));
+fail("sphF", engine.entitySetFlags(sph, true, true));
+const point = new Float32Array(24);
+point[0] = 1;
+point[1] = 0.5; point[2] = 3.2; point[3] = 0.5;
+point[4] = 1.0; point[5] = 0.95; point[6] = 0.88;
+point[7] = 34.0;
+point[8] = 13.0;
+point[9] = 1.0;
+fail("point", engine.lightAdd(point));
+engine.setPaused(true);
+const scene = engine.sceneSave();
+fs.writeFileSync(new URL("../tests/fixtures/out/parity_m9point.bscene", import.meta.url), scene);
+console.log(`parity_m9point.bscene bytes=${scene.length} entities=${engine.entityCount()} lights=${engine.lightCount()}`);

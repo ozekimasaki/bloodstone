@@ -80,6 +80,8 @@ typedef void (*PFNGLVERTEXATTRIBIPOINTERPROC)(GLuint, GLint, GLenum, GLsizei, co
 typedef void (*PFNGLGENTEXTURESPROC)(GLsizei, GLuint *);
 typedef void (*PFNGLBINDTEXTUREPROC)(GLenum, GLuint);
 typedef void (*PFNGLTEXIMAGE2DPROC)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+typedef void (*PFNGLTEXIMAGE3DPROC)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+typedef void (*PFNGLFRAMEBUFFERTEXTURELAYERPROC)(GLenum, GLenum, GLuint, GLint, GLint);
 typedef void (*PFNGLTEXSUBIMAGE2DPROC)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
 typedef void (*PFNGLTEXPARAMETERIPROC)(GLenum, GLenum, GLint);
 typedef void (*PFNGLDELETETEXTURESPROC)(GLsizei, const GLuint *);
@@ -164,6 +166,8 @@ typedef void (*PFNGLFINISHPROC)(void);
     X(PFNGLGENTEXTURESPROC, glGenTextures) \
     X(PFNGLBINDTEXTUREPROC, glBindTexture) \
     X(PFNGLTEXIMAGE2DPROC, glTexImage2D) \
+    X(PFNGLTEXIMAGE3DPROC, glTexImage3D) \
+    X(PFNGLFRAMEBUFFERTEXTURELAYERPROC, glFramebufferTextureLayer) \
     X(PFNGLTEXSUBIMAGE2DPROC, glTexSubImage2D) \
     X(PFNGLTEXPARAMETERIPROC, glTexParameteri) \
     X(PFNGLDELETETEXTURESPROC, glDeleteTextures) \
@@ -232,10 +236,13 @@ enum {
     GL_LINK_STATUS = 0x8B82,
     GL_INFO_LOG_LENGTH = 0x8B84,
     GL_TEXTURE_2D = 0x0DE1,
+    GL_TEXTURE_2D_ARRAY = 0x8C1A,
     GL_TEXTURE_CUBE_MAP = 0x8513,
     GL_TEXTURE_CUBE_MAP_POSITIVE_X = 0x8515,
     GL_TEXTURE0 = 0x84C0,
     GL_TEXTURE1 = 0x84C1,
+    GL_TEXTURE11 = 0x84CB,
+    GL_TEXTURE12 = 0x84CC,
     GL_TEXTURE_MIN_FILTER = 0x2801,
     GL_TEXTURE_MAG_FILTER = 0x2800,
     GL_TEXTURE_WRAP_S = 0x2802,

@@ -19,11 +19,13 @@ enum {
     BS_FRAME_INSTANCE_STRIDE = 32,
     BS_FRAME_MAX_INSTANCES = 1024,
     BS_FRAME_SHADOW_OFFSET = 41856,
-    BS_FRAME_SHADOW_STRIDE = 24,
-    BS_FRAME_MAX_SHADOWS = 2,
+    BS_FRAME_SHADOW_STRIDE = 128,
+    BS_FRAME_MAX_SHADOWS = 4,
     BS_FRAME_SECTION_COUNT = 16,
     BS_FRAME_MAX_WORDS = 131072,
     BS_SHADOW_SIZE = 2048,
+    BS_POINT_SHADOW_SIZE = 1024,
+    BS_SHADOW_FACES = 6,
 };
 
 // ヘッダの語番号（SPEC 6.5.1）
@@ -74,20 +76,20 @@ enum {
 };
 
 enum {
-    BS_FRAME_BATCH_OFFSET = 41904,
+    BS_FRAME_BATCH_OFFSET = 42368,
     BS_FRAME_BATCH_WORDS = 5,
-    BS_FRAME_BATCH_MATRIX_OFFSET = 42240,
-    BS_FRAME_SPRITE_OFFSET = 58624,
+    BS_FRAME_BATCH_MATRIX_OFFSET = 42704,
+    BS_FRAME_SPRITE_OFFSET = 59088,
     BS_FRAME_SPRITE_WORDS = 10,
-    BS_FRAME_POINT_OFFSET = 68864,
+    BS_FRAME_POINT_OFFSET = 69328,
     BS_FRAME_POINT_WORDS = 5,
-    BS_FRAME_LINE_OFFSET = 89344,
+    BS_FRAME_LINE_OFFSET = 89808,
     BS_FRAME_LINE_WORDS = 4,
-    BS_FRAME_RT_OFFSET = 122112,
+    BS_FRAME_RT_OFFSET = 122576,
     BS_FRAME_RT_WORDS = 8,
-    BS_FRAME_POST_OFFSET = 122144,
+    BS_FRAME_POST_OFFSET = 122608,
     BS_FRAME_POST_WORDS = 8,
-    BS_FRAME_CAMTARGET_OFFSET = 122208,
+    BS_FRAME_CAMTARGET_OFFSET = 122672,
     BS_FRAME_CAMTARGET_WORDS = 2,
     BS_MAX_BATCHES = 64,
     BS_MAX_BATCH_INSTANCES = 1024,
@@ -188,7 +190,13 @@ enum {
     BS_SHADOW_TEXEL_Y = 2,
     BS_SHADOW_NORMAL_BIAS = 3,
     BS_SHADOW_DEPTH_BIAS = 4,
+    BS_SHADOW_TYPE = 5,
+    BS_SHADOW_FACE_COUNT = 6,
     BS_SHADOW_VIEW_PROJ = 8,
+    BS_SHADOW_POS_X = 104,
+    BS_SHADOW_POS_Y = 105,
+    BS_SHADOW_POS_Z = 106,
+    BS_SHADOW_RANGE = 107,
 };
 
 // ユニフォーム構造体。shaders/msl/shaders.metal の同名構造体とバイト配置を一致させる。
@@ -265,15 +273,16 @@ typedef struct {
     simd_float4 u_ambient_ground_t;       // xyz: 半球光グラウンド色
     simd_float4 u_ambient_intensity_t;    // x: 半球光強度
     simd_float4 u_shadow_info_t;          // x: シャドウ数, y: 表示モード
-    simd_float4 u_shadow_texel_t[2];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
-    simd_float4 u_shadow_vp_t[2][4];      // [スロット][列]
+    simd_float4 u_shadow_texel_t[4];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
+    simd_float4 u_shadow_vp_t[4][6][4];   // [スロット][face][列]
+    simd_float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point), yzw: 光源位置
     simd_float4 u_dir_count_t;            // x: 平行光数
     simd_float4 u_dir_direction_t[4];     // xyz: 向き（光源へ）, w: シャドウスロット + 1（0 = なし）
     simd_float4 u_dir_color_t[4];         // xyz: 色, w: 強度
     simd_float4 u_point_count_t;          // x: 点ライト数
     simd_float4 u_point_pos_t[8];         // xyz: 位置
     simd_float4 u_point_color_t[8];       // xyz: 色, w: 強度
-    simd_float4 u_point_range_t[8];       // x: 到達距離
+    simd_float4 u_point_range_t[8];       // x: 到達距離, y: シャドウスロット + 1（0 = なし）
     simd_float4 u_spot_count_t;           // x: スポットライト数
     simd_float4 u_spot_pos_t[8];          // xyz: 位置
     simd_float4 u_spot_dir_t[8];          // xyz: 向き, w: シャドウスロット + 1（0 = なし）
@@ -302,7 +311,7 @@ _Static_assert(sizeof(ShadowFragmentUniforms) == 16, "ShadowFragmentUniforms siz
 _Static_assert(sizeof(LineVertexUniforms) == 64, "LineVertexUniforms size mismatch");
 _Static_assert(sizeof(LineFragmentUniforms) == 16, "LineFragmentUniforms size mismatch");
 _Static_assert(sizeof(SkyFragmentUniforms) == 112, "SkyFragmentUniforms size mismatch");
-_Static_assert(sizeof(MainFrameUniforms) == 1472, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 2976, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 _Static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");
 _Static_assert(sizeof(PointUniforms) == 96, "PointUniforms size mismatch");

@@ -2,6 +2,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 precision highp samplerCube;
+precision highp sampler2DArray;
 
 in vec3 v_world_pos;
 in vec3 v_normal_world;
@@ -43,10 +44,13 @@ uniform vec3 u_ambient_ground;
 uniform float u_ambient_intensity;
 
 uniform int u_shadow_count;
-uniform mat4 u_shadow_vp[2];
-uniform vec4 u_shadow_texel[2];
-uniform sampler2D u_shadow_map0;
-uniform sampler2D u_shadow_map1;
+uniform mat4 u_shadow_vp[24];
+uniform vec4 u_shadow_texel[4];
+uniform vec4 u_shadow_meta[4];
+uniform sampler2DArray u_shadow_map0;
+uniform sampler2DArray u_shadow_map1;
+uniform sampler2DArray u_shadow_map2;
+uniform sampler2DArray u_shadow_map3;
 
 uniform int u_dir_count;
 uniform vec3 u_dir_direction[4];
@@ -59,6 +63,7 @@ uniform vec3 u_point_pos[8];
 uniform vec3 u_point_color[8];
 uniform float u_point_intensity[8];
 uniform float u_point_range[8];
+uniform int u_point_shadow[8];
 
 uniform int u_spot_count;
 uniform vec3 u_spot_pos[8];
@@ -136,11 +141,18 @@ vec3 apply_fog(vec3 color, vec3 world_pos) {
     return color;
 }
 
+float sample_shadow(int slot, vec2 uv, float layer) {
+    if (slot == 0) { return texture(u_shadow_map0, vec3(uv, layer)).r; }
+    if (slot == 1) { return texture(u_shadow_map1, vec3(uv, layer)).r; }
+    if (slot == 2) { return texture(u_shadow_map2, vec3(uv, layer)).r; }
+    return texture(u_shadow_map3, vec3(uv, layer)).r;
+}
+
 float eval_shadow(int slot, vec3 world_pos, vec3 N) {
-    if (slot < 0 || slot >= u_shadow_count || slot >= 2) {
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
         return 1.0;
     }
-    mat4 svp = u_shadow_vp[slot];
+    mat4 svp = u_shadow_vp[slot * 6];
     vec4 texel = u_shadow_texel[slot];
     vec4 sp = svp * vec4(world_pos + N * texel.z, 1.0);
     vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
@@ -151,7 +163,39 @@ float eval_shadow(int slot, vec3 world_pos, vec3 N) {
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
             vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * texel.xy;
-            float stored = slot == 0 ? texture(u_shadow_map0, sample_uv).r : texture(u_shadow_map1, sample_uv).r;
+            float stored = sample_shadow(slot, sample_uv, 0.0);
+            sum += (stored + texel.w < uvz.z) ? 0.0 : 1.0;
+        }
+    }
+    return sum / 9.0;
+}
+
+float eval_point_shadow(int slot, vec3 world_pos, vec3 N, vec3 light_pos) {
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
+        return 1.0;
+    }
+    vec4 texel = u_shadow_texel[slot];
+    vec3 d = world_pos - light_pos;
+    vec3 ad = abs(d);
+    int face;
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        face = d.x > 0.0 ? 0 : 1;
+    } else if (ad.y >= ad.z) {
+        face = d.y > 0.0 ? 2 : 3;
+    } else {
+        face = d.z > 0.0 ? 4 : 5;
+    }
+    mat4 svp = u_shadow_vp[slot * 6 + face];
+    vec4 sp = svp * vec4(world_pos + N * texel.z, 1.0);
+    vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;
+    if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+        return 1.0;
+    }
+    float sum = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            vec2 sample_uv = uvz.xy + vec2(float(dx), float(dy)) * texel.xy;
+            float stored = sample_shadow(slot, sample_uv, float(face));
             sum += (stored + texel.w < uvz.z) ? 0.0 : 1.0;
         }
     }
@@ -209,7 +253,8 @@ vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color,
             continue;
         }
         vec3 H = half_vector(L, V, N);
-        vec3 radiance = u_point_color[i] * u_point_intensity[i] * atten;
+        float sh = eval_point_shadow(u_point_shadow[i], world_pos, N, u_point_pos[i]);
+        vec3 radiance = u_point_color[i] * u_point_intensity[i] * atten * sh;
         sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
     }
     return sum;
@@ -349,7 +394,11 @@ void main() {
     if (u_view_mode == 3) {
         float s0 = 1.0;
         if (u_shadow_count > 0) {
-            s0 = eval_shadow(0, world_pos, N);
+            if (u_shadow_meta[0].x > 0.5) {
+                s0 = eval_point_shadow(0, world_pos, N, u_shadow_meta[0].yzw);
+            } else {
+                s0 = eval_shadow(0, world_pos, N);
+            }
         }
         frag_color = vec4(vec3(s0), 1.0);
         return;

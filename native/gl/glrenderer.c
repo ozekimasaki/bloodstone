@@ -77,6 +77,9 @@ typedef struct {
     GLint shadow_texel;
     GLint shadow_map0;
     GLint shadow_map1;
+    GLint shadow_map2;
+    GLint shadow_map3;
+    GLint shadow_meta;
     GLint dir_count;
     GLint dir_direction;
     GLint dir_color;
@@ -87,6 +90,7 @@ typedef struct {
     GLint point_color;
     GLint point_intensity;
     GLint point_range;
+    GLint point_shadow;
     GLint spot_count;
     GLint spot_pos;
     GLint spot_dir;
@@ -192,6 +196,8 @@ struct BsGlRenderer {
 
     GLuint shadow_tex[BSG_FRAME_MAX_SHADOWS];
     GLuint shadow_fbo[BSG_FRAME_MAX_SHADOWS];
+    int shadow_alloc_size[BSG_FRAME_MAX_SHADOWS];
+    int shadow_alloc_layers[BSG_FRAME_MAX_SHADOWS];
 
     GLuint target_fbo;
     GLuint target_tex;
@@ -484,6 +490,9 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->shadow_texel = uloc(prog, "u_shadow_texel");
     m->shadow_map0 = uloc(prog, "u_shadow_map0");
     m->shadow_map1 = uloc(prog, "u_shadow_map1");
+    m->shadow_map2 = uloc(prog, "u_shadow_map2");
+    m->shadow_map3 = uloc(prog, "u_shadow_map3");
+    m->shadow_meta = uloc(prog, "u_shadow_meta");
     m->dir_count = uloc(prog, "u_dir_count");
     m->dir_direction = uloc(prog, "u_dir_direction");
     m->dir_color = uloc(prog, "u_dir_color");
@@ -494,6 +503,7 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->point_color = uloc(prog, "u_point_color");
     m->point_intensity = uloc(prog, "u_point_intensity");
     m->point_range = uloc(prog, "u_point_range");
+    m->point_shadow = uloc(prog, "u_point_shadow");
     m->spot_count = uloc(prog, "u_spot_count");
     m->spot_pos = uloc(prog, "u_spot_pos");
     m->spot_dir = uloc(prog, "u_spot_dir");
@@ -541,6 +551,37 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->morph_weights = uloc(prog, "u_morph_weights");
     m->palette = uloc(prog, "u_palette");
     m->morph_tex = uloc(prog, "u_morph_tex");
+}
+
+static void bsg_ensure_shadow_slot(BsGlRenderer *r, int s, int type) {
+    int size = type == 1 ? BSG_POINT_SHADOW_SIZE : BSG_SHADOW_SIZE;
+    int layers = type == 1 ? BSG_SHADOW_FACES : 1;
+    if (r->shadow_tex[s] && r->shadow_alloc_size[s] == size && r->shadow_alloc_layers[s] == layers) {
+        return;
+    }
+    if (r->shadow_tex[s]) {
+        glDeleteTextures(1, &r->shadow_tex[s]);
+        glDeleteFramebuffers(1, &r->shadow_fbo[s]);
+    }
+    glGenTextures(1, &r->shadow_tex[s]);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[s]);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, size, size, layers, 0,
+                 GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    glGenFramebuffers(1, &r->shadow_fbo[s]);
+    glBindFramebuffer(GL_FRAMEBUFFER, r->shadow_fbo[s]);
+    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, r->shadow_tex[s], 0, 0);
+    const GLenum none_attachments[1] = { GL_NONE };
+    glDrawBuffers(1, none_attachments);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    r->shadow_alloc_size[s] = size;
+    r->shadow_alloc_layers[s] = layers;
+    r->shadow_cache_valid = 0;
 }
 
 int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err_cap) {
@@ -699,32 +740,12 @@ int bsg_renderer_create(BsGlRenderer **out, int *err_code, char *err, size_t err
     glBindVertexArray(0);
 
     for (int s = 0; s < BSG_FRAME_MAX_SHADOWS; s++) {
-        glGenTextures(1, &r->shadow_tex[s]);
-        glBindTexture(GL_TEXTURE_2D, r->shadow_tex[s]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, BSG_SHADOW_SIZE, BSG_SHADOW_SIZE, 0,
-                     GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-        glGenFramebuffers(1, &r->shadow_fbo[s]);
-        glBindFramebuffer(GL_FRAMEBUFFER, r->shadow_fbo[s]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, r->shadow_tex[s], 0);
-        {
-            const GLenum none_attachments[1] = { GL_NONE };
-            glDrawBuffers(1, none_attachments);
-        }
-        glReadBuffer(GL_NONE);
-        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (status != GL_FRAMEBUFFER_COMPLETE) {
-            *err_code = BSG_ERR_GL;
-            snprintf(err, err_cap, "Could not create the shadow framebuffer %d (0x%x)", s, (unsigned)status);
-            bsg_renderer_destroy(r);
-            return -1;
-        }
+        r->shadow_tex[s] = 0;
+        r->shadow_fbo[s] = 0;
+        r->shadow_alloc_size[s] = 0;
+        r->shadow_alloc_layers[s] = 0;
     }
+    bsg_ensure_shadow_slot(r, 0, 0);
 
     r->meshes_valid = 0;
     r->mesh_revision = 0;
@@ -1634,23 +1655,34 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
     glUniform3f(u->ambient_ground, frame[14], frame[15], frame[16]);
     glUniform1f(u->ambient_intensity, frame[17]);
     glUniform1i(u->shadow_count, shadow_count);
-    float vp[BSG_FRAME_MAX_SHADOWS * 16];
+    float vp[BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES * 16];
     float texel[BSG_FRAME_MAX_SHADOWS * 4];
+    float meta[BSG_FRAME_MAX_SHADOWS * 4];
     memset(vp, 0, sizeof(vp));
     memset(texel, 0, sizeof(texel));
+    memset(meta, 0, sizeof(meta));
     for (int s = 0; s < shadow_count; s++) {
         int soff = shadow_base + s * BSG_FRAME_SHADOW_STRIDE;
         for (int k = 0; k < 4; k++) texel[s * 4 + k] = frame[soff + 1 + k];
-        for (int k = 0; k < 16; k++) vp[s * 16 + k] = frame[soff + 8 + k];
+        int stype = (int)frame[soff + BSG_SHADOW_TYPE];
+        meta[s * 4 + 0] = (float)stype;
+        meta[s * 4 + 1] = frame[soff + BSG_SHADOW_POS_X];
+        meta[s * 4 + 2] = frame[soff + BSG_SHADOW_POS_Y];
+        meta[s * 4 + 3] = frame[soff + BSG_SHADOW_POS_Z];
+        int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+        for (int f = 0; f < faces; f++) {
+            for (int k = 0; k < 16; k++) vp[(s * BSG_SHADOW_FACES + f) * 16 + k] = frame[soff + 8 + f * 16 + k];
+        }
     }
-    glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS, GL_FALSE, vp);
+    glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES, GL_FALSE, vp);
     glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, texel);
+    glUniform4fv(u->shadow_meta, BSG_FRAME_MAX_SHADOWS, meta);
     float dir_dir[12], dir_col[12], dir_int[4]; int dir_sh[4];
-    float pt_pos[24], pt_col[24], pt_int[8], pt_range[8];
+    float pt_pos[24], pt_col[24], pt_int[8], pt_range[8]; int pt_sh[8];
     float sp_pos[24], sp_dir[24], sp_col[24], sp_int[8], sp_range[8], sp_inner[8], sp_outer[8]; int sp_sh[8];
     float hm_sky[6], hm_ground[6], hm_int[2];
     memset(dir_dir, 0, sizeof(dir_dir)); memset(dir_col, 0, sizeof(dir_col)); memset(dir_int, 0, sizeof(dir_int)); memset(dir_sh, 0, sizeof(dir_sh));
-    memset(pt_pos, 0, sizeof(pt_pos)); memset(pt_col, 0, sizeof(pt_col)); memset(pt_int, 0, sizeof(pt_int)); memset(pt_range, 0, sizeof(pt_range));
+    memset(pt_pos, 0, sizeof(pt_pos)); memset(pt_col, 0, sizeof(pt_col)); memset(pt_int, 0, sizeof(pt_int)); memset(pt_range, 0, sizeof(pt_range)); memset(pt_sh, 0, sizeof(pt_sh));
     memset(sp_pos, 0, sizeof(sp_pos)); memset(sp_dir, 0, sizeof(sp_dir)); memset(sp_col, 0, sizeof(sp_col)); memset(sp_int, 0, sizeof(sp_int));
     memset(sp_range, 0, sizeof(sp_range)); memset(sp_inner, 0, sizeof(sp_inner)); memset(sp_outer, 0, sizeof(sp_outer)); memset(sp_sh, 0, sizeof(sp_sh));
     memset(hm_sky, 0, sizeof(hm_sky)); memset(hm_ground, 0, sizeof(hm_ground)); memset(hm_int, 0, sizeof(hm_int));
@@ -1666,7 +1698,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
         } else if (kind == 1 && pn < 8) {
             int k = pn++;
             for (int j = 0; j < 3; j++) { pt_pos[k * 3 + j] = frame[off + 3 + j]; pt_col[k * 3 + j] = frame[off + 9 + j]; }
-            pt_int[k] = frame[off + 12]; pt_range[k] = frame[off + 13];
+            pt_int[k] = frame[off + 12]; pt_range[k] = frame[off + 13]; pt_sh[k] = slot;
         } else if (kind == 2 && sn < 8) {
             int k = sn++;
             for (int j = 0; j < 3; j++) { sp_pos[k * 3 + j] = frame[off + 3 + j]; sp_dir[k * 3 + j] = frame[off + 6 + j]; sp_col[k * 3 + j] = frame[off + 9 + j]; }
@@ -1687,6 +1719,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
     glUniform3fv(u->point_color, 8, pt_col);
     glUniform1fv(u->point_intensity, 8, pt_int);
     glUniform1fv(u->point_range, 8, pt_range);
+    glUniform1iv(u->point_shadow, 8, pt_sh);
     glUniform1i(u->spot_count, sn);
     glUniform3fv(u->spot_pos, 8, sp_pos);
     glUniform3fv(u->spot_dir, 8, sp_dir);
@@ -1772,6 +1805,8 @@ static void draw_batches_gl(BsGlRenderer *r, const float *frame, int mat_base, i
     glUniformMatrix4fv(r->u_batch.view_proj, 1, GL_FALSE, frame + BSG_HDR_VIEW_PROJ);
     glUniform1i(r->u_batch.shadow_map0, 0);
     glUniform1i(r->u_batch.shadow_map1, 1);
+    glUniform1i(r->u_batch.shadow_map2, 11);
+    glUniform1i(r->u_batch.shadow_map3, 12);
     glUniform1i(r->u_batch.env_map, 2);
     glUniform1i(r->u_batch.brdf_lut, 3);
     glUniform1i(r->u_batch.albedo_map, 4);
@@ -1968,6 +2003,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     int dir_shadow[4];
     int dir_n = 0;
     float pt_pos[8 * 3], pt_col[8 * 3], pt_int[8], pt_range[8];
+    int pt_shadow[8];
     int pt_n = 0;
     float sp_pos[8 * 3], sp_dir[8 * 3], sp_col[8 * 3], sp_int[8], sp_range[8], sp_inner[8], sp_outer[8];
     int sp_shadow[8];
@@ -1982,6 +2018,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     memset(pt_col, 0, sizeof(pt_col));
     memset(pt_int, 0, sizeof(pt_int));
     memset(pt_range, 0, sizeof(pt_range));
+    memset(pt_shadow, 0, sizeof(pt_shadow));
     memset(sp_pos, 0, sizeof(sp_pos));
     memset(sp_dir, 0, sizeof(sp_dir));
     memset(sp_col, 0, sizeof(sp_col));
@@ -2013,6 +2050,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             }
             pt_int[pt_n] = frame[off + BSG_LIGHT_INTENSITY];
             pt_range[pt_n] = frame[off + BSG_LIGHT_RANGE];
+            pt_shadow[pt_n] = (int)frame[off + BSG_LIGHT_SHADOW_SLOT];
             pt_n++;
         } else if (kind == BSG_LIGHT_KIND_SPOT) {
             if (sp_n >= 8) continue;
@@ -2038,19 +2076,32 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
-    float shadow_vp[BSG_FRAME_MAX_SHADOWS * 16];
+    float shadow_vp[BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES * 16];
     float shadow_texel[BSG_FRAME_MAX_SHADOWS * 4];
+    float shadow_meta[BSG_FRAME_MAX_SHADOWS * 4];
+    int shadow_type[BSG_FRAME_MAX_SHADOWS];
     memset(shadow_vp, 0, sizeof(shadow_vp));
     memset(shadow_texel, 0, sizeof(shadow_texel));
+    memset(shadow_meta, 0, sizeof(shadow_meta));
     for (int s = 0; s < shadow_count; s++) {
         int soff = shadow_base + s * BSG_FRAME_SHADOW_STRIDE;
         shadow_texel[s * 4 + 0] = frame[soff + BSG_SHADOW_TEXEL_X];
         shadow_texel[s * 4 + 1] = frame[soff + BSG_SHADOW_TEXEL_Y];
         shadow_texel[s * 4 + 2] = frame[soff + BSG_SHADOW_NORMAL_BIAS];
         shadow_texel[s * 4 + 3] = frame[soff + BSG_SHADOW_DEPTH_BIAS];
-        for (int k = 0; k < 16; k++) {
-            shadow_vp[s * 16 + k] = frame[soff + BSG_SHADOW_VIEW_PROJ + k];
+        int stype = (int)frame[soff + BSG_SHADOW_TYPE];
+        shadow_type[s] = stype;
+        shadow_meta[s * 4 + 0] = (float)stype;
+        shadow_meta[s * 4 + 1] = frame[soff + BSG_SHADOW_POS_X];
+        shadow_meta[s * 4 + 2] = frame[soff + BSG_SHADOW_POS_Y];
+        shadow_meta[s * 4 + 3] = frame[soff + BSG_SHADOW_POS_Z];
+        int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+        for (int f = 0; f < faces; f++) {
+            for (int k = 0; k < 16; k++) {
+                shadow_vp[(s * BSG_SHADOW_FACES + f) * 16 + k] = frame[soff + BSG_SHADOW_VIEW_PROJ + f * 16 + k];
+            }
         }
+        bsg_ensure_shadow_slot(r, s, stype);
     }
 
     glDisable(GL_SCISSOR_TEST);
@@ -2067,17 +2118,22 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         } else {
             r->shadow_passes++;
             for (int s = 0; s < shadow_count; s++) {
+                int stype = shadow_type[s];
+                int faces = stype == 1 ? BSG_SHADOW_FACES : 1;
+                int ssize = stype == 1 ? BSG_POINT_SHADOW_SIZE : BSG_SHADOW_SIZE;
                 glBindFramebuffer(GL_FRAMEBUFFER, r->shadow_fbo[s]);
-                glViewport(0, 0, BSG_SHADOW_SIZE, BSG_SHADOW_SIZE);
+                glViewport(0, 0, ssize, ssize);
                 glEnable(GL_DEPTH_TEST);
                 glDepthFunc(GL_LESS);
                 glDepthMask(GL_TRUE);
                 glClearDepth(1.0);
-                glClear(GL_DEPTH_BUFFER_BIT);
                 glEnable(GL_POLYGON_OFFSET_FILL);
                 glPolygonOffset(1.5f, 2.0f);
+                for (int f = 0; f < faces; f++) {
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, r->shadow_tex[s], 0, f);
+                glClear(GL_DEPTH_BUFFER_BIT);
                 glUseProgram(r->prog_shadow);
-                glUniformMatrix4fv(r->u_shadow.light_view_proj, 1, GL_FALSE, shadow_vp + s * 16);
+                glUniformMatrix4fv(r->u_shadow.light_view_proj, 1, GL_FALSE, shadow_vp + (s * BSG_SHADOW_FACES + f) * 16);
                 glUniform1i(r->u_shadow.albedo_map, 2);
                 bind_2d(r, 2, r->white_tex);
                 GLuint bound_vao = 0;
@@ -2161,9 +2217,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                         if (aid > 0 && aid < MAX_TEXTURES && r->tex[aid]) balbedo = r->tex[aid];
                     }
                     bind_2d(r, 2, balbedo);
-                    glUniformMatrix4fv(r->u_shadow_batch.light_view_proj, 1, GL_FALSE, shadow_vp + s * 16);
+                    glUniformMatrix4fv(r->u_shadow_batch.light_view_proj, 1, GL_FALSE, shadow_vp + (s * BSG_SHADOW_FACES + f) * 16);
                     glBindVertexArray(bvao);
                     glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)r->meshes[bm].index_count, GL_UNSIGNED_INT, (const void *)0, (GLsizei)r->batch_count_arr[bi]);
+                }
                 }
                 glDisable(GL_POLYGON_OFFSET_FILL);
             }
@@ -2218,14 +2275,21 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 frame[BSG_HDR_AMBIENT_GROUND + 2]);
     glUniform1f(u->ambient_intensity, frame[BSG_HDR_AMBIENT_INTENSITY]);
     glUniform1i(u->shadow_count, shadow_count);
-    glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS, GL_FALSE, shadow_vp);
+    glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES, GL_FALSE, shadow_vp);
     glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, shadow_texel);
+    glUniform4fv(u->shadow_meta, BSG_FRAME_MAX_SHADOWS, shadow_meta);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, r->shadow_tex[0]);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[0]);
     glUniform1i(u->shadow_map0, 0);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, r->shadow_tex[1]);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[1] ? r->shadow_tex[1] : r->shadow_tex[0]);
     glUniform1i(u->shadow_map1, 1);
+    glActiveTexture(GL_TEXTURE11);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[2] ? r->shadow_tex[2] : r->shadow_tex[0]);
+    glUniform1i(u->shadow_map2, 11);
+    glActiveTexture(GL_TEXTURE12);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->shadow_tex[3] ? r->shadow_tex[3] : r->shadow_tex[0]);
+    glUniform1i(u->shadow_map3, 12);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(u->dir_count, dir_n);
     if (dir_n > 0) {
@@ -2240,6 +2304,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         glUniform3fv(u->point_color, pt_n, pt_col);
         glUniform1fv(u->point_intensity, pt_n, pt_int);
         glUniform1fv(u->point_range, pt_n, pt_range);
+        glUniform1iv(u->point_shadow, pt_n, pt_shadow);
     }
     glUniform1i(u->spot_count, sp_n);
     if (sp_n > 0) {

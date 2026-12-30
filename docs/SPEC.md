@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 11, frame packet version 2, scene format version 8, material format version 3
+Target version: Bloodstone 0.1.0, ABI version 12, frame packet version 3, scene format version 8, material format version 3
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -300,7 +300,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `MAX_LIGHTS` | 32 | Number of light slots (directional 4, point 8, spot 8, hemisphere 2; up to 22 total). |
 | `MAX_NAME_BYTES` | 64 | UTF-8 byte-length limit for entity, mesh, and material names. |
 | `MAX_CAMERAS` | 8 | Number of camera-pool slots. |
-| `MAX_SHADOWS` | 2 | Number of shadow slots (up to 2 shadow-casting directional/spot lights). |
+| `MAX_SHADOWS` | 4 | Number of shadow slots (up to 4 shadow-casting directional/point/spot lights; point uses a 6-face cube atlas). |
 | `MAX_SCENE_BYTES` | 8388608 | Limit for the `.bscene` save buffer and load input (8 MiB). |
 | `MAX_INSTANCERS` | 64 | Number of instancers. |
 | `MAX_BATCH_INSTANCES` | 1024 | Total instances in the instancer matrix pool. |
@@ -756,7 +756,7 @@ The 24 words of `bs_light_read`:
 | 15 | outerCos (spot; else 0) |
 | 16..23 | Reserved. 0 |
 
-Per-kind limits are directional 4, point 8, spot 8, hemisphere 2 (up to 22 total, 32 slots). Output to the frame packet is limited to lights whose layer mask AND the camera's layer mask is non-zero (6.5.2). Only directional and spot can cast shadows, up to `MAX_SHADOWS` (2) in emission order. Pulse applies only to point lights; `pulse_apply` computes intensity from `time`.
+Per-kind limits are directional 4, point 8, spot 8, hemisphere 2 (up to 22 total, 32 slots). Output to the frame packet is limited to lights whose layer mask AND the camera's layer mask is non-zero (6.5.2). Directional, point, and spot can cast shadows, up to `MAX_SHADOWS` (4) in emission order. Pulse applies only to point lights; `pulse_apply` computes intensity from `time`.
 
 #### 6.4.8 Scene I/O and glTF
 
@@ -997,14 +997,14 @@ Section table:
 | 98 / 99 | Material: offset 896, count `mat_count` (≤ 256) |
 | 100 / 101 | Instance: offset 9088, count instance_count |
 | 102 / 103 | Shadow: offset 41856, count shadow_count |
-| 104 / 105 | Batch descriptor: offset 41904, count instancer count |
-| 106 / 107 | Batch matrix: offset 42240, count total instances |
-| 108 / 109 | Sprite: offset 58624, count |
-| 110 / 111 | Point: offset 68864, count (user points + particles) |
-| 112 / 113 | Line: offset 89344, count vertex count |
-| 114 / 115 | Render target: offset 122112, count |
-| 116 / 117 | Post: offset 122144, count steps |
-| 118 / 119 | Camera→RT: offset 122208, count 8 |
+| 104 / 105 | Batch descriptor: offset 42368, count instancer count |
+| 106 / 107 | Batch matrix: offset 42704, count total instances |
+| 108 / 109 | Sprite: offset 59088, count |
+| 110 / 111 | Point: offset 69328, count (user points + particles) |
+| 112 / 113 | Line: offset 89808, count vertex count |
+| 114 / 115 | Render target: offset 122576, count |
+| 116 / 117 | Post: offset 122608, count steps |
+| 118 / 119 | Camera→RT: offset 122672, count 8 |
 | 120..127 | Reserved. 0 |
 
 `view_proj` is the matrix of 10.1. Orbit/perspective cameras use `perspective_rh_no` (`clip_zero_to_one == 0`) or `perspective_rh_zo` (`1`); orthographic cameras use `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`, `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`. Aspect ratio is `width / height`.
@@ -1061,24 +1061,31 @@ Writes up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and
 | 24..27 | Reserved. Write 1.0. |
 | 28..31 | Reserved. 0 |
 
-#### 6.5.5 Shadow (24 words each, from word 41856)
+#### 6.5.5 Shadow (128 words each, from word 41856)
 
-In emission order, assigns up to 2 slots (`MAX_SHADOWS`) to lights with the `cast_shadow` flag set and kind directional (0) or spot (2). The slot number is reflected in light-section relative word 16 and the header shadow_count.
+In emission order, assigns up to 4 slots (`MAX_SHADOWS`) to lights with the `cast_shadow` flag set and kind directional (0), point (1), or spot (2). The slot number is reflected in light-section relative word 16 and the header shadow_count. Directional/spot use a single 2048² face; point uses a 6-layer 1024² 2D-array atlas (one 90° face per cube direction, +X,-X,+Y,-Y,+Z,-Z).
 
 | Relative word | Content |
 | --- | --- |
 | 0 | emitting light number (0-based index within the light section) |
-| 1 | texel_x (1/2048) |
-| 2 | texel_y (1/2048) |
+| 1 | texel_x (1/2048 single-face, 1/1024 point) |
+| 2 | texel_y (same) |
 | 3 | normal_bias (0.02 m) |
 | 4 | depth_bias (0.0015, depth [0, 1] basis) |
-| 5..7 | Reserved. 0 |
-| 8..23 | shadow_view_proj (16 words, column-major) |
+| 5 | shadow type (0 single-face directional/spot, 1 point cube) |
+| 6 | face count (1 or 6) |
+| 7 | Reserved. 0 |
+| 8..23 | face 0 shadow_view_proj (16 words, column-major) |
+| 24..103 | faces 1..5 shadow_view_proj (5 × 16 words; point only) |
+| 104..106 | point light position x, y, z (point only) |
+| 107 | point range (point only) |
+| 108..127 | Reserved. 0 |
 
 How shadow matrices are built:
 
 - Directional: `d` is the unit direction toward the light. Focus is (0, 0.5, 0), light position is `focus + d * 30`. Target is the focus. Up is (0, 0, 1) when `|d.x| < 0.0001` and `|d.z| < 0.0001`, else (0, 1, 0). Product of `look_at_rh(light_pos, focus, up)` and `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)`.
 - Spot: position `p`, illumination direction `d` ((0, -1, 0) if zero), target `p + d * 10`. Up is (0, 0, 1) when `|d.y| > 0.999`, else (0, 1, 0). range below 0.2 becomes 0.2; outer cosine clamped to [0.001, 1]; `fov = 2 * acos(outer)`; product of `perspective_rh_zo/no(fov, 1.0, 0.1, range)` and `look_at_rh(p, target, up)`.
+- Point: position `p`, range clamped ≥ 0.2. For each of the 6 face directions `fd` with face up `fu` (+X:(0,-1,0), -X:(0,-1,0), +Y:(0,0,1), -Y:(0,0,-1), +Z:(0,-1,0), -Z:(0,-1,0)), product of `perspective_rh_zo/no(π/2, 1.0, 0.1, range)` and `look_at_rh(p, p + fd, fu)`. The fragment shader selects the face by the major axis of `world_pos - p` and samples the corresponding array layer; this face-select + UV math is identical across GLSL/MSL.
 
 Per `clip_zero_to_one`, use `no` (-1..1) when 0 and `zo` (0..1) when 1.
 

@@ -87,15 +87,16 @@ struct MainFrameUniforms {
     float4 u_ambient_ground_t;       // xyz: 半球光グラウンド色
     float4 u_ambient_intensity_t;    // x: 半球光強度
     float4 u_shadow_info_t;          // x: シャドウ数, y: 表示モード
-    float4 u_shadow_texel_t[2];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
-    float4 u_shadow_vp_t[2][4];      // [スロット][列]
+    float4 u_shadow_texel_t[4];      // xy: テクセルサイズ, z: 法線バイアス, w: 深度バイアス
+    float4 u_shadow_vp_t[4][6][4];   // [スロット][face][列]
+    float4 u_shadow_meta_t[4];       // x: タイプ(0 単面/1 point), yzw: 光源位置
     float4 u_dir_count_t;            // x: 平行光数
     float4 u_dir_direction_t[4];     // xyz: 向き（光源へ）, w: シャドウスロット + 1（0 = なし）
     float4 u_dir_color_t[4];         // xyz: 色, w: 強度
     float4 u_point_count_t;          // x: 点ライト数
     float4 u_point_pos_t[8];         // xyz: 位置
     float4 u_point_color_t[8];       // xyz: 色, w: 強度
-    float4 u_point_range_t[8];       // x: 到達距離
+    float4 u_point_range_t[8];       // x: 到達距離, y: シャドウスロット + 1（0 = なし）
     float4 u_spot_count_t;           // x: スポットライト数
     float4 u_spot_pos_t[8];          // xyz: 位置
     float4 u_spot_dir_t[8];          // xyz: 向き, w: シャドウスロット + 1（0 = なし）
@@ -110,7 +111,7 @@ struct MainFrameUniforms {
     float4 u_fog_color_t;            // xyz: fog 色（リニア）
     float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
 };
-static_assert(sizeof(MainFrameUniforms) == 1472, "MainFrameUniforms size mismatch");
+static_assert(sizeof(MainFrameUniforms) == 2976, "MainFrameUniforms size mismatch");
 
 struct MainInstanceUniforms {
     float4 u_base_color_t;
@@ -381,33 +382,73 @@ vertex MainVertexOut main_vertex(MainVertexIn in [[stage_in]],
     return out;
 }
 
+static inline float sample_shadow_arr(int slot, float2 uv, uint layer,
+                                      depth2d_array<float> m0, depth2d_array<float> m1,
+                                      depth2d_array<float> m2, depth2d_array<float> m3) {
+    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);
+    if (slot == 0) { return m0.sample(s, uv, layer); }
+    if (slot == 1) { return m1.sample(s, uv, layer); }
+    if (slot == 2) { return m2.sample(s, uv, layer); }
+    return m3.sample(s, uv, layer);
+}
+
 static inline float eval_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N,
-                                depth2d<float> u_shadow_map0, depth2d<float> u_shadow_map1) {
+                                depth2d_array<float> m0, depth2d_array<float> m1,
+                                depth2d_array<float> m2, depth2d_array<float> m3) {
     int u_shadow_count = int(U.u_shadow_info_t.x);
-    if (slot < 0 || slot >= u_shadow_count || slot >= 2) {
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
         return 1.0;
     }
-    float4x4 u_shadow_view_proj;
-    if (slot == 0) {
-        u_shadow_view_proj = float4x4(U.u_shadow_vp_t[0][0], U.u_shadow_vp_t[0][1], U.u_shadow_vp_t[0][2], U.u_shadow_vp_t[0][3]);
-    } else {
-        u_shadow_view_proj = float4x4(U.u_shadow_vp_t[1][0], U.u_shadow_vp_t[1][1], U.u_shadow_vp_t[1][2], U.u_shadow_vp_t[1][3]);
-    }
-    float4 u_shadow_texel = U.u_shadow_texel_t[slot];
-    float4 sp = u_shadow_view_proj * float4(world_pos + N * u_shadow_texel.z, 1.0);
+    float4x4 vp = float4x4(U.u_shadow_vp_t[slot][0][0], U.u_shadow_vp_t[slot][0][1], U.u_shadow_vp_t[slot][0][2], U.u_shadow_vp_t[slot][0][3]);
+    float4 texel = U.u_shadow_texel_t[slot];
+    float4 sp = vp * float4(world_pos + N * texel.z, 1.0);
     float2 uv = sp.xy / sp.w * 0.5 + 0.5;
     float z = sp.z / sp.w;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || z < 0.0 || z > 1.0) {
         return 1.0;
     }
-    constexpr sampler u_shadow_sampler(coord::normalized, filter::nearest, address::clamp_to_edge);
     float sum = 0.0;
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
-            float2 sample_uv = float2(uv.x, 1.0 - uv.y) + float2(float(dx), float(dy)) * u_shadow_texel.xy;
-            float stored = slot == 0 ? u_shadow_map0.sample(u_shadow_sampler, sample_uv)
-                                     : u_shadow_map1.sample(u_shadow_sampler, sample_uv);
-            sum += (stored + u_shadow_texel.w < z) ? 0.0 : 1.0;
+            float2 suv = float2(uv.x, 1.0 - uv.y) + float2(float(dx), float(dy)) * texel.xy;
+            float stored = sample_shadow_arr(slot, suv, 0, m0, m1, m2, m3);
+            sum += (stored + texel.w < z) ? 0.0 : 1.0;
+        }
+    }
+    return sum / 9.0;
+}
+
+static inline float eval_point_shadow(constant MainFrameUniforms &U, int slot, float3 world_pos, float3 N, float3 light_pos,
+                                      depth2d_array<float> m0, depth2d_array<float> m1,
+                                      depth2d_array<float> m2, depth2d_array<float> m3) {
+    int u_shadow_count = int(U.u_shadow_info_t.x);
+    if (slot < 0 || slot >= u_shadow_count || slot >= 4) {
+        return 1.0;
+    }
+    float4 texel = U.u_shadow_texel_t[slot];
+    float3 d = world_pos - light_pos;
+    float3 ad = abs(d);
+    int face;
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        face = d.x > 0.0 ? 0 : 1;
+    } else if (ad.y >= ad.z) {
+        face = d.y > 0.0 ? 2 : 3;
+    } else {
+        face = d.z > 0.0 ? 4 : 5;
+    }
+    float4x4 vp = float4x4(U.u_shadow_vp_t[slot][face][0], U.u_shadow_vp_t[slot][face][1], U.u_shadow_vp_t[slot][face][2], U.u_shadow_vp_t[slot][face][3]);
+    float4 sp = vp * float4(world_pos + N * texel.z, 1.0);
+    float2 uv = sp.xy / sp.w * 0.5 + 0.5;
+    float z = sp.z / sp.w;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || z < 0.0 || z > 1.0) {
+        return 1.0;
+    }
+    float sum = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            float2 suv = float2(uv.x, 1.0 - uv.y) + float2(float(dx), float(dy)) * texel.xy;
+            float stored = sample_shadow_arr(slot, suv, uint(face), m0, m1, m2, m3);
+            sum += (stored + texel.w < z) ? 0.0 : 1.0;
         }
     }
     return sum / 9.0;
@@ -439,7 +480,8 @@ static inline float3 eval_brdf(float3 N, float3 V, float3 L, float3 H, float ndl
     return (spec + diff) * ndl;
 }
 
-static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha) {
+static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha,
+                                       depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3) {
     int u_point_count = int(U.u_point_count_t.x);
     float3 sum = float3(0.0);
     for (int i = 0; i < 8; i++) {
@@ -465,14 +507,16 @@ static inline float3 eval_point_lights(constant MainFrameUniforms &U, float3 N, 
             continue;
         }
         float3 H = half_vector(L, V, N);
-        float3 radiance = U.u_point_color_t[i].xyz * U.u_point_color_t[i].w * atten;
+        int slot = int(U.u_point_range_t[i].y) - 1;
+        float sh = eval_point_shadow(U, slot, world_pos, N, U.u_point_pos_t[i].xyz, m0, m1, m2, m3);
+        float3 radiance = U.u_point_color_t[i].xyz * U.u_point_color_t[i].w * atten * sh;
         sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
     }
     return sum;
 }
 
 static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, float3 V, float3 world_pos, float3 f0, float3 base_color, float metallic, float rough, float alpha,
-                                      depth2d<float> u_shadow_map0, depth2d<float> u_shadow_map1) {
+                                      depth2d_array<float> m0, depth2d_array<float> m1, depth2d_array<float> m2, depth2d_array<float> m3) {
     int u_spot_count = int(U.u_spot_count_t.x);
     float3 sum = float3(0.0);
     for (int i = 0; i < 8; i++) {
@@ -507,7 +551,7 @@ static inline float3 eval_spot_lights(constant MainFrameUniforms &U, float3 N, f
         }
         float3 H = half_vector(L, V, N);
         int slot = int(U.u_spot_dir_t[i].w) - 1;
-        float shadow = eval_shadow(U, slot, world_pos, N, u_shadow_map0, u_shadow_map1);
+        float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3);
         float3 radiance = U.u_spot_color_t[i].xyz * U.u_spot_color_t[i].w * atten * cone * shadow;
         sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
     }
@@ -602,8 +646,10 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
                               constant MainFrameUniforms &U [[buffer(0)]],
                               constant MainInstanceUniforms &I [[buffer(1)]],
                               constant float *material_table [[buffer(2)]],
-                              depth2d<float> u_shadow_map0 [[texture(0)]],
-                              depth2d<float> u_shadow_map1 [[texture(1)]],
+                              depth2d_array<float> m0 [[texture(0)]],
+                              depth2d_array<float> m1 [[texture(1)]],
+                              depth2d_array<float> m2 [[texture(11)]],
+                              depth2d_array<float> m3 [[texture(12)]],
                               texturecube<float> u_env_map [[texture(2)]],
                               texture2d<float> u_brdf_lut [[texture(3)]],
                               texture2d<float> u_albedo_map [[texture(4)]],
@@ -633,7 +679,11 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     if (u_view_mode == 3) {
         float s0 = 1.0;
         if (int(U.u_shadow_info_t.x) > 0) {
-            s0 = eval_shadow(U, 0, world_pos, N, u_shadow_map0, u_shadow_map1);
+            if (U.u_shadow_meta_t[0].x > 0.5) {
+                s0 = eval_point_shadow(U, 0, world_pos, N, U.u_shadow_meta_t[0].yzw, m0, m1, m2, m3);
+            } else {
+                s0 = eval_shadow(U, 0, world_pos, N, m0, m1, m2, m3);
+            }
         }
         return float4(float3(s0), 1.0);
     }
@@ -718,13 +768,13 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
         if (ndl > 0.0) {
             float3 H = half_vector(L, V, N);
             int slot = int(U.u_dir_direction_t[i].w) - 1;
-            float shadow = eval_shadow(U, slot, world_pos, N, u_shadow_map0, u_shadow_map1);
+            float shadow = eval_shadow(U, slot, world_pos, N, m0, m1, m2, m3);
             float3 radiance = U.u_dir_color_t[i].xyz * U.u_dir_color_t[i].w * shadow;
             direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx) * radiance;
         }
     }
-    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx);
-    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, u_shadow_map0, u_shadow_map1);
+    direct += eval_point_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, m0, m1, m2, m3);
+    direct += eval_spot_lights(U, N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, m0, m1, m2, m3);
     float3 ambient;
     if (int(U.u_env_t.x) > 0) {
         ambient = eval_ibl(U, N, V, f0, base_color, metallic, rough, u_env_map, u_brdf_lut);

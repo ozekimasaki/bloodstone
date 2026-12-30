@@ -7,6 +7,7 @@ in vec4 a_model3;
 uniform mat4 u_light_view_proj;
 uniform vec4 u_uv_transform;
 uniform vec4 u_uv_rotation;
+uniform int u_face;
 out vec2 v_uv;
 void main() {
     mat4 model = mat4(a_model0, a_model1, a_model2, a_model3);

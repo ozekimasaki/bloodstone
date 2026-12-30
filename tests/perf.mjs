@@ -598,7 +598,7 @@ const m1 = await page.evaluate(() => {
   let vpFinite = false;
   if (sectionShadowCount === 2) {
     const s0 = sectionShadowOffset + 8;
-    const s1 = sectionShadowOffset + 24 + 8;
+    const s1 = sectionShadowOffset + 128 + 8;
     vpFinite = true;
     for (let k = 0; k < 16; k++) {
       if (!Number.isFinite(frame[s0 + k]) || !Number.isFinite(frame[s1 + k])) vpFinite = false;
@@ -606,7 +606,7 @@ const m1 = await page.evaluate(() => {
     }
   }
   const shadowLightIdx = [];
-  for (let s = 0; s < sectionShadowCount; s++) shadowLightIdx.push(frame[sectionShadowOffset + s * 24] | 0);
+  for (let s = 0; s < sectionShadowCount; s++) shadowLightIdx.push(frame[sectionShadowOffset + s * 128] | 0);
 
   const skipsBefore = renderer.shadowSkips;
   renderer.render(-1);
@@ -724,7 +724,7 @@ check(
     m1.trc === 0 &&
     m1.spotIdx >= 0 &&
     m1.lightsAfterAdd === 2 &&
-    m1.version === 2 &&
+    m1.version === 3 &&
     m1.headerShadowCount === 2 &&
     m1.emittedLights === 2 &&
     m1.sectionLightCount === 2 &&

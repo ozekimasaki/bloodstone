@@ -31,7 +31,7 @@ const MATERIAL_WORDS = 32;
 const INSTANCE_OFFSET = 9088;
 const INSTANCE_WORDS = 32;
 const SHADOW_OFFSET = 41856;
-const SHADOW_WORDS = 24;
+const SHADOW_WORDS = 128;
 const LAYER_ALL = 0xffff;
 
 async function freshEngine() {
@@ -153,23 +153,23 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 11);
+  assert.equal(instance.exports.bs_abi_version(), 12);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 11);
+  assert.equal(ex.bs_abi_version(), 12);
   assert.equal(ex.bs_world_size(), 31621060, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    11, 2, 8, 3,
+    12, 3, 8, 3,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
-    8, 2, 8388608, 131072,
+    8, 4, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
-    9088, 32, 1024, 41856, 24, 2, 16, 2048, 64,
+    9088, 32, 1024, 41856, 128, 4, 16, 2048, 64,
   ], 0, "abi info");
 });
 
@@ -241,7 +241,7 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame.length, INSTANCE_OFFSET + 34 * INSTANCE_WORDS);
   const full = engine.buildFrameView(800, 600, 0);
   assert.equal(full.length, FRAME_MAX_WORDS);
-  assert.equal(frame[0], 2, "packet version");
+  assert.equal(frame[0], 3, "packet version");
   assert.equal(frame[1], 34, "instance_count");
   assert.equal(frame[2], 2, "light_count");
   assert.equal(frame[3], 1, "shadow_count");
@@ -308,7 +308,9 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   nearly(sh0[2], 1 / 2048, 1e-7, "shadow_texel_y");
   nearly(sh0[3], 0.02, 1e-6, "shadow_normal_bias");
   nearly(sh0[4], 0.0015, 1e-6, "shadow_depth_bias");
-  for (let i = 5; i < 8; i++) assert.equal(sh0[i], 0, `reserved shadow[${i}]`);
+  assert.equal(sh0[5], 0, "shadow type single");
+  assert.equal(sh0[6], 1, "shadow face count");
+  assert.equal(sh0[7], 0, "reserved shadow[7]");
   allFinite(sh0.slice(8, 24), "shadow view_proj");
   assert.ok(sh0.slice(8, 24).some((v) => v !== 0), "shadow view_proj nonzero");
 
