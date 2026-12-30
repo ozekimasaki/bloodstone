@@ -978,6 +978,16 @@ pub fn bs_gltf_meshopt_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> 
     w.gltf_meshopt_info(bytes, idx, mut out)
 }
 
+@export("bs_gltf_draco_count")
+pub fn bs_gltf_draco_count(w: World, bytes: [u8]) -> i32 {
+    w.gltf_draco_count(bytes)
+}
+
+@export("bs_gltf_draco_info")
+pub fn bs_gltf_draco_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32 {
+    w.gltf_draco_info(bytes, idx, mut out)
+}
+
 @export("bs_gltf_decoded_view")
 pub fn bs_gltf_decoded_view(mut w: World, bv: u32, bytes: [u8]) -> i32 {
     w.gltf_decoded_view(bv, bytes)

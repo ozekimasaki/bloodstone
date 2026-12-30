@@ -60,6 +60,11 @@ step "meshopt compressed glTF import"
 "$GL" --offscreen "$TMP/meshopt.png" --gltf "$ROOT/tests/fixtures/meshopt/sample.glb" --width 400 --height 300
 echo "ok  meshopt glb imported"
 
+step "draco compressed glTF import"
+"$GL" --offscreen "$TMP/draco.png" --gltf "$ROOT/tests/fixtures/draco/small.glb" --width 400 --height 300
+python3 "$ROOT/tests/image_check.py" --width 400 --height 300 --nonblank "$TMP/draco.png"
+echo "ok  draco glb imported and rendered"
+
 step "invalid arguments exit 2"
 expect_exit 2 "$GL" --bogus
 expect_exit 2 "$GL" --view nope

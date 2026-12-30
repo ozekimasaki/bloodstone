@@ -49,5 +49,5 @@ for f in $SRC; do
     OBJS="$OBJS $o"
 done
 # shellcheck disable=SC2086
-$CC $OBJS dist/image_decode.o dist/meshopt_decode.o dist/meshopt_vertexcodec.o dist/meshopt_indexcodec.o dist/meshopt_vertexfilter.o dist/basis_decode.o dist/basis_transcoder.o dist/basis_zstd.o dist/libbloodstone.a $LIBS -o dist/bloodstone-gl
+$CC $OBJS dist/image_decode.o dist/meshopt_decode.o dist/meshopt_vertexcodec.o dist/meshopt_indexcodec.o dist/meshopt_vertexfilter.o dist/basis_decode.o dist/basis_transcoder.o dist/basis_zstd.o dist/libdraco_decode.a dist/libbloodstone.a $LIBS -o dist/bloodstone-gl
 echo "built dist/bloodstone-gl"

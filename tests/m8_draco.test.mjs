@@ -18,7 +18,7 @@ test("m8 draco glTF imports via host draco decoder", () => {
   e.sceneClear();
   const rc = e.gltfImport(GLB);
   assert.ok(rc > 0, `rc=${rc}`);
-  assert.equal(e.entityCount(), 1);
+  assert.equal(e.entityCount(), 2);
   assert.ok(e.meshCount() >= 1, `meshes=${e.meshCount()}`);
   const info = e.meshInfo(0);
   assert.equal(info.vertexCount, 576);

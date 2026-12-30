@@ -90,6 +90,8 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.gltf_meshopt_count = bs_gltf_meshopt_count;
     bs_api.gltf_meshopt_info = bs_gltf_meshopt_info;
     bs_api.gltf_decoded_view = bs_gltf_decoded_view;
+    bs_api.gltf_draco_count = bs_gltf_draco_count;
+    bs_api.gltf_draco_info = bs_gltf_draco_info;
 
     return 0;
 }

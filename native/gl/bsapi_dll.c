@@ -142,6 +142,8 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(gltf_meshopt_count, bs_gltf_meshopt_count);
     BSG_DLL_LOAD(gltf_meshopt_info, bs_gltf_meshopt_info);
     BSG_DLL_LOAD(gltf_decoded_view, bs_gltf_decoded_view);
+    BSG_DLL_LOAD(gltf_draco_count, bs_gltf_draco_count);
+    BSG_DLL_LOAD(gltf_draco_info, bs_gltf_draco_info);
 
 #undef BSG_DLL_LOAD
     return 0;

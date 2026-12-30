@@ -1,9 +1,12 @@
 // Small Draco mesh encoder used to generate test fixtures (native, host STL).
 #include "draco/compression/encode.h"
 #include "draco/mesh/mesh.h"
+#include "draco/attributes/point_attribute.h"
 #include "draco/core/data_buffer.h"
 #include <cstdio>
 #include <cstdint>
+#include <cmath>
+#include <memory>
 #include <vector>
 
 int main(int argc, char **argv) {
@@ -13,8 +16,10 @@ int main(int argc, char **argv) {
   for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
     int i = y * N + x;
     float fx = (float)x / (N - 1), fy = (float)y / (N - 1);
-    pos[i * 3] = fx * 2 - 1; pos[i * 3 + 1] = 0; pos[i * 3 + 2] = fy * 2 - 1;
-    nrm[i * 3] = 0; nrm[i * 3 + 1] = 1; nrm[i * 3 + 2] = 0;
+    pos[i * 3] = fx * 2 - 1;
+    pos[i * 3 + 1] = 0.35f * sinf(fx * 6.2831853f) * cosf(fy * 6.2831853f);
+    pos[i * 3 + 2] = fy * 2 - 1;
+    nrm[i * 3] = 0; nrm[i * 3 + 1] = 0; nrm[i * 3 + 2] = 0;
     uv[i * 2] = fx; uv[i * 2 + 1] = fy;
   }
   std::vector<uint32_t> idx;
@@ -25,23 +30,25 @@ int main(int argc, char **argv) {
   }
   draco::Mesh mesh;
   mesh.set_num_points(nv);
-  draco::DataBuffer pb, nb, ub;
-  pb.Update(pos.data(), (int64_t)nv * 12);
-  nb.Update(nrm.data(), (int64_t)nv * 12);
-  ub.Update(uv.data(), (int64_t)nv * 8);
-  draco::GeometryAttribute pa, na, ua;
-  pa.Init(draco::GeometryAttribute::POSITION, &pb, 3, draco::DT_FLOAT32, false, 12, 0);
-  na.Init(draco::GeometryAttribute::NORMAL, &nb, 3, draco::DT_FLOAT32, false, 12, 0);
-  ua.Init(draco::GeometryAttribute::TEX_COORD, &ub, 2, draco::DT_FLOAT32, false, 8, 0);
-  mesh.AddAttribute(pa, true, nv);
-  mesh.AddAttribute(na, true, nv);
-  mesh.AddAttribute(ua, true, nv);
+  auto pa = std::make_unique<draco::PointAttribute>();
+  pa->Init(draco::GeometryAttribute::POSITION, 3, draco::DT_FLOAT32, false, nv);
+  pa->buffer()->Update(pos.data(), (int64_t)nv * 12);
+  mesh.AddAttribute(std::move(pa));
+  auto na = std::make_unique<draco::PointAttribute>();
+  na->Init(draco::GeometryAttribute::NORMAL, 3, draco::DT_FLOAT32, false, nv);
+  na->buffer()->Update(nrm.data(), (int64_t)nv * 12);
+  mesh.AddAttribute(std::move(na));
+  auto ua = std::make_unique<draco::PointAttribute>();
+  ua->Init(draco::GeometryAttribute::TEX_COORD, 2, draco::DT_FLOAT32, false, nv);
+  ua->buffer()->Update(uv.data(), (int64_t)nv * 8);
+  mesh.AddAttribute(std::move(ua));
   for (size_t f = 0; f < idx.size() / 3; f++) {
     draco::Mesh::Face face{draco::PointIndex(idx[f * 3]), draco::PointIndex(idx[f * 3 + 1]), draco::PointIndex(idx[f * 3 + 2])};
     mesh.AddFace(face);
   }
   draco::Encoder enc;
   enc.SetSpeedOptions(5, 5);
+  enc.SetEncodingMethod(draco::MESH_EDGEBREAKER_ENCODING);
   enc.SetAttributeQuantization(draco::GeometryAttribute::POSITION, 14);
   enc.SetAttributeQuantization(draco::GeometryAttribute::TEX_COORD, 12);
   draco::EncoderBuffer buf;

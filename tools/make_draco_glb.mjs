@@ -36,8 +36,9 @@ const doc = {
   extensionsUsed: ["KHR_draco_mesh_compression"],
   extensionsRequired: ["KHR_draco_mesh_compression"],
   scene: 0,
-  scenes: [{ nodes: [0] }],
-  nodes: [{ mesh: 0 }],
+  scenes: [{ nodes: [0, 1] }],
+  nodes: [{ mesh: 0 }, { camera: 0, translation: [0, 2.2, 3.2], rotation: [-0.2966, 0, 0, 0.955] }],
+  cameras: [{ type: "perspective", perspective: { yfov: 0.8, znear: 0.1, zfar: 100 } }],
   meshes: [{ primitives: [{
     attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
     indices: 3, mode: 4, material: 0,

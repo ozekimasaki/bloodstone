@@ -179,6 +179,7 @@ struct GvPrim {
     morph_count: u32 = 0
     morph_pos: [i32; 8] = [-1i32; 8]
     morph_nrm: [i32; 8] = [-1i32; 8]
+    draco_bv: i32 = -1
 }
 
 struct GvMat {
@@ -572,9 +573,6 @@ priv fn gv_scan_sections(src: [u8], gi: GlbInfo, mut g: GvTables) -> i32 {
                         let mut_sb: [u8; 40] = [0u8; 40]
                         let sr = gv_str(src, mut_rq, mut mut_sb)
                         if sr.pos == JSON_ERR || sr.pos > end { return BS_ERR_FORMAT }
-                        if key_is(mut_sb, sr.val, "KHR_draco_mesh_compression") {
-                            return BS_ERR_UNSUPPORTED
-                        }
                         mut_rq = json_skip_ws(src, sr.pos)
                         if mut_rq >= end { return BS_ERR_FORMAT }
                         if src[mut_rq] == 44u8 { mut_rq = json_skip_ws(src, mut_rq + 1u64); continue }
@@ -616,8 +614,12 @@ priv fn gv_scan_sections(src: [u8], gi: GlbInfo, mut g: GvTables) -> i32 {
             return BS_ERR_FORMAT
         }
     }
-    let tail = json_skip_ws(src, mut_q)
-    if tail != end { return BS_ERR_FORMAT }
+    let mut_tail = mut_q
+    while mut_tail < end {
+        let tc = src[mut_tail]
+        if tc == 32u8 || tc == 10u8 || tc == 13u8 || tc == 9u8 { mut_tail += 1u64 } else { break }
+    }
+    if mut_tail != end { return BS_ERR_FORMAT }
     if g.has_scenes == 0u8 { return BS_ERR_FORMAT }
     if mut_has_scene {
         g.scene_index = mut_scene_i[0]
@@ -2323,7 +2325,43 @@ priv fn gv_parse_prim(src: [u8], p: u64, end: u64, mut out: GvPrim) -> u64 {
                         let ekr = gv_key(src, mut_eq, mut mut_kb)
                         if ekr.pos == JSON_ERR || ekr.pos > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
                         if key_is(mut_kb, ekr.val, "KHR_draco_mesh_compression") {
-                            out.err = BS_ERR_UNSUPPORTED
+                            let evp = json_skip_ws(src, ekr.pos)
+                            if evp >= end || src[evp] != 123u8 { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            let mut_dq = json_skip_ws(src, evp + 1u64)
+                            if mut_dq < end && src[mut_dq] == 125u8 {
+                                mut_dq += 1u64
+                            } else {
+                                loop {
+                                    let mut_dkb: [u8; 48] = [0u8; 48]
+                                    let dkr = gv_key(src, mut_dq, mut mut_dkb)
+                                    if dkr.pos == JSON_ERR || dkr.pos > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                    let dvp = json_skip_ws(src, dkr.pos)
+                                    if dvp >= end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                    if key_is(mut_dkb, dkr.val, "bufferView") {
+                                        let mut_div: [i64; 1] = [0i64]
+                                        let mut_dnx = gv_int(src, dvp, mut mut_div)
+                                        if mut_dnx == JSON_ERR || mut_dnx > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                        if mut_div[0] < 0i64 || mut_div[0] > 255i64 { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                        out.draco_bv = mut_div[0].to_i32()
+                                        mut_dq = json_skip_ws(src, mut_dnx)
+                                    } else {
+                                        let mut_dnx = json_skip_value(src, dvp, 4u64, GV_JSON_DEPTH)
+                                        if mut_dnx == JSON_ERR || mut_dnx > end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                        mut_dq = json_skip_ws(src, mut_dnx)
+                                    }
+                                    if mut_dq >= end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                                    if src[mut_dq] == 44u8 { mut_dq = json_skip_ws(src, mut_dq + 1u64); continue }
+                                    if src[mut_dq] == 125u8 { mut_dq += 1u64; break }
+                                    out.err = BS_ERR_FORMAT
+                                    return JSON_ERR
+                                }
+                            }
+                            if out.draco_bv < 0 { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            mut_eq = mut_dq
+                            if mut_eq >= end { out.err = BS_ERR_FORMAT; return JSON_ERR }
+                            if src[mut_eq] == 44u8 { mut_eq = json_skip_ws(src, mut_eq + 1u64); continue }
+                            if src[mut_eq] == 125u8 { mut_eq += 1u64; break }
+                            out.err = BS_ERR_FORMAT
                             return JSON_ERR
                         }
                         let evp = json_skip_ws(src, ekr.pos)
@@ -2491,6 +2529,85 @@ pub fn World.gltf_meshopt_count(w: World, bytes: [u8]) -> i32 {
     mut_n
 }
 
+pub fn World.gltf_draco_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32 {
+    if out.len() < 9u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let mut_g = GvTables {}
+    let gi = gv_scan_glb(bytes)
+    let mut_jend: u64 = 0
+    if gi.err == 0 {
+        mut_jend = gi.json_end
+    } else if gi.err == BS_ERR_VERSION {
+        mut_jend = bytes.len()
+    } else {
+        return gi.err
+    }
+    let rc_sc = gv_scan_sections(bytes, gi, mut mut_g)
+    if rc_sc != BS_OK { return rc_sc }
+    let rc_b = gv_parse_buffers(bytes, mut_g.sec_pos[0], mut_g.sec_n[0], mut_jend, mut mut_g)
+    if rc_b != BS_OK { return rc_b }
+    let rc_v = gv_parse_buffer_views(bytes, mut_g.sec_pos[1], mut_g.sec_n[1], mut_jend, mut mut_g)
+    if rc_v != BS_OK { return rc_v }
+    let rc_a = gv_parse_accessors(bytes, mut_g.sec_pos[2], mut_g.sec_n[2], mut_jend, mut mut_g, 1u32)
+    if rc_a != BS_OK { return rc_a }
+    let rc_m = gv_parse_meshes(bytes, mut_g.sec_pos[3], mut_g.sec_n[3], mut_jend, mut mut_g)
+    if rc_m != BS_OK { return rc_m }
+    let mut_found: u64 = 0
+    let mut_mi: u64 = 0
+    while mut_mi < mut_g.mesh_count {
+        let pcount = mut_g.mesh_prim_count[mut_mi]
+        if pcount > 0u64 {
+            let mut_pq = json_skip_ws(bytes, mut_g.mesh_prims_pos[mut_mi] + 1u64)
+            let mut_pi: u64 = 0
+            while mut_pi < pcount {
+                let mut_pr = GvPrim {}
+                let mut_nx = gv_parse_prim(bytes, mut_pq, mut_jend, mut mut_pr)
+                if mut_pr.err != 0 { return mut_pr.err }
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
+                if mut_pr.draco_bv >= 0 {
+                    if mut_found == idx.to_u64() {
+                        let bv = mut_pr.draco_bv.to_u32().to_u64()
+                        if mut_pr.pos_acc < 0 { return BS_ERR_FORMAT }
+                        let pa = mut_pr.pos_acc.to_u32().to_u64()
+                        let nv = mut_g.acc_num[pa]
+                        let mut_ni = nv
+                        if mut_pr.idx_acc >= 0 { mut_ni = mut_g.acc_num[mut_pr.idx_acc.to_u32().to_u64()] }
+                        out[0] = mut_pr.draco_bv.to_f32()
+                        out[1] = mut_pr.pos_acc.to_f32()
+                        out[2] = mut_pr.nrm_acc.to_f32()
+                        out[3] = mut_pr.uv_acc.to_f32()
+                        out[4] = mut_pr.idx_acc.to_f32()
+                        out[5] = nv.to_f32()
+                        out[6] = mut_ni.to_f32()
+                        out[7] = mut_g.bv_off[bv].to_f32()
+                        out[8] = mut_g.bv_len[bv].to_f32()
+                        return BS_OK
+                    }
+                    mut_found += 1
+                }
+                mut_pi += 1u64
+                mut_pq = json_skip_ws(bytes, mut_nx)
+                if mut_pi < pcount {
+                    if mut_pq >= mut_jend || bytes[mut_pq] != 44u8 { return BS_ERR_FORMAT }
+                    mut_pq = json_skip_ws(bytes, mut_pq + 1u64)
+                }
+            }
+        }
+        mut_mi += 1u64
+    }
+    BS_ERR_RANGE
+}
+
+pub fn World.gltf_draco_count(w: World, bytes: [u8]) -> i32 {
+    let mut_info: [f32; 9] = [0.0; 9]
+    let mut_n: i32 = 0
+    loop {
+        let rc = w.gltf_draco_info(bytes, mut_n.to_u32(), mut mut_info)
+        if rc != BS_OK { break }
+        mut_n += 1
+    }
+    mut_n
+}
+
 // ---- 検証パス ----
 
 priv fn gv_dfs_count(src: [u8], data: [u8], dec: [u8], end: u64, g: GvTables, node_idx: u64, depth: u64, mut visited: [u8], mut c: GvCount) {
@@ -2646,6 +2763,68 @@ priv fn gv_read_color(data: [u8], dec: [u8], g: GvTables, acc: u64, k: u64, comp
     if ct == GV_CT_BYTE { return v / 255.0 }
     if ct == GV_CT_SHORT { return v / 65535.0 }
     v
+}
+
+priv fn gv_apply_draco(src: [u8], end: u64, mut g: GvTables) -> i32 {
+    let mut_mi: u64 = 0
+    while mut_mi < g.mesh_count {
+        let pcount = g.mesh_prim_count[mut_mi]
+        if pcount > 0u64 {
+            let mut_pq = json_skip_ws(src, g.mesh_prims_pos[mut_mi] + 1u64)
+            let mut_pi: u64 = 0
+            while mut_pi < pcount {
+                let mut_pr = GvPrim {}
+                let mut_nx = gv_parse_prim(src, mut_pq, end, mut mut_pr)
+                if mut_pr.err != 0 { return mut_pr.err }
+                if mut_nx == JSON_ERR { return BS_ERR_FORMAT }
+                if mut_pr.draco_bv >= 0 {
+                    if mut_pr.pos_acc < 0 { return BS_ERR_FORMAT }
+                    let bv = mut_pr.draco_bv.to_u32()
+                    if g.dec_used[bv.to_u64()] == 0u8 { return BS_ERR_UNSUPPORTED }
+                    let pa = mut_pr.pos_acc.to_u32().to_u64()
+                    let nv = g.acc_num[pa]
+                    g.bv_stride[bv.to_u64()] = 0u64
+                    g.acc_has_view[pa] = 1u8
+                    g.acc_view[pa] = bv
+                    g.acc_off[pa] = 0u64
+                    g.acc_comp[pa] = GV_CT_FLOAT
+                    g.acc_norm[pa] = 0u8
+                    if mut_pr.nrm_acc >= 0 {
+                        let na = mut_pr.nrm_acc.to_u32().to_u64()
+                        g.acc_has_view[na] = 1u8
+                        g.acc_view[na] = bv
+                        g.acc_off[na] = nv * 12u64
+                        g.acc_comp[na] = GV_CT_FLOAT
+                        g.acc_norm[na] = 0u8
+                    }
+                    if mut_pr.uv_acc >= 0 {
+                        let ua = mut_pr.uv_acc.to_u32().to_u64()
+                        g.acc_has_view[ua] = 1u8
+                        g.acc_view[ua] = bv
+                        g.acc_off[ua] = nv * 24u64
+                        g.acc_comp[ua] = GV_CT_FLOAT
+                        g.acc_norm[ua] = 0u8
+                    }
+                    if mut_pr.idx_acc >= 0 {
+                        let ia = mut_pr.idx_acc.to_u32().to_u64()
+                        g.acc_has_view[ia] = 1u8
+                        g.acc_view[ia] = bv
+                        g.acc_off[ia] = nv * 32u64
+                        g.acc_comp[ia] = 5125u32
+                        g.acc_norm[ia] = 0u8
+                    }
+                }
+                mut_pi += 1u64
+                mut_pq = json_skip_ws(src, mut_nx)
+                if mut_pi < pcount {
+                    if mut_pq >= end || src[mut_pq] != 44u8 { return BS_ERR_FORMAT }
+                    mut_pq = json_skip_ws(src, mut_pq + 1u64)
+                }
+            }
+        }
+        mut_mi += 1u64
+    }
+    BS_OK
 }
 
 priv fn gv_decode_prim(data: [u8], dec: [u8], g: GvTables, mut w: World, vo: u64, io: u64, prim: GvPrim, nv: u64, ni: u64) -> i32 {
@@ -4115,6 +4294,8 @@ priv fn gv_import_core(mut w: World, src: [u8], joff: u64, jend: u64, has_bin: u
     if mut_p3 != BS_OK { return mut_p3 }
     let mut_p4 = gv_parse_meshes(src, mut_g.sec_pos[3], mut_g.sec_n[3], end, mut mut_g)
     if mut_p4 != BS_OK { return mut_p4 }
+    let rc_draco = gv_apply_draco(src, end, mut mut_g)
+    if rc_draco != BS_OK { return rc_draco }
     let mut_p5 = gv_parse_nodes(src, mut_g.sec_pos[4], mut_g.sec_n[4], end, mut mut_g)
     if mut_p5 != BS_OK { return mut_p5 }
     let mut_p7 = gv_parse_skins(src, mut_g.skin_arr_pos, mut_g.skin_arr_n, end, mut mut_g)
