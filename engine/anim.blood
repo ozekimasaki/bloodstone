@@ -222,6 +222,7 @@ priv fn clip_duration(w: World, clip: u64) -> f32 {
 /// プレイヤーを進めてターゲットへサンプリングする。剛体付きエンティティは対象外。
 pub fn World.anim_update(mut w: World, dt: f32) {
     if std.f32.is_nan(dt) { return }
+    let mut_any = false
     for i in 0..MAX_PLAYERS {
         if w.pl_used[i] == 0u8 || w.pl_playing[i] == 0u8 { continue }
         let clip = w.pl_clip[i]
@@ -250,13 +251,26 @@ pub fn World.anim_update(mut w: World, dt: f32) {
             let wgt = w.pl_weight[i]
             for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - wgt) + mut_vb[j] * wgt }
         }
+        let mut_changed = false
         if w.clip_kind[cu] == ANIM_TRS.to_u8() {
+            let op = w.ent_pos[tu]
+            let os = w.ent_scale[tu]
             w.ent_pos[tu] = math.Vec3.new(mut_va[0], mut_va[1], mut_va[2])
             let sc = mut_va[3]
             w.ent_scale[tu] = math.Vec3.new(sc, sc, sc)
+            let np = w.ent_pos[tu]
+            let ns = w.ent_scale[tu]
+            if op.x != np.x || op.y != np.y || op.z != np.z || os.x != ns.x { mut_changed = true }
         } else {
-            for j in 0..4u64 { w.ent_morph_weights[tu * 8u64 + j] = mut_va[j] }
+            for j in 0..4u64 {
+                let ow = w.ent_morph_weights[tu * 8u64 + j]
+                w.ent_morph_weights[tu * 8u64 + j] = mut_va[j]
+                if ow != mut_va[j] { mut_changed = true }
+            }
         }
+        if mut_changed { mut_any = true }
+    }
+    if mut_any {
         bump_revision(mut w)
         bump_anim_revision(mut w)
     }
