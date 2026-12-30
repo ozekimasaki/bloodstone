@@ -918,7 +918,8 @@ flags のビット:
 - `KHR_lights_punctual`: directional / point / spot をエンジンライトへ（ノードのワールド行列から位置・方向、spot は cone 角を cos へ変換、range 未指定は 100）。
 - `cameras`: perspective / orthographic をカメラプールへ追加（yfov / znear / zfar / ymag×2）。アクティブカメラは変更しない。
 - `EXT_meshopt_compression`: ホスト側デコーダ（native/meshopt_decode、vendored meshoptimizer MIT）が復号し `bs_gltf_decoded_view` でエンジンへ渡す。Web は dist/meshopt_decode.wasm、ネイティブはリンク済みオブジェクト。ATTRIBUTES（none/oct/quaternion/exp）と INDICES に対応。デコーダ不在時は `BS_ERR_UNSUPPORTED`。
-- 未対応: `KHR_draco_mesh_compression` / `KHR_texture_basisu` は `BS_ERR_UNSUPPORTED`（M6 後半）。
+- glTF `rotation` チャンネル: quaternion トラック（clip kind 2、LINEAR は slerp）に対応。
+- 未対応: `KHR_draco_mesh_compression` / `KHR_texture_basisu` / CUBICSPLINE / `KHR_texture_transform` rotation / 運動学的ボディは `BS_ERR_UNSUPPORTED` または未実装（M6 後半）。
 
 #### 6.4.20 ローダー（M5）
 
@@ -2250,6 +2251,11 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - モーフ 128（メッシュあたり 8）、エンティティ重み 8、3 ホストのデルタ加算（影含む）。
 - glTF animations / skins / morphs 取り込み（CUBICSPLINE / rotation は未対応エラー）。
 - `.bscene` v5、`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`、perf 8a、e2e 20a-20c、parity_m4 / parity_m4gl を追加し全ゲートを通す。
+
+### Wave 15: glTF rotation チャンネル（コア変更のみ）
+
+- clip kind 2 = quaternion トラック。LINEAR は slerp、STEP はキー値。crossfade は nlerp+正規化。
+- glTF `rotation` チャンネル取込（VEC4 出力）。tests/m4_gltf に slerp 検証追加。
 
 ### Wave 14: EXT_meshopt_compression（ABI 8 / SCENE 6）
 

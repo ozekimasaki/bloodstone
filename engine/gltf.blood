@@ -3803,6 +3803,9 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                 }
             } else if key_is(mut_path, mut_path_n, "scale") {
                 mut_kind = 0u32
+            } else if key_is(mut_path, mut_path_n, "rotation") {
+                mut_kind = 2u32
+                if g.acc_type[out_acc] != GV_T_VEC4 { return BS_ERR_UNSUPPORTED }
             } else {
                 return BS_ERR_UNSUPPORTED
             }
@@ -3829,6 +3832,14 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                         if mut_j < mut_nw {
                             mut_v = gv_read_comp(data, dec, g, out_acc, mut_k * mut_nw + mut_j, 0u64)
                         }
+                        if std.f32.is_nan(mut_v) { return BS_ERR_RANGE }
+                        w.clip_keys[o + 1u64 + mut_j] = mut_v
+                        mut_j += 1u64
+                    }
+                } else if mut_kind == 2u32 {
+                    let mut_j: u64 = 0
+                    while mut_j < 4u64 {
+                        let mut_v = gv_read_comp(data, dec, g, out_acc, mut_k, mut_j)
                         if std.f32.is_nan(mut_v) { return BS_ERR_RANGE }
                         w.clip_keys[o + 1u64 + mut_j] = mut_v
                         mut_j += 1u64

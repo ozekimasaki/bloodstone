@@ -19,15 +19,16 @@ function buildGlb({ interpolation = "LINEAR", path = "translation", withSkin = t
   const wout = new Float32Array([0, 1]);
   const ibm = new Float32Array(16);
   ibm[0] = 1; ibm[5] = 1; ibm[10] = 1; ibm[15] = 1;
+  const rotq = new Float32Array([0, 0, 0, 1, 0, 0.70710678, 0, 0.70710678]);
 
-  const chunks = [pos, nrm, idx, joints, weights, delta, times, trans, wout, ibm];
+  const chunks = [pos, nrm, idx, joints, weights, delta, times, path === "rotation" ? rotq : trans, wout, ibm];
   const views = [];
   const accessors = [];
   let off = 0;
   const pad = (n) => (n + 3) & ~3;
   const binParts = [];
   const comps = [5126, 5126, 5123, 5121, 5126, 5126, 5126, 5126, 5126, 5126];
-  const types = ["VEC3", "VEC3", "SCALAR", "VEC4", "VEC4", "VEC3", "SCALAR", "VEC3", "SCALAR", "MAT4"];
+  const types = ["VEC3", "VEC3", "SCALAR", "VEC4", "VEC4", "VEC3", "SCALAR", path === "rotation" ? "VEC4" : "VEC3", "SCALAR", "MAT4"];
   const counts = [4, 4, 6, 4, 4, 4, 2, 2, 2, 1];
   for (let i = 0; i < chunks.length; i++) {
     const bytes = new Uint8Array(chunks[i].buffer);
@@ -126,15 +127,27 @@ test("m4 gltf imports skins / morphs / animations", () => {
   assert.equal(frame[found + 23], mesh + 1);
 });
 
-test("m4 gltf rejects CUBICSPLINE and rotation channels", () => {
+test("m4 gltf rejects CUBICSPLINE channels", () => {
   const e = fresh();
   e.sceneClear();
   assert.equal(e.gltfImport(buildGlb({ interpolation: "CUBICSPLINE" })), BS_ERR_UNSUPPORTED);
-  const e2 = fresh();
-  e2.sceneClear();
-  assert.equal(e2.gltfImport(buildGlb({ path: "rotation" })), BS_ERR_UNSUPPORTED);
-  assert.equal(e2.skinCount(), 0);
-  assert.equal(e2.animClipCount(), 0);
+});
+
+test("m4 gltf rotation channel drives entity quaternion (slerp)", () => {
+  const e = fresh();
+  e.sceneClear();
+  const rc = e.gltfImport(buildGlb({ path: "rotation", withSkin: false, withMorph: false }));
+  assert.ok(rc > 0, `rc=${rc}`);
+  const info = e.animClipInfo(0);
+  assert.equal(info.kind, 2);
+  // node0 (joint) is applied second => entity index 1
+  const ent = 1;
+  e.animSetTime(0, 0.5);
+  e.animUpdate(0);
+  const q = e.entityRead(ent);
+  // halfway slerp between identity and 90deg about Y -> ~45deg => y=sin(22.5)=0.38268
+  assert.ok(Math.abs(q[12] - 0.38268343) < 1e-3, `quat y=${q[12]}`);
+  assert.ok(Math.abs(q[14] - 0.92387953) < 1e-3, `quat w=${q[14]}`);
 });
 
 test("m4 gltf without skin / morph still imports animation", () => {

@@ -94,6 +94,7 @@ pub const MAX_MORPH_PER_MESH: u64 = 8
 pub const MAX_MORPH_VERTS: u64 = 65536
 pub const ANIM_TRS: u32 = 0
 pub const ANIM_MORPH: u32 = 1
+pub const ANIM_ROT: u32 = 2
 pub const INTERP_STEP: u32 = 0
 pub const INTERP_LINEAR: u32 = 1
 pub const FRAME_BATCH_OFFSET: u64 = 41904
