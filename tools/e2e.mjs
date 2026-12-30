@@ -39,7 +39,7 @@ if (typeof globalThis.createTaskSpace !== "function") {
   }
 
   const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
-  const prelude = `const E2E_ROOT = ${JSON.stringify(root)};\nconst E2E_PORT = ${port};\n`;
+  const prelude = `const E2E_ROOT = ${JSON.stringify(root)};\nconst E2E_PORT = ${port};\nconst E2E_NODE = ${JSON.stringify(process.execPath)};\n`;
   const res = spawnSync("ego-browser", ["nodejs"], {
     input: prelude + source,
     stdio: ["pipe", "inherit", "inherit"],
@@ -785,16 +785,16 @@ const n3 = await notes();
 await clearNotes();
 
 const bigFile = `${TMP}/big.bmat`;
-fs.writeFileSync(bigFile, Buffer.alloc(4 * 1024 * 1024 + 1, 0x20));
+fs.writeFileSync(bigFile, Buffer.alloc(8 * 1024 * 1024 + 1, 0x20));
 await pickWith("#btn-mat-import", bigFile);
 await page.waitForFunction(() => document.querySelectorAll(".notification").length === 1, undefined, { timeout: 5000 });
 const n4 = await notes();
 const after16 = await snap16();
 check(
-  "16b. 不正な glb / bscene と 4MiB 超ファイルをエラーで拒否",
+  "16b. 不正な glb / bscene と 8MiB 超ファイルをエラーで拒否",
   n2[0] && n2[0].role === "alert" && n2[0].msg === "Invalid file format." &&
     n3[0] && n3[0].role === "alert" && n3[0].msg === "Invalid file format." &&
-    n4[0] && n4[0].role === "alert" && n4[0].msg === "File is too large (exceeds 4 MiB)." &&
+    n4[0] && n4[0].role === "alert" && n4[0].msg === "File is too large (exceeds 8 MiB)." &&
     JSON.stringify(after16) === JSON.stringify(before16),
   { n2, n3, n4, before16, after16 },
 );
@@ -821,6 +821,29 @@ check(
 
 const errs16 = (await state()).errors;
 check("16d. エディタ操作中もコンソールエラー 0", errs16.length === 0, errs16);
+
+// 16e: 4MiB 超・8MiB 以下の有効 .bscene（1024² テクスチャ base64 ≈ 5.6MiB）は読み込める
+await clearNotes();
+const bigScene = `${TMP}/big.bscene`;
+{
+  const cp = await import("node:child_process");
+  const r = cp.spawnSync(E2E_NODE, [`${ROOT}/tools/make_big_scene.mjs`, bigScene], { cwd: ROOT, encoding: "utf8" });
+  if (r.status !== 0) {
+    throw new Error("make_big_scene failed: " + (r.error ? r.error.message : "") + " " + (r.stderr || r.stdout || ""));
+  }
+}
+const ch16e = page.waitForFileChooser({ timeout: 10000 });
+await page.click("#btn-load");
+const chooser16e = await ch16e;
+await chooser16e.setFiles(bigScene);
+await page.waitForFunction(() => Array.from(document.querySelectorAll(".notification-msg")).some((n) => n.textContent.includes("Loaded scene")), undefined, { timeout: 20000 });
+const n16e = await notes();
+check(
+  "16e. 4MiB 超 8MiB 以下の有効 .bscene はエラーなく読み込める",
+  n16e.every((n) => n.role !== "alert") && fs.statSync(bigScene).size > 4 * 1024 * 1024,
+  { n16e, size: fs.statSync(bigScene).size },
+);
+
 
 // ---- 17. M1 エディタ UI（階層・カメラ・ライト） ----
 

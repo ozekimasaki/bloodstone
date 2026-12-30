@@ -9,7 +9,7 @@ import {
 } from './materials.js';
 import { EngineError, errorMessage } from './wasm.js';
 
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const PRIMITIVES = [
   { kind: 2, id: 'btn-add-sphere', label: 'Sphere' },
   { kind: 1, id: 'btn-add-box', label: 'Box' },
@@ -175,7 +175,7 @@ export function initEditor(app) {
       input.remove();
       if (!file) return;
       if (file.size > MAX_FILE_BYTES) {
-        app.notify('File is too large (exceeds 4 MiB).', 'error');
+        app.notify('File is too large (exceeds 8 MiB).', 'error');
         return;
       }
       try {

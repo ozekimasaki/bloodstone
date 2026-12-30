@@ -180,7 +180,7 @@ xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
 - Touch: one-finger drag orbits, two-finger pinch zooms, two-finger drag pans.
 - Shortcuts are disabled while an input field or select list has focus.
 - Editor: scene list (visibility, selection, delete, indented hierarchy rows with a group mark, add sphere / box / plane / torus / group, glTF import), inspector (name up to 64 bytes, position / rotation / scale, parent and layer, visibility and shadow casting, material select / duplicate / export / import, material parameters, physics body add / remove / edit, gravity, restitution scale, time scale, pulse, cameras: add perspective / orthographic, use, remove, field of view, orthographic height, match orbit view, lights: add spot / hemisphere, edit color / ground color / intensity / range / cone / shadow, remove), `.bscene` save / load, new scene.
-- Files larger than 4 MiB are rejected by the editor; the core accepts up to 8 MiB. Failures appear in the top-center notification area (`role="alert"` for errors) in English.
+- Files larger than 8 MiB are rejected by the editor, matching the core `MAX_SCENE_BYTES`; embedded glTF images are capped at 4 MiB. Failures appear in the top-center notification area (`role="alert"` for errors) in English.
 - Below 900px the side panels become drawers; below 520px buttons show icons only. No horizontal scroll down to 360px wide.
 - Under `prefers-reduced-motion: reduce`, auto-orbit starts at 0 and UI transitions are disabled. Physics does not advance until you press play.
 
