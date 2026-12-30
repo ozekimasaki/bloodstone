@@ -263,29 +263,6 @@ test("m5 error codes for garbage / truncated / NaN / capacity", async () => {
   assert.equal(await objImport(e, enc.encode(many), new Uint8Array(0), []), BS_ERR_CAPACITY);
 });
 
-// scene_save currently emits format v6 while the validator is mid-transition;
-// normalize the version byte if a raw load reports BS_ERR_VERSION so the check
-// stays valid across the in-flight scene-format bump.
-function findSub(hay, needle) {
-  outer: for (let i = 0; i <= hay.length - needle.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
-    return i;
-  }
-  return -1;
-}
-function loadResilient(e, saved) {
-  let rc = e.sceneLoad(saved);
-  if (rc === BS_ERR_VERSION) {
-    const idx = findSub(saved, enc.encode('"version":6'));
-    if (idx >= 0) {
-      const copy = saved.slice();
-      copy.set(enc.encode('"version":5'), idx);
-      rc = e.sceneLoad(copy);
-    }
-  }
-  return rc;
-}
-
 test("m5 bscene roundtrip keeps imported entities / meshes", async () => {
   const e = fresh();
   e.sceneDefault();
@@ -297,7 +274,7 @@ test("m5 bscene roundtrip keeps imported entities / meshes", async () => {
   const quadBefore = pos(e.meshRead(1), 2); // first imported mesh after Floor plane
   const saved = e.sceneSave();
   const e2 = new Engine(instance);
-  const rc = loadResilient(e2, new Uint8Array(saved));
+  const rc = e2.sceneLoad(new Uint8Array(saved));
   assert.ok(rc > 0, `roundtrip load rc=${rc}`);
   assert.equal(e2.entityCount(), entBefore);
   assert.equal(e2.meshCount(), meshBefore);

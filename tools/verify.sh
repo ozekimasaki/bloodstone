@@ -4,14 +4,14 @@ set -eu
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.blood/bin:$PATH"
-# debug テストは World (約 3.5MB) の値渡しコピーが積層するため、スタック上限を引き上げる
+# debug テストは World (約 25.5MiB) 関連の大きなローカルが積層するため、スタック上限を引き上げる
 ulimit -s 65520 2>/dev/null || true
 EXPECTED_BLOOD="0.0.22"
 
 step() { printf '\n==================== %s ====================\n' "$1"; }
 fail() { echo "verify: failed: $*" >&2; exit 1; }
 
-step "1/10 Blood version"
+step "1/11 Blood version"
 command -v blood >/dev/null 2>&1 || fail "blood が見つかりません（$HOME/.blood/bin を PATH に追加してください）"
 version=$(blood --version 2>&1)
 echo "$version"
@@ -20,11 +20,11 @@ case "$version" in
     *) fail "Blood $EXPECTED_BLOOD が必要です: $version" ;;
 esac
 
-step "2/10 build (wasm, staticlib, native)"
+step "2/11 build (wasm, staticlib, native)"
 ./tools/build.sh
 ./native/build.sh
 
-step "3/10 static checks (engine/)"
+step "3/11 static checks (engine/)"
 hits=$(grep -rnE 'Vec<|HashMap|unsafe' engine/ || true)
 if [ -n "$hits" ]; then
     echo "$hits" >&2
@@ -32,28 +32,35 @@ if [ -n "$hits" ]; then
 fi
 echo "ok: no Vec<, HashMap, unsafe in engine/"
 
-step "4/10 blood check"
+step "4/11 blood check"
 blood check
 
-step "5/10 blood lint"
+step "5/11 blood lint"
 blood lint
 
-step "6/10 blood test (debug + release)"
+step "6/11 blood test (debug + release)"
 blood test
 blood test --release
 
-step "7/10 Node ABI / M2 / decoder tests"
+step "7/11 Node ABI / M2 / decoder tests"
 node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs
 
-step "8/10 parity (WebGL2 vs Metal)"
+step "8/11 parity (WebGL2 vs Metal)"
 python3 tests/parity.py
 
-step "9/10 browser perf + e2e"
+step "9/11 browser perf + e2e"
 node tests/perf.mjs
 node tools/e2e.mjs
 
-step "10/10 native verification"
+step "10/11 native verification"
 ./tools/verify-native.sh
 
 echo
+step "11/11 portable OpenGL host"
+if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ]; then
+    echo "note: Linux で DISPLAY が無いため verify-gl はスキップ（xvfb-run -a ./tools/verify.sh で実行）"
+else
+    ./tools/verify-gl.sh
+fi
+
 echo "verify: all checks passed"

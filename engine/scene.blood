@@ -2417,7 +2417,7 @@ priv fn scene_apply_texture(mut w: World, src: [u8], p: u64) -> i64 {
     if r < 0 { return r }
     let slot = mut_rec.id.to_u32()
     let rc = w.texture_create_slot(slot, mut_rec.width, mut_rec.height, mut_rec.srgb != 0u8)
-    if rc == BS_OK && mut_rec.has_sampler != 0u8 {
+    if rc >= 0 && mut_rec.has_sampler != 0u8 {
         let rcs = w.texture_set_sampler(slot.to_i32(), mut_rec.sampler[0].to_u32(), mut_rec.sampler[1].to_u32(),
                                         mut_rec.sampler[2].to_u32(), mut_rec.sampler[3].to_u32())
         if rcs != BS_OK { return rcs.to_i64() }

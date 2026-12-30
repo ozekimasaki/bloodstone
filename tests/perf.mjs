@@ -1004,6 +1004,51 @@ check(
   m4,
 );
 
+
+// ---- 9. M5: glTF data URI / サンプラー / UV transform シーンの提出予算 ----
+
+const m5 = await page.evaluate(async () => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    for (let i = 0; i < times.length; i++) sum += times[i];
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]) };
+  }
+  const res = await fetch("/tests/fixtures/out/parity_m5gltf.bscene");
+  const rc = eng.sceneLoad(new Uint8Array(await res.arrayBuffer()));
+  eng.setPaused(true);
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const N = 60;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw[i] = performance.now() - t;
+  }
+  const steady = Array.from(raw).filter((v) => v <= 50);
+  return {
+    rc,
+    submit: summarize(Float64Array.from(steady.length ? steady : [0])),
+    outliers: N - steady.length,
+    glError: renderer.gl.getError(),
+  };
+});
+summary.m5 = m5;
+console.log(
+  `m5 gltf scene: rc=${m5.rc} submit avg=${m5.submit.avg}ms p95=${m5.submit.p95}ms glError=${m5.glError}`,
+);
+check(
+  "9a. M5 glTF シーン（clamp/nearest サンプラー + UV transform + ポイントライト）の提出が平均 1ms / p95 2ms 未満",
+  m5.rc > 0 && m5.submit.avg < 1.0 && m5.submit.p95 < 2.0 && m5.outliers <= 2 && m5.glError === 0,
+  m5,
+);
+
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
 process.exit(failed === 0 ? 0 : 1);

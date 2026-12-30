@@ -329,10 +329,12 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `MAX_MORPH_TARGETS` | 128 | モーフターゲット総数（M4）。 |
 | `MAX_MORPH_PER_MESH` | 8 | メッシュあたりのモーフターゲット上限（M4）。 |
 | `MAX_MORPH_VERTS` | 65536 | モーフデルタプールの頂点総数（M4）。 |
-| `MAX_GLTF_BUFFERS` | 8 | glTF バッファ数（M5）。 |
-| `MAX_GLTF_DATA_BYTES` | 786432 | glTF バイナリ作業領域（GLB bin / 外部バッファ / data URI 復号の合計、M5）。 |
-| `MAX_GLTF_SAMPLERS` | 64 | glTF サンプラー数（M5）。 |
-| `MAX_GLTF_CAMERAS` | 64 | glTF カメラ数（M5）。 |
+| glTF バッファ数 | 8 | `engine/gltf.blood` のリテラル上限（M5、定数名なし）。 |
+| glTF バイナリ作業領域 | 786432 | GLB bin / 外部バッファ / data URI 復号の合計（M5、ローカル配列）。 |
+| glTF サンプラー数 | 64 | 同上（M5）。 |
+| glTF カメラ数 | 64 | 同上（M5）。 |
+| `GV_MAX_BV` / `GV_MAX_ACC` | 256 / 512 | glTF bufferView / アクセサ表上限（gltf.blood:7-24）。 |
+| `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF メッシュ / ノード / プリミティブ / テクスチャ表上限。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
 - `World` の概算サイズは約 25.5MiB（26780948 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でテクスチャサンプラー metadata を追加）。正確な値は `bs_world_size()` が返す。
@@ -1871,8 +1873,8 @@ output = color
 
 - 起動時にまず `bs_demo_build` を呼び、その後 `materials/index.json` に列挙された `.bmat` を `bs_material_import` で登録する。名前が一致するものは上書きされ、組み込み値と同じ値になる。`index.json` に追加のマテリアルがあればエディタの選択肢に加わる。`index.json` の形式は `{"materials": ["名前", ...]}` とし、各名前は `materials/<名前>.bmat` に対応する。
 - 新規シーンは `bs_scene_default` を呼び、選択を解除し、パネルを更新する。
-- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 3 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ、環境・フォグ・背景を含む（§13.2）。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
-- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1・2・3 の `.bscene` は同じパーサーで読み込む（§13.2）。
+- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 6 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ（サンプラー含む）、環境・フォグ・背景、クリップ / プレイヤー / スキン / モーフを含む（§13.2）。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
+- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1〜6 の `.bscene` は同じパーサーで読み込む（§13.2）。
 - マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
 - ファイル読み込みは 4MiB を超えるファイル（`size > 4 * 1024 * 1024`）を UI 側で拒否する。これはブラウザのエディタ側の上限で、コアの `MAX_SCENE_BYTES`（8MiB、§13.2）より小さい。4MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
 - すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタン（`aria-label` は `Close notification`、`title` は `Close`）を付ける。通知は `role="status"`、エラーは `role="alert"`。
@@ -2000,7 +2002,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 ### 17.2 Node ABI テスト（`tests/abi.test.mjs`）
 
 1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
-2. `bs_abi_version() == 3`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
+2. `bs_abi_version() == 6`、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words() == 131072` を確認する。
 3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
 4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレーム v2 のヘッダ、セクション表、ライト（24 語）、マテリアル表、インスタンス（32 語）の行列とマテリアル値を検証する。
 5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。
@@ -2075,6 +2077,11 @@ ego-browser でローカルサーバーを開き、次の順で検証する。�
 15. `?mode=plain&w=800&h=600&steps=0&view=lit&gltf=/assets/sample.glb` と `scene=` 併用を開き、取り込んだジオメトリとマテリアルが描画されることをスクリーンショットで確認する。
 16. エラー通知とファイル検証（スクリーンショット `e2e-errors.png`）: 16a 不正な `.bmat` は `Invalid file format.` の alert 通知になり状態は変わらず、閉じるボタンで消える。16b 不正な `.glb` / `.bscene` と 4MiB 超のファイル（`File is too large (exceeds 4 MiB).`）を拒否する。16c 新しい名前の `.bmat` を取り込むとマテリアルが増えて選択エンティティに適用され、`Imported material "<名前>".` を通知する。16d エディタ操作中のコンソールエラー 0。
 17. M1 エディタ UI（スクリーンショット `e2e-17-m1-ui.png`）: 17a `Group` を追加するとメッシュなしのルートノードになり、インスペクタに `Parent` 選択と `Group` 注記が出る。17b 親を設定すると子がグループのワールド変換に追従し、一覧の行がインデントされる。17c 親を `None (root)` に戻すとルートへ戻る。17d 正射カメラを追加して高さを変更し、透視カメラを追加して orbit カメラへ戻せる。17e スポットと半球ライトを追加できる。17f スポットの強度・影を編集でき、半球ライトを削除できる。17g M1 エディタ操作後のコンソールエラー 0。
+18. M2 エディタ UI（18a-18d）: マテリアル 5 マップ / アルファモード / UV transform の編集と反映、テクスチャ付きエンティティの描画、コンソールエラー 0。
+19. M3（19a-19d）: 512 インスタンス = 1 ドロー（影も 1）、スプライト / ポイント / パーティクルの透明パス統合、LOD 距離切替とポスト、コンソールエラー 0。
+20. M4（20a-20c）: parity_m4 シーンのスキン / モーフ / クリップ読込（word 21/23）、静止時影キャッシュ・再生中毎フレーム影、GL / コンソールエラー 0。
+21. M5 フライ（21a-21b）: F でフライ有効・W で移動・Esc で復帰、コンソールエラー 0。
+22. M5 glTF（22a-22b）: .gltf data URI 取込・UV transform・サンプラーのエンジン反映、コンソールエラー 0。
 
 ### 17.4 ネイティブ検証
 
@@ -2266,4 +2273,4 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
 - OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- 将来の拡張: アニメーションとスキニング（M4）、OBJ / STL / PLY など追加ローダー（M5）、HDR 浮動小数点 RT / CUBICSPLINE / Draco / meshopt / KTX2（M6+）、トランスフォームギズモ、アンドゥ・リドゥ、複数シーン、OBB の連続衝突検出、空間分割。
+- 実施済み: M4 アニメーション / スキニング / モーフ、M5 glTF 完全版 / OBJ / STL / PLY / フライ操作。将来の拡張（M6+）: CUBICSPLINE / glTF rotation チャンネル / texture transform rotation / キネマティックボディ、Draco / meshopt / KTX2 / Basis（ホスト C+wasm デコーダ分割）、トランスフォームギズモ、アンドゥ・リドゥ、オイラー次数選択、サンプラー編集 UI、EGL サーフェスレス、空間分割ブロードフェーズ。M7 送り: HDR 浮動小数点 RT、ポイントライト影 / カスケードシャドウ、複数シーン、OBB 連続衝突、Wayland ネイティブ。

@@ -7,7 +7,7 @@
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
 It includes rigid-body physics, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI, and native viewers.
 
-- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 110 `bs_*` C ABI functions (ABI version 3, frame packet version 2, scene format version 3, material format version 2).
+- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 191 `bs_*` C ABI functions (ABI version 6, frame packet version 2, scene format version 6, material format version 2).
 - Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 2 shadow slots (directional and spot, 2048²), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
 - M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
 - M2 rendering: PNG/JPEG textures with deterministic mipmaps and sRGB handling, albedo/metalRough/normal/occlusion/emissive maps, vertex colors, UV transforms, MASK/BLEND alpha modes with far-to-near sorting, an unlit Basic material, two environment cube slots with GGX split-sum IBL and a CPU BRDF LUT, solid/procedural/cube skyboxes, and linear/exp2 fog — identical across all three hosts.
@@ -279,7 +279,7 @@ The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit enabled) runs
 | 1440×900 DPR 1 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
 | 1440×900 DPR 2 (earlier run) | 1440×900 | 120 Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
 
-Display mode is Lighting. At 60 Hz the p95 is 17.5–17.6 ms against a 16.67 ms vsync interval; the test allows up to 17.7 ms when fps is at least 60.
+Display mode is Lighting. At 60 Hz the p95 is 17.5–17.6 ms against a 16.67 ms vsync interval; the test allows up to 18.7 ms when fps is at least 60 (vsync pacing allowance calibrated in M3, SPEC §18).
 
 Physics step with 128 bodies (1 static plane + 127 dynamic spheres), 300 runs per condition, reset before each measurement.
 
