@@ -272,8 +272,90 @@ pub fn World.build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u3
         mut_iw += 32u64
     }
     frame_write_m3(w, mut out, cam_layers)
+    frame_write_shadow_hash(w, mut out)
     (FRAME_INSTANCE_OFFSET + 32u64 * mut_ic).to_i32()
 }
+// ---- 影キャッシュハッシュ（ヘッダ 87..90、カメラ除外） ----
+
+priv fn fnv_byte(h: u32, b: u32) -> u32 {
+    let x = (h ^ b).to_u64() * 16777619u64
+    (x & 4294967295u64).to_u32()
+}
+
+priv fn fnv_word(h: u32, bits: u32) -> u32 {
+    let mut_h = fnv_byte(h, bits & 255u32)
+    mut_h = fnv_byte(mut_h, (bits >> 8u32) & 255u32)
+    mut_h = fnv_byte(mut_h, (bits >> 16u32) & 255u32)
+    fnv_byte(mut_h, (bits >> 24u32) & 255u32)
+}
+
+priv fn fnv_f32(h: u32, v: f32) -> u32 {
+    fnv_word(h, std.f32.to_bits(v))
+}
+
+/// 影パスの入力（影 VP / texel / キャスター / バッチ / 各 revision）を FNV-1a で
+/// 2 系統ハッシュし、ヘッダ 87..90 へ 16 ビットずつ格納する。カメラは含めない。
+priv fn frame_write_shadow_hash(w: World, mut out: [f32]) {
+    let mut_h1: u32 = 2166136261u32
+    let mut_h2: u32 = 2654435761u32
+    let sc = out[3].to_i32().to_u64()
+    mut_h1 = fnv_word(mut_h1, sc.to_u32())
+    mut_h2 = fnv_word(mut_h2, sc.to_u32())
+    let mut_s: u64 = 0
+    while mut_s < sc {
+        let sb = FRAME_SHADOW_OFFSET + mut_s * 24u64
+        let mut_j: u64 = 0
+        while mut_j < 24u64 {
+            if mut_j == 5u64 || mut_j == 6u64 || mut_j == 7u64 { mut_j += 1u64; continue }
+            mut_h1 = fnv_f32(mut_h1, out[sb + mut_j])
+            mut_h2 = fnv_f32(mut_h2, out[sb + mut_j] + 1.0)
+            mut_j += 1u64
+        }
+        mut_s += 1u64
+    }
+    let ic = out[1].to_i32().to_u64()
+    let mut_i: u64 = 0
+    while mut_i < ic {
+        let ib = FRAME_INSTANCE_OFFSET + mut_i * 32u64
+        if out[ib + 19] >= 0.5 {
+            let mut_j: u64 = 0
+            while mut_j < 20u64 {
+                mut_h1 = fnv_f32(mut_h1, out[ib + mut_j])
+                mut_h2 = fnv_f32(mut_h2, out[ib + mut_j] + 1.0)
+                mut_j += 1u64
+            }
+        }
+        mut_i += 1u64
+    }
+    let bc = out[105].to_i32().to_u64()
+    let mut_b: u64 = 0
+    while mut_b < bc {
+        let db = FRAME_BATCH_OFFSET + mut_b * FRAME_BATCH_WORDS
+        let mut_j: u64 = 0
+        while mut_j < FRAME_BATCH_WORDS {
+            mut_h1 = fnv_f32(mut_h1, out[db + mut_j])
+            mut_h2 = fnv_f32(mut_h2, out[db + mut_j] + 1.0)
+            mut_j += 1u64
+        }
+        mut_b += 1u64
+    }
+    let revs: [u32; 7] = [
+        w.mesh_revision, w.material_revision, w.texture_revision,
+        w.skin_revision, w.anim_revision, w.morph_revision, w.instancer_revision,
+    ]
+    let mut_r: u64 = 0
+    while mut_r < 7u64 {
+        mut_h1 = fnv_word(mut_h1, revs[mut_r])
+        mut_h2 = fnv_word(mut_h2, revs[mut_r] ^ 0x9E3779B9u32)
+        mut_r += 1u64
+    }
+    out[87] = (mut_h1 & 65535u32).to_f32()
+    out[88] = (mut_h1 >> 16u32).to_f32()
+    out[89] = (mut_h2 & 65535u32).to_f32()
+    out[90] = (mut_h2 >> 16u32).to_f32()
+}
+
+
 
 /// M3 のセクション（バッチ / スプライト / ポイント / ライン / RT / ポスト / カメラバインド）を書く。
 priv fn frame_write_m3(w: World, mut out: [f32], cam_layers: u32) {

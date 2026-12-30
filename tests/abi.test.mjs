@@ -263,8 +263,9 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame[84], 0, "env slot + 1 (none active)");
   assert.equal(frame[85], 0, "fog mode off");
   assert.equal(frame[86], 0, "background mode dup");
-  assert.equal(frame[87], 0, "header[87] reserved");
-  for (let i = 88; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
+  for (let i = 87; i < 91; i++) assert.ok(Number.isFinite(frame[i]) && frame[i] >= 0 && frame[i] < 65536, `shadow hash header[${i}]`);
+  assert.ok(frame[87] + frame[88] + frame[89] + frame[90] > 0, "shadow hash nonzero");
+  for (let i = 91; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
 
   arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 9088, 34, 41856, 1], 0, "section table");
   for (let i = 12; i < 16; i++) {
@@ -513,7 +514,8 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   const frameAfter = dst.buildFrame(800, 600, 0);
   assert.equal(frameAfter.length, frameBefore.length);
   for (let i = 0; i < frameBefore.length; i++) {
-    // 回転は保存・読み込みで正規化し直すため、モデル行列に 1 ulp 程度の差が出る
+    // 87..90 は revision 依存の影ハッシュ、回転は保存・読み込みで正規化し直すため 1 ulp 程度の差が出る
+    if (i >= 87 && i <= 90) continue;
     nearly(frameAfter[i], frameBefore[i], 1e-5, `frame word ${i}`);
   }
 
@@ -1044,8 +1046,8 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   assert.equal(frame[24], 0, "header[24] reserved");
   for (let i = 29; i <= 31; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
   for (let i = 48; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
-  assert.equal(frame[87], 0, "header[87] reserved");
-  for (let i = 88; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
+  for (let i = 87; i <= 90; i++) assert.ok(Number.isFinite(frame[i]) && frame[i] >= 0 && frame[i] < 65536, `shadow hash header[${i}]`);
+  for (let i = 91; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
   for (let i = 12; i < 16; i++) {
     assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
     assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);

@@ -194,7 +194,9 @@ test("m2 frame split: opaque original order, transparent far-to-near, reserved w
     assert.ok(Number.isInteger(frame[off + 22]) && frame[off + 22] >= 0, `inst word 22`);
     for (const w of [24, 25, 26, 27]) assert.equal(frame[off + w], 1, `inst word ${w}`);
   }
-  for (const w of [24, 29, 30, 31, 87]) assert.equal(frame[w], 0, `header word ${w}`);
+  for (const w of [24, 29, 30, 31]) assert.equal(frame[w], 0, `header word ${w}`);
+  for (let w = 87; w <= 90; w++) assert.ok(Number.isFinite(frame[w]) && frame[w] >= 0 && frame[w] < 65536, `shadow hash header[${w}]`);
+  for (let w = 91; w <= 95; w++) assert.equal(frame[w], 0, `header word ${w}`);
   for (let w = 48; w < 80; w++) assert.equal(frame[w], 0, `header word ${w}`);
   assert.equal(ents.length, 4);
 });
