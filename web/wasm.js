@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 13) {
+    if (abi !== 14) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -1014,6 +1014,30 @@ export class Engine {
 
   fogSet(mode, r, g, b, density, near, far) {
     return this.ex.bs_fog_set(this.world, mode, r, g, b, density, near, far);
+  }
+
+  lightprobeSet(sh) {
+    const ptr = this.scratch + this.off.abiInfo;
+    const n = Math.min(sh.length, 27);
+    const tmp = new Float32Array(27);
+    tmp.set(sh.subarray ? sh.subarray(0, n) : sh.slice(0, n));
+    this._writeF32(ptr, tmp);
+    return this.ex.bs_lightprobe_set(this.world, ptr, n);
+  }
+
+  lightprobeRead() {
+    const ptr = this.scratch + this.off.abiInfo;
+    const rc = this.ex.bs_lightprobe_read(this.world, ptr, 27);
+    if (rc !== BS_OK) return null;
+    return this._readF32(ptr, 27);
+  }
+
+  lightprobeClear() {
+    return this.ex.bs_lightprobe_clear(this.world);
+  }
+
+  lightprobeActive() {
+    return this.ex.bs_lightprobe_active(this.world) >>> 0;
   }
 
   // ---- glTF 画像 ----

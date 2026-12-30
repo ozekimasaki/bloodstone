@@ -568,6 +568,27 @@ pub fn bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32,
     w.fog_set(mode, r, g, b, density, near, far)
 }
 
+@export("bs_lightprobe_set")
+pub fn bs_lightprobe_set(mut w: World, sh: [f32]) -> i32 {
+    w.lightprobe_set(sh)
+}
+
+@export("bs_lightprobe_read")
+pub fn bs_lightprobe_read(w: World, mut out: [f32]) -> i32 {
+    w.lightprobe_read(mut out)
+}
+
+@export("bs_lightprobe_clear")
+pub fn bs_lightprobe_clear(mut w: World) -> i32 {
+    w.lightprobe_clear()
+    BS_OK
+}
+
+@export("bs_lightprobe_active")
+pub fn bs_lightprobe_active(w: World) -> u32 {
+    w.probe_active
+}
+
 // ---- フレーム ----
 
 @export("bs_frame_max_words")

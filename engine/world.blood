@@ -1,6 +1,6 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 13
+pub const ABI_VERSION: u32 = 14
 pub const FRAME_VERSION: u32 = 4
 pub const SCENE_FORMAT_VERSION: u32 = 10
 pub const MATERIAL_FORMAT_VERSION: u32 = 4
@@ -337,6 +337,8 @@ pub struct World {
     amb_sky: math.Vec3 = math.Vec3 {}
     amb_ground: math.Vec3 = math.Vec3 {}
     amb_intensity: f32 = 0.0
+    probe_sh: [f32; 27] = [0.0; 27]
+    probe_active: u32 = 0u32
     scene_revision: u32 = 0u32
     mesh_revision: u32 = 0u32
     material_revision: u32 = 0u32
