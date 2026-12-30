@@ -153,19 +153,19 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 9);
+  assert.equal(instance.exports.bs_abi_version(), 10);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 9);
-  assert.equal(ex.bs_world_size(), 31096384, "world_size");
+  assert.equal(ex.bs_abi_version(), 10);
+  assert.equal(ex.bs_world_size(), 31620932, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    9, 2, 7, 3,
+    10, 2, 8, 3,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,
@@ -493,7 +493,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   assert.ok(saved.length <= SCENE_MAX_BYTES);
   const parsed = JSON.parse(new TextDecoder().decode(saved));
   assert.equal(parsed.format, "bloodstone.scene");
-  assert.equal(parsed.version, 7);
+  assert.equal(parsed.version, 8);
   assert.equal(parsed.entities.length, 34);
   assert.equal(parsed.meshes.length, 4);
   assert.equal(parsed.materials.length, 13);
@@ -555,7 +555,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   const again = dst.sceneSave();
   assert.ok(again.length > 1024);
   const parsedAgain = JSON.parse(new TextDecoder().decode(again));
-  assert.equal(parsedAgain.version, 7);
+  assert.equal(parsedAgain.version, 8);
   assert.equal(parsedAgain.entities.length, 34);
   assert.equal(parsedAgain.cameras.length, 1);
   assert.equal(parsedAgain.time, parsed.time);
@@ -598,7 +598,7 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
     ["empty", new Uint8Array(0), BS_ERR_FORMAT],
     ["truncated", saved.subarray(0, saved.length >> 1), BS_ERR_FORMAT],
     ["not json", enc.encode("not a scene"), BS_ERR_FORMAT],
-    ["wrong version", enc.encode(text.replace('"version":7', '"version":9')), BS_ERR_VERSION],
+    ["wrong version", enc.encode(text.replace('"version":8', '"version":9')), BS_ERR_VERSION],
     ["wrong format", enc.encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
     ["broken tail", enc.encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
     ["bad reference", enc.encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],

@@ -51,7 +51,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 9) {
+    if (abi !== 10) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -1241,8 +1241,9 @@ export class Engine {
   // ---- M4: アニメーション / スキン / モーフ ----
 
   animClipAdd(kind, interp, target, keys, count) {
-    this._putBytes(this.scenePtr, new Uint8Array(new Float32Array(keys).buffer, 0, count * 5 * 4));
-    return this.ex.bs_anim_clip_add(this.world, kind, interp, target, this.scenePtr, count * 5, count);
+    const arr = new Float32Array(keys);
+    this._putBytes(this.scenePtr, new Uint8Array(arr.buffer, 0, arr.length * 4));
+    return this.ex.bs_anim_clip_add(this.world, kind, interp, target, this.scenePtr, arr.length, count);
   }
 
   animClipRemove(idx) { return this.ex.bs_anim_clip_remove(this.world, idx); }

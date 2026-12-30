@@ -14,13 +14,19 @@ priv fn player_slot_ok(w: World, idx: i32) -> i32 {
     BS_OK
 }
 
-/// keys は (time, v0..v3) × count の昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3。
+/// keys は昇順。STEP/LINEAR は (time, v0..v3) × count（5 語/key）。
+/// CUBIC は (time, in0..in3, val0..val3, out0..out3) × count（13 語/key）。
+/// kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3、2 = 回転 quat。
 pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32 {
-    if kind > ANIM_ROT || interp > INTERP_LINEAR { return BS_ERR_RANGE }
+    if kind > ANIM_ROT || interp > INTERP_CUBIC { return BS_ERR_RANGE }
     if target < 0 || target.to_u32().to_u64() >= MAX_ENTITIES { return BS_ERR_RANGE }
     if count == 0u32 || count.to_u64() > MAX_KEYS { return BS_ERR_RANGE }
-    if keys.len() < count.to_u64() * 5u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let cubic = interp == INTERP_CUBIC
+    let mut_stride: u64 = 5u64
+    if cubic { mut_stride = 13u64 }
+    if keys.len() < count.to_u64() * mut_stride { return BS_ERR_BUFFER_TOO_SMALL }
     if w.key_total.to_u64() + count.to_u64() > MAX_KEYS { return BS_ERR_CAPACITY }
+    if cubic && w.clip_tan_total.to_u64() + count.to_u64() > MAX_KEYS { return BS_ERR_CAPACITY }
     let mut_slot: i64 = -1
     for i in 0..MAX_CLIPS {
         if w.clip_used[i] == 0u8 { mut_slot = i.to_i64(); break }
@@ -29,10 +35,10 @@ pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, ke
     let s = mut_slot.to_u32().to_u64()
     let mut_prev = -1.0
     for k in 0..count.to_u64() {
-        let t = keys[k * 5]
+        let t = keys[k * mut_stride]
         if std.f32.is_nan(t) || t < mut_prev { return BS_ERR_RANGE }
-        for j in 1..5u64 {
-            if std.f32.is_nan(keys[k * 5 + j]) { return BS_ERR_RANGE }
+        for j in 1..mut_stride {
+            if std.f32.is_nan(keys[k * mut_stride + j]) { return BS_ERR_RANGE }
         }
         mut_prev = t
     }
@@ -42,7 +48,21 @@ pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, ke
     w.clip_target[s] = target
     w.clip_key_off[s] = w.key_total
     w.clip_key_count[s] = count
-    for k in 0..count.to_u64() * 5u64 { w.clip_keys[w.key_total.to_u64() * 5u64 + k] = keys[k] }
+    w.clip_tan_off[s] = w.clip_tan_total
+    if cubic {
+        for k in 0..count.to_u64() {
+            let kb = k * 13u64
+            let vb = (w.key_total.to_u64() + k) * 5u64
+            w.clip_keys[vb] = keys[kb]
+            for j in 0..4u64 { w.clip_keys[vb + 1u64 + j] = keys[kb + 5u64 + j] }
+            let tb = (w.clip_tan_total.to_u64() + k) * 8u64
+            for j in 0..4u64 { w.clip_tangents[tb + j] = keys[kb + 1u64 + j] }
+            for j in 0..4u64 { w.clip_tangents[tb + 4u64 + j] = keys[kb + 9u64 + j] }
+        }
+        w.clip_tan_total += count
+    } else {
+        for k in 0..count.to_u64() * 5u64 { w.clip_keys[w.key_total.to_u64() * 5u64 + k] = keys[k] }
+    }
     w.key_total += count
     w.clip_count += 1
     bump_anim_revision(mut w)
@@ -84,10 +104,26 @@ pub fn World.anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32 {
     let rc = clip_slot_ok(w, idx)
     if rc != BS_OK { return rc }
     let s = idx.to_u32().to_u64()
-    let need = w.clip_key_count[s].to_u64() * 5u64
+    let cubic = w.clip_interp[s] == INTERP_CUBIC.to_u8()
+    let mut_stride: u64 = 5u64
+    if cubic { mut_stride = 13u64 }
+    let need = w.clip_key_count[s].to_u64() * mut_stride
     if out.len() < need { return BS_ERR_BUFFER_TOO_SMALL }
     let off = w.clip_key_off[s].to_u64() * 5u64
-    for k in 0..need { out[k] = w.clip_keys[off + k] }
+    let toff = w.clip_tan_off[s].to_u64() * 8u64
+    for k in 0..w.clip_key_count[s].to_u64() {
+        let vb = off + k * 5u64
+        let ob = k * mut_stride
+        out[ob] = w.clip_keys[vb]
+        if cubic {
+            let tb = toff + k * 8u64
+            for j in 0..4u64 { out[ob + 1u64 + j] = w.clip_tangents[tb + j] }
+            for j in 0..4u64 { out[ob + 5u64 + j] = w.clip_keys[vb + 1u64 + j] }
+            for j in 0..4u64 { out[ob + 9u64 + j] = w.clip_tangents[tb + 4u64 + j] }
+        } else {
+            for j in 0..4u64 { out[ob + 1u64 + j] = w.clip_keys[vb + 1u64 + j] }
+        }
+    }
     BS_OK
 }
 
@@ -186,6 +222,30 @@ pub fn World.anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32 {
     BS_OK
 }
 
+priv fn cubic_sample(w: World, clip: u64, base: u64, lo: u64, t: f32, mut out: [f32; 4]) {
+    let t0 = w.clip_keys[base]
+    let t1 = w.clip_keys[base + 5u64]
+    let dt = t1 - t0
+    let mut_a = 0.0
+    if dt > 0.0 { mut_a = clampf((t - t0) / dt, 0.0, 1.0) }
+    let a2 = mut_a * mut_a
+    let a3 = a2 * mut_a
+    let h00 = 2.0 * a3 - 3.0 * a2 + 1.0
+    let h10 = a3 - 2.0 * a2 + mut_a
+    let h01 = -2.0 * a3 + 3.0 * a2
+    let h11 = a3 - a2
+    let toff = w.clip_tan_off[clip].to_u64() * 8u64
+    let b0 = toff + lo * 8u64
+    let b1 = toff + (lo + 1u64) * 8u64
+    for j in 0..4u64 {
+        let v0 = w.clip_keys[base + 1u64 + j]
+        let v1 = w.clip_keys[base + 6u64 + j]
+        let m0 = w.clip_tangents[b0 + 4u64 + j]
+        let m1 = w.clip_tangents[b1 + j]
+        out[j] = h00 * v0 + h10 * dt * m0 + h01 * v1 + h11 * dt * m1
+    }
+}
+
 priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
     let off = w.clip_key_off[clip].to_u64() * 5u64
     let n = w.clip_key_count[clip].to_u64()
@@ -200,6 +260,14 @@ priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
         if w.clip_keys[off + mid * 5u64] <= t { mut_lo = mid } else { mut_hi = mid - 1u64 }
     }
     let base = off + mut_lo * 5u64
+    if w.clip_interp[clip] == INTERP_CUBIC.to_u8() {
+        if mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
+            for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
+        } else {
+            cubic_sample(w, clip, base, mut_lo, t, mut out)
+        }
+        return
+    }
     if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
         for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
         return
@@ -230,6 +298,18 @@ priv fn clip_sample_rot(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
         if w.clip_keys[off + mid * 5u64] <= t { mut_lo = mid } else { mut_hi = mid - 1u64 }
     }
     let base = off + mut_lo * 5u64
+    if w.clip_interp[clip] == INTERP_CUBIC.to_u8() {
+        if mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
+            for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
+        } else {
+            cubic_sample(w, clip, base, mut_lo, t, mut out)
+        }
+        let mut_lc = 0.0
+        for j in 0..4u64 { mut_lc += out[j] * out[j] }
+        mut_lc = std.f32.sqrt(mut_lc)
+        if mut_lc > 1.0e-8 { for j in 0..4u64 { out[j] = out[j] / mut_lc } }
+        return
+    }
     if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
         for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
         return

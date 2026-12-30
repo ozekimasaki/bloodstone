@@ -15,11 +15,16 @@ function buildGlb({ interpolation = "LINEAR", path = "translation", withSkin = t
   const weights = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
   const delta = new Float32Array([0, 0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0, 0.5, 0]);
   const times = new Float32Array([0, 1]);
-  const trans = new Float32Array([0, 0, 0, 0, 1, 0]);
+  const cubic = interpolation === "CUBICSPLINE";
+  const trans = cubic
+    ? new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 1, 0, 0, 0, 0])
+    : new Float32Array([0, 0, 0, 0, 1, 0]);
   const wout = new Float32Array([0, 1]);
   const ibm = new Float32Array(16);
   ibm[0] = 1; ibm[5] = 1; ibm[10] = 1; ibm[15] = 1;
-  const rotq = new Float32Array([0, 0, 0, 1, 0, 0.70710678, 0, 0.70710678]);
+  const rotq = cubic
+    ? new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.70710678, 0, 0.70710678, 0, 0, 0, 0])
+    : new Float32Array([0, 0, 0, 1, 0, 0.70710678, 0, 0.70710678]);
 
   const chunks = [pos, nrm, idx, joints, weights, delta, times, path === "rotation" ? rotq : trans, wout, ibm];
   const views = [];
@@ -29,7 +34,7 @@ function buildGlb({ interpolation = "LINEAR", path = "translation", withSkin = t
   const binParts = [];
   const comps = [5126, 5126, 5123, 5121, 5126, 5126, 5126, 5126, 5126, 5126];
   const types = ["VEC3", "VEC3", "SCALAR", "VEC4", "VEC4", "VEC3", "SCALAR", path === "rotation" ? "VEC4" : "VEC3", "SCALAR", "MAT4"];
-  const counts = [4, 4, 6, 4, 4, 4, 2, 2, 2, 1];
+  const counts = [4, 4, 6, 4, 4, 4, 2, cubic ? 6 : 2, 2, 1];
   for (let i = 0; i < chunks.length; i++) {
     const bytes = new Uint8Array(chunks[i].buffer);
     views.push({ buffer: 0, byteOffset: off, byteLength: bytes.length });
@@ -127,10 +132,23 @@ test("m4 gltf imports skins / morphs / animations", () => {
   assert.equal(frame[found + 23], mesh + 1);
 });
 
-test("m4 gltf rejects CUBICSPLINE channels", () => {
+test("m4 gltf imports CUBICSPLINE channels (Hermite)", () => {
   const e = fresh();
   e.sceneClear();
-  assert.equal(e.gltfImport(buildGlb({ interpolation: "CUBICSPLINE" })), BS_ERR_UNSUPPORTED);
+  const rc = e.gltfImport(buildGlb({ interpolation: "CUBICSPLINE", withSkin: false, withMorph: false }));
+  assert.ok(rc > 0, `rc=${rc}`);
+  const info = e.animClipInfo(0);
+  assert.equal(info.interp, 2);
+  // node0 (joint) -> entity index 1
+  const ent = 1;
+  e.animSetTime(0, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  const a = 0.5, a2 = a * a, a3 = a2 * a;
+  const h00 = 2 * a3 - 3 * a2 + 1, h10 = a3 - 2 * a2 + a, h01 = -2 * a3 + 3 * a2, h11 = a3 - a2;
+  // val0.y=0, val1.y=1, out0.y=0, in1.y=4, dt=1
+  const expY = h00 * 0 + h10 * 1 * 0 + h01 * 1 + h11 * 1 * 4;
+  assert.ok(Math.abs(trs[9] - expY) < 1e-3, `cubic y=${trs[9]} exp=${expY}`);
 });
 
 test("m4 gltf rotation channel drives entity quaternion (slerp)", () => {

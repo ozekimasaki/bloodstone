@@ -3665,6 +3665,8 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                                         mut_samp_interp[mut_si] = 0u8
                                     } else if key_is(mut_sb, sr.val, "LINEAR") {
                                         mut_samp_interp[mut_si] = 1u8
+                                    } else if key_is(mut_sb, sr.val, "CUBICSPLINE") {
+                                        mut_samp_interp[mut_si] = 2u8
                                     } else {
                                         return BS_ERR_UNSUPPORTED
                                     }
@@ -3799,8 +3801,6 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
             let mut_nw: u64 = 0
             if key_is(mut_path, mut_path_n, "weights") {
                 mut_kind = 1u32
-                if g.acc_num[out_acc] % nk != 0u64 { return BS_ERR_FORMAT }
-                mut_nw = g.acc_num[out_acc] / nk
             } else if key_is(mut_path, mut_path_n, "translation") {
                 if g.node_trs[mut_node.to_u64() * 10u64 + 7u64] != g.node_trs[mut_node.to_u64() * 10u64 + 8u64] ||
                     g.node_trs[mut_node.to_u64() * 10u64 + 7u64] != g.node_trs[mut_node.to_u64() * 10u64 + 9u64] {
@@ -3814,7 +3814,17 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
             } else {
                 return BS_ERR_UNSUPPORTED
             }
+            let cubic = mut_samp_interp[si] == 2u8
             if w.key_total.to_u64() + nk > MAX_KEYS { return BS_ERR_CAPACITY }
+            if cubic && w.clip_tan_total.to_u64() + nk > MAX_KEYS { return BS_ERR_CAPACITY }
+            let mut_denom: u64 = nk
+            if cubic { mut_denom = nk * 3u64 }
+            if mut_kind == 1u32 {
+                if g.acc_num[out_acc] % mut_denom != 0u64 { return BS_ERR_FORMAT }
+                mut_nw = g.acc_num[out_acc] / mut_denom
+            } else {
+                if g.acc_num[out_acc] != mut_denom { return BS_ERR_FORMAT }
+            }
             let mut_cs: i64 = -1
             for i in 0..MAX_CLIPS {
                 if w.clip_used[i] == 0u8 { mut_cs = i.to_i64(); break }
@@ -3822,6 +3832,7 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
             if mut_cs < 0 { return BS_ERR_CAPACITY }
             let cs = mut_cs.to_u32().to_u64()
             let koff = w.key_total.to_u64() * 5u64
+            let toff = w.clip_tan_total.to_u64() * 8u64
             let mut_prev = -1.0
             let mut_k: u64 = 0
             while mut_k < nk {
@@ -3830,12 +3841,14 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                 if std.f32.is_nan(t) || t < mut_prev { return BS_ERR_RANGE }
                 mut_prev = t
                 w.clip_keys[o] = t
+                let mut_ve: u64 = mut_k
+                if cubic { mut_ve = mut_k * 3u64 + 1u64 }
                 if mut_kind == 1u32 {
                     let mut_j: u64 = 0
                     while mut_j < 4u64 {
                         let mut_v = 0.0
                         if mut_j < mut_nw {
-                            mut_v = gv_read_comp(data, dec, g, out_acc, mut_k * mut_nw + mut_j, 0u64)
+                            mut_v = gv_read_comp(data, dec, g, out_acc, mut_ve * mut_nw + mut_j, 0u64)
                         }
                         if std.f32.is_nan(mut_v) { return BS_ERR_RANGE }
                         w.clip_keys[o + 1u64 + mut_j] = mut_v
@@ -3844,15 +3857,15 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                 } else if mut_kind == 2u32 {
                     let mut_j: u64 = 0
                     while mut_j < 4u64 {
-                        let mut_v = gv_read_comp(data, dec, g, out_acc, mut_k, mut_j)
+                        let mut_v = gv_read_comp(data, dec, g, out_acc, mut_ve, mut_j)
                         if std.f32.is_nan(mut_v) { return BS_ERR_RANGE }
                         w.clip_keys[o + 1u64 + mut_j] = mut_v
                         mut_j += 1u64
                     }
                 } else if key_is(mut_path, mut_path_n, "translation") {
-                    let vx = gv_read_comp(data, dec, g, out_acc, mut_k, 0u64)
-                    let vy = gv_read_comp(data, dec, g, out_acc, mut_k, 1u64)
-                    let vz = gv_read_comp(data, dec, g, out_acc, mut_k, 2u64)
+                    let vx = gv_read_comp(data, dec, g, out_acc, mut_ve, 0u64)
+                    let vy = gv_read_comp(data, dec, g, out_acc, mut_ve, 1u64)
+                    let vz = gv_read_comp(data, dec, g, out_acc, mut_ve, 2u64)
                     let sc = g.node_trs[mut_node.to_u64() * 10u64 + 7u64]
                     if std.f32.is_nan(vx) || std.f32.is_nan(vy) || std.f32.is_nan(vz) { return BS_ERR_RANGE }
                     w.clip_keys[o + 1u64] = vx
@@ -3860,15 +3873,48 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                     w.clip_keys[o + 3u64] = vz
                     w.clip_keys[o + 4u64] = sc
                 } else {
-                    let sx = gv_read_comp(data, dec, g, out_acc, mut_k, 0u64)
-                    let sy = gv_read_comp(data, dec, g, out_acc, mut_k, 1u64)
-                    let sz = gv_read_comp(data, dec, g, out_acc, mut_k, 2u64)
+                    let sx = gv_read_comp(data, dec, g, out_acc, mut_ve, 0u64)
+                    let sy = gv_read_comp(data, dec, g, out_acc, mut_ve, 1u64)
+                    let sz = gv_read_comp(data, dec, g, out_acc, mut_ve, 2u64)
                     if sx != sy || sx != sz { return BS_ERR_UNSUPPORTED }
                     if std.f32.is_nan(sx) { return BS_ERR_RANGE }
                     w.clip_keys[o + 1u64] = g.node_trs[mut_node.to_u64() * 10u64]
                     w.clip_keys[o + 2u64] = g.node_trs[mut_node.to_u64() * 10u64 + 1u64]
                     w.clip_keys[o + 3u64] = g.node_trs[mut_node.to_u64() * 10u64 + 2u64]
                     w.clip_keys[o + 4u64] = sx
+                }
+                if cubic {
+                    let to = toff + mut_k * 8u64
+                    let ie = mut_k * 3u64
+                    let oe = mut_k * 3u64 + 2u64
+                    let mut_j: u64 = 0
+                    while mut_j < 4u64 {
+                        let mut_iv = 0.0
+                        let mut_ov = 0.0
+                        if mut_kind == 1u32 {
+                            if mut_j < mut_nw {
+                                mut_iv = gv_read_comp(data, dec, g, out_acc, ie * mut_nw + mut_j, 0u64)
+                                mut_ov = gv_read_comp(data, dec, g, out_acc, oe * mut_nw + mut_j, 0u64)
+                            }
+                        } else if mut_kind == 2u32 {
+                            mut_iv = gv_read_comp(data, dec, g, out_acc, ie, mut_j)
+                            mut_ov = gv_read_comp(data, dec, g, out_acc, oe, mut_j)
+                        } else if key_is(mut_path, mut_path_n, "translation") {
+                            if mut_j < 3u64 {
+                                mut_iv = gv_read_comp(data, dec, g, out_acc, ie, mut_j)
+                                mut_ov = gv_read_comp(data, dec, g, out_acc, oe, mut_j)
+                            }
+                        } else {
+                            if mut_j == 3u64 {
+                                mut_iv = gv_read_comp(data, dec, g, out_acc, ie, 0u64)
+                                mut_ov = gv_read_comp(data, dec, g, out_acc, oe, 0u64)
+                            }
+                        }
+                        if std.f32.is_nan(mut_iv) || std.f32.is_nan(mut_ov) { return BS_ERR_RANGE }
+                        w.clip_tangents[to + mut_j] = mut_iv
+                        w.clip_tangents[to + 4u64 + mut_j] = mut_ov
+                        mut_j += 1u64
+                    }
                 }
                 mut_k += 1u64
             }
@@ -3878,7 +3924,9 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
             w.clip_target[cs] = ent
             w.clip_key_off[cs] = w.key_total
             w.clip_key_count[cs] = nk.to_u32()
+            w.clip_tan_off[cs] = w.clip_tan_total
             w.key_total += nk.to_u32()
+            if cubic { w.clip_tan_total += nk.to_u32() }
             w.clip_count += 1
             bump_anim_revision(mut w)
             let rcC = cs.to_i32()
@@ -3914,6 +3962,7 @@ struct GvM4Snap {
     skin_count: u32 = 0
     morph_total: u32 = 0
     key_total: u32 = 0
+    clip_tan_total: u32 = 0
     joint_total: u32 = 0
     morph_delta_used: u32 = 0
 }
@@ -3934,6 +3983,7 @@ priv fn gv_m4_snapshot(w: World) -> GvM4Snap {
     mut_sn.skin_count = w.skin_count
     mut_sn.morph_total = w.morph_total
     mut_sn.key_total = w.key_total
+    mut_sn.clip_tan_total = w.clip_tan_total
     mut_sn.joint_total = w.joint_total
     mut_sn.morph_delta_used = w.morph_delta_used
     mut_sn
@@ -3954,6 +4004,7 @@ priv fn gv_m4_restore(mut w: World, sn: GvM4Snap) {
     w.skin_count = sn.skin_count
     w.morph_total = sn.morph_total
     w.key_total = sn.key_total
+    w.clip_tan_total = sn.clip_tan_total
     w.joint_total = sn.joint_total
     w.morph_delta_used = sn.morph_delta_used
     bump_anim_revision(mut w)

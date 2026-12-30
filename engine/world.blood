@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 9
+pub const ABI_VERSION: u32 = 10
 pub const FRAME_VERSION: u32 = 2
-pub const SCENE_FORMAT_VERSION: u32 = 7
+pub const SCENE_FORMAT_VERSION: u32 = 8
 pub const MATERIAL_FORMAT_VERSION: u32 = 3
 
 pub const BS_OK: i32 = 0
@@ -102,6 +102,7 @@ pub const ANIM_MORPH: u32 = 1
 pub const ANIM_ROT: u32 = 2
 pub const INTERP_STEP: u32 = 0
 pub const INTERP_LINEAR: u32 = 1
+pub const INTERP_CUBIC: u32 = 2
 pub const FRAME_BATCH_OFFSET: u64 = 41904
 pub const FRAME_BATCH_WORDS: u64 = 5
 pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 42240
@@ -419,6 +420,9 @@ pub struct World {
     clip_keys: [f32; 81920] = [0.0; 81920]
     clip_count: u32 = 0u32
     key_total: u32 = 0u32
+    clip_tan_off: [u32; 64] = [0u32; 64]
+    clip_tangents: [f32; 131072] = [0.0; 131072]
+    clip_tan_total: u32 = 0u32
     pl_used: [u8; 64] = [0u8; 64]
     pl_clip: [i32; 64] = [0i32; 64]
     pl_clip_b: [i32; 64] = [0i32; 64]
@@ -527,6 +531,7 @@ pub fn World.m4_defaults(mut w: World) {
         w.clip_target[i] = -1
         w.clip_key_off[i] = 0
         w.clip_key_count[i] = 0
+        w.clip_tan_off[i] = 0
         w.pl_used[i] = 0
         w.pl_clip[i] = -1
         w.pl_clip_b[i] = -1
@@ -537,8 +542,10 @@ pub fn World.m4_defaults(mut w: World) {
         w.pl_playing[i] = 0
     }
     for i in 0..81920u64 { w.clip_keys[i] = 0.0 }
+    for i in 0..131072u64 { w.clip_tangents[i] = 0.0 }
     w.clip_count = 0
     w.key_total = 0
+    w.clip_tan_total = 0
     w.player_count = 0
     for i in 0..32u64 {
         w.skin_used[i] = 0

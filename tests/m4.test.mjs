@@ -34,8 +34,44 @@ test("m4 clip sampling STEP/LINEAR and mixer crossfade", () => {
   e.animUpdate(0);
   trs = e.entityRead(ent);
   assert.ok(Math.abs(trs[8] - 2.5) < 1e-4, `crossfade x=${trs[8]}`);
-  assert.equal(e.animClipAdd(0, 2, ent, keys, 2), -4);
+  assert.equal(e.animClipAdd(0, 3, ent, keys, 2), -4);
   assert.equal(e.animClipAdd(0, 1, ent, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 2), -4);
+});
+
+test("m4 CUBICSPLINE core sampling + scene v8 roundtrip", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4c"), e.materialFind("default"));
+  e.entitySetTransform(ent, new Float32Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1]));
+  // 13 floats/key: time, in0..3, val0..3, out0..3
+  const keys = new Float32Array([
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0,
+    1, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0,
+  ]);
+  const clip = e.animClipAdd(0, 2, ent, keys, 2);
+  assert.equal(clip, 0);
+  const pl = e.animPlay(clip, 0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  const a = 0.5, a2 = a * a, a3 = a2 * a;
+  const h00 = 2 * a3 - 3 * a2 + 1, h10 = a3 - 2 * a2 + a, h01 = -2 * a3 + 3 * a2, h11 = a3 - a2;
+  const expX = h00 * 0 + h10 * 1 * 3 + h01 * 2 + h11 * 1 * 1;
+  assert.ok(Math.abs(trs[8] - expX) < 1e-4, `cubic x=${trs[8]} exp=${expX}`);
+  assert.equal(e.animClipAdd(0, 2, ent, new Float32Array(10), 2), -5);
+  const saved = e.sceneSave();
+  const json = JSON.parse(new TextDecoder().decode(saved));
+  assert.equal(json.version, 8);
+  assert.equal(json.clips[0].interp, 2);
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
+  assert.equal(e2.animClipInfo(0).interp, 2);
+  const pl2 = e2.animPlay(0, 0);
+  e2.animSetTime(pl2, 0.5);
+  e2.animUpdate(0);
+  const trs2 = e2.entityRead(ent);
+  assert.ok(Math.abs(trs2[8] - expX) < 1e-4, `cubic roundtrip x=${trs2[8]}`);
 });
 
 test("m4 rigid-body entities are not animated", () => {
@@ -140,7 +176,7 @@ test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
   e.entitySetMorphWeights(ent, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 7);
+  assert.equal(json.version, 8);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.animClipCount(), 1);
