@@ -379,9 +379,9 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 - Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp) and EXT_meshopt_compression (host decoder + wasm split) are supported. CUBICSPLINE, texture-transform rotation, kinematic bodies and Draco / KTX2 / Basis compression are not supported yet (M6+).
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
-- The editor edits transforms numerically and has no 3D gizmo. Rotation is XYZ Euler angles only.
-- Camera operations bump `scene_revision`, so the shadow cache is invalidated while a camera is moving.
-- Physics is single-threaded and checks all pairs.
+- The editor edits transforms numerically and with a 3D gizmo (translate / rotate / scale, axis-constrained drag). Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX); internally quaternion.
+- Camera operations bump `camera_revision` (separated from `scene_revision`). The shadow cache uses a core-computed hash that excludes the camera, so moving only the camera does not re-render shadows.
+- Physics is single-threaded and checks all pairs, with a conservative bounding-sphere pre-reject.
 - Browser E2E and performance tests require ego-browser.
 - Native window verification requires the display to be awake. While the screen is locked the OS does not deliver mouse input, so interactive checks in that state are limited to keyboard and HUD.
 

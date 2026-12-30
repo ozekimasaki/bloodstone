@@ -378,9 +378,9 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 - 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）与 EXT_meshopt_compression（宿主解码器 + wasm 拆分）已支持。CUBICSPLINE / texture transform 的 rotation / 运动学刚体 / Draco / KTX2 / Basis 压缩尚不支持（M6+）。
 - 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
-- 编辑器通过数值输入编辑变换，没有 3D 操纵器。旋转仅支持 XYZ 欧拉角。
-- 相机操作会增加 `scene_revision`，因此移动相机期间阴影缓存会被失效。
-- 物理为单线程，采用全对遍历。
+- 编辑器通过数值输入和 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽）编辑变换。旋转可选六种欧拉序（XYZ / XZY / YXZ / YZX / ZXY / ZYX），内部为四元数。
+- 相机操作增加 `camera_revision`（与 `scene_revision` 分离）。阴影缓存使用排除相机的核心计算哈希，因此仅移动相机不会重新渲染阴影。
+- 物理为单线程全对遍历，但带保守的包围球预拒绝。
 - 浏览器 E2E 与性能测试需要 ego-browser。
 - 原生窗口验证需要显示器处于唤醒状态。屏幕锁定时操作系统不会传递鼠标输入，因此此时的交互确认仅限于键盘和 HUD。
 
