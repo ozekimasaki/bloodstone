@@ -343,24 +343,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     MTLRenderPassDescriptor *_shadowPass[BS_FRAME_MAX_SHADOWS];
     BOOL _shadowCacheValid;
     int _shadowCacheCount;
-    uint32_t _shadowCacheSceneRevision;
-    uint32_t _shadowCacheMeshRevision;
-    uint32_t _shadowCacheMaterialRevision;
-    uint32_t _shadowCacheTextureRevision;
-    uint32_t _shadowCacheSkinRevision;
-    uint32_t _shadowCacheAnimRevision;
-    uint32_t _shadowCacheMorphRevision;
     float _shadowCacheH0;
     float _shadowCacheH1;
     float _shadowCacheH2;
     float _shadowCacheH3;
-    float _shadowCacheVP[BS_FRAME_MAX_SHADOWS * 16];
-    float _shadowCacheTexel[BS_FRAME_MAX_SHADOWS * 4];
-    int _shadowCacheCasterCount;
-    int _shadowCacheCasterMesh[BS_FRAME_MAX_INSTANCES];
-    int _shadowCacheCasterMat[BS_FRAME_MAX_INSTANCES];
-    int _shadowCacheCasterFlag[BS_FRAME_MAX_INSTANCES];
-    float _shadowCacheModels[BS_FRAME_MAX_INSTANCES * 16];
     uint64_t _shadowPasses;
     uint64_t _shadowSkips;
     uint8_t *_vertexStage;
@@ -377,7 +363,6 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLBuffer> _batchInstanceBuf;
     struct { int mesh; int mat; int count; int off; int cast; } _batchDescs[BS_MAX_BATCHES];
     int _batchCount;
-    uint32_t _instancerRevision;
     id<MTLBuffer> _pointBuf;
     id<MTLBuffer> _line2Buf;
     id<MTLTexture> _sceneTex;
@@ -532,7 +517,6 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         _meshMorphCount[i] = 0;
     }
     _batchCount = 0;
-    _instancerRevision = 0;
     _postW = 0;
     _postH = 0;
 
@@ -958,125 +942,19 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setVertexTexture:_dummyFloatTex atIndex:10];
 }
 
-- (BOOL)shadowCacheMatchesFrame:(const float *)frame
-                     shadowBase:(int)shadowBase
-                    shadowCount:(int)shadowCount
-                       instBase:(int)instBase
-                      instTotal:(int)instTotal
-                       sceneRev:(uint32_t)sceneRev
-                        meshRev:(uint32_t)meshRev
-                         matRev:(uint32_t)matRev
-                         texRev:(uint32_t)texRev
-                         instRev:(uint32_t)instRev
-                         skinRev:(uint32_t)skinRev
-                         animRev:(uint32_t)animRev
-                        morphRev:(uint32_t)morphRev {
-    float h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
-    if (h0 + h1 + h2 + h3 > 0.0f) {
-        return _shadowCacheValid && _shadowCacheCount == shadowCount &&
-            h0 == _shadowCacheH0 && h1 == _shadowCacheH1 && h2 == _shadowCacheH2 && h3 == _shadowCacheH3;
-    }
-    if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
-        _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
-        _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev ||
-        _shadowCacheSkinRevision != skinRev || _shadowCacheAnimRevision != animRev ||
-        _shadowCacheMorphRevision != morphRev ||
-        _instancerRevision != instRev) {
-        return NO;
-    }
-    for (int s = 0; s < shadowCount; s++) {
-        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
-        for (int k = 0; k < 16; k++) {
-            if (sh[BS_SHADOW_VIEW_PROJ + k] != _shadowCacheVP[s * 16 + k]) {
-                return NO;
-            }
-        }
-        for (int k = 0; k < 4; k++) {
-            if (sh[BS_SHADOW_TEXEL_X + k] != _shadowCacheTexel[s * 4 + k]) {
-                return NO;
-            }
-        }
-    }
-    int ci = 0;
-    for (int i = 0; i < instTotal; i++) {
-        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
-        int cast = inst[BS_INST_CAST_SHADOW] >= 0.5f ? 1 : 0;
-        if (cast == 0) {
-            continue;
-        }
-        if (ci >= _shadowCacheCasterCount) {
-            return NO;
-        }
-        if ((int)inst[BS_INST_MESH] != _shadowCacheCasterMesh[ci] ||
-            (int)inst[BS_INST_MATERIAL] != _shadowCacheCasterMat[ci] ||
-            cast != _shadowCacheCasterFlag[ci]) {
-            return NO;
-        }
-        for (int j = 0; j < 16; j++) {
-            if (inst[j] != _shadowCacheModels[ci * 16 + j]) {
-                return NO;
-            }
-        }
-        ci++;
-    }
-    return ci == _shadowCacheCasterCount;
+- (BOOL)shadowCacheMatchesFrame:(const float *)frame shadowCount:(int)shadowCount {
+    return _shadowCacheValid && _shadowCacheCount == shadowCount &&
+        frame[87] == _shadowCacheH0 && frame[88] == _shadowCacheH1 &&
+        frame[89] == _shadowCacheH2 && frame[90] == _shadowCacheH3;
 }
 
-- (void)storeShadowCacheForFrame:(const float *)frame
-                      shadowBase:(int)shadowBase
-                     shadowCount:(int)shadowCount
-                        instBase:(int)instBase
-                       instTotal:(int)instTotal
-                        sceneRev:(uint32_t)sceneRev
-                         meshRev:(uint32_t)meshRev
-                          matRev:(uint32_t)matRev
-                          texRev:(uint32_t)texRev
-                          instRev:(uint32_t)instRev
-                          skinRev:(uint32_t)skinRev
-                          animRev:(uint32_t)animRev
-                         morphRev:(uint32_t)morphRev {
+- (void)storeShadowCacheForFrame:(const float *)frame shadowCount:(int)shadowCount {
     _shadowCacheValid = YES;
-    _instancerRevision = instRev;
     _shadowCacheCount = shadowCount;
-    _shadowCacheSceneRevision = sceneRev;
-    _shadowCacheMeshRevision = meshRev;
-    _shadowCacheMaterialRevision = matRev;
-    _shadowCacheTextureRevision = texRev;
-    _shadowCacheSkinRevision = skinRev;
-    _shadowCacheAnimRevision = animRev;
-    _shadowCacheMorphRevision = morphRev;
     _shadowCacheH0 = frame[87];
     _shadowCacheH1 = frame[88];
     _shadowCacheH2 = frame[89];
     _shadowCacheH3 = frame[90];
-    for (int s = 0; s < shadowCount; s++) {
-        const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
-        for (int k = 0; k < 16; k++) {
-            _shadowCacheVP[s * 16 + k] = sh[BS_SHADOW_VIEW_PROJ + k];
-        }
-        for (int k = 0; k < 4; k++) {
-            _shadowCacheTexel[s * 4 + k] = sh[BS_SHADOW_TEXEL_X + k];
-        }
-    }
-    int ci = 0;
-    for (int i = 0; i < instTotal; i++) {
-        const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
-        int cast = inst[BS_INST_CAST_SHADOW] >= 0.5f ? 1 : 0;
-        if (cast == 0) {
-            continue;
-        }
-        if (ci >= BS_FRAME_MAX_INSTANCES) {
-            break;
-        }
-        _shadowCacheCasterMesh[ci] = (int)inst[BS_INST_MESH];
-        _shadowCacheCasterMat[ci] = (int)inst[BS_INST_MATERIAL];
-        _shadowCacheCasterFlag[ci] = cast;
-        for (int j = 0; j < 16; j++) {
-            _shadowCacheModels[ci * 16 + j] = inst[j];
-        }
-        ci++;
-    }
-    _shadowCacheCasterCount = ci;
 }
 
 - (BOOL)encodeShadowPassForFrame:(const float *)frame
@@ -1110,7 +988,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t morphRev = bs_morph_revision(world);
     [self syncSkinMorphWithWorld:world];
     [self syncBatchesWithFrame:frame];
-    if ([self shadowCacheMatchesFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev skinRev:skinRev animRev:animRev morphRev:morphRev]) {
+    if ([self shadowCacheMatchesFrame:frame shadowCount:shadowCount]) {
         _shadowSkips++;
         return YES;
     }
@@ -1230,7 +1108,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
         [enc endEncoding];
     }
-    [self storeShadowCacheForFrame:frame shadowBase:shadowBase shadowCount:shadowCount instBase:instBase instTotal:instTotal sceneRev:sceneRev meshRev:meshRev matRev:matRev texRev:texRev instRev:instRev skinRev:skinRev animRev:animRev morphRev:morphRev];
+    [self storeShadowCacheForFrame:frame shadowCount:shadowCount];
     return YES;
 }
 

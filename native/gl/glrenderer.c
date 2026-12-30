@@ -235,25 +235,11 @@ struct BsGlRenderer {
     int active_unit;
 
     int shadow_cache_valid;
-    uint32_t shadow_cache_scene_revision;
-    uint32_t shadow_cache_mesh_revision;
-    uint32_t shadow_cache_material_revision;
-    uint32_t shadow_cache_texture_revision;
-    uint32_t shadow_cache_skin_revision;
-    uint32_t shadow_cache_anim_revision;
-    uint32_t shadow_cache_morph_revision;
     float shadow_cache_h0;
     float shadow_cache_h1;
     float shadow_cache_h2;
     float shadow_cache_h3;
     int shadow_cache_shadow_count;
-    float shadow_cache_vp[BSG_FRAME_MAX_SHADOWS * 16];
-    float shadow_cache_texel[BSG_FRAME_MAX_SHADOWS * 4];
-    int shadow_cache_caster_count;
-    int shadow_cache_caster_mesh[BSG_FRAME_MAX_INSTANCES];
-    int shadow_cache_caster_mat[BSG_FRAME_MAX_INSTANCES];
-    float shadow_cache_caster_flag[BSG_FRAME_MAX_INSTANCES];
-    float shadow_cache_models[BSG_FRAME_MAX_INSTANCES * 16];
     unsigned long long shadow_passes;
     unsigned long long shadow_skips;
 
@@ -1958,59 +1944,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     glDisable(GL_BLEND);
 
     if (shadow_count > 0) {
-        uint32_t scene_rev = bs_api.scene_revision(world);
-        uint32_t mesh_rev = bs_api.mesh_revision(world);
-        uint32_t mat_rev = bs_api.material_revision(world);
-        uint32_t tex_rev = bs_api.texture_revision(world);
-        uint32_t skin_rev = bs_api.skin_revision(world);
-        uint32_t anim_rev = bs_api.anim_revision(world);
-        uint32_t morph_rev = bs_api.morph_revision(world);
         float h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
-        int hit;
-        if (h0 + h1 + h2 + h3 > 0.0f) {
-            hit = r->shadow_cache_valid && r->shadow_cache_shadow_count == shadow_count &&
-                h0 == r->shadow_cache_h0 && h1 == r->shadow_cache_h1 &&
-                h2 == r->shadow_cache_h2 && h3 == r->shadow_cache_h3;
-        } else {
-        hit = r->shadow_cache_valid && r->shadow_cache_scene_revision == scene_rev &&
-                  r->shadow_cache_mesh_revision == mesh_rev && r->shadow_cache_material_revision == mat_rev &&
-                  r->shadow_cache_texture_revision == tex_rev &&
-                  r->shadow_cache_skin_revision == skin_rev && r->shadow_cache_anim_revision == anim_rev &&
-                  r->shadow_cache_morph_revision == morph_rev &&
-                  r->shadow_cache_shadow_count == shadow_count;
-        if (hit) {
-            for (int s = 0; s < shadow_count && hit; s++) {
-                if (memcmp(shadow_vp + s * 16, r->shadow_cache_vp + s * 16, 16 * sizeof(float)) != 0 ||
-                    memcmp(shadow_texel + s * 4, r->shadow_cache_texel + s * 4, 4 * sizeof(float)) != 0) {
-                    hit = 0;
-                }
-            }
-        }
-        int caster_count = 0;
-        if (hit) {
-            for (int i = 0; i < inst_count; i++) {
-                int off = inst_base + i * BSG_FRAME_INSTANCE_STRIDE;
-                if (frame[off + BSG_INST_CAST_SHADOW] < 0.5f) {
-                    continue;
-                }
-                if (caster_count >= r->shadow_cache_caster_count) {
-                    hit = 0;
-                    break;
-                }
-                int ci = caster_count++;
-                if ((int)frame[off + BSG_INST_MESH] != r->shadow_cache_caster_mesh[ci] ||
-                    (int)frame[off + BSG_INST_MATERIAL] != r->shadow_cache_caster_mat[ci] ||
-                    frame[off + BSG_INST_CAST_SHADOW] != r->shadow_cache_caster_flag[ci] ||
-                    memcmp(frame + off + BSG_INST_MODEL, r->shadow_cache_models + ci * 16, 16 * sizeof(float)) != 0) {
-                    hit = 0;
-                    break;
-                }
-            }
-            if (hit && caster_count != r->shadow_cache_caster_count) {
-                hit = 0;
-            }
-        }
-        }
+        int hit = r->shadow_cache_valid && r->shadow_cache_shadow_count == shadow_count &&
+            h0 == r->shadow_cache_h0 && h1 == r->shadow_cache_h1 &&
+            h2 == r->shadow_cache_h2 && h3 == r->shadow_cache_h3;
         if (hit) {
             r->shadow_skips++;
         } else {
@@ -2113,33 +2050,11 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glDisable(GL_POLYGON_OFFSET_FILL);
             }
             r->shadow_cache_valid = 1;
-            r->shadow_cache_scene_revision = scene_rev;
-            r->shadow_cache_mesh_revision = mesh_rev;
-            r->shadow_cache_material_revision = mat_rev;
-            r->shadow_cache_texture_revision = tex_rev;
             r->shadow_cache_h0 = frame[87];
             r->shadow_cache_h1 = frame[88];
             r->shadow_cache_h2 = frame[89];
             r->shadow_cache_h3 = frame[90];
-            r->shadow_cache_skin_revision = skin_rev;
-            r->shadow_cache_anim_revision = anim_rev;
-            r->shadow_cache_morph_revision = morph_rev;
             r->shadow_cache_shadow_count = shadow_count;
-            memcpy(r->shadow_cache_vp, shadow_vp, sizeof(shadow_vp));
-            memcpy(r->shadow_cache_texel, shadow_texel, sizeof(shadow_texel));
-            int ci = 0;
-            for (int i = 0; i < inst_count && ci < BSG_FRAME_MAX_INSTANCES; i++) {
-                int off = inst_base + i * BSG_FRAME_INSTANCE_STRIDE;
-                if (frame[off + BSG_INST_CAST_SHADOW] < 0.5f) {
-                    continue;
-                }
-                r->shadow_cache_caster_mesh[ci] = (int)frame[off + BSG_INST_MESH];
-                r->shadow_cache_caster_mat[ci] = (int)frame[off + BSG_INST_MATERIAL];
-                r->shadow_cache_caster_flag[ci] = frame[off + BSG_INST_CAST_SHADOW];
-                memcpy(r->shadow_cache_models + ci * 16, frame + off + BSG_INST_MODEL, 16 * sizeof(float));
-                ci++;
-            }
-            r->shadow_cache_caster_count = ci;
         }
     }
 

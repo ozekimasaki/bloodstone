@@ -262,17 +262,6 @@ export class Renderer {
       sceneDraws: 0, lineDraws: 0, skyDraws: 0,
     };
     this._skShadowCount = -1;
-    this._skSceneRev = -1;
-    this._skMeshRev = -1;
-    this._skMatRev = -1;
-    this._skTexRev = -1;
-    this._skVP = new Float32Array(MAX_SHADOWS * 16);
-    this._skTex = new Float32Array(MAX_SHADOWS * 4);
-    this._skCasterCount = -1;
-    this._skCasterMesh = new Int32Array(MAX_INSTANCES);
-    this._skCasterMat = new Int32Array(MAX_INSTANCES);
-    this._skCasterFlag = new Int32Array(MAX_INSTANCES);
-    this._skCasterModels = new Float32Array(MAX_INSTANCES * 16);
 
     this.texCache = new Map();
     this.texRevision = -1;
@@ -625,81 +614,19 @@ export class Renderer {
     this.envRevision = rev;
   }
 
-  _shadowKeyMatches(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
-    const h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
-    if (h0 + h1 + h2 + h3 > 0) {
-      return this._shadowKeyValid && shadowCount === this._skShadowCount &&
-        h0 === this._skH0 && h1 === this._skH1 && h2 === this._skH2 && h3 === this._skH3;
-    }
-    if (!this._shadowKeyValid) return false;
-    if (shadowCount !== this._skShadowCount || sceneRev !== this._skSceneRev || meshRev !== this._skMeshRev ||
-        matRev !== this._skMatRev || texRev !== this._skTexRev || instRev !== this._skInstRev) {
-      return false;
-    }
-    const vpCache = this._skVP;
-    const texCache = this._skTex;
-    for (let s = 0; s < shadowCount; s++) {
-      const soff = shadowBase + s * SHADOW_STRIDE;
-      for (let k = 0; k < 16; k++) {
-        if (frame[soff + 8 + k] !== vpCache[s * 16 + k]) return false;
-      }
-      for (let k = 0; k < 4; k++) {
-        if (frame[soff + 1 + k] !== texCache[s * 4 + k]) return false;
-      }
-    }
-    const meshCache = this._skCasterMesh;
-    const matCache = this._skCasterMat;
-    const flagCache = this._skCasterFlag;
-    const modelCache = this._skCasterModels;
-    let ci = 0;
-    for (let i = 0; i < instTotal; i++) {
-      const off = instBase + i * INSTANCE_STRIDE;
-      const cast = frame[off + 19] | 0;
-      if (cast === 0) continue;
-      if (ci >= this._skCasterCount) return false;
-      if ((frame[off + 17] | 0) !== meshCache[ci] || (frame[off + 16] | 0) !== matCache[ci] || cast !== flagCache[ci]) {
-        return false;
-      }
-      const base = ci * 16;
-      for (let j = 0; j < 16; j++) {
-        if (frame[off + j] !== modelCache[base + j]) return false;
-      }
-      ci++;
-    }
-    return ci === this._skCasterCount;
+  _shadowKeyMatches(frame, shadowCount) {
+    return this._shadowKeyValid && shadowCount === this._skShadowCount &&
+      frame[87] === this._skH0 && frame[88] === this._skH1 &&
+      frame[89] === this._skH2 && frame[90] === this._skH3;
   }
 
-  _cacheShadowKey(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
+  _cacheShadowKey(frame, shadowCount) {
     this._shadowKeyValid = true;
+    this._skShadowCount = shadowCount;
     this._skH0 = frame[87];
     this._skH1 = frame[88];
     this._skH2 = frame[89];
     this._skH3 = frame[90];
-    this._skInstRev = instRev;
-    this._skShadowCount = shadowCount;
-    this._skSceneRev = sceneRev;
-    this._skMeshRev = meshRev;
-    this._skMatRev = matRev;
-    this._skTexRev = texRev;
-    for (let s = 0; s < shadowCount; s++) {
-      const soff = shadowBase + s * SHADOW_STRIDE;
-      for (let k = 0; k < 16; k++) this._skVP[s * 16 + k] = frame[soff + 8 + k];
-      for (let k = 0; k < 4; k++) this._skTex[s * 4 + k] = frame[soff + 1 + k];
-    }
-    let ci = 0;
-    for (let i = 0; i < instTotal; i++) {
-      const off = instBase + i * INSTANCE_STRIDE;
-      const cast = frame[off + 19] | 0;
-      if (cast === 0) continue;
-      if (ci >= MAX_INSTANCES) break;
-      this._skCasterMesh[ci] = frame[off + 17] | 0;
-      this._skCasterMat[ci] = frame[off + 16] | 0;
-      this._skCasterFlag[ci] = cast;
-      const base = ci * 16;
-      for (let j = 0; j < 16; j++) this._skCasterModels[base + j] = frame[off + j];
-      ci++;
-    }
-    this._skCasterCount = ci;
   }
 
   _buildSelectionLines(selection, out) {
@@ -895,7 +822,7 @@ export class Renderer {
       sceneDraws: 0, lineDraws: 0, skyDraws: 0,
     };
     if (shadowTotal > 0) {
-      if (!this._shadowKeyMatches(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev, instRev)) {
+      if (!this._shadowKeyMatches(frame, shadowTotal)) {
         this.shadowPasses += 1;
         draws.shadowPass = 1;
         gl.enable(gl.DEPTH_TEST);
@@ -1006,7 +933,7 @@ export class Renderer {
           }
         }
         gl.disable(gl.POLYGON_OFFSET_FILL);
-        this._cacheShadowKey(frame, instBase, instTotal, shadowTotal, shadowBase, sceneRev, meshRev, matRev, texRev, instRev);
+        this._cacheShadowKey(frame, shadowTotal);
       } else {
         this.shadowSkips += 1;
       }
