@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 10, frame packet version 2, scene format version 8, material format version 3
+Target version: Bloodstone 0.1.0, ABI version 11, frame packet version 2, scene format version 8, material format version 3
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -279,7 +279,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 
 | Item | Value | How to obtain |
 | --- | --- | --- |
-| ABI | 10 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
+| ABI | 11 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
 | Frame packet | 2 | Header word 0 |
 | Scene format | 8 | JSON `version`. Loading accepts 1-8. |
 | Material format | 3 | JSON `version`. Loading accepts 1, 2, and 3. |
@@ -339,7 +339,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF mesh / node / primitive / texture table limits. |
 
 - Capacities are written as numeric literals for the fixed array lengths inside `World`. The capacity constants and array lengths in `engine/world.blood` must match. The frame packet offset constants (`FRAME_*`) are defined in the same file.
-- The approximate size of `World` is about 30.2 MiB (31,620,932 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, and the CUBICSPLINE tangent arena at ABI 10). The exact value is returned by `bs_world_size()`.
+- The approximate size of `World` is about 30.2 MiB (31,621,060 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, and the kinematic animation-driven flag at ABI 11). The exact value is returned by `bs_world_size()`.
 - The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
 - On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
 - The internal field layout of `World` follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read `World` values through the generated header.
@@ -883,7 +883,7 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 | `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | Mixer operations. set_time is 0 or greater. |
 | `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | Weighted blend of two clips (weight clamped to 0..1). |
 | `bs_anim_player_info / count` | — | info is 8 words (used, clip, clip_b, weight, time, speed, loop, playing). |
-| `bs_anim_update(mut w, dt: f32)` | — | Called by the host each frame. Advances player time and samples into the target's local TRS or morph weights 0..3. Entities with rigid bodies are excluded (§20). `build_frame` computes world matrices from the sampled local values. |
+| `bs_anim_update(mut w, dt: f32)` | — | Called by the host each frame. Advances player time and samples into the target's local TRS or morph weights 0..3. Entities with static/dynamic rigid bodies are excluded; kinematic bodies are animation-driven (pose synced to the body, velocity derived from the pose delta for contact response, M8). `build_frame` computes world matrices from the sampled local values. |
 | `bs_anim_revision(w) -> u32` | revision | Increases on clip / player / sampling changes. Included in the shadow-cache key. |
 
 #### 6.4.17 Skinning (M4)
@@ -2052,7 +2052,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 ### 17.2.3 M4 Tests (`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`)
 
 1. Clip STEP/LINEAR sampling and crossfade weight blending, rejection of non-ascending keys / interpolation 2.
-2. The invariant that entities with rigid bodies are excluded from animation.
+2. The invariant that entities with static/dynamic rigid bodies are excluded from animation (kinematic bodies are animation-driven, M8).
 3. Skin palette = jointWorld × inverseBind, frame word 21 = skin+1.
 4. Morph targets/weights, word 23 = morph mesh+1, beyond 8 per mesh is `BS_ERR_CAPACITY`.
 5. `.bscene` v5 round-trip (clips/players/skins/morphs/morphWeights).
@@ -2318,10 +2318,15 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Sampling uses cubic Hermite (`cubic_sample`); rotation tracks normalize after component-wise Hermite. `.bscene` v8 round-trips cubic keys (13 words/key).
 - `tests/m4.test.mjs` analytic-Hermite sampling + scene v8 round-trip; `tests/m4_gltf.test.mjs` CUBICSPLINE import. Deterministic (pure f32, no host RNG).
 
+### Wave 19: M8 animation-driven kinematic bodies (ABI 11)
+
+- `body_anim_driven` flag. `anim_update` no longer skips kinematic-bodied entities (TRS / rotation clips): it syncs the sampled pose to `body_pos` / `body_rot`, derives `body_vel` / `body_omega` from the pose delta over dt for contact response, and sets the flag. Physics skips kinematic rotation integration for flagged bodies (pose is externally driven); the contact solver still uses the derived velocity. Static/dynamic bodies remain excluded.
+- `tests/m4.test.mjs` kinematic animation drives the body + deterministic replay.
+
 ## 20. Known Constraints and Future Work
 
-- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31620932 bytes as of ABI 10).
-- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation and CUBICSPLINE animation at M8. Still unsupported (M6+): Draco / KTX2 / Basis. Animation excludes entities with rigid bodies (kinematic handling is M6+). The glTF binary scratch area is fixed at 768KiB.
+- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31621060 bytes as of ABI 11).
+- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, and animation-driven kinematic bodies at M8. Still unsupported (M6+): Draco / KTX2 / Basis. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
 - Shadows use up to 2 slots (directional and spot). Point lights have no shadows; hemisphere lights cast none. Cascaded shadow maps are not handled. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range).
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.
 - An entity with a rigid body must be a root (`bs_entity_set_body` on an entity with a parent is `BS_ERR_STATE`). Physics does not write a body's world pose directly into the entity's local pose; it syncs as the root's transform.

@@ -1,6 +1,6 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 10
+pub const ABI_VERSION: u32 = 11
 pub const FRAME_VERSION: u32 = 2
 pub const SCENE_FORMAT_VERSION: u32 = 8
 pub const MATERIAL_FORMAT_VERSION: u32 = 3
@@ -261,6 +261,7 @@ pub struct World {
     body_init_pos: [math.Vec3; 128] = [math.Vec3 {}; 128]
     body_init_rot: [math.Quat; 128] = [math.Quat {}; 128]
     body_init_omega: [math.Vec3; 128] = [math.Vec3 {}; 128]
+    body_anim_driven: [u8; 128] = [0u8; 128]
     body_prev_pos: [math.Vec3; 128] = [math.Vec3 {}; 128]
     body_prev_rot: [math.Quat; 128] = [math.Quat {}; 128]
     body_sleeping: [u8; 128] = [0u8; 128]
@@ -845,6 +846,7 @@ pub fn World.zero_and_default(mut w: World) {
         w.body_init_pos[i] = zv
         w.body_init_rot[i] = zq
         w.body_init_omega[i] = zv
+        w.body_anim_driven[i] = 0
         w.body_prev_pos[i] = zv
         w.body_prev_rot[i] = zq
         w.body_sleeping[i] = 0

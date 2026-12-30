@@ -451,6 +451,7 @@ pub fn World.entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
     w.body_init_pos[bs] = pos
     w.body_init_rot[bs] = rot
     w.body_init_omega[bs] = omega0
+    w.body_anim_driven[bs] = 0
     w.body_prev_pos[bs] = pos
     w.body_prev_rot[bs] = rot
     w.body_sleeping[bs] = 0

@@ -153,19 +153,19 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 10);
+  assert.equal(instance.exports.bs_abi_version(), 11);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 10);
-  assert.equal(ex.bs_world_size(), 31620932, "world_size");
+  assert.equal(ex.bs_abi_version(), 11);
+  assert.equal(ex.bs_world_size(), 31621060, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    10, 2, 8, 3,
+    11, 2, 8, 3,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
     8, 2, 8388608, 131072,
     128, 128, 24, 32, 896, 32, 256,

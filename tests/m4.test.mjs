@@ -89,6 +89,33 @@ test("m4 rigid-body entities are not animated", () => {
   assert.ok(Math.abs(trs[8]) < 1e-4, `body x should stay 0, got ${trs[8]}`);
 });
 
+test("m4 kinematic bodies are animation-driven", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4k"), e.materialFind("default"));
+  e.entitySetBody(ent, new Float32Array([2, 0, 0.5, 0, 0, 0, 1, 0.3, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]));
+  const keys = new Float32Array([0, 0, 0, 0, 1, 1, 5, 0, 0, 1]);
+  const clip = e.animClipAdd(0, 1, ent, keys, 2);
+  assert.ok(clip >= 0);
+  const pl = e.animPlay(clip, 1);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 2.5) < 1e-4, `kinematic x=${trs[8]}`);
+  const e2 = fresh();
+  e2.sceneClear();
+  e2.sceneDefault();
+  const ent2 = e2.entityAdd(e2.meshAddPrimitive(2, 0, 0, "m4k2"), e2.materialFind("default"));
+  e2.entitySetBody(ent2, new Float32Array([2, 0, 0.5, 0, 0, 0, 1, 0.3, 0.5, 0.02, 0.05, 0, 0, 0, 0, 0]));
+  const clip2 = e2.animClipAdd(0, 1, ent2, keys, 2);
+  const pl2 = e2.animPlay(clip2, 1);
+  e2.animSetTime(pl2, 0.5);
+  e2.animUpdate(0);
+  const trs2 = e2.entityRead(ent2);
+  assert.ok(Object.is(trs2[8], trs[8]), "kinematic animation deterministic");
+});
+
 test("m4 skin palette = jointWorld x inverseBind", () => {
   const e = fresh();
   e.sceneClear();

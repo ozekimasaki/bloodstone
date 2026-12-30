@@ -652,7 +652,7 @@ pub fn World.physics_substep(mut w: World) {
     }
     // 1. キネマティック姿勢
     for b in 0..w.body_count.to_u64() {
-        if w.body_active[b] == 0 || w.body_kind[b] != 2u8 { continue }
+        if w.body_active[b] == 0 || w.body_kind[b] != 2u8 || w.body_anim_driven[b] != 0 { continue }
         let q = math.Quat.integrate(w.body_rot[b], w.body_omega[b], h).normalize_or_identity()
         w.body_rot[b] = q
     }

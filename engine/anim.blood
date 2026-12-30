@@ -372,7 +372,13 @@ pub fn World.anim_update(mut w: World, dt: f32) {
         let target = w.clip_target[cu]
         if target < 0 { continue }
         let tu = target.to_u32().to_u64()
-        if w.ent_active[tu] == 0u8 || w.ent_body[tu] >= 0 { continue }
+        if w.ent_active[tu] == 0u8 { continue }
+        let mut_kine: i64 = -1
+        if w.ent_body[tu] >= 0 {
+            let bu = w.ent_body[tu].to_u32().to_u64()
+            if w.body_kind[bu] != 2u8 || w.clip_kind[cu] == ANIM_MORPH.to_u8() { continue }
+            mut_kine = w.ent_body[tu].to_i64()
+        }
         let is_rot = w.clip_kind[cu] == ANIM_ROT.to_u8()
         let mut_va: [f32; 4] = [0.0; 4]
         if is_rot { clip_sample_rot(w, cu, mut_t, mut mut_va) } else { clip_sample(w, cu, mut_t, mut mut_va) }
@@ -411,6 +417,25 @@ pub fn World.anim_update(mut w: World, dt: f32) {
                 w.ent_morph_weights[tu * 8u64 + j] = mut_va[j]
                 if ow != mut_va[j] { mut_changed = true }
             }
+        }
+        if mut_kine >= 0 {
+            let bu = mut_kine.to_u32().to_u64()
+            let oldp = w.body_pos[bu]
+            let oldq = w.body_rot[bu]
+            w.body_pos[bu] = w.ent_pos[tu]
+            w.body_rot[bu] = w.ent_rot[tu]
+            w.body_anim_driven[bu] = 1
+            if dt > 1.0e-8 {
+                w.body_vel[bu] = w.ent_pos[tu].sub(oldp).scale(1.0 / dt)
+                let dq = math.Quat.mul(w.ent_rot[tu], math.Quat.conjugate(oldq))
+                let mut_sgn: f32 = 1.0
+                if dq.w < 0.0 { mut_sgn = -1.0 }
+                w.body_omega[bu] = math.Vec3.new(dq.x * 2.0 * mut_sgn / dt, dq.y * 2.0 * mut_sgn / dt, dq.z * 2.0 * mut_sgn / dt)
+            } else {
+                w.body_vel[bu] = math.Vec3.ZERO
+                w.body_omega[bu] = math.Vec3.ZERO
+            }
+            mut_changed = true
         }
         if mut_changed { mut_any = true }
     }
