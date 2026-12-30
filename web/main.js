@@ -2,6 +2,7 @@ import { loadEngine, EngineError, BS_OK } from './wasm.js';
 import { loadImageDecoder } from './image_decode.js';
 import { loadMeshoptDecoder } from './meshopt_decode.js';
 import { loadBasisDecoder } from './basis_decode.js';
+import { loadDracoDecoder } from './draco_decode.js';
 import { Renderer } from './gl.js';
 import { icon } from './icons.js';
 
@@ -44,6 +45,8 @@ async function attachImageDecoder(engine) {
     engine.setMeshoptDecoder(meshopt);
     const basis = await loadBasisDecoder(new URL('../dist/basis_decode.wasm', import.meta.url).href);
     engine.setBasisDecoder(basis);
+    const draco = await loadDracoDecoder(new URL('../dist/draco_decode.wasm', import.meta.url).href);
+    engine.setDracoDecoder(draco);
   } catch (err) {
     console.warn('Image decoder unavailable; glTF textures will be skipped.', err);
   }

@@ -70,6 +70,7 @@ export class Engine {
     this.u32Scratch = this._alloc(1024, 16);
     this.imgPtr = this._alloc(4 * 1024 * 1024, 16);
     this.imageDecoder = null;
+    this.dracoDecoder = null;
     this._frameView = null;
     this._frameViewBuf = null;
     this._stateView = null;
@@ -705,10 +706,116 @@ export class Engine {
     return BS_OK;
   }
 
+  // Decode KHR_draco_mesh_compression primitives host-side and rewrite the glTF
+  // to uncompressed accessors so the engine imports it without draco support.
+  _prepareDraco(bytes) {
+    let jsonText, binOff = -1, binLen = 0;
+    const isGlb = bytes.length >= 20 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+    if (isGlb) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const jlen = dv.getUint32(12, true);
+      jsonText = new TextDecoder().decode(bytes.subarray(20, 20 + jlen));
+      const off = 20 + ((jlen + 3) & ~3);
+      if (off + 8 <= bytes.length && dv.getUint32(off + 4, true) === 0x004e4942) {
+        binOff = off + 8;
+        binLen = dv.getUint32(off, true);
+      }
+    } else {
+      jsonText = new TextDecoder().decode(bytes);
+    }
+    let doc;
+    try { doc = JSON.parse(jsonText); } catch { return null; }
+    const meshes = doc.meshes || [];
+    let hasDraco = false;
+    for (const m of meshes) for (const p of (m.primitives || [])) {
+      if (p.extensions && p.extensions.KHR_draco_mesh_compression) hasDraco = true;
+    }
+    if (!hasDraco) return null;
+    if (!this.dracoDecoder) return { err: BS_ERR_UNSUPPORTED };
+    if (!isGlb || binOff < 0) return { err: BS_ERR_UNSUPPORTED };
+    const views = doc.bufferViews || [];
+    const accessors = doc.accessors || [];
+    const buffers = doc.buffers || [];
+    const newViews = [];
+    const appends = [];
+    let appendLen = 0;
+    const u8 = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const addView = (data) => {
+      const pad = (4 - (data.length % 4)) % 4;
+      const vi = views.length + newViews.length;
+      newViews.push({ buffer: 0, byteOffset: binLen + appendLen, byteLength: data.length });
+      appends.push({ data, pad });
+      appendLen += data.length + pad;
+      return vi;
+    };
+    const bind = (accIdx, arr, ct, count, type) => {
+      if (accIdx === undefined || !accessors[accIdx]) return;
+      const a = accessors[accIdx];
+      a.bufferView = addView(u8(arr));
+      a.byteOffset = 0;
+      a.byteStride = 0;
+      a.componentType = ct;
+      a.count = count;
+      a.type = type;
+      delete a.min; delete a.max;
+    };
+    for (const m of meshes) for (const p of (m.primitives || [])) {
+      const ext = p.extensions && p.extensions.KHR_draco_mesh_compression;
+      if (!ext) continue;
+      const view = views[ext.bufferView];
+      if (!view) return { err: BS_ERR_FORMAT };
+      const vo = view.byteOffset || 0;
+      const src = bytes.subarray(binOff + vo, binOff + vo + view.byteLength);
+      let dec;
+      try { dec = this.dracoDecoder.decode(src); } catch { return { err: BS_ERR_UNSUPPORTED }; }
+      const attr = p.attributes || {};
+      bind(attr.POSITION, dec.pos, 5126, dec.npts, "VEC3");
+      bind(attr.NORMAL, dec.nrm, 5126, dec.npts, "VEC3");
+      bind(attr.TEXCOORD_0, dec.uv, 5126, dec.npts, "VEC2");
+      bind(p.indices, dec.idx, 5125, dec.nidx, "SCALAR");
+      delete p.extensions;
+    }
+    doc.bufferViews = views.concat(newViews);
+    if (doc.extensionsUsed) doc.extensionsUsed = doc.extensionsUsed.filter((e) => e !== "KHR_draco_mesh_compression");
+    if (doc.extensionsRequired) {
+      doc.extensionsRequired = doc.extensionsRequired.filter((e) => e !== "KHR_draco_mesh_compression");
+      if (!doc.extensionsRequired.length) delete doc.extensionsRequired;
+    }
+    const newBinLen = binLen + appendLen;
+    if (buffers[0]) buffers[0].byteLength = newBinLen;
+    const jsonBuf = new TextEncoder().encode(JSON.stringify(doc));
+    const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
+    const jsonChunk = new Uint8Array(jsonBuf.length + jsonPad);
+    jsonChunk.set(jsonBuf);
+    jsonChunk.fill(0x20, jsonBuf.length);
+    const binPad = (4 - (newBinLen % 4)) % 4;
+    const binChunk = new Uint8Array(newBinLen + binPad);
+    binChunk.set(bytes.subarray(binOff, binOff + binLen), 0);
+    let bo = binLen;
+    for (const ap of appends) { binChunk.set(ap.data, bo); bo += ap.data.length + ap.pad; }
+    const total = 12 + 8 + jsonChunk.length + 8 + binChunk.length;
+    const out = new Uint8Array(total);
+    const odv = new DataView(out.buffer);
+    odv.setUint32(0, 0x46546c67, true);
+    odv.setUint32(4, 2, true);
+    odv.setUint32(8, total, true);
+    odv.setUint32(12, jsonChunk.length, true);
+    odv.setUint32(16, 0x4e4f534a, true);
+    out.set(jsonChunk, 20);
+    const bh = 20 + jsonChunk.length;
+    odv.setUint32(bh, binChunk.length, true);
+    odv.setUint32(bh + 4, 0x004e4942, true);
+    out.set(binChunk, bh + 8);
+    return { bytes: out };
+  }
+
   gltfImport(bytes) {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;
     }
+    const dr = this._prepareDraco(bytes);
+    if (dr && dr.err !== undefined) return dr.err;
+    if (dr && dr.bytes) bytes = dr.bytes;
     if (!this.basisDecoder) {
       const probe = this.gltfImageInfo(bytes, 0);
       if (probe && probe.count > 0) {
@@ -918,6 +1025,9 @@ export class Engine {
   }
   setBasisDecoder(decoder) {
     this.basisDecoder = decoder;
+  }
+  setDracoDecoder(decoder) {
+    this.dracoDecoder = decoder;
   }
 
   gltfImageInfo(bytes, idx) {
