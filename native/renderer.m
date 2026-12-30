@@ -378,6 +378,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLTexture> _sceneTex;
     id<MTLTexture> _sceneResolve;
     id<MTLTexture> _sceneDepth;
+    id<MTLTexture> _sceneCopyTex;
     id<MTLTexture> _postTex[2];
     int _postW;
     int _postH;
@@ -1371,7 +1372,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         rtSamples = (int)rtInfo[3];
     }
     BOOL rtFloat = rtMode && rtFormat > 0;
-    float linearOut = (postActive || rtFloat) ? 1.0f : 0.0f;
+    int transCount = (int)frame[92];
+    if (transCount < 0) transCount = 0;
+    if (opaqueCount + transCount > instanceCount) transCount = instanceCount - opaqueCount;
+    BOOL hasTrans = transCount > 0 && viewMode == 0;
+    float linearOut = (postActive || rtFloat || hasTrans) ? 1.0f : 0.0f;
     u.u_linear_out = simd_make_float4(linearOut, 0, 0, 0);
     id<MTLTexture> origColor = pass.colorAttachments[0].texture;
     id<MTLTexture> origDepth = pass.depthAttachment.texture;
@@ -1383,15 +1388,15 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         pass.depthAttachment.texture = _rtDepth[camRt];
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.storeAction = MTLStoreActionDontCare;
-    } else if (postActive) {
+    } else if (postActive || hasTrans) {
         [self ensurePostTargetsWithWidth:(int)width height:(int)height];
         pass.colorAttachments[0].texture = _sceneTex;
         pass.colorAttachments[0].resolveTexture = _sceneResolve;
         pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+        pass.colorAttachments[0].storeAction = hasTrans ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionMultisampleResolve;
         pass.depthAttachment.texture = _sceneDepth;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+        pass.depthAttachment.storeAction = hasTrans ? MTLStoreActionStore : MTLStoreActionDontCare;
     }
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:pass];
     if (!enc) {
@@ -1403,6 +1408,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     enc.label = @"Scene";
     double sceneW = rtMode ? rtInfo[1] : width;
     double sceneH = rtMode ? rtInfo[2] : height;
+    u.u_viewport_t = simd_make_float4((float)sceneW, (float)sceneH, 0.0f, 0.0f);
     MTLViewport vp = { 0.0, 0.0, sceneW, sceneH, 0.0, 1.0 };
     [enc setViewport:vp];
     id<MTLRenderPipelineState> svSky = _skyPipeline, svMO = _mainOpaquePipeline, svMB = _mainBlendPipeline,
@@ -1439,22 +1445,29 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     [enc setFragmentTexture:envCube atIndex:2];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
-    // 2. メイン（不透明 → 透明の順。GLSL の gl_FrontFacing と同じ判定にする）。
-    [enc setFrontFacingWinding:MTLWindingCounterClockwise];
-    [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
-    [enc setFragmentTexture:(_shadowTexture[1] ? _shadowTexture[1] : _shadowTexture[0]) atIndex:1];
-    [self bindVsmTextures:enc];
-    [enc setFragmentTexture:(_shadowTexture[2] ? _shadowTexture[2] : _shadowTexture[0]) atIndex:11];
-    [enc setFragmentTexture:(_shadowTexture[3] ? _shadowTexture[3] : _shadowTexture[0]) atIndex:12];
-    [enc setFragmentTexture:envCube atIndex:2];
-    [enc setFragmentTexture:_brdfTex atIndex:3];
-    [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
-    if (matBuf) {
-        [enc setFragmentBuffer:matBuf offset:0 atIndex:2];
-    }
-    for (int pass = 0; pass < 2; pass++) {
-        int from = pass == 0 ? 0 : opaqueCount;
-        int to = pass == 0 ? opaqueCount : instanceCount;
+    // 2. メイン（不透明 → 透過 → 透明の順。GLSL の gl_FrontFacing と同じ判定にする）。
+    [self bindMainFragmentState:enc frameUniforms:&u matBuf:matBuf envCube:envCube];
+    for (int pidx = 0; pidx < 2; pidx++) {
+        if (pidx == 1 && hasTrans) {
+            [enc endEncoding];
+            id<MTLTexture> copySrc = rtMode ? _rtResolve[camRt] : _sceneResolve;
+            id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+            [blit copyFromTexture:copySrc sourceSlice:0 sourceLevel:0
+                     sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(copySrc.width, copySrc.height, 1)
+                        toTexture:_sceneCopyTex destinationSlice:0 destinationLevel:0
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [blit endEncoding];
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            enc = [cmd renderCommandEncoderWithDescriptor:pass];
+            if (!enc) return NO;
+            enc.label = @"SceneTransmissive";
+            [enc setViewport:vp];
+            [self bindMainFragmentState:enc frameUniforms:&u matBuf:matBuf envCube:envCube];
+        }
+        int from = pidx == 0 ? 0 : opaqueCount;
+        int to = pidx == 0 ? opaqueCount : instanceCount;
         int boundMat = -1;
         for (int i = from; i < to; i++) {
             const float *inst = frame + instBase + i * BS_FRAME_INSTANCE_STRIDE;
@@ -1479,7 +1492,7 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:6];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_OCCLUSION) != 0 ? (int)M[BS_MAT_MAP_OCCLUSION] : 0)] atIndex:7];
                 [enc setFragmentTexture:[self mapTexture:((flags & BS_MAT_FLAG_MAP_EMISSIVE) != 0 ? (int)M[BS_MAT_MAP_EMISSIVE] : 0)] atIndex:8];
-                [enc setFragmentTexture:_whiteTex atIndex:9];
+                [enc setFragmentTexture:(hasTrans ? _sceneCopyTex : _whiteTex) atIndex:9];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_ALBEDO) != 0 ? (int)M[BS_MAT_MAP_ALBEDO] : 0)] atIndex:0];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_METAL_ROUGH) != 0 ? (int)M[BS_MAT_MAP_METAL_ROUGH] : 0)] atIndex:1];
                 [enc setFragmentSamplerState:[self mapSampler:((flags & BS_MAT_FLAG_MAP_NORMAL) != 0 ? (int)M[BS_MAT_MAP_NORMAL] : 0)] atIndex:2];
@@ -1554,7 +1567,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         _linePipeline = svL;
     }
     if (rtMode && !postActive) {
-        [self presentRtSlot:camRt format:rtFormat width:width height:height cmd:cmd color:origColor];
+        if (hasTrans) {
+            [self presentLinearTexture:_rtResolve[camRt] width:width height:height cmd:cmd color:origColor];
+        } else {
+            [self presentRtSlot:camRt format:rtFormat width:width height:height cmd:cmd color:origColor];
+        }
     } else if (postActive) {
         id<MTLTexture> src = rtMode ? _rtResolve[camRt] : _sceneResolve;
         for (int i = 0; i < postCount; i++) {
@@ -1586,6 +1603,8 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         pass.colorAttachments[0].texture = origColor;
         pass.colorAttachments[0].resolveTexture = nil;
         pass.depthAttachment.texture = origDepth;
+    } else if (hasTrans) {
+        [self presentLinearTexture:_sceneResolve width:width height:height cmd:cmd color:origColor];
     }
     return YES;
 }
@@ -1788,6 +1807,12 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     dd.storageMode = MTLStorageModePrivate;
     dd.sampleCount = _sampleCount;
     _sceneDepth = [_device newTextureWithDescriptor:dd];
+    MTLTextureDescriptor *scd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
+                                                                                 width:w height:h mipmapped:NO];
+    scd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    scd.storageMode = MTLStorageModePrivate;
+    scd.sampleCount = 1;
+    _sceneCopyTex = [_device newTextureWithDescriptor:scd];
     for (int i = 0; i < 2; i++) {
         MTLTextureDescriptor *pd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_colorPixelFormat
                                                                                       width:w height:h mipmapped:NO];
@@ -1847,6 +1872,49 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _rtSig[slot] = sig;
     _rtSamples[slot] = samples;
     return YES;
+}
+
+- (void)bindMainFragmentState:(id<MTLRenderCommandEncoder>)enc
+                 frameUniforms:(const MainFrameUniforms *)u
+                        matBuf:(id<MTLBuffer>)matBuf
+                       envCube:(id<MTLTexture>)envCube {
+    [enc setFrontFacingWinding:MTLWindingCounterClockwise];
+    [enc setFragmentTexture:_shadowTexture[0] atIndex:0];
+    [enc setFragmentTexture:(_shadowTexture[1] ? _shadowTexture[1] : _shadowTexture[0]) atIndex:1];
+    [self bindVsmTextures:enc];
+    [enc setFragmentTexture:(_shadowTexture[2] ? _shadowTexture[2] : _shadowTexture[0]) atIndex:11];
+    [enc setFragmentTexture:(_shadowTexture[3] ? _shadowTexture[3] : _shadowTexture[0]) atIndex:12];
+    [enc setFragmentTexture:envCube atIndex:2];
+    [enc setFragmentTexture:_brdfTex atIndex:3];
+    [enc setFragmentBytes:u length:sizeof(*u) atIndex:0];
+    if (matBuf) {
+        [enc setFragmentBuffer:matBuf offset:0 atIndex:2];
+    }
+}
+
+- (void)presentLinearTexture:(id<MTLTexture>)src width:(float)width height:(float)height
+                         cmd:(id<MTLCommandBuffer>)cmd color:(id<MTLTexture>)color {
+    MTLRenderPassDescriptor *pd = [MTLRenderPassDescriptor renderPassDescriptor];
+    pd.colorAttachments[0].texture = color;
+    pd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pd.renderTargetWidth = (NSUInteger)width;
+    pd.renderTargetHeight = (NSUInteger)height;
+    id<MTLRenderCommandEncoder> pe = [cmd renderCommandEncoderWithDescriptor:pd];
+    if (!pe) return;
+    MTLViewport vp = { 0.0, 0.0, (double)width, (double)height, 0.0, 1.0 };
+    [pe setViewport:vp];
+    [pe setRenderPipelineState:_postPipeline1];
+    [pe setDepthStencilState:_depthSky];
+    [pe setCullMode:MTLCullModeNone];
+    PostUniforms pu;
+    pu.u_p0 = simd_make_float4(1.0f, 2.2f, 1.0f, 0.0f);
+    pu.u_p1 = simd_make_float4(0, 0, 0, 0);
+    pu.u_meta = simd_make_float4(0, 0, 1.0f / width, 1.0f / height);
+    [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
+    [pe setFragmentTexture:src atIndex:0];
+    [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [pe endEncoding];
 }
 
 - (void)presentRtSlot:(int)slot format:(int)format width:(float)width height:(float)height
