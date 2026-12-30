@@ -91,6 +91,8 @@ typedef void (*PFNGLFRAMEBUFFERTEXTURE2DPROC)(GLenum, GLenum, GLenum, GLuint, GL
 typedef void (*PFNGLGENRENDERBUFFERSPROC)(GLsizei, GLuint *);
 typedef void (*PFNGLBINDRENDERBUFFERPROC)(GLenum, GLuint);
 typedef void (*PFNGLRENDERBUFFERSTORAGEPROC)(GLenum, GLenum, GLsizei, GLsizei);
+typedef void (*PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+typedef void (*PFNGLBLITFRAMEBUFFERPROC)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
 typedef void (*PFNGLFRAMEBUFFERRENDERBUFFERPROC)(GLenum, GLenum, GLenum, GLuint);
 typedef GLenum (*PFNGLCHECKFRAMEBUFFERSTATUSPROC)(GLenum);
 typedef void (*PFNGLDELETEFRAMEBUFFERSPROC)(GLsizei, const GLuint *);
@@ -173,6 +175,8 @@ typedef void (*PFNGLFINISHPROC)(void);
     X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) \
     X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) \
     X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) \
+    X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) \
+    X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer) \
     X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) \
     X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) \
     X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) \
@@ -250,7 +254,12 @@ enum {
     GL_DEPTH_COMPONENT24 = 0x81A6,
     GL_RGBA = 0x1908,
     GL_RGBA8 = 0x8058,
+    GL_RGBA16F = 0x881A,
     GL_RGBA32F = 0x8814,
+    GL_HALF_FLOAT = 0x140B,
+    GL_DEPTH_COMPONENT32F = 0x8CAC,
+    GL_READ_FRAMEBUFFER = 0x8CA8,
+    GL_DRAW_FRAMEBUFFER = 0x8CA9,
     GL_SRGB8_ALPHA8 = 0x8C43,
     GL_R8 = 0x8229,
     GL_RED = 0x1903,

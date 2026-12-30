@@ -371,6 +371,20 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     id<MTLTexture> _postTex[2];
     int _postW;
     int _postH;
+    id<MTLTexture> _rtColor[BS_MAX_RTS];
+    id<MTLTexture> _rtResolve[BS_MAX_RTS];
+    id<MTLTexture> _rtDepth[BS_MAX_RTS];
+    NSString *_rtSig[BS_MAX_RTS];
+    int _rtSamples[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtSky[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtMainOpaque[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtMainBlend[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtBatch[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtBatchBlend[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtSprite[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtPoint[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtLine2[BS_MAX_RTS];
+    id<MTLRenderPipelineState> _rtLine[BS_MAX_RTS];
 }
 
 + (instancetype)rendererWithDevice:(id<MTLDevice>)device
@@ -1213,10 +1227,30 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     if (postCount < 0) postCount = 0;
     if (postCount > BS_MAX_POST) postCount = BS_MAX_POST;
     BOOL postActive = postCount > 0 && viewMode == 0;
-    u.u_linear_out = simd_make_float4(postActive ? 1.0f : 0.0f, 0, 0, 0);
+    int camRt = (int)bs_camera_target(world, (int32_t)bs_camera_active(world));
+    float rtInfo[8];
+    BOOL rtMode = NO;
+    int rtFormat = 0, rtSamples = 1;
+    if (camRt >= 0 && bs_rendertarget_info(world, camRt, rtInfo, 8) == 0) {
+        if (![self ensureRtSlot:camRt info:rtInfo error:error]) return NO;
+        rtMode = YES;
+        rtFormat = (int)rtInfo[4];
+        rtSamples = (int)rtInfo[3];
+    }
+    BOOL rtFloat = rtMode && rtFormat > 0;
+    float linearOut = (postActive || rtFloat) ? 1.0f : 0.0f;
+    u.u_linear_out = simd_make_float4(linearOut, 0, 0, 0);
     id<MTLTexture> origColor = pass.colorAttachments[0].texture;
     id<MTLTexture> origDepth = pass.depthAttachment.texture;
-    if (postActive) {
+    if (rtMode) {
+        pass.colorAttachments[0].texture = _rtColor[camRt];
+        pass.colorAttachments[0].resolveTexture = rtSamples > 1 ? _rtResolve[camRt] : nil;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = rtSamples > 1 ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
+        pass.depthAttachment.texture = _rtDepth[camRt];
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+    } else if (postActive) {
         [self ensurePostTargetsWithWidth:(int)width height:(int)height];
         pass.colorAttachments[0].texture = _sceneTex;
         pass.colorAttachments[0].resolveTexture = _sceneResolve;
@@ -1234,9 +1268,24 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         return NO;
     }
     enc.label = @"Scene";
-    MTLViewport vp = { 0.0, 0.0, (double)width, (double)height, 0.0, 1.0 };
+    double sceneW = rtMode ? rtInfo[1] : width;
+    double sceneH = rtMode ? rtInfo[2] : height;
+    MTLViewport vp = { 0.0, 0.0, sceneW, sceneH, 0.0, 1.0 };
     [enc setViewport:vp];
-    (void)postActive;
+    id<MTLRenderPipelineState> svSky = _skyPipeline, svMO = _mainOpaquePipeline, svMB = _mainBlendPipeline,
+        svB = _batchPipeline, svBB = _batchBlendPipeline, svSp = _spritePipeline, svPt = _pointPipeline,
+        svL2 = _line2Pipeline, svL = _linePipeline;
+    if (rtMode) {
+        _skyPipeline = _rtSky[camRt];
+        _mainOpaquePipeline = _rtMainOpaque[camRt];
+        _mainBlendPipeline = _rtMainBlend[camRt];
+        _batchPipeline = _rtBatch[camRt];
+        _batchBlendPipeline = _rtBatchBlend[camRt];
+        _spritePipeline = _rtSprite[camRt];
+        _pointPipeline = _rtPoint[camRt];
+        _line2Pipeline = _rtLine2[camRt];
+        _linePipeline = _rtLine[camRt];
+    }
 
     // 1. 空（全画面三角形、深度テストなし、深度書き込みなし）
     [enc setRenderPipelineState:_skyPipeline];
@@ -1246,9 +1295,9 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     memset(camInfo, 0, sizeof(camInfo));
     bs_camera_info(world, (int32_t)bs_camera_active(world), camInfo, 20);
     SkyFragmentUniforms skyU;
-    skyU.u_viewport_t = simd_make_float4(width, height, 0.0f, 0.0f);
-    skyU.u_linear_out = simd_make_float4(postActive ? 1.0f : 0.0f, 0, 0, 0);
-    skyU.u_bg_t = simd_make_float4(frame[BS_HDR_BG_MODE], camInfo[0], camInfo[10], height > 0.0f ? width / height : 1.0f);
+    skyU.u_viewport_t = simd_make_float4(sceneW, sceneH, 0.0f, 0.0f);
+    skyU.u_linear_out = simd_make_float4(linearOut, 0, 0, 0);
+    skyU.u_bg_t = simd_make_float4(frame[BS_HDR_BG_MODE], camInfo[0], camInfo[10], sceneH > 0.0 ? sceneW / sceneH : 1.0f);
     skyU.u_bg_color_t = simd_make_float4(frame[BS_HDR_BG_COLOR], frame[BS_HDR_BG_COLOR + 1], frame[BS_HDR_BG_COLOR + 2], 0.0f);
     skyU.u_cam_forward_t = simd_make_float4(camInfo[14], camInfo[15], camInfo[16], 0.0f);
     skyU.u_fog_t = simd_make_float4(frame[BS_HDR_FOG], frame[BS_HDR_FOG_DENSITY], frame[BS_HDR_FOG_FAR], 0.0f);
@@ -1356,8 +1405,21 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
         }
     }
     [enc endEncoding];
-    if (postActive) {
-        id<MTLTexture> src = _sceneResolve;
+    if (rtMode) {
+        _skyPipeline = svSky;
+        _mainOpaquePipeline = svMO;
+        _mainBlendPipeline = svMB;
+        _batchPipeline = svB;
+        _batchBlendPipeline = svBB;
+        _spritePipeline = svSp;
+        _pointPipeline = svPt;
+        _line2Pipeline = svL2;
+        _linePipeline = svL;
+    }
+    if (rtMode && !postActive) {
+        [self presentRtSlot:camRt format:rtFormat width:width height:height cmd:cmd color:origColor];
+    } else if (postActive) {
+        id<MTLTexture> src = rtMode ? _rtResolve[camRt] : _sceneResolve;
         for (int i = 0; i < postCount; i++) {
             const float *pp = frame + postBase + i * BS_FRAME_POST_WORDS;
             BOOL last = (i == postCount - 1);
@@ -1595,6 +1657,91 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     }
     _postW = w;
     _postH = h;
+}
+
+- (BOOL)ensureRtSlot:(int)slot info:(const float *)info error:(NSError **)error {
+    int w = (int)info[1], h = (int)info[2], samples = (int)info[3], format = (int)info[4];
+    NSString *sig = [NSString stringWithFormat:@"%dx%dx%dx%d", w, h, samples, format];
+    if (_rtSig[slot] && [_rtSig[slot] isEqualToString:sig] && _rtColor[slot]) return YES;
+    MTLPixelFormat cf = format == 2 ? MTLPixelFormatRGBA32Float : format == 1 ? MTLPixelFormatRGBA16Float : _colorPixelFormat;
+    NSUInteger sc = samples > 1 ? (NSUInteger)samples : 1;
+    MTLTextureDescriptor *cd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:cf width:w height:h mipmapped:NO];
+    cd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    cd.storageMode = MTLStorageModePrivate;
+    cd.sampleCount = sc;
+    cd.textureType = sc > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
+    _rtColor[slot] = [_device newTextureWithDescriptor:cd];
+    if (sc > 1) {
+        MTLTextureDescriptor *rd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:cf width:w height:h mipmapped:NO];
+        rd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        rd.storageMode = MTLStorageModePrivate;
+        rd.sampleCount = 1;
+        _rtResolve[slot] = [_device newTextureWithDescriptor:rd];
+    } else {
+        _rtResolve[slot] = _rtColor[slot];
+    }
+    MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:w height:h mipmapped:NO];
+    dd.usage = MTLTextureUsageRenderTarget;
+    dd.storageMode = MTLStorageModePrivate;
+    dd.sampleCount = sc;
+    dd.textureType = sc > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
+    _rtDepth[slot] = [_device newTextureWithDescriptor:dd];
+    MTLVertexDescriptor *mainVD = bs_main_vertex_descriptor();
+    MTLVertexDescriptor *lineVD = bs_line_vertex_descriptor();
+    MTLVertexDescriptor *pointVD = bs_point_vertex_descriptor();
+    MTLVertexDescriptor *line2VD = bs_line2_vertex_descriptor();
+    _rtSky[slot] = bs_pipeline(_device, _library, @"sky_vertex", @"sky_fragment", cf, nil, sc, NO, error);
+    _rtMainOpaque[slot] = bs_pipeline(_device, _library, @"main_vertex", @"main_fragment", cf, mainVD, sc, NO, error);
+    _rtMainBlend[slot] = bs_pipeline(_device, _library, @"main_vertex", @"main_fragment", cf, mainVD, sc, YES, error);
+    _rtBatch[slot] = bs_pipeline(_device, _library, @"batch_vertex", @"main_fragment", cf, mainVD, sc, NO, error);
+    _rtBatchBlend[slot] = bs_pipeline(_device, _library, @"batch_vertex", @"main_fragment", cf, mainVD, sc, YES, error);
+    _rtSprite[slot] = bs_pipeline(_device, _library, @"sprite_vertex", @"sprite_fragment", cf, nil, sc, YES, error);
+    _rtPoint[slot] = bs_pipeline(_device, _library, @"point_vertex", @"point_fragment", cf, pointVD, sc, YES, error);
+    _rtLine2[slot] = bs_pipeline(_device, _library, @"line2_vertex", @"line2_fragment", cf, line2VD, sc, NO, error);
+    _rtLine[slot] = bs_pipeline(_device, _library, @"line_vertex", @"line_fragment", cf, lineVD, sc, NO, error);
+    if (!_rtSky[slot] || !_rtMainOpaque[slot] || !_rtMainBlend[slot] || !_rtBatch[slot] || !_rtBatchBlend[slot] ||
+        !_rtSprite[slot] || !_rtPoint[slot] || !_rtLine2[slot] || !_rtLine[slot]) {
+        return NO;
+    }
+    _rtSig[slot] = sig;
+    _rtSamples[slot] = samples;
+    return YES;
+}
+
+- (void)presentRtSlot:(int)slot format:(int)format width:(float)width height:(float)height
+                  cmd:(id<MTLCommandBuffer>)cmd color:(id<MTLTexture>)color {
+    if (format == 0) {
+        id<MTLTexture> src = _rtResolve[slot];
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        [blit copyFromTexture:src sourceSlice:0 sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(src.width, src.height, 1)
+                    toTexture:color destinationSlice:0 destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+    } else {
+        MTLRenderPassDescriptor *pd = [MTLRenderPassDescriptor renderPassDescriptor];
+        pd.colorAttachments[0].texture = color;
+        pd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        pd.renderTargetWidth = (NSUInteger)width;
+        pd.renderTargetHeight = (NSUInteger)height;
+        id<MTLRenderCommandEncoder> pe = [cmd renderCommandEncoderWithDescriptor:pd];
+        if (!pe) return;
+        MTLViewport vp = { 0.0, 0.0, (double)width, (double)height, 0.0, 1.0 };
+        [pe setViewport:vp];
+        [pe setRenderPipelineState:_postPipeline1];
+        [pe setDepthStencilState:_depthSky];
+        [pe setCullMode:MTLCullModeNone];
+        PostUniforms pu;
+        pu.u_p0 = simd_make_float4(1.0f, 2.2f, 1.0f, 0.0f);
+        pu.u_p1 = simd_make_float4(0, 0, 0, 0);
+        pu.u_meta = simd_make_float4(0, 0, 1.0f / width, 1.0f / height);
+        [pe setFragmentBytes:&pu length:sizeof(pu) atIndex:0];
+        [pe setFragmentTexture:_rtResolve[slot] atIndex:0];
+        [pe drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [pe endEncoding];
+    }
 }
 
 @end

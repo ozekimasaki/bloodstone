@@ -61,6 +61,8 @@ typedef struct BsApi {
     int32_t (*camera_set_ortho)(struct bloodstone_World *w, int32_t idx, float height, float near_v, float far_v);
     int32_t (*camera_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     int32_t (*camera_reset)(struct bloodstone_World *w);
+    int32_t (*camera_target)(const struct bloodstone_World *w, int32_t cam);
+    int32_t (*rendertarget_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);
     uint32_t (*texture_revision)(const struct bloodstone_World *w);
     uint32_t (*texture_count)(const struct bloodstone_World *w);
     int32_t (*texture_info)(const struct bloodstone_World *w, int32_t idx, float *out_ptr, size_t out_len);

@@ -871,7 +871,7 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 | `bs_post_clear / add(kind, mode, params[6]) / read / count / revision` | - | Post steps. kind 0 tonemap (mode 0 ACES / 1 Reinhard / 2 Linear / 3 None), 1 bloom, 2 fxaa, 3 vignette. |
 
 - With post disabled the existing direct-draw path is maintained (preserving parity across the 4 display modes). With post enabled the scene is drawn linearly offscreen and composited via full-screen passes (`u_linear_out`).
-- Offscreen / parity output uses the same path with MSAA-less RGBA8 + D24S8. MSAA is only on the default Web / Metal path. RT formats RGBA8 / RGBA16F / RGBA32F and depth D24S8 / D32F are supported in the engine / API / `.bscene` (M7); host-side RT drawing (camera→RT bind + MSAA resolve) is unimplemented on all three hosts, so the camera always draws to the default target. The frame RT section words 4/5 carry format/depth and header word 91 is the HDR flag.
+- Offscreen / parity output uses the same path with MSAA-less RGBA8 + D24S8. MSAA is only on the default Web / Metal path. RT formats RGBA8 / RGBA16F / RGBA32F and depth D24S8 / D32F are supported in the engine / API / `.bscene` (M7). Host-side RT drawing is implemented on all three hosts (M7): when the active camera is bound to an RT, the scene renders into that RT (with its format/depth/samples), MSAA is resolved, and the post chain consumes the RT; without post the RT is presented to the default target (RGBA8 blit, float tone-mapped). The frame RT section words 4/5 carry format/depth and header word 91 is the HDR flag.
 
 #### 6.4.16 Animation Clip and Mixer (M4)
 
@@ -1469,7 +1469,7 @@ Final output for debug views (written directly without tone map / gamma / dither
 
 ### 11.14 Render Target and Post (M3)
 
-- RT supports RGBA8 / RGBA16F / RGBA32F color and D24S8 / D32F depth with an MSAA sample count (engine / API / `.bscene`; M7). **Host-side RT drawing (camera→RT binding and MSAA resolve) is unimplemented on all three hosts**. Currently the camera always draws to the default target.
+- RT supports RGBA8 / RGBA16F / RGBA32F color and D24S8 / D32F depth with an MSAA sample count (engine / API / `.bscene`; M7). Host-side RT drawing (camera→RT binding and MSAA resolve) is implemented on all three hosts (M7). When the active camera is bound to an RT the scene renders into it; the resolved RT feeds the post chain, or is presented to the default target when post is inactive.
 - Up to 8 post steps. tonemap / bloom / fxaa / vignette are composited via full-screen passes. With post enabled the scene outputs linear (`u_linear_out=1`), and the composite stage applies tone map + gamma + dither.
 - Metal post flips UV Y when sampling because its texture origin is top-left.
 
@@ -2299,6 +2299,12 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - OBJ+MTL / STL / PLY parsers and samples, three-host parity.
 - Pointer-lock + WASD fly (perspective camera), orbit/pan/zoom maintained.
 - `.bscene` v6 (texture samplers), Three.js comparison table in the 3-language README, SPEC finalized.
+
+### Wave 16: M7 HDR Render Targets (ABI 9 / SCENE 7)
+
+- Core: `bs_rendertarget_add_fmt` (color RGBA8 / RGBA16F / RGBA32F, depth D24S8 / D32F, samples 1/2/4). `World` gains `rt_format` / `rt_depth` columns; frame RT section words 4/5 carry format/depth, header word 91 is the HDR flag. `.bscene` v7 round-trips RT format/depth (accepts 1-7).
+- Hosts: camera→RT drawing implemented on WebGL2 / Metal / OpenGL 3.3. The active camera renders into its bound RT; MSAA is resolved (WebGL2 blit, Metal multisample resolve, GL blit); the post chain consumes the resolved RT, or the RT is presented to the default target when post is inactive (RGBA8 blit, float tone-mapped). Metal creates per-format RT pipeline variants; GL loads `glRenderbufferStorageMultisample` / `glBlitFramebuffer` and RT function pointers.
+- `tests/m3.test.mjs` HDR RT round-trip + frame-word checks; `parity_m7rt` / `parity_m7rtgl` (RGBA16F + MSAA4 + post tonemap, lit mode) within strict thresholds.
 
 ## 20. Known Constraints and Future Work
 

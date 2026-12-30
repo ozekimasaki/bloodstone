@@ -107,6 +107,8 @@ int bs_api_load(char *err, size_t err_cap) {
     BSG_DLL_LOAD(camera_set_ortho, bs_camera_set_ortho);
     BSG_DLL_LOAD(camera_info, bs_camera_info);
     BSG_DLL_LOAD(camera_reset, bs_camera_reset);
+    BSG_DLL_LOAD(camera_target, bs_camera_target);
+    BSG_DLL_LOAD(rendertarget_info, bs_rendertarget_info);
     BSG_DLL_LOAD(texture_revision, bs_texture_revision);
     BSG_DLL_LOAD(texture_count, bs_texture_count);
     BSG_DLL_LOAD(texture_info, bs_texture_info);

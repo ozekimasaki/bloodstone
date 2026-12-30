@@ -95,6 +95,7 @@ enum {
     BS_MAX_POINTS = 4096,
     BS_MAX_LINE_VERTS = 8192,
     BS_MAX_POST = 8,
+    BS_MAX_RTS = 4,
 };
 
 // ヘッダのセクションテーブル（0/1 ライト, 2/3 マテリアル, 4/5 インスタンス, 6/7 シャドウ）

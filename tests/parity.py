@@ -274,6 +274,26 @@ fs.writeFileSync(__OUT__, scene);
 console.log("parity_m3fx.bscene bytes=" + scene.length + " sprites=" + engine.spriteCount() + " points=" + engine.pointCount() + " particles=" + engine.particleCount());
 """.replace("__OUT__", repr(str(OUT / "parity_m3fx.bscene")))
 
+NODE_MAKE_M7RT = r"""
+import fs from "node:fs";
+import { Engine } from "./web/wasm.js";
+const bytes = fs.readFileSync("dist/bloodstone.wasm");
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const engine = new Engine(instance);
+function fail(what, rc) { if (rc < 0) { console.error(what + " failed", rc); process.exit(1); } }
+engine.sceneClear();
+fail("demo", engine.demoBuild());
+engine.setPaused(true);
+for (let i = 0; i < 60; i++) engine.physicsStepOnce();
+const rt = engine.rendertargetAddFmt(800, 600, 4, 1, 0);
+fail("rt", rt);
+fail("camtarget", engine.cameraSetTarget(engine.cameraActive(), rt));
+fail("post", engine.postAdd(0, 0, [1.0, 2.2, 1, 0, 0, 0]));
+const scene = engine.sceneSave();
+fs.writeFileSync(__OUT__, scene);
+console.log("parity_m7rt.bscene bytes=" + scene.length + " rts=" + engine.rendertargetCount());
+""".replace("__OUT__", repr(str(OUT / "parity_m7rt.bscene")))
+
 
 NODE_MAKE_M4 = r"""
 import fs from "node:fs";
@@ -401,7 +421,7 @@ console.log("parity_m5gltf.bscene bytes=" + scene.length + " entities=" + engine
 
 def make_files():
     OUT.mkdir(parents=True, exist_ok=True)
-    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene"), (NODE_MAKE_M5GLTF, "parity_m5gltf.bscene")):
+    for script, label in ((NODE_MAKE_SCENE, "parity.bscene"), (NODE_MAKE_M1, "parity_m1.bscene"), (NODE_MAKE_M2, "parity_m2.bscene"), (NODE_MAKE_M3, "parity_m3.bscene"), (NODE_MAKE_M3FX, "parity_m3fx.bscene"), (NODE_MAKE_M4, "parity_m4.bscene"), (NODE_MAKE_M5GLTF, "parity_m5gltf.bscene"), (NODE_MAKE_M7RT, "parity_m7rt.bscene")):
         res = run_node(["--input-type=module", "-e", script], capture_output=True)
         if res.returncode != 0:
             raise RuntimeError(f"{label} を作成できませんでした:\n" + res.stderr)
@@ -642,6 +662,13 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m6meshopt.bscene", "parity_m6meshoptgl")
         render_native_gl(OUT / "parity_m6meshopt.bscene", "parity_m6meshoptgl")
         results.extend(compare("parity_m6meshoptgl", mode) for mode in MODES)
+        # M7 RT: RGBA16F + MSAA4 + post tonemap. lit のみ比較（debug view は RT present の対象外）。
+        capture_web(port, "/tests/fixtures/out/parity_m7rt.bscene", "parity_m7rt")
+        render_native(OUT / "parity_m7rt.bscene", "parity_m7rt")
+        results.append(compare("parity_m7rt", "lit"))
+        capture_web(port, "/tests/fixtures/out/parity_m7rt.bscene", "parity_m7rtgl")
+        render_native_gl(OUT / "parity_m7rt.bscene", "parity_m7rtgl")
+        results.append(compare("parity_m7rtgl", "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()

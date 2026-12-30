@@ -261,6 +261,15 @@ struct BsGlRenderer {
     GLuint post_depth[2];
     int post_w;
     int post_h;
+    GLuint rt_fbo[BSG_MAX_RTS];
+    GLuint rt_tex[BSG_MAX_RTS];
+    GLuint rt_depth[BSG_MAX_RTS];
+    GLuint rt_msaa_color[BSG_MAX_RTS];
+    GLuint rt_msaa_depth[BSG_MAX_RTS];
+    GLuint rt_resolve_fbo[BSG_MAX_RTS];
+    char rt_sig[BSG_MAX_RTS][40];
+    int rt_samples[BSG_MAX_RTS];
+    int rt_format[BSG_MAX_RTS];
     GLint sp_view_proj, sp_cam_right, sp_cam_up, sp_pos, sp_size, sp_rot, sp_color, sp_has_map, sp_map;
     GLint pt_view_proj, pt_camera_pos, pt_scale;
     GLint po_src, po_op, po_mode, po_p0, po_p1, po_texel;
@@ -1518,6 +1527,95 @@ static void ensure_post(BsGlRenderer *r, int w, int h) {
     r->active_unit = -1;
 }
 
+static void ensure_rt(BsGlRenderer *r, int slot, const float *info) {
+    int w = (int)info[1], h = (int)info[2], samples = (int)info[3], format = (int)info[4], depth = (int)info[5];
+    char sig[40];
+    snprintf(sig, sizeof(sig), "%dx%dx%dx%dx%d", w, h, samples, format, depth);
+    if (r->rt_fbo[slot] && strcmp(r->rt_sig[slot], sig) == 0) return;
+    if (r->rt_fbo[slot]) glDeleteFramebuffers(1, &r->rt_fbo[slot]);
+    if (r->rt_resolve_fbo[slot] && r->rt_resolve_fbo[slot] != r->rt_fbo[slot]) glDeleteFramebuffers(1, &r->rt_resolve_fbo[slot]);
+    if (r->rt_tex[slot]) glDeleteTextures(1, &r->rt_tex[slot]);
+    if (r->rt_depth[slot]) glDeleteRenderbuffers(1, &r->rt_depth[slot]);
+    if (r->rt_msaa_color[slot]) glDeleteRenderbuffers(1, &r->rt_msaa_color[slot]);
+    if (r->rt_msaa_depth[slot]) glDeleteRenderbuffers(1, &r->rt_msaa_depth[slot]);
+    GLenum internal = format == 2 ? GL_RGBA32F : format == 1 ? GL_RGBA16F : GL_RGBA8;
+    GLenum type = format == 2 ? GL_FLOAT : format == 1 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+    GLenum depthInternal = depth == 1 ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT24;
+    glGenTextures(1, &r->rt_tex[slot]);
+    glBindTexture(GL_TEXTURE_2D, r->rt_tex[slot]);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, GL_RGBA, type, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (samples > 1) {
+        glGenRenderbuffers(1, &r->rt_msaa_color[slot]);
+        glBindRenderbuffer(GL_RENDERBUFFER, r->rt_msaa_color[slot]);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, internal, w, h);
+        glGenRenderbuffers(1, &r->rt_msaa_depth[slot]);
+        glBindRenderbuffer(GL_RENDERBUFFER, r->rt_msaa_depth[slot]);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, depthInternal, w, h);
+        glGenFramebuffers(1, &r->rt_fbo[slot]);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->rt_fbo[slot]);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, r->rt_msaa_color[slot]);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->rt_msaa_depth[slot]);
+        glGenFramebuffers(1, &r->rt_resolve_fbo[slot]);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->rt_resolve_fbo[slot]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->rt_tex[slot], 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        r->rt_depth[slot] = 0;
+    } else {
+        glGenRenderbuffers(1, &r->rt_depth[slot]);
+        glBindRenderbuffer(GL_RENDERBUFFER, r->rt_depth[slot]);
+        glRenderbufferStorage(GL_RENDERBUFFER, depthInternal, w, h);
+        glGenFramebuffers(1, &r->rt_fbo[slot]);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->rt_fbo[slot]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->rt_tex[slot], 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->rt_depth[slot]);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        r->rt_resolve_fbo[slot] = r->rt_fbo[slot];
+        r->rt_msaa_color[slot] = 0;
+        r->rt_msaa_depth[slot] = 0;
+    }
+    snprintf(r->rt_sig[slot], sizeof(r->rt_sig[slot]), "%s", sig);
+    r->rt_samples[slot] = samples;
+    r->rt_format[slot] = format;
+    memset(r->bound_2d, 0, sizeof(r->bound_2d));
+    r->active_unit = -1;
+}
+
+static void present_rt(BsGlRenderer *r, int slot, const float *info, int w, int h, GLuint final_fbo) {
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    int format = (int)info[4];
+    if (format == 0) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, r->rt_resolve_fbo[slot]);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, final_fbo);
+        glBlitFramebuffer(0, 0, (int)info[1], (int)info[2], 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, final_fbo);
+        glViewport(0, 0, w, h);
+        glUseProgram(r->prog_post);
+        glUniform1i(r->po_src, 0);
+        glUniform2f(r->po_texel, 1.0f / (float)w, 1.0f / (float)h);
+        glUniform1i(r->po_op, 0);
+        glUniform1i(r->po_mode, 0);
+        glUniform4f(r->po_p0, 1, 2.2, 1, 0);
+        glUniform4f(r->po_p1, 0, 0, 0, 0);
+        glBindVertexArray(r->empty_vao);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, r->rt_tex[slot]);
+        r->bound_2d[0] = r->rt_tex[slot];
+        r->active_unit = 0;
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glDepthMask(GL_TRUE);
+}
+
 
 static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int width, int height) {
     int light_base = (int)frame[BSG_HDR_SECTION_TABLE + 0];
@@ -1773,7 +1871,7 @@ static void draw_sprites_points_lines_gl(BsGlRenderer *r, const struct bloodston
     }
 }
 
-static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int post_count, int width, int height, GLuint final_fbo) {
+static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int post_count, int width, int height, GLuint final_fbo, GLuint input_tex) {
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_BLEND);
@@ -1782,7 +1880,7 @@ static void run_post_gl(BsGlRenderer *r, const float *frame, int post_base, int 
     glUniform1i(r->po_src, 0);
     glUniform2f(r->po_texel, 1.0f / (float)width, 1.0f / (float)height);
     glBindVertexArray(r->empty_vao);
-    GLuint src = r->post_tex[0];
+    GLuint src = input_tex ? input_tex : r->post_tex[0];
     for (int i = 0; i < post_count; i++) {
         const float *pp = frame + post_base + i * BSG_FRAME_POST_WORDS;
         int last = (i == post_count - 1);
@@ -1843,8 +1941,17 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     if (post_count < 0) post_count = 0;
     if (post_count > BSG_MAX_POST) post_count = BSG_MAX_POST;
     int post_active = post_count > 0 && view_mode == 0;
+    int cam_rt = bs_api.camera_target(world, (int32_t)bs_api.camera_active(world));
+    float rt_info[8];
+    int rt_mode = 0, rt_format = 0, rt_samples = 1;
+    if (cam_rt >= 0 && bs_api.rendertarget_info(world, cam_rt, rt_info, 8) == 0) {
+        ensure_rt(r, cam_rt, rt_info);
+        rt_mode = 1;
+        rt_format = (int)rt_info[4];
+        rt_samples = (int)rt_info[3];
+    }
     if (post_active) ensure_post(r, width, height);
-    int linear_out = post_active ? 1 : 0;
+    int linear_out = (post_active || (rt_mode && rt_format > 0)) ? 1 : 0;
     GLuint env_cube = env_cube_for_frame(r, frame);
     float cam_info[20];
     memset(cam_info, 0, sizeof(cam_info));
@@ -2058,8 +2165,8 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, post_active ? r->post_fbo[0] : r->target_fbo);
-    glViewport(0, 0, width, height);
+    glBindFramebuffer(GL_FRAMEBUFFER, rt_mode ? r->rt_fbo[cam_rt] : (post_active ? r->post_fbo[0] : r->target_fbo));
+    glViewport(0, 0, rt_mode ? (int)rt_info[1] : width, rt_mode ? (int)rt_info[2] : height);
 
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
@@ -2299,8 +2406,21 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         }
     }
 
-    if (post_active) {
-        run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo);
+    if (rt_mode) {
+        if (rt_samples > 1) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, r->rt_fbo[cam_rt]);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r->rt_resolve_fbo[cam_rt]);
+            glBlitFramebuffer(0, 0, (int)rt_info[1], (int)rt_info[2], 0, 0, (int)rt_info[1], (int)rt_info[2], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        }
+        if (post_active) {
+            run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo, r->rt_tex[cam_rt]);
+        } else {
+            present_rt(r, cam_rt, rt_info, width, height, r->target_fbo);
+        }
+    } else if (post_active) {
+        run_post_gl(r, frame, post_base, post_count, width, height, r->target_fbo, 0);
     }
     glBindVertexArray(0);
     return 0;

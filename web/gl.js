@@ -351,6 +351,16 @@ export class Renderer {
     this.postW = 0;
     this.postH = 0;
 
+    this.rtFbo = [];
+    this.rtTex = [];
+    this.rtDepth = [];
+    this.rtMsaaColor = [];
+    this.rtMsaaDepth = [];
+    this.rtResolveFbo = [];
+    this.rtSig = [];
+    this._extColorFloat = gl.getExtension('EXT_color_buffer_float');
+    this._extFloatLinear = gl.getExtension('OES_texture_float_linear');
+
     this.emptyVao = gl.createVertexArray();
 
     this.lineVao = gl.createVertexArray();
@@ -946,11 +956,18 @@ export class Renderer {
     const postCount = Math.min(frame[117] | 0, 8);
     const postBase = frame[116] | 0;
     const postActive = postCount > 0 && viewMode === 0;
-    const linearOut = postActive ? 1 : 0;
+    const camRt = engine.cameraTarget(engine.cameraActive());
+    const rtInfo = camRt >= 0 ? engine.rendertargetInfo(camRt) : null;
+    if (rtInfo) this._ensureRt(camRt, rtInfo);
+    const rtFloat = rtInfo && rtInfo.format > 0;
+    const linearOut = (postActive || rtFloat) ? 1 : 0;
     this._linearOut = linearOut;
     if (postActive) this._ensurePost(width, height);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, postActive ? this.postFbo[0] : null);
-    gl.viewport(0, 0, width, height);
+    const sceneW = rtInfo ? rtInfo.width : width;
+    const sceneH = rtInfo ? rtInfo.height : height;
+    const sceneFbo = rtInfo ? this.rtFbo[camRt] : (postActive ? this.postFbo[0] : null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.viewport(0, 0, sceneW, sceneH);
 
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -1191,7 +1208,16 @@ export class Renderer {
       }
     }
 
-    if (postActive) this._runPost(frame, postBase, postCount, width, height);
+    if (rtInfo) {
+      if (rtInfo.samples > 1) this._resolveRt(camRt, rtInfo);
+      if (postActive) {
+        this._runPost(frame, postBase, postCount, width, height, this.rtTex[camRt]);
+      } else {
+        this._presentRt(camRt, rtInfo, width, height);
+      }
+    } else if (postActive) {
+      this._runPost(frame, postBase, postCount, width, height);
+    }
     gl.bindVertexArray(null);
     this.lastDraws = draws;
   }
@@ -1743,7 +1769,7 @@ export class Renderer {
     this._activeUnit = -1;
   }
 
-  _runPost(frame, postBase, postCount, w, h) {
+  _runPost(frame, postBase, postCount, w, h, inputTex) {
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -1753,7 +1779,7 @@ export class Renderer {
     gl.uniform1i(this.uPost.u_src, 0);
     gl.uniform2f(this.uPost.u_texel, 1 / w, 1 / h);
     gl.bindVertexArray(this.emptyVao);
-    let srcTex = this.postTex[0];
+    let srcTex = inputTex || this.postTex[0];
     for (let i = 0; i < postCount; i++) {
       const b = postBase + i * 8;
       const last = i === postCount - 1;
@@ -1770,6 +1796,110 @@ export class Renderer {
       gl.uniform4f(this.uPost.u_p1, frame[b + 6], frame[b + 7], 0, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       if (!last) srcTex = this.postTex[dstIdx];
+    }
+    gl.depthMask(true);
+  }
+
+  _ensureRt(slot, info) {
+    const gl = this.gl;
+    const w = info.width, h = info.height, samples = info.samples, format = info.format, depth = info.depth;
+    const sig = `${w}x${h}x${samples}x${format}x${depth}`;
+    if (this.rtSig[slot] === sig && this.rtFbo[slot]) return;
+    if (this.rtFbo[slot]) gl.deleteFramebuffer(this.rtFbo[slot]);
+    if (this.rtResolveFbo[slot] && this.rtResolveFbo[slot] !== this.rtFbo[slot]) gl.deleteFramebuffer(this.rtResolveFbo[slot]);
+    if (this.rtTex[slot]) gl.deleteTexture(this.rtTex[slot]);
+    if (this.rtDepth[slot]) gl.deleteRenderbuffer(this.rtDepth[slot]);
+    if (this.rtMsaaColor[slot]) gl.deleteRenderbuffer(this.rtMsaaColor[slot]);
+    if (this.rtMsaaDepth[slot]) gl.deleteRenderbuffer(this.rtMsaaDepth[slot]);
+    const internal = format === 2 ? gl.RGBA32F : format === 1 ? gl.RGBA16F : gl.RGBA8;
+    const type = format === 2 ? gl.FLOAT : format === 1 ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    const filter = (format === 2 && !this._extFloatLinear) ? gl.NEAREST : gl.LINEAR;
+    const depthInternal = depth === 1 ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, gl.RGBA, type, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.rtTex[slot] = tex;
+    if (samples > 1) {
+      const mc = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, mc);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, internal, w, h);
+      const md = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, md);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depthInternal, w, h);
+      const mf = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mf);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, mc);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, md);
+      const rf = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, rf);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.rtMsaaColor[slot] = mc;
+      this.rtMsaaDepth[slot] = md;
+      this.rtFbo[slot] = mf;
+      this.rtResolveFbo[slot] = rf;
+      this.rtDepth[slot] = null;
+    } else {
+      const dr = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, dr);
+      gl.renderbufferStorage(gl.RENDERBUFFER, depthInternal, w, h);
+      const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dr);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.rtDepth[slot] = dr;
+      this.rtFbo[slot] = f;
+      this.rtResolveFbo[slot] = f;
+      this.rtMsaaColor[slot] = null;
+      this.rtMsaaDepth[slot] = null;
+    }
+    this.rtSig[slot] = sig;
+    this._bound2D.fill(null);
+    this._activeUnit = -1;
+  }
+
+  _resolveRt(slot, info) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.rtFbo[slot]);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.rtResolveFbo[slot]);
+    gl.blitFramebuffer(0, 0, info.width, info.height, 0, 0, info.width, info.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  }
+
+  _presentRt(slot, info, w, h) {
+    const gl = this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    if (info.format === 0) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.rtResolveFbo[slot]);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, info.width, info.height, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(this.progPost);
+      gl.uniform1i(this.uPost.u_src, 0);
+      gl.uniform2f(this.uPost.u_texel, 1 / w, 1 / h);
+      gl.uniform1i(this.uPost.u_op, 0);
+      gl.uniform1i(this.uPost.u_mode, 0);
+      gl.uniform4f(this.uPost.u_p0, 1, 2.2, 1, 0);
+      gl.uniform4f(this.uPost.u_p1, 0, 0, 0, 0);
+      gl.bindVertexArray(this.emptyVao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.rtTex[slot]);
+      this._bound2D[0] = this.rtTex[slot];
+      this._activeUnit = 0;
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.depthMask(true);
   }

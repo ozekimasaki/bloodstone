@@ -55,6 +55,8 @@ int bs_api_load(char *err, size_t err_cap) {
     bs_api.camera_set_ortho = bs_camera_set_ortho;
     bs_api.camera_info = bs_camera_info;
     bs_api.camera_reset = bs_camera_reset;
+    bs_api.camera_target = bs_camera_target;
+    bs_api.rendertarget_info = bs_rendertarget_info;
     bs_api.texture_revision = bs_texture_revision;
     bs_api.texture_count = bs_texture_count;
     bs_api.texture_info = bs_texture_info;

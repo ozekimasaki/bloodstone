@@ -85,6 +85,7 @@ enum {
     BSG_MAX_POINTS = 4096,
     BSG_MAX_LINE_VERTS = 8192,
     BSG_MAX_POST = 8,
+    BSG_MAX_RTS = 4,
 };
 
 enum {
