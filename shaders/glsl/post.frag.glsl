@@ -12,10 +12,49 @@ uniform vec2 u_texel;
 vec3 aces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
+vec3 agx_contrast(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+vec3 agx(vec3 color) {
+    const mat3 inset = mat3(
+        vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+        vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+        vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+    const mat3 outset = mat3(
+        vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+        vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+        vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+    color = inset * color;
+    color = max(color, vec3(1e-10));
+    color = log2(color);
+    color = clamp(color, vec3(-12.47), vec3(4.026));
+    color = (color + 12.47) / 16.496;
+    color = agx_contrast(color);
+    color = outset * color;
+    return pow(max(color, vec3(0.0)), vec3(2.2));
+}
+vec3 neutral(vec3 color) {
+    const float start = 0.76;
+    const float desat = 0.15;
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < start) return color;
+    float d = 1.0 - start;
+    float newPeak = 1.0 - d * d / (peak + d - start);
+    color *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desat * (peak - newPeak) + 1.0);
+    return mix(color, vec3(newPeak), g);
+}
 vec3 tonemap(vec3 c) {
     if (u_mode == 1) return c / (c + vec3(1.0));
     if (u_mode == 2) return clamp(c, 0.0, 1.0);
     if (u_mode == 3) return c;
+    if (u_mode == 4) return agx(c);
+    if (u_mode == 5) return neutral(c);
     return aces(c);
 }
 void main() {

@@ -1170,10 +1170,49 @@ fragment float4 blur_fragment(SkyVertexOut in [[stage_in]],
     return float4(sum, 0.0, 1.0);
 }
 
+static inline float3 agx_contrast(float3 x) {
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+static inline float3 agx_tonemap(float3 color) {
+    const float3x3 inset = float3x3(
+        float3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+        float3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+        float3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+    const float3x3 outset = float3x3(
+        float3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+        float3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+        float3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+    color = inset * color;
+    color = max(color, float3(1e-10));
+    color = log2(color);
+    color = clamp(color, float3(-12.47), float3(4.026));
+    color = (color + 12.47) / 16.496;
+    color = agx_contrast(color);
+    color = outset * color;
+    return pow(max(color, float3(0.0)), float3(2.2));
+}
+static inline float3 neutral_tonemap(float3 color) {
+    const float start = 0.76;
+    const float desat = 0.15;
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < start) return color;
+    float d = 1.0 - start;
+    float newPeak = 1.0 - d * d / (peak + d - start);
+    color *= newPeak / peak;
+    float g = 1.0 - 1.0 / (desat * (peak - newPeak) + 1.0);
+    return mix(color, float3(newPeak), g);
+}
 static inline float3 post_tonemap(float3 c, int mode) {
     if (mode == 1) return c / (c + float3(1.0));
     if (mode == 2) return clamp(c, 0.0, 1.0);
     if (mode == 3) return c;
+    if (mode == 4) return agx_tonemap(c);
+    if (mode == 5) return neutral_tonemap(c);
     return aces_tonemap(c);
 }
 

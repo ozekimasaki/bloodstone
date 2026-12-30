@@ -361,7 +361,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | LOD by camera distance | Yes | Yes (LOD) |
 | Sprites / points / lines | Yes | Yes |
 | Deterministic fixed-step CPU particles | Yes | No built-in (addons) |
-| Post-processing (tonemap / bloom / FXAA / vignette), render targets | Yes | Yes (examples/jsm) |
+| Post-processing (ACES / AgX / Neutral tonemap, bloom, FXAA, vignette), render targets | Yes (M11 tonemap) | Yes (examples/jsm) |
 | Animation clips, mixer, crossfade | Yes | Yes (AnimationMixer) |
 | GPU skinning with joint palette, shadows included | Yes | Yes |
 | Morph targets (8 per mesh) | Yes | Yes |

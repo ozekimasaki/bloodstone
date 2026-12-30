@@ -506,6 +506,11 @@ def make_files():
         raise RuntimeError(f"parity_m10trans.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m11_tonemap_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m11 tonemap シーンを作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -789,6 +794,14 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m10trans.bscene", "parity_m10transgl")
         render_native_gl(OUT / "parity_m10trans.bscene", "parity_m10transgl")
         results.append(compare("parity_m10transgl", "lit"))
+        # M11 tonemap: AgX (mode 4) / Neutral (mode 5), lit only.
+        for tm in ("parity_m11agx", "parity_m11neutral"):
+            capture_web(port, f"/tests/fixtures/out/{tm}.bscene", tm)
+            render_native(OUT / f"{tm}.bscene", tm)
+            results.append(compare(tm, "lit"))
+            capture_web(port, f"/tests/fixtures/out/{tm}.bscene", tm + "gl")
+            render_native_gl(OUT / f"{tm}.bscene", tm + "gl")
+            results.append(compare(tm + "gl", "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()

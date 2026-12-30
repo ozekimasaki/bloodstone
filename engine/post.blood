@@ -87,14 +87,14 @@ pub fn World.post_clear(mut w: World) -> i32 {
 }
 
 /// ポスト段を追加する。kind: 0 tonemap, 1 bloom, 2 fxaa, 3 vignette。
-/// tonemap の mode: 0 ACES, 1 Reinhard, 2 Linear, 3 None。params 6 語:
+/// tonemap の mode: 0 ACES, 1 Reinhard, 2 Linear, 3 None, 4 AgX, 5 Neutral。params 6 語:
 /// tonemap = exposure, gamma, dither, 0, 0, 0 / bloom = threshold, intensity, radius, 0, 0, 0 /
 /// fxaa = 0.. / vignette = intensity, radius, softness, 0, 0, 0
 pub fn World.post_add(mut w: World, kind: u32, mode: u32, params: [f32]) -> i32 {
     if kind > POST_VIGNETTE { return BS_ERR_RANGE }
     if w.post_count.to_u64() >= MAX_POST_STEPS { return BS_ERR_CAPACITY }
     if params.len() < 6u64 { return BS_ERR_BUFFER_TOO_SMALL }
-    if kind == POST_TONEMAP && mode > TONEMAP_NONE { return BS_ERR_RANGE }
+    if kind == POST_TONEMAP && mode > TONEMAP_NEUTRAL { return BS_ERR_RANGE }
     for j in 0..6u64 {
         if std.f32.is_nan(params[j]) { return BS_ERR_RANGE }
     }

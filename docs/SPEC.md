@@ -2380,6 +2380,11 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Hosts render the scene into a linear offscreen target when transmissive_count > 0, copy the opaque color to a scene-color texture (WebGL2 blit to unit 13, Metal blit to texture 9 with encoder split + StoreAndMultisampleResolve, GL blit to unit 13), draw the transmissive pass sampling it, then transparent, then tonemap-present (aces + gamma + dither). `u_resolution` / `u_viewport_t` carry the scene size.
 - `parity_m10trans` / `parity_m10transgl` (glass / dispersion / attenuation boxes over colored panels, lit) match within tolerance (Web↔Metal MAE 0.97, Web↔GL 0.001). `tools/make_m10_trans_scene.mjs` generates the scene.
 
+### Wave 24: M11 AgX / Neutral tonemap (post mode 4/5)
+
+- Post tonemap gains mode 4 (AgX) and mode 5 (Khronos PBR Neutral), GLSL↔MSL 1:1. AgX uses the inset/outset matrices + log2 encode + sigmoid contrast approx; Neutral uses the start-compression / desaturation peak remap. `TONEMAP_AGX` / `TONEMAP_NEUTRAL` constants; `post_add` accepts mode ≤ 5.
+- `parity_m11agx` / `parity_m11neutral` (+ `gl`, lit) over bright emissive + metallic spheres match within tolerance (Web↔Metal MAE 0.62/0.64, Web↔GL 0.000). `tools/make_m11_tonemap_scene.mjs` generates the scenes.
+
 ## 20. Known Constraints and Future Work
 
 - Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31653828 bytes as of ABI 13).
