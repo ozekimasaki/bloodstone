@@ -375,7 +375,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 2）。超過はエラーになる。
 - エディタ: ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、快照 128）、オイラー 6 次数、サンプラー編集。
-- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF の rotation / CUBICSPLINE チャンネル、texture transform の rotation、Draco / meshopt / KTX2 / Basis 圧縮は未対応（M6+）。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）と EXT_meshopt_compression（ホストデコーダ + wasm 分割）に対応。CUBICSPLINE / texture transform の rotation / 運動学的ボディ / Draco / KTX2 / Basis 圧縮は未対応（M6+）。
 - 1 フレームに描く影マップは最大 2 枚（方向・スポットのうち決定的に選ばれた最大 2 灯）。点光源と半球ライトは影を落とさず、カスケードシャドウもない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力によるトランスフォーム編集で、3D ギズモを持たない。回転は XYZ オイラー角のみ。
