@@ -350,6 +350,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     uint32_t _shadowCacheSkinRevision;
     uint32_t _shadowCacheAnimRevision;
     uint32_t _shadowCacheMorphRevision;
+    float _shadowCacheH0;
+    float _shadowCacheH1;
+    float _shadowCacheH2;
+    float _shadowCacheH3;
     float _shadowCacheVP[BS_FRAME_MAX_SHADOWS * 16];
     float _shadowCacheTexel[BS_FRAME_MAX_SHADOWS * 4];
     int _shadowCacheCasterCount;
@@ -967,6 +971,11 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
                          skinRev:(uint32_t)skinRev
                          animRev:(uint32_t)animRev
                         morphRev:(uint32_t)morphRev {
+    float h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
+    if (h0 + h1 + h2 + h3 > 0.0f) {
+        return _shadowCacheValid && _shadowCacheCount == shadowCount &&
+            h0 == _shadowCacheH0 && h1 == _shadowCacheH1 && h2 == _shadowCacheH2 && h3 == _shadowCacheH3;
+    }
     if (!_shadowCacheValid || _shadowCacheCount != shadowCount ||
         _shadowCacheSceneRevision != sceneRev || _shadowCacheMeshRevision != meshRev ||
         _shadowCacheMaterialRevision != matRev || _shadowCacheTextureRevision != texRev ||
@@ -1036,6 +1045,10 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     _shadowCacheSkinRevision = skinRev;
     _shadowCacheAnimRevision = animRev;
     _shadowCacheMorphRevision = morphRev;
+    _shadowCacheH0 = frame[87];
+    _shadowCacheH1 = frame[88];
+    _shadowCacheH2 = frame[89];
+    _shadowCacheH3 = frame[90];
     for (int s = 0; s < shadowCount; s++) {
         const float *sh = frame + shadowBase + s * BS_FRAME_SHADOW_STRIDE;
         for (int k = 0; k < 16; k++) {

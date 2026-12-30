@@ -242,6 +242,10 @@ struct BsGlRenderer {
     uint32_t shadow_cache_skin_revision;
     uint32_t shadow_cache_anim_revision;
     uint32_t shadow_cache_morph_revision;
+    float shadow_cache_h0;
+    float shadow_cache_h1;
+    float shadow_cache_h2;
+    float shadow_cache_h3;
     int shadow_cache_shadow_count;
     float shadow_cache_vp[BSG_FRAME_MAX_SHADOWS * 16];
     float shadow_cache_texel[BSG_FRAME_MAX_SHADOWS * 4];
@@ -1961,7 +1965,14 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
         uint32_t skin_rev = bs_api.skin_revision(world);
         uint32_t anim_rev = bs_api.anim_revision(world);
         uint32_t morph_rev = bs_api.morph_revision(world);
-        int hit = r->shadow_cache_valid && r->shadow_cache_scene_revision == scene_rev &&
+        float h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
+        int hit;
+        if (h0 + h1 + h2 + h3 > 0.0f) {
+            hit = r->shadow_cache_valid && r->shadow_cache_shadow_count == shadow_count &&
+                h0 == r->shadow_cache_h0 && h1 == r->shadow_cache_h1 &&
+                h2 == r->shadow_cache_h2 && h3 == r->shadow_cache_h3;
+        } else {
+        hit = r->shadow_cache_valid && r->shadow_cache_scene_revision == scene_rev &&
                   r->shadow_cache_mesh_revision == mesh_rev && r->shadow_cache_material_revision == mat_rev &&
                   r->shadow_cache_texture_revision == tex_rev &&
                   r->shadow_cache_skin_revision == skin_rev && r->shadow_cache_anim_revision == anim_rev &&
@@ -1998,6 +2009,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             if (hit && caster_count != r->shadow_cache_caster_count) {
                 hit = 0;
             }
+        }
         }
         if (hit) {
             r->shadow_skips++;
@@ -2105,6 +2117,10 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
             r->shadow_cache_mesh_revision = mesh_rev;
             r->shadow_cache_material_revision = mat_rev;
             r->shadow_cache_texture_revision = tex_rev;
+            r->shadow_cache_h0 = frame[87];
+            r->shadow_cache_h1 = frame[88];
+            r->shadow_cache_h2 = frame[89];
+            r->shadow_cache_h3 = frame[90];
             r->shadow_cache_skin_revision = skin_rev;
             r->shadow_cache_anim_revision = anim_rev;
             r->shadow_cache_morph_revision = morph_rev;

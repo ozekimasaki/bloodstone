@@ -482,6 +482,29 @@ check(
   stress.movingDraws,
 );
 
+// ---- 4g. カメラのみ移動では影を再描画しない（コアハッシュはカメラ除外） ----
+
+const m4g = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  eng.cameraOrbit(0.3, 0.1);
+  eng.buildFrameView(1440, 900, false);
+  renderer.render(-1);
+  const d1 = renderer.lastDraws.shadowDraws;
+  eng.cameraOrbit(-0.2, 0.05);
+  eng.buildFrameView(1440, 900, false);
+  renderer.render(-1);
+  const d2 = renderer.lastDraws.shadowDraws;
+  return { d1, d2 };
+});
+summary.m4g = m4g;
+console.log(`m4g camera-only shadow draws: ${m4g.d1}, ${m4g.d2}`);
+check(
+  "4g. カメラのみ移動では影を再描画しない（コアハッシュはカメラ除外）",
+  m4g.d1 === 0 && m4g.d2 === 0,
+  m4g,
+);
+
 // ---- 5. M1: 影 2 スロットとライト容量 ----
 
 const m1 = await page.evaluate(() => {

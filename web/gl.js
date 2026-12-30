@@ -437,6 +437,10 @@ export class Renderer {
     this.meshes = [];
     this.meshRevision = -1;
     this._shadowKeyValid = false;
+    this._skH0 = -1;
+    this._skH1 = -1;
+    this._skH2 = -1;
+    this._skH3 = -1;
     this.skinVao = [];
     this.skinJointsBuf = [];
     this.skinWeightsBuf = [];
@@ -622,6 +626,11 @@ export class Renderer {
   }
 
   _shadowKeyMatches(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
+    const h0 = frame[87], h1 = frame[88], h2 = frame[89], h3 = frame[90];
+    if (h0 + h1 + h2 + h3 > 0) {
+      return this._shadowKeyValid && shadowCount === this._skShadowCount &&
+        h0 === this._skH0 && h1 === this._skH1 && h2 === this._skH2 && h3 === this._skH3;
+    }
     if (!this._shadowKeyValid) return false;
     if (shadowCount !== this._skShadowCount || sceneRev !== this._skSceneRev || meshRev !== this._skMeshRev ||
         matRev !== this._skMatRev || texRev !== this._skTexRev || instRev !== this._skInstRev) {
@@ -662,6 +671,10 @@ export class Renderer {
 
   _cacheShadowKey(frame, instBase, instTotal, shadowCount, shadowBase, sceneRev, meshRev, matRev, texRev, instRev) {
     this._shadowKeyValid = true;
+    this._skH0 = frame[87];
+    this._skH1 = frame[88];
+    this._skH2 = frame[89];
+    this._skH3 = frame[90];
     this._skInstRev = instRev;
     this._skShadowCount = shadowCount;
     this._skSceneRev = sceneRev;
