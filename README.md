@@ -364,7 +364,8 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | GPU skinning with joint palette, shadows included | Yes | Yes |
 | Morph targets (8 per mesh) | Yes | Yes |
 | glTF 2.0 import incl. KHR_lights_punctual, cameras, texture transform | Yes | Yes (GLTFLoader) |
-| Draco / KTX2 / Basis compression | No (M6+) | Yes (decoders) |
+| KTX2 / Basis compression | Yes (host transcoder to RGBA8) | Yes (decoders) |
+| Draco compression | No (M8a) | Yes (decoders) |
 | meshopt compression (EXT_meshopt_compression) | Yes (host decoder + wasm split) | Yes (decoder) |
 | OBJ + MTL / STL / PLY import | Yes | Yes (examples loaders) |
 | Deterministic rigid-body physics in the core | Yes | No built-in |
@@ -376,7 +377,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 2 shadow slots). Exceeding it is an error.
-- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp) and EXT_meshopt_compression (host decoder + wasm split) are supported. CUBICSPLINE, texture-transform rotation, kinematic bodies and Draco / KTX2 / Basis compression are not supported yet (M6+).
+- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp), EXT_meshopt_compression, CUBICSPLINE animation, texture-transform rotation, animation-driven kinematic bodies, and KTX2/Basis compression (host transcoder to RGBA8) are supported. Draco compression is not supported yet (M8a).
 - At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and with a 3D gizmo (translate / rotate / scale, axis-constrained drag). Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX); internally quaternion.

@@ -205,7 +205,7 @@ test("m5 gltf cameras and KHR_lights_punctual", () => {
   assert.equal(e.lightCount(), lights0 + 1);
 });
 
-test("m5 gltf draco / meshopt / basisu rejected", () => {
+test("m5 gltf draco rejected; basisu extension allowed", () => {
   const e = fresh();
   e.sceneClear();
   const built = gltfDoc({ uri: "placeholder", draco: true });
@@ -216,7 +216,7 @@ test("m5 gltf draco / meshopt / basisu rejected", () => {
   const e2 = fresh();
   e2.sceneClear();
   const j2 = { asset: { version: "2.0" }, extensionsUsed: ["KHR_texture_basisu"], scenes: [{ nodes: [] }], nodes: [] };
-  assert.equal(e2.gltfImportExt(docBytes(j2), new Uint8Array(0), [], []), BS_ERR_UNSUPPORTED);
+  assert.ok(e2.gltfImportExt(docBytes(j2), new Uint8Array(0), [], []) >= 0, "basisu extension allowed");
 });
 
 test("m5 glb regression: sample.glb still imports", () => {

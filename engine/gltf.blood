@@ -572,8 +572,7 @@ priv fn gv_scan_sections(src: [u8], gi: GlbInfo, mut g: GvTables) -> i32 {
                         let mut_sb: [u8; 40] = [0u8; 40]
                         let sr = gv_str(src, mut_rq, mut mut_sb)
                         if sr.pos == JSON_ERR || sr.pos > end { return BS_ERR_FORMAT }
-                        if key_is(mut_sb, sr.val, "KHR_draco_mesh_compression") ||
-                            key_is(mut_sb, sr.val, "KHR_texture_basisu") {
+                        if key_is(mut_sb, sr.val, "KHR_draco_mesh_compression") {
                             return BS_ERR_UNSUPPORTED
                         }
                         mut_rq = json_skip_ws(src, sr.pos)
@@ -1636,11 +1635,43 @@ priv fn gv_parse_textures(src: [u8], arr_pos: u64, n: u64, end: u64, mut g: GvTa
                         loop {
                             let ekr = gv_key(src, mut_eq, mut mut_kb)
                             if ekr.pos == JSON_ERR || ekr.pos > end { return BS_ERR_FORMAT }
-                            if key_is(mut_kb, ekr.val, "KHR_texture_basisu") { return BS_ERR_UNSUPPORTED }
                             let evp = json_skip_ws(src, ekr.pos)
                             if evp >= end { return BS_ERR_FORMAT }
-                            let mut_enx = json_skip_value(src, evp, 4u64, GV_JSON_DEPTH)
-                            if mut_enx == JSON_ERR || mut_enx > end { return BS_ERR_FORMAT }
+                            let mut_enx: u64 = JSON_ERR
+                            if key_is(mut_kb, ekr.val, "KHR_texture_basisu") {
+                                if src[evp] != 123u8 { return BS_ERR_FORMAT }
+                                let mut_bq = json_skip_ws(src, evp + 1u64)
+                                if mut_bq < end && src[mut_bq] == 125u8 {
+                                    mut_bq += 1u64
+                                } else {
+                                    loop {
+                                        let bkr = gv_key(src, mut_bq, mut mut_kb)
+                                        if bkr.pos == JSON_ERR || bkr.pos > end { return BS_ERR_FORMAT }
+                                        let bvp = json_skip_ws(src, bkr.pos)
+                                        if bvp >= end { return BS_ERR_FORMAT }
+                                        let mut_bnx: u64 = JSON_ERR
+                                        if key_is(mut_kb, bkr.val, "source") {
+                                            let mut_biv: [i64; 1] = [0i64]
+                                            mut_bnx = gv_int(src, bvp, mut mut_biv)
+                                            if mut_bnx == JSON_ERR || mut_bnx > end { return BS_ERR_FORMAT }
+                                            if mut_biv[0] < 0i64 || mut_biv[0] > 1000000i64 { return BS_ERR_FORMAT }
+                                            if mut_src_i < 0i64 { mut_src_i = mut_biv[0] }
+                                        } else {
+                                            mut_bnx = json_skip_value(src, bvp, 4u64, GV_JSON_DEPTH)
+                                            if mut_bnx == JSON_ERR || mut_bnx > end { return BS_ERR_FORMAT }
+                                        }
+                                        mut_bq = json_skip_ws(src, mut_bnx)
+                                        if mut_bq >= end { return BS_ERR_FORMAT }
+                                        if src[mut_bq] == 44u8 { mut_bq = json_skip_ws(src, mut_bq + 1u64); continue }
+                                        if src[mut_bq] == 125u8 { mut_bq += 1u64; break }
+                                        return BS_ERR_FORMAT
+                                    }
+                                }
+                                mut_enx = mut_bq
+                            } else {
+                                mut_enx = json_skip_value(src, evp, 4u64, GV_JSON_DEPTH)
+                                if mut_enx == JSON_ERR || mut_enx > end { return BS_ERR_FORMAT }
+                            }
                             mut_eq = json_skip_ws(src, mut_enx)
                             if mut_eq >= end { return BS_ERR_FORMAT }
                             if src[mut_eq] == 44u8 { mut_eq = json_skip_ws(src, mut_eq + 1u64); continue }
@@ -4284,6 +4315,8 @@ priv fn gv_image_locate(src: [u8], g: GvTables, end: u64, idx: u64, mut loc: [u6
                     mut_mime = 0i64
                 } else if key_is(mb, r.val, "image/jpeg") {
                     mut_mime = 1i64
+                } else if key_is(mb, r.val, "image/ktx2") {
+                    mut_mime = 2i64
                 } else {
                     return BS_ERR_UNSUPPORTED
                 }

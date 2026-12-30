@@ -30,11 +30,11 @@ SRC="native/gl/glfuncs.c native/gl/glio.c native/gl/glrenderer.c native/gl/glhud
 case "$(uname -s)" in
     Linux)
         SRC="$SRC native/gl/platform_x11.c"
-        LIBS="-lGL -lX11 -lm -ldl"
+        LIBS="-lGL -lX11 -lm -ldl -lstdc++"
         ;;
     Darwin)
         SRC="$SRC native/gl/platform_cgl.c"
-        LIBS="-framework OpenGL -lm"
+        LIBS="-framework OpenGL -lm -lc++"
         ;;
     *)
         echo "build.sh: 未対応の OS です: $(uname -s)" >&2
@@ -49,5 +49,5 @@ for f in $SRC; do
     OBJS="$OBJS $o"
 done
 # shellcheck disable=SC2086
-$CC $OBJS dist/image_decode.o dist/meshopt_decode.o dist/meshopt_vertexcodec.o dist/meshopt_indexcodec.o dist/meshopt_vertexfilter.o dist/libbloodstone.a $LIBS -o dist/bloodstone-gl
+$CC $OBJS dist/image_decode.o dist/meshopt_decode.o dist/meshopt_vertexcodec.o dist/meshopt_indexcodec.o dist/meshopt_vertexfilter.o dist/basis_decode.o dist/basis_transcoder.o dist/basis_zstd.o dist/libbloodstone.a $LIBS -o dist/bloodstone-gl
 echo "built dist/bloodstone-gl"

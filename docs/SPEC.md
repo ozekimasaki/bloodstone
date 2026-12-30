@@ -923,7 +923,7 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 - `cameras`: perspective / orthographic are added to the camera pool (yfov / znear / zfar / ymag×2). The active camera is unchanged.
 - `EXT_meshopt_compression`: a host-side decoder (native/meshopt_decode, vendored meshoptimizer MIT) decodes and passes data to the engine via `bs_gltf_decoded_view`. Web uses dist/meshopt_decode.wasm; native uses linked objects. ATTRIBUTES (none/oct/quaternion/exp) and INDICES are supported. Without a decoder it is `BS_ERR_UNSUPPORTED`.
 - glTF `rotation` channel: quaternion tracks are supported (clip kind 2, LINEAR uses slerp).
-- Unsupported: `KHR_draco_mesh_compression` / `KHR_texture_basisu` / kinematic bodies are `BS_ERR_UNSUPPORTED` or unimplemented (later M6).
+- Unsupported: `KHR_draco_mesh_compression` is `BS_ERR_UNSUPPORTED` (M8a pending). KTX2 / Basis (`KHR_texture_basisu`) imports via the host transcoder to RGBA8 (M8b).
 
 #### 6.4.20 Loader (M5)
 
@@ -2063,7 +2063,7 @@ bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--he
 1. `.gltf` + host-supplied external buffer table, engine decoding of data URI buffers.
 2. Sparse accessor override, normalized accessor division.
 3. Sampler metadata reflected into the engine, `KHR_texture_transform` offset/scale and rotation rejection.
-4. Camera / `KHR_lights_punctual` import; Draco / Basis rejection; EXT_meshopt_compression import via the host decoder (and rejection without a decoder).
+4. Camera / `KHR_lights_punctual` import; Draco rejection; EXT_meshopt_compression and KTX2/Basis import via the host decoders (and rejection without a decoder).
 5. OBJ+MTL / STL / PLY position/normal/color/index and `.bscene` round-trip (`tests/m5_loaders.test.mjs`).
 6. Three-host pixel match via parity_m5gltf / parity_m5gltfgl / parity_m5 (loaders).
 
@@ -2323,10 +2323,16 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - `body_anim_driven` flag. `anim_update` no longer skips kinematic-bodied entities (TRS / rotation clips): it syncs the sampled pose to `body_pos` / `body_rot`, derives `body_vel` / `body_omega` from the pose delta over dt for contact response, and sets the flag. Physics skips kinematic rotation integration for flagged bodies (pose is externally driven); the contact solver still uses the derived velocity. Static/dynamic bodies remain excluded.
 - `tests/m4.test.mjs` kinematic animation drives the body + deterministic replay.
 
+### Wave 20: M8b KTX2 / Basis Universal compression
+
+- Vendored basis_universal v1_50_0 transcoder + decode-only zstd (`native/basis_decode/`, `native/zstd/`). Freestanding wasm32 module (stub libc/STL: algorithm/limits/type_traits/iterator/utility/memory/string/new/atomic, bump allocator + libc + math) plus native objects, mirroring the meshopt split. Exports `bsk_transcode_rgba8` / `bsk_level_count`; transcodes ETC1S/UASTC (incl. Zstd supercompression) to RGBA8.
+- Engine: `KHR_texture_basisu` texture extension parsed (`source` → KTX2 image), image mime 2 (`image/ktx2`). Host transcodes KTX2 → RGBA8 then `texture_create`/`texture_upload` (web `basis_decode.js`, native `gltf_images.c`). Without a decoder, KTX2 import returns `BS_ERR_UNSUPPORTED`.
+- wasm transcoder output is byte-identical to native. `tests/ktx2_decode.test.mjs` (7), `tests/m8_ktx2.test.mjs` (3), `parity_m8ktx2` / `parity_m8ktx2gl` (all 4 modes, MAE 0.000).
+
 ## 20. Known Constraints and Future Work
 
 - Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31621060 bytes as of ABI 11).
-- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, and animation-driven kinematic bodies at M8. Still unsupported (M6+): Draco / KTX2 / Basis. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
+- Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, animation-driven kinematic bodies, and KTX2/Basis compression at M8. Still unsupported (M8a): Draco. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
 - Shadows use up to 2 slots (directional and spot). Point lights have no shadows; hemisphere lights cast none. Cascaded shadow maps are not handled. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range).
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.
 - An entity with a rigid body must be a root (`bs_entity_set_body` on an entity with a parent is `BS_ERR_STATE`). Physics does not write a body's world pose directly into the entity's local pose; it syncs as the root's transform.
@@ -2343,4 +2349,4 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - The macOS OpenGL host is offscreen-only. For a window use the Metal version `bloodstone-view`.
 - The OpenGL host's shadow display tends to differ from Metal / WebGL2 by a 1-texel width at shadow boundaries, and p99 may exceed the §11.9 threshold (§11.10). lit / albedo / normal match.
 - Building on Linux requires Clang 16 or later (a Blood requirement). clang 14 on Ubuntu 22.04 cannot build.
-- Implemented: M4 animation / skinning / morphs; M5 full glTF / OBJ / STL / PLY / fly; M6 EXT_meshopt_compression / glTF rotation channel / transform gizmo / undo-redo / Euler-order selection / sampler editing UI / audit optimizations. Future work (M6+): CUBICSPLINE / `KHR_texture_transform` rotation / kinematic bodies, Draco / KTX2 / Basis (host C+wasm decoder split), EGL surfaceless, spatial-partition broadphase. Deferred to M7: HDR float RT, point-light shadows / cascaded shadows, multiple scenes, OBB continuous collision, Wayland native.
+- Implemented: M4 animation / skinning / morphs; M5 full glTF / OBJ / STL / PLY / fly; M6 EXT_meshopt_compression / glTF rotation channel / transform gizmo / undo-redo / Euler-order selection / sampler editing UI / audit optimizations; M7 HDR render targets with host drawing; M8 `KHR_texture_transform` rotation / CUBICSPLINE / animation-driven kinematic bodies / KTX2-Basis transcoder. Future work (M8a): Draco (host C+wasm decoder split), EGL surfaceless, spatial-partition broadphase. Deferred to M9+: point-light shadows / cascaded shadows, physical-material extensions, advanced post, multiple scenes, OBB continuous collision, Wayland native.

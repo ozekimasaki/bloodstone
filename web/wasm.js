@@ -709,7 +709,16 @@ export class Engine {
     if (bytes.length > this.sceneMaxBytes) {
       return BS_ERR_CAPACITY;
     }
-    if (this.imageDecoder) {
+    if (!this.basisDecoder) {
+      const probe = this.gltfImageInfo(bytes, 0);
+      if (probe && probe.count > 0) {
+        for (let i = 0; i < probe.count; i++) {
+          const inf = this.gltfImageInfo(bytes, i);
+          if (inf && inf.mime === 2) return BS_ERR_UNSUPPORTED;
+        }
+      }
+    }
+    if (this.imageDecoder || this.basisDecoder) {
       const first = this.gltfImageInfo(bytes, 0);
       if (first && first.count > 0) {
         const ids = new Array(first.count).fill(0);
@@ -724,7 +733,13 @@ export class Engine {
           }
           let decoded;
           try {
-            decoded = this.imageDecoder.decode(enc);
+            if (info.mime === 2) {
+              if (!this.basisDecoder) return BS_ERR_UNSUPPORTED;
+              decoded = this.basisDecoder.transcode(enc);
+            } else {
+              if (!this.imageDecoder) return BS_ERR_UNSUPPORTED;
+              decoded = this.imageDecoder.decode(enc);
+            }
           } catch {
             return BS_ERR_UNSUPPORTED;
           }
@@ -900,6 +915,9 @@ export class Engine {
   }
   setMeshoptDecoder(decoder) {
     this.meshoptDecoder = decoder;
+  }
+  setBasisDecoder(decoder) {
+    this.basisDecoder = decoder;
   }
 
   gltfImageInfo(bytes, idx) {

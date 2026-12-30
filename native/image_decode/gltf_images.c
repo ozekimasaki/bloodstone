@@ -8,6 +8,7 @@
 int bs_decode_image(const uint8_t *data, size_t len, uint8_t *out, size_t out_cap, uint32_t *out_w, uint32_t *out_h);
 int bsm_decode_vertices(void *dst, size_t count, size_t stride, const void *src, size_t src_size, int filter);
 int bsm_decode_indices(void *dst, size_t count, size_t index_size, const void *src, size_t src_size, int sequence);
+int bsk_transcode_rgba8(const uint8_t *src, uint32_t src_len, uint32_t level, uint8_t *dst, uint32_t dst_cap, uint32_t *out_w, uint32_t *out_h);
 
 // EXT_meshopt_compression: GLB 内の圧縮ビューをホスト側で復号してエンジンへ渡す。
 static int prepare_meshopt(struct bloodstone_World *w, const uint8_t *bytes, size_t len) {
@@ -95,7 +96,12 @@ int bs_gltf_import_images(struct bloodstone_World *w, const uint8_t *bytes, size
             break;
         }
         uint32_t dw = 0, dh = 0;
-        int drc = bs_decode_image(enc, need, rgba, GLTF_MAX_DECODED, &dw, &dh);
+        int drc;
+        if (ii[2] > 1.5f) {
+            drc = bsk_transcode_rgba8(enc, (uint32_t)need, 0, rgba, GLTF_MAX_DECODED, &dw, &dh);
+        } else {
+            drc = bs_decode_image(enc, need, rgba, GLTF_MAX_DECODED, &dw, &dh);
+        }
         if (drc != 0) {
             rc = drc;
             break;
