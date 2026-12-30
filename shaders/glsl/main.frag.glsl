@@ -104,6 +104,8 @@ uniform vec3 u_specular_color;
 uniform float u_sheen;
 uniform float u_sheen_roughness;
 uniform vec3 u_sheen_color;
+uniform float u_anisotropy;
+uniform float u_anisotropy_rotation;
 uniform vec4 u_uv_transform;
 uniform vec4 u_uv_rotation;
 
@@ -269,7 +271,7 @@ vec3 half_vector(vec3 L, vec3 V, vec3 N) {
     return N;
 }
 
-vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_color, float metallic, float rough, float alpha, float aniso, vec3 T, vec3 B) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float ndh = clamp(dot(N, H), 0.0, 1.0);
     float vdh = clamp(dot(V, H), 0.0, 1.0);
@@ -282,6 +284,19 @@ vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_col
     float g = g1_nl * g1_nv;
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
     vec3 spec = d * g * f / (4.0 * ndl * ndv + SPEC_DENOM_EPS);
+    if (aniso > 0.0) {
+        float aspect = sqrt(1.0 - aniso * 0.9);
+        float at = alpha / aspect;
+        float ab = alpha * aspect;
+        float a2 = at * ab;
+        vec3 dv = vec3(ab * dot(T, H), at * dot(B, H), a2 * ndh);
+        float w2 = a2 / max(dot(dv, dv), 1e-7);
+        float da = a2 * w2 * w2 / PI;
+        float gv = ndl * length(vec3(at * dot(T, V), ab * dot(B, V), ndv));
+        float glv = ndv * length(vec3(at * dot(T, L), ab * dot(B, L), ndl));
+        float va = 0.5 / max(gv + glv, 1e-7);
+        spec = vec3(da * va) * f;
+    }
     if (u_clearcoat > 0.0) {
         float ccr = clamp(u_clearcoat_roughness, ROUGH_MIN, 1.0);
         float cca = ccr * ccr;
@@ -304,7 +319,7 @@ vec3 eval_brdf(vec3 N, vec3 V, vec3 L, vec3 H, float ndl, vec3 f0, vec3 base_col
     return (spec + diff) * ndl;
 }
 
-vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha, float aniso, vec3 T, vec3 B) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 8; i++) {
         if (i >= u_point_count) {
@@ -331,12 +346,12 @@ vec3 eval_point_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color,
         vec3 H = half_vector(L, V, N);
         float sh = eval_point_shadow(u_point_shadow[i], world_pos, N, u_point_pos[i]);
         vec3 radiance = u_point_color[i] * u_point_intensity[i] * atten * sh;
-        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, aniso, T, B) * radiance;
     }
     return sum;
 }
 
-vec3 eval_spot_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha) {
+vec3 eval_spot_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, float metallic, float rough, float alpha, float aniso, vec3 T, vec3 B) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < 8; i++) {
         if (i >= u_spot_count) {
@@ -371,7 +386,7 @@ vec3 eval_spot_lights(vec3 N, vec3 V, vec3 world_pos, vec3 f0, vec3 base_color, 
         vec3 H = half_vector(L, V, N);
         float shadow = eval_shadow(u_spot_shadow[i], world_pos, N);
         vec3 radiance = u_spot_color[i] * u_spot_intensity[i] * atten * cone * shadow;
-        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha) * radiance;
+        sum += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha, aniso, T, B) * radiance;
     }
     return sum;
 }
@@ -546,6 +561,25 @@ void main() {
     float f0d = pow((u_ior - 1.0) / (u_ior + 1.0), 2.0) * u_specular_intensity;
     vec3 f0 = mix(vec3(f0d) * u_specular_color, base_color, metallic);
 
+    float aniso = u_anisotropy;
+    vec3 Tan = vec3(0.0);
+    vec3 Ban = vec3(0.0);
+    if (aniso > 0.0) {
+        vec3 traw = v_tangent_world;
+        vec3 T0 = traw - N * dot(N, traw);
+        float tl = length(T0);
+        if (tl > 1e-6) {
+            T0 = T0 / tl;
+        } else {
+            T0 = normalize(cross(N, abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        }
+        vec3 B0 = cross(N, T0) * v_tangent_sign;
+        float ca = cos(u_anisotropy_rotation);
+        float sa = sin(u_anisotropy_rotation);
+        Tan = ca * T0 + sa * B0;
+        Ban = -sa * T0 + ca * B0;
+    }
+
     vec3 direct = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         if (i >= u_dir_count) {
@@ -557,11 +591,11 @@ void main() {
             vec3 H = half_vector(L, V, N);
             float shadow = eval_shadow(u_dir_shadow[i], world_pos, N);
             vec3 radiance = u_dir_color[i] * u_dir_intensity[i] * shadow;
-            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx) * radiance;
+            direct += eval_brdf(N, V, L, H, ndl, f0, base_color, metallic, rough, alpha_ggx, aniso, Tan, Ban) * radiance;
         }
     }
-    direct += eval_point_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx);
-    direct += eval_spot_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx);
+    direct += eval_point_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, aniso, Tan, Ban);
+    direct += eval_spot_lights(N, V, world_pos, f0, base_color, metallic, rough, alpha_ggx, aniso, Tan, Ban);
     vec3 ambient;
     if (u_env_active > 0) {
         ambient = eval_ibl(N, V, f0, base_color, metallic, rough);

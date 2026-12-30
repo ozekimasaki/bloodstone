@@ -1306,6 +1306,8 @@ export class Renderer {
           let sheen = 0;
           let sheenRoughness = 0;
           let sheenColor = [0, 0, 0];
+          let anisotropy = 0;
+          let anisotropyRotation = 0;
           if (matIdx >= 0) {
             const moff = matBase + matIdx * MATERIAL_STRIDE;
             matKind = frame[moff] | 0;
@@ -1330,6 +1332,8 @@ export class Renderer {
             sheen = frame[moff + 34];
             sheenRoughness = frame[moff + 35];
             sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
+            anisotropy = frame[moff + 43];
+            anisotropyRotation = frame[moff + 44];
           }
           gl.uniform1i(u.u_mat_kind, matKind);
           gl.uniform1i(u.u_mat_flags, flags);
@@ -1352,6 +1356,8 @@ export class Renderer {
           gl.uniform1f(u.u_sheen, sheen);
           gl.uniform1f(u.u_sheen_roughness, sheenRoughness);
           gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
+          gl.uniform1f(u.u_anisotropy, anisotropy);
+          gl.uniform1f(u.u_anisotropy_rotation, anisotropyRotation);
           bindMap(UNIT_ALBEDO, (flags & MAT_FLAG_MAP_ALBEDO) !== 0, mapIds[0]);
           bindMap(UNIT_METAL_ROUGH, (flags & MAT_FLAG_MAP_METAL_ROUGH) !== 0, mapIds[1]);
           bindMap(UNIT_NORMAL, (flags & MAT_FLAG_MAP_NORMAL) !== 0, mapIds[2]);
@@ -1498,6 +1504,7 @@ export class Renderer {
     let uvTransform = [0, 0, 1, 1]; let uvRotation = [1, 0, 0, 1]; let mapIds = [0, 0, 0, 0, 0];
     let clearcoat = 0; let clearcoatRoughness = 0; let specularIntensity = 1; let ior = 1.5;
     let specularColor = [1, 1, 1]; let sheen = 0; let sheenRoughness = 0; let sheenColor = [0, 0, 0];
+    let anisotropy = 0; let anisotropyRotation = 0;
     if (matIdx >= 0) {
       const moff = matBase + matIdx * MATERIAL_STRIDE;
       matKind = frame[moff] | 0;
@@ -1522,6 +1529,8 @@ export class Renderer {
       sheen = frame[moff + 34];
       sheenRoughness = frame[moff + 35];
       sheenColor = [frame[moff + 36], frame[moff + 37], frame[moff + 38]];
+      anisotropy = frame[moff + 43];
+      anisotropyRotation = frame[moff + 44];
     }
     gl.uniform1i(u.u_mat_kind, matKind);
     gl.uniform1i(u.u_mat_flags, flags);
@@ -1544,6 +1553,8 @@ export class Renderer {
     gl.uniform1f(u.u_sheen, sheen);
     gl.uniform1f(u.u_sheen_roughness, sheenRoughness);
     gl.uniform3f(u.u_sheen_color, sheenColor[0], sheenColor[1], sheenColor[2]);
+    gl.uniform1f(u.u_anisotropy, anisotropy);
+    gl.uniform1f(u.u_anisotropy_rotation, anisotropyRotation);
     const bindMap = (unit, enabled, id) => {
       let tex = this.whiteTex;
       if (enabled && id > 0) {

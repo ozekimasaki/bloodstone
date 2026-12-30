@@ -140,6 +140,8 @@ typedef struct {
     GLint sheen;
     GLint sheen_roughness;
     GLint sheen_color;
+    GLint anisotropy;
+    GLint anisotropy_rotation;
     GLint env_active;
     GLint env_map;
     GLint brdf_lut;
@@ -573,6 +575,8 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->sheen = uloc(prog, "u_sheen");
     m->sheen_roughness = uloc(prog, "u_sheen_roughness");
     m->sheen_color = uloc(prog, "u_sheen_color");
+    m->anisotropy = uloc(prog, "u_anisotropy");
+    m->anisotropy_rotation = uloc(prog, "u_anisotropy_rotation");
     m->env_active = uloc(prog, "u_env_active");
     m->env_map = uloc(prog, "u_env_map");
     m->brdf_lut = uloc(prog, "u_brdf_lut");
@@ -1860,6 +1864,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     float params[4] = {0,0,0,0}; int kind = 0; float cutoff = 0.5f, ns = 1, os = 1; float uvt[4] = {0,0,1,1}; float uvr[4] = {1,0,0,1};
     float cc = 0, ccr = 0, spec_int = 1, ior = 1.5f;
     float spec_col[3] = {1,1,1}; float sh = 0, sh_r = 0; float sh_col[3] = {0,0,0};
+    float aniso = 0, aniso_rot = 0;
     int maps[5] = {0,0,0,0,0};
     if (mat_idx >= 0) {
         const float *M = frame + mat_base + mat_idx * BSG_FRAME_MATERIAL_STRIDE;
@@ -1878,6 +1883,7 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
         for (int j = 0; j < 3; j++) spec_col[j] = M[47 + j];
         sh = M[34]; sh_r = M[35];
         for (int j = 0; j < 3; j++) sh_col[j] = M[36 + j];
+        aniso = M[43]; aniso_rot = M[44];
     }
     glUniform1i(u->mat_kind, kind);
     glUniform1i(u->mat_flags, flags);
@@ -1900,6 +1906,8 @@ static int set_mat_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *fr
     glUniform1f(u->sheen, sh);
     glUniform1f(u->sheen_roughness, sh_r);
     glUniform3f(u->sheen_color, sh_col[0], sh_col[1], sh_col[2]);
+    glUniform1f(u->anisotropy, aniso);
+    glUniform1f(u->anisotropy_rotation, aniso_rot);
     for (int j = 0; j < 5; j++) {
         GLuint tex = r->white_tex;
         if ((flags & (16 << j)) && maps[j] > 0 && maps[j] < MAX_TEXTURES && r->tex[maps[j]]) tex = r->tex[maps[j]];
@@ -2556,6 +2564,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 float uvr[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
                 float cc = 0.0f, ccr = 0.0f, spec_int = 1.0f, ior_v = 1.5f;
                 float spec_col[3] = {1,1,1}; float sh = 0, sh_r = 0; float sh_col[3] = {0,0,0};
+                float aniso = 0, aniso_rot = 0;
                 int map_ids[5] = { 0, 0, 0, 0, 0 };
                 flags = 0;
                 if (mat_idx >= 0) {
@@ -2582,6 +2591,8 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                     sh = M[BSG_MAT_SHEEN];
                     sh_r = M[BSG_MAT_SHEEN_ROUGHNESS];
                     for (int k = 0; k < 3; k++) sh_col[k] = M[BSG_MAT_SHEEN_COLOR + k];
+                    aniso = M[BSG_MAT_ANISOTROPY];
+                    aniso_rot = M[BSG_MAT_ANISOTROPY_ROTATION];
                 }
                 glUniform1i(u->mat_kind, mat_kind);
                 glUniform1i(u->mat_flags, flags);
@@ -2604,6 +2615,8 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
                 glUniform1f(u->sheen, sh);
                 glUniform1f(u->sheen_roughness, sh_r);
                 glUniform3f(u->sheen_color, sh_col[0], sh_col[1], sh_col[2]);
+                glUniform1f(u->anisotropy, aniso);
+                glUniform1f(u->anisotropy_rotation, aniso_rot);
                 bind_2d(r, 4, map_tex(r, (flags & BSG_MAT_FLAG_MAP_ALBEDO) != 0, map_ids[0]));
                 bind_2d(r, 5, map_tex(r, (flags & BSG_MAT_FLAG_MAP_METAL_ROUGH) != 0, map_ids[1]));
                 bind_2d(r, 6, map_tex(r, (flags & BSG_MAT_FLAG_MAP_NORMAL) != 0, map_ids[2]));
