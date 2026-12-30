@@ -158,3 +158,40 @@ test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
   const pal = e2.skinPalette(0);
   assert.ok(Math.abs(pal[0] - 1) < 1e-5);
 });
+test("m4 clip_sample binary search handles 16384 keys and boundary times", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4big"), e.materialFind("default"));
+  const N = 16384;
+  const keys = new Float32Array(N * 5);
+  for (let i = 0; i < N; i++) {
+    keys[i * 5] = i * 0.01;
+    keys[i * 5 + 1] = i;
+    keys[i * 5 + 2] = 0;
+    keys[i * 5 + 3] = 0;
+    keys[i * 5 + 4] = 1;
+  }
+  const clip = e.animClipAdd(0, 1, ent, keys, N);
+  assert.equal(clip, 0);
+  const pl = e.animPlay(clip, 0);
+  const at = (t) => {
+    e.animSetTime(pl, t);
+    e.animUpdate(0);
+    return e.entityRead(ent)[8];
+  };
+  assert.ok(Math.abs(at(0) - 0) < 1e-3, "first key");
+  assert.ok(Math.abs(at(163.83) - 16383) < 1e-2, "last key");
+  assert.ok(Math.abs(at(81.925) - 8192.5) < 1e-2, "mid interval");
+  assert.ok(Math.abs(at(0.005) - 0.5) < 1e-3, "first interval");
+  assert.ok(Math.abs(at(200) - 16383) < 1e-2, "past end clamps");
+  const players = [pl];
+  for (let i = 1; i < 64; i++) players.push(e.animPlay(clip, 0));
+  const t0 = performance.now();
+  for (let i = 0; i < 100; i++) {
+    for (const p of players) e.animSetTime(p, (i % 16383) * 0.01 + 0.005);
+    e.animUpdate(0);
+  }
+  const ms = performance.now() - t0;
+  assert.ok(ms < 500, `64 players x 16384 keys x 100 updates took ${ms}ms`);
+});

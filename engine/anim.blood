@@ -193,12 +193,14 @@ priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
         for j in 0..4u64 { out[j] = 0.0 }
         return
     }
-    let mut_k: u64 = 0
-    while mut_k + 1u64 < n && w.clip_keys[off + (mut_k + 1u64) * 5u64] <= t {
-        mut_k += 1
+    let mut_lo: u64 = 0
+    let mut_hi: u64 = n - 1u64
+    while mut_lo < mut_hi {
+        let mid = (mut_lo + mut_hi + 1u64) / 2u64
+        if w.clip_keys[off + mid * 5u64] <= t { mut_lo = mid } else { mut_hi = mid - 1u64 }
     }
-    let base = off + mut_k * 5u64
-    if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_k + 1u64 >= n || t <= w.clip_keys[base] {
+    let base = off + mut_lo * 5u64
+    if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
         for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
         return
     }
