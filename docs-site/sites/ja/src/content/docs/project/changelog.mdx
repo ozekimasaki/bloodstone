@@ -12,6 +12,12 @@ SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新�
 
 ## M12 以降 — WebGPU ホストとアニメ状態機械、ローダーの breadth（2027-01-02）
 
+### Wave I37: WebGPU のコンピュート cull プロトタイプ + ビット一致ゲート（エンジン変更なし、ABI 18、2027-01-02）
+
+- `shaders/wgsl/cull.wgsl` は `engine/cull.blood` の GPU ミラー。同じ Gribb-Hartmann 平面 + 外接球テスト、ライブフレームのバッチプールへのバッチ毎ディスパッチ（`[ceil(maxCount/64), batchN, 1]`）、可視フラグ 16384 / バッチ毎カウント 64 / 全体カウント / 圧縮後インスタンス index の 32833 語レイアウト。WebGPU ホストで `&cullgpu=1` のオプトイン、描画は変わらずこのパスは意味論の検証専用。
+- 連続検証: 約 1 秒に 1 フレーム、mode 0 のプールをスナップショットしてからエンジンを cull mode 1（`bs_cull_set_mode`）に切り替えて CPU の ground truth を導き、GPU リードバックとフラグ / バッチ毎カウント / 総数をバイト単位で比較、モードは同期的に復元。失敗は console 警告のみ。実測は 16k インスタンスのパリティシーンで `[cullgpu] byte-equal vs CPU: 1075/16384 visible`。
+- ヘッドレスゲート `tests/m17_cull.test.mjs`（`tools/verify.sh` step 7 に登録）: WGSL カーネルの純 JS `Math.fround` ミラーをエンジン（`bs_cull_stats` のカウント、圧縮プール、バッチ descriptor タプル）と語単位で一致させる。16k インスタンス × 8 カメラシード × 2 クリップ規約の 16 比較に加え、全可視 / 全不可視の退化バッチも検証。ミラーの既知の差分は `sqrt` の最終 1 ulp のみでカーネル側も同じ挙動。エンジン ABI は不変。
+
 ### Wave L2/L3: FBX と USD のローダー + クロス形式パリティゲート（エンジン変更なし、ABI 18 / エクスポート 247、2027-01-02）
 
 - **FBX（L2）**: `native/fbx_decode/` は ufbx（MIT C99）を `bsf_*` エクスポートの裏に vendored。`build_wasm.sh` はインポートなしの `dist/fbx_decode.wasm`（約 303 KB）を出力し、f64→f32 のキャストをすべてその境界に寄せることで wasm とネイティブがビット単位の同一デコードになる。`web/fbx_decode.js`（`decodeScene` / `buildGlb`）+ `Engine.setFbxDecoder` / `Engine.fbxImport` は glTF ABI 経由でエンジンへ接続: 評価済みローカル TRS 付きの階層、Lambert/Phong フォールバック付き PBR マテリアル、埋め込み / 参照テクスチャ（ファイル名は通知、取得はしない）、スキニングのデフォーマ（クラスタ、角ごとの joints/weights、IBM）、LINEAR + CUBIC のアニメスタック。意図的に未対応: ブレンドシェイプ、デュアル四元数スキニング、スキニングメッシュの面単位のマテリアル分割、ライト / カメラ / 拘束。フィクスチャは `tests/fixtures/fbx/{tri_quad,rig}.fbx`（ASCII 7.4.0 の決定性ライター）、`tests/m16_fbx.test.mjs`（10 ケース）。

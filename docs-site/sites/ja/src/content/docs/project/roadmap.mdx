@@ -62,7 +62,7 @@ SPEC §20 の記述（現行値で更新）:
 | M15 | 大規模インスタンシング: 16k インスタンス + CPU cull + indirect draw | 一部実装済み（下記） |
 | M16 | FBX（ufbx）/ USD ローダー | 実装済み（L2: ufbx wasm による FBX のジオメトリ / 階層 / マテリアル / テクスチャ / スキン / アニメーション。L3: pure-JS リーダーによる USD の `.usdc` crate + `.usda`。クロス形式ピクセルパリティゲート）。残る breadth: USDZ、USD のコンポジションアーク（references / subLayers / payloads / variants）、FBX のブレンドシェイプ / ライト / カメラ / 拘束 |
 
-M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）とさらなるスケールアウト。
+M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。I37 で WebGPU 側に cull のコンピュートミラー（`&cullgpu=1`）が乗り、ヘッドレス（`tests/m17_cull.test.mjs`）では語単位、ブラウザでは CPU cull とバイト単位で一致を検証済み。cull 自体はエンジン側で、残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）とさらなるスケールアウト。
 
 その他の将来拡張（SPEC §20）: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。
 

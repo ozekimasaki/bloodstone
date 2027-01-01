@@ -12,6 +12,12 @@ sidebar:
 
 ## M12 之后 — WebGPU 宿主、动画状态机与加载器广度（2027-01-02）
 
+### Wave I37: WebGPU compute cull 原型 + 位一致门（无引擎改动，ABI 18，2027-01-02）
+
+- `shaders/wgsl/cull.wgsl` 是 `engine/cull.blood` 的 GPU 镜像：相同的 Gribb-Hartmann 平面 + 包围球测试、按批次对活动帧 batch 池的 dispatch（`[ceil(maxCount/64), batchN, 1]`），结果布局共 32833 字——可见标志（16384）/ 每批计数（64）/ 全局总数 / 压缩后的实例索引。WebGPU 宿主用 `&cullgpu=1` 开启；绘制不变，这条 pass 只验证语义。
+- 持续校验：约每秒一帧，先快照 mode-0 池，再把引擎切到 cull mode 1（`bs_cull_set_mode`）推导逐实例的 CPU ground truth，与 GPU 回读按字节比较标志 / 每批计数 / 总数，随后同步恢复模式。失败只打 console 警告；实测在 16k 实例 parity 场景 `[cullgpu] byte-equal vs CPU: 1075/16384 visible`。
+- 无头门 `tests/m17_cull.test.mjs`（已登记到 `tools/verify.sh` step 7）：WGSL 内核的纯 JS `Math.fround` 镜像与引擎（`bs_cull_stats` 计数、压缩池、每批描述符元组）逐字相等，覆盖 16k 实例 × 8 相机种子 × 2 裁剪约定的 16 组比较，外加全可见 / 全剔除的退化批次。镜像已知的唯一差异是 `sqrt` 的最后 1 ulp，内核同态处理；引擎 ABI 不变。
+
 ### Wave L2/L3: FBX 与 USD 加载器 + 跨格式一致性门（无引擎改动，ABI 18 / 247 导出，2027-01-02）
 
 - **FBX（L2）**：`native/fbx_decode/` 内附 ufbx（MIT C99），以 `bsf_*` 导出暴露；`build_wasm.sh` 产出无 import 的 `dist/fbx_decode.wasm`（约 303 KB），f64→f32 转换全部落在该边界，使 wasm 与原生的解码逐位一致。`web/fbx_decode.js`（`decodeScene` / `buildGlb`）+ `Engine.setFbxDecoder` / `Engine.fbxImport` 经 glTF ABI 接入引擎：带求值局部 TRS 的层级、带 Lambert/Phong 回退的 PBR 材质、内嵌 / 引用纹理（暴露文件名、不读盘）、蒙皮变形器（cluster、逐角 joints/weights、IBM）、LINEAR + CUBIC 动画栈。刻意不支持：混合形状、双四元数蒙皮、蒙皮网格的按面材质拆分、灯光 / 相机 / 约束。夹具 `tests/fixtures/fbx/{tri_quad,rig}.fbx`（确定性的 ASCII 7.4.0 写入器），`tests/m16_fbx.test.mjs`（10 例）。

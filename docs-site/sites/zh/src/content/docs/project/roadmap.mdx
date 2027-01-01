@@ -62,7 +62,7 @@ SPEC §20 的记述（以现行值更新）：
 | M15 | 大规模实例化：16k 实例 + CPU 剔除 + indirect draw | 部分已实现（见下） |
 | M16 | FBX（ufbx）/ USD 加载器 | 已实现（L2：经 ufbx wasm 的 FBX 几何 / 层级 / 材质 / 纹理 / 蒙皮 / 动画；L3：经纯 JS 读取器的 USD `.usdc` crate + `.usda`；跨格式像素一致性门禁）。剩余广度：USDZ、USD 合成弧（references / subLayers / payloads / variants）、FBX 混合形状 / 灯光 / 相机 / 约束 |
 
-M15 现状：16384 实例的 batch 矩阵池（`MAX_BATCH_INSTANCES` = 16384、旧 1024）与确定性 CPU 视锥剔除（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球测试 + 压缩）已在 ABI 17 实现。帧数据包已输出 indirect draw command 段（`FRAME_DRAWCMD_OFFSET`、8 字 × 64）。剩余工作是各宿主的原生 indirect 消费（Metal / WebGPU 为原生消费，GL 读取 count 后模拟）与进一步的规模扩展。
+M15 现状：16384 实例的 batch 矩阵池（`MAX_BATCH_INSTANCES` = 16384、旧 1024）与确定性 CPU 视锥剔除（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球测试 + 压缩）已在 ABI 17 实现。帧数据包已输出 indirect draw command 段（`FRAME_DRAWCMD_OFFSET`、8 字 × 64）。I37 在 WebGPU 侧加入 cull 的 compute 镜像（`&cullgpu=1`），无头门（`tests/m17_cull.test.mjs`）逐字相等、浏览器内与 CPU cull 逐字节一致；剔除仍在引擎侧，剩余工作是各宿主的原生 indirect 消费（Metal / WebGPU 为原生消费，GL 读取 count 后模拟）与进一步的规模扩展。
 
 其余未来扩展（SPEC §20）：光追的 BVH / 宽相、物理的线程并行化。
 

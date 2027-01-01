@@ -24,7 +24,7 @@ Bloodstone の検証は `tools/verify.sh` が一括実行し、最初の失敗�
 4. `blood check`。
 5. `blood lint`（0 件）。
 6. `blood test`（デバッグと `--release` の両方）。
-7. Node ABI / M2 / デコーダテスト: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs tests/m14_ev.test.mjs tests/m16_fbx.test.mjs tests/m16_usd.test.mjs tests/m16_cross.test.mjs`。
+7. Node ABI / M2 / デコーダテスト: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs tests/m14_ev.test.mjs tests/m16_fbx.test.mjs tests/m16_usd.test.mjs tests/m16_cross.test.mjs tests/m17_cull.test.mjs`。
 8. パリティ: `python3 tests/parity.py`（WebGL2 vs Metal vs OpenGL 3.3、加えて WebGPU ホスト vs WebGL2）。
 9. ブラウザ性能 + E2E: `node tests/perf.mjs`、`node tools/e2e.mjs`。
 10. ネイティブ検証: `./tools/verify-native.sh`。
@@ -74,7 +74,7 @@ node tests/perf.mjs                   # 性能計測（ego-browser）
 11. 無効インデックス、短いバッファ、NaN、巨大な名前、切り詰めたファイルで、エラーコードが返り状態が壊れないことを確認する。
 12. 改訂番号の分離と、影 / マテリアルのキャッシュが各改訂番号で無効化されること、予約語が 0 であることを確認する。
 
-マイルストーン別スイート: M2（テクスチャ / ミップ / マテリアル v2 / シーン v3）、M3（インスタンサ / LOD / パーティクル / スプライト / RT / ポスト）、M4（クリップ / スキン / モーフ / glTF アニメーション）、M5（glTF 完全版 / OBJ / STL / PLY）、M6（meshopt）、M8（KTX2 / Basis / Draco）、M10（物理マテリアル / transmission）、M11（LightProbe）、M12（CCD / 速度 API、`tests/m12_ccd.test.mjs`）、M14（ステートマシン / ブレンドツリー / マスクは `tests/m14_sm.test.mjs`、A36 のイベント / ルートモーション / glTF スケール・morph-8 は `tests/m14_ev.test.mjs`）、M16（FBX は `tests/m16_fbx.test.mjs`、USD は `tests/m16_usd.test.mjs`、クロス形式の一致は `tests/m16_cross.test.mjs`）。
+マイルストーン別スイート: M2（テクスチャ / ミップ / マテリアル v2 / シーン v3）、M3（インスタンサ / LOD / パーティクル / スプライト / RT / ポスト）、M4（クリップ / スキン / モーフ / glTF アニメーション）、M5（glTF 完全版 / OBJ / STL / PLY）、M6（meshopt）、M8（KTX2 / Basis / Draco）、M10（物理マテリアル / transmission）、M11（LightProbe）、M12（CCD / 速度 API、`tests/m12_ccd.test.mjs`）、M14（ステートマシン / ブレンドツリー / マスクは `tests/m14_sm.test.mjs`、A36 のイベント / ルートモーション / glTF スケール・morph-8 は `tests/m14_ev.test.mjs`）、M16（FBX は `tests/m16_fbx.test.mjs`、USD は `tests/m16_usd.test.mjs`、クロス形式の一致は `tests/m16_cross.test.mjs`）、I37（WebGPU コンピュート cull のミラー `tests/m17_cull.test.mjs` は `bs_cull_stats` と圧縮プールに語単位で一致。ブラウザの `&cullgpu=1` 計測は 1 秒ごとに GPU リードバックと CPU ground truth をバイト比較する）。
 
 ## パリティ検証（tests/parity.py）
 
