@@ -221,6 +221,9 @@ export class Engine {
       postRead: 6176,
       smRead: 6208,
       maskRead: 6248,
+      evName: 6512,
+      evRead: 6592,
+      rootDelta: 6656,
     };
   }
 
@@ -1693,6 +1696,56 @@ export class Engine {
     const rc = this.ex.bs_anim_clip_mask_read(this.world, clip, this.scratch + this.off.maskRead, n);
     if (rc !== n) return null;
     return new Int32Array(this.ex.memory.buffer, this.scratch + this.off.maskRead, n).slice();
+  }
+
+  // ---- A36: イベント通知 / ルートモーション ----
+
+  animEventAdd(clip, time, name, ival, fval) {
+    const bytes = textEncoder.encode(name);
+    if (bytes.length < 1 || bytes.length > 64) return BS_ERR_RANGE;
+    this._putBytes(this.scratch + this.off.evName, bytes);
+    return this.ex.bs_anim_event_add(this.world, clip, time, this.scratch + this.off.evName, bytes.length, ival, fval);
+  }
+  animEventCount(clip) { return this.ex.bs_anim_event_count(this.world, clip); }
+
+  animEventRead(clip, idx) {
+    const rc = this.ex.bs_anim_event_read(this.world, clip, idx, this.scratch + this.off.evRead, 3);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.evRead, 3);
+    return { time: f[0], ival: f[1], fval: f[2] };
+  }
+
+  animEventName(clip, idx) {
+    const rc = this.ex.bs_anim_event_name(this.world, clip, idx, this.scratch + this.off.evName, 64);
+    if (rc < 0) return null;
+    return this._decode(this.scratch + this.off.evName, rc);
+  }
+
+  animEventQueueCount() { return this.ex.bs_anim_event_queue_count(this.world); }
+  animEventQueueDropped() { return this.ex.bs_anim_event_queue_dropped(this.world); }
+
+  animEventQueuePeek(k) {
+    const rc = this.ex.bs_anim_event_queue_peek(this.world, k, this.scratch + this.off.evRead, 3);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.evRead, 3);
+    return { clip: f[0], event: f[1], player: f[2] };
+  }
+
+  animEventQueuePop() {
+    const rc = this.ex.bs_anim_event_queue_pop(this.world, this.scratch + this.off.evRead, 3);
+    if (rc !== 1) return null;
+    const f = this._readF32(this.scratch + this.off.evRead, 3);
+    return { clip: f[0], event: f[1], player: f[2] };
+  }
+
+  animSetRoot(clip, jointOrNeg) { return this.ex.bs_anim_set_root(this.world, clip, jointOrNeg); }
+  animClipRoot(clip) { return this.ex.bs_anim_clip_root(this.world, clip); }
+
+  animPlayerRootDelta(player) {
+    const rc = this.ex.bs_anim_player_root_delta(this.world, player, this.scratch + this.off.rootDelta, 7);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.rootDelta, 7);
+    return { dx: f[0], dy: f[1], dz: f[2], qx: f[3], qy: f[4], qz: f[5], qw: f[6] };
   }
 
   skinAdd(mesh, jointCount) { return this.ex.bs_skin_add(this.world, mesh, jointCount); }

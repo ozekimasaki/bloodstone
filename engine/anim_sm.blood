@@ -55,6 +55,8 @@ priv fn sm_detach(mut w: World, i: u64) {
     w.pl_sm_src_kind[i] = 255
     w.pl_sm_src_ref[i] = -1
     w.pl_sm_src_time[i] = 0.0
+    w.pl_sm_src_loop[i] = 0
+    clear_player_anim_tracking(mut w, i)
 }
 
 /// 参照するプレイヤーを切り離す（プレイヤー自体は消さない）。
@@ -164,6 +166,7 @@ pub fn World.anim_sm_play(mut w: World, player: i32, sm: i32, entry_state: i32) 
     w.pl_clip_b[ps] = -1
     w.pl_weight[ps] = 0.0
     w.pl_blend_n[ps] = 0
+    clear_player_anim_tracking(mut w, ps)
     bump_anim_revision(mut w)
     BS_OK
 }
@@ -344,6 +347,14 @@ pub fn World.anim_mask_allows(w: World, clip: u64) -> bool {
 pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
     let smv = w.pl_sm[i]
     if smv <= 0 { return false }
+    // A36: ステップ頭にルート delta をリセット（寄与が無いプレイヤーは 0 / 単位 quat）
+    w.pl_rt_pos[i * 3u64] = 0.0
+    w.pl_rt_pos[i * 3u64 + 1u64] = 0.0
+    w.pl_rt_pos[i * 3u64 + 2u64] = 0.0
+    w.pl_rt_quat[i * 4u64] = 0.0
+    w.pl_rt_quat[i * 4u64 + 1u64] = 0.0
+    w.pl_rt_quat[i * 4u64 + 2u64] = 0.0
+    w.pl_rt_quat[i * 4u64 + 3u64] = 1.0
     let smi = (smv - 1).to_u32().to_u64()
     if w.sm_used[smi] == 0u8 { return false }
     let mut_changed = false
@@ -385,6 +396,9 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
             w.pl_sm_src_kind[i] = k0
             w.pl_sm_src_ref[i] = r0
             w.pl_sm_src_time[i] = mut_t
+            // A36: src 凍結レイヤーの loop 判定は遷移元状態のフラグを保持する
+            w.pl_sm_src_loop[i] = 0
+            if k0 == 0u8 { w.pl_sm_src_loop[i] = w.sm_state_loop[sidx] }
             let bd = w.sm_trans_bdur[tk]
             if bd > 0.0 {
                 w.pl_sm_blend_t[i] = 0.0
@@ -398,6 +412,21 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
             mut_state = to_st
             w.pl_sm_state[i] = to_st.to_u8()
             w.pl_sm_time[i] = 0.0
+            // A36: 遷移で新状態のクリップ追跡を再アーム（first-sample 規則で発火）
+            let ns = smi * SM_STATES + to_st
+            if w.sm_state_kind[ns] == 0u8 {
+                w.anim_ev_rearm(i, w.sm_state_clip[ns])
+            } else {
+                let tr = w.sm_state_clip[ns]
+                if tr >= 0 && tr.to_u32().to_u64() < TREE_MAX {
+                    let ts = tr.to_u32().to_u64()
+                    if w.tree_used[ts] != 0u8 {
+                        for sk in 0..w.tree_stop_n[ts].to_u64() {
+                            w.anim_ev_rearm(i, w.tree_clip[ts * TREE_STOPS + sk])
+                        }
+                    }
+                }
+            }
             break
         }
     }
@@ -413,6 +442,7 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
     let mut_lref: [i32; 2] = [-1i32; 2]
     let mut_ltime: [f32; 2] = [0.0; 2]
     let mut_lw: [f32; 2] = [0.0; 2]
+    let mut_lloop: [u8; 2] = [0u8; 2]
     if mut_blend {
         let sk = w.pl_sm_src_kind[i]
         if (sk == 0u8 || sk == 1u8) && w.pl_sm_src_ref[i] >= 0 {
@@ -420,6 +450,7 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
             mut_lref[mut_ln] = w.pl_sm_src_ref[i]
             mut_ltime[mut_ln] = w.pl_sm_src_time[i]
             mut_lw[mut_ln] = 1.0 - mut_u
+            mut_lloop[mut_ln] = w.pl_sm_src_loop[i]
             mut_ln += 1u64
         }
     }
@@ -429,6 +460,8 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
     mut_ltime[mut_ln] = w.pl_sm_time[i]
     mut_lw[mut_ln] = 1.0
     if mut_blend { mut_lw[mut_ln] = mut_u }
+    mut_lloop[mut_ln] = 0
+    if w.sm_state_kind[cur_sidx] == 0u8 { mut_lloop[mut_ln] = w.sm_state_loop[cur_sidx] }
     mut_ln += 1u64
     // 寄与リスト（クリップ単位。ツリーは 2 stop に展開）。合計 4 件まで。
     let mut_cn: u64 = 0
@@ -490,6 +523,11 @@ pub fn World.anim_sm_step(mut w: World, i: u64, dt: f32) -> bool {
             let ckv = w.clip_kind[cu]
             if w.ent_body[eu] >= 0 && (w.body_kind[w.ent_body[eu].to_u32().to_u64()] != 2u8 || ckv == ANIM_MORPH.to_u8()) { continue }
             if mut_cn >= 4u64 { continue }
+            // A36: ポーズ寄与と同じ重みでイベント / ルート motion を追跡。ルート指定寄与は
+            // 实体 local 適用から除外し（グループ重みは残りで再正規化）、delta は pl_rt_* に蓄積。
+            let mut_is_root = w.cl_root[cu] >= 0i32
+            w.anim_event_track(i, cu, mut_ltime[ly], cw, mut_lloop[ly])
+            if mut_is_root { continue }
             if w.ent_body[eu] >= 0 {
                 let mut_has = for m in 0..mut_kn {
                     if mut_kents[m] == tgt { break true }
