@@ -1,0 +1,255 @@
+---
+title: Changelog (Implementation Waves)
+description: The 32 implementation waves (Wave 0 through 31) newest first, grouped by milestone, with each wave's ABI / FRAME / SCENE version deltas and completion criteria.
+source: SPEC.md#19
+sidebar:
+  order: 2
+---
+
+The implementation waves of SPEC §19 (Wave 0 through 31, 32 waves in total) in **newest-first** order, grouped by milestone. Each wave records a summary of its title, version deltas, and completion criteria.
+
+{/* SPEC §19 lists Wave 15, 14, 13, 12, 11 right after Wave 10 in reverse order (a file-order quirk of the source). This page reorders them numerically (newest first). The current engine is ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 and includes changes after Wave 31 (the 16384-instance batch matrix pool, the morph-8 hi-weight / hi-tangent arenas, ANIM_SCALE scale tracks, CPU frustum cull, the FRAME 6 per-instance extras / drawcmd sections, and SCENE 12). These are not yet described as waves in SPEC §19. */}
+
+## M12 — Physics extensions and platform verification
+
+### Wave 31: M12d platform verification — Linux/X11 runtime, Wayland, Windows (no engine change)
+
+- `native/gl/platform_wayland.c`: an EGL-on-Wayland host (libdecor, xkbcommon, v120 wheel accumulation). `visible=0` falls back to EGL surfaceless + pbuffer. `BSG_PLATFORM=wayland` selects it at build time.
+- Verified in a Debian trixie container: the Wayland host ran for real under Weston headless on llvmpipe (a windowed 300-frame `perf:` line), and the X11 path passed `verify-gl: ok` under Xvfb.
+- `tools/build_windows_cross.sh`: Docker produces a PE32+ host exe (mingw-w64, static link) and `bloodstone.dll` (linked against xwin-splat MSVC/SDK libraries). Execution on real Windows hardware remains unverified.
+- mingw `-Warray-bounds` found a real bug, fixed: `glrenderer.c` `TEX_UNIT_COUNT` raised 11 → 14 (the unit-13 `scene_copy_tex` bind was out of range).
+
+### Wave 30: M12c named scene slots in the editor (no core change)
+
+- A scene-slot manager in the topbar file actions (up to 8 slots, auto-named `scene-N`): capture / load / delete.
+- Slots persist in `localStorage` (`bloodstone.sceneSlots.v1`, base64 of the `.bscene` bytes). Quota overflow notifies and keeps existing slots intact.
+- Load records one undo entry (`scene-slot-load`). e2e section 24 verifies capture → load → delete with zero console errors.
+
+### Wave 29: M12b OBB continuous collision (CCD) + velocity API (ABI 14 → 15, 208 exports)
+
+- `bs_entity_set_velocity` / `bs_entity_read_velocity`: NaN/Inf is `BS_ERR_RANGE`; a bodyless or static body is `BS_ERR_STATE`. Setting velocity wakes the body.
+- Swept-collision pass after position correction (substep stage 7b): gated on displacement² ≥ `CCD_MIN_DISP_SQ` plus a per-pair `ccd_fast_enough`. Sphere-sphere solves the exact quadratic; sphere-box sweeps the exact slab; box-box uses a conservative window plus 4 lerp probes. Rewind lerps dynamic bodies only.
+- Slow scenes remain bit-identical (the equivalence harness passes 4 seeds).
+- `tests/m12_ccd.test.mjs`: a v=−160 sphere does not tunnel a thin box, a v=−300 sphere does not penetrate the plane, and slow fall still rests on the board. Reference HEAD tunnels both fast cases.
+
+### Wave 28: M12a physics broadphase (spatial hash, no ABI change)
+
+- A uniform-grid spatial hash (`broad_hash/broad_cell/broad_push/broad_sort/broad_span/broad_candidates`). 256 buckets, radix-sorted pair keys, bitset dedup. The candidate stream is a subset of the old O(n²) pair stream; the narrow phase is untouched.
+- The `World` grows broadphase columns (+512 bytes); `bs_world_size()` was 31694392 at the time.
+- `tools/check_broad_equivalence.mjs` verifies snapshot byte-equality against the pre-introduction engine (`BS_REF_ENGINE`) at 4 seeds × 480 steps. All existing physics tests pass unchanged.
+
+## M11 — Post and ambient
+
+### Wave 27: M11 LightProbe SH9 ambient (ABI 14 / FRAME 5 / SCENE 11)
+
+- `bs_lightprobe_set/read/clear/active`. `World.probe_sh[27]` + `probe_active`. Basis order `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]` with A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 pre-baked. Non-finite values are `BS_ERR_RANGE`.
+- Frame v5: 28 words at offset 130880 when the probe is active; inactive leaves the hemi path bit-identical to v4.
+- Ambient precedence `env (IBL) > probe (SH9) > hemi`. GLSL↔MSL 1:1.
+- `.bscene` v11 always writes the top-level `lightprobe`. `parity_m11probe` / `parity_m11probegl` are within tolerance (Web↔Metal MAE 0.91 p99 1, Web↔GL MAE 0.33 p99 0).
+
+### Wave 26: M11 depth of field (post op 5, no ABI delta)
+
+- Clip-mode-aware view depth → circle of confusion `clamp(|z-focus|·aperture, 0, maxCoC)`, 12-sample Poisson-disk gather blur. `POST_DOF` constant; `post_add` accepts kind ≤ 5.
+- `parity_m11dof` / `parity_m11dofgl` are within tolerance (Web↔Metal MAE 0.99, Web↔GL 1.17).
+
+### Wave 25: M11 SSAO (post op 4, no ABI delta)
+
+- View depth recovered from a sampleable depth texture; 12-sample golden-angle spiral hemisphere tests + range check + distance fade. `POST_SSAO` constant; `post_add` accepts kind ≤ 4.
+- The post depth attachment moved from renderbuffer to texture (WebGL2 / GL). Metal keeps and binds `_sceneDepth`.
+- `parity_m11ssao` / `parity_m11ssaogl` are within tolerance (Web↔Metal MAE 0.94, Web↔GL 2.21).
+
+### Wave 24: M11 AgX / Neutral tonemap (post modes 4/5, no ABI delta)
+
+- Mode 4 (AgX: inset/outset matrices + log2 encode + sigmoid contrast approximation) and mode 5 (Khronos PBR Neutral: start compression / desaturation peak remap). GLSL↔MSL 1:1. `post_add` accepts mode ≤ 5.
+- `parity_m11agx` / `parity_m11neutral` (+ `gl`) are within tolerance (Web↔Metal MAE 0.62/0.64, Web↔GL 0.000).
+
+## M10 — Physical materials
+
+### Wave 23: M10b transmission + dispersion (FRAME 4, header word 92)
+
+- The frame splits instances into opaque (transmission 0, no BLEND) → transmissive (transmission > 0, no BLEND, original order) → transparent (BLEND, depth-sorted). Header word 92 is `transmissive_count`. Backward compatible (existing scenes emit 0).
+- Refraction shading (GLSL↔MSL 1:1): view-space normal → screen-space refraction offset sampling a scene-color copy. Dispersion (word 50) scales per-channel RGB 3-sample offsets; Beer-Lambert attenuation (words 52/53/54..56); mixed with the PBR color by transmission (word 51).
+- The host renders the scene into a linear offscreen target when `transmissive_count` > 0 for the color copy (WebGL2 blit to unit 13, Metal blit to texture 9 with an encoder split, GL blit to unit 13).
+- `parity_m10trans` / `parity_m10transgl` are within tolerance (Web↔Metal MAE 0.97, Web↔GL 0.001).
+
+### Wave 22: M10a physical material foundation (ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10)
+
+- The material spec expands from 32 to 64 words (`MAT_SPEC_WORDS` 64). The instance section and downstream frame sections shift by +8192 words. Words 32..63 cover clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission. `mat_prepare` accepts 32–64 words (defaults ior 1.5, specularIntensity 1.0, specularColor 1,1,1). `.bmat` v4 adds the `physical` array (words 32..56); import accepts v1-4.
+- Implemented shading (GLSL↔MSL 1:1): clearcoat GGX lobe, dielectric F0 (`F0 = ((ior-1)/(ior+1))²·specularIntensity`) + specularColor, sheen (Charlie microfacet distribution + Neubert visibility), anisotropic GGX, thin-film iridescence (Airy two-interface interference at 650/550/450 nm wavelengths).
+- glTF import maps `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` to words 32..56.
+- `parity_m10phys` / `parity_m10physgl` at MAE 0.000 (Web↔Metal). `tests/abi.test.mjs` / `m2` / `perf` updated to ABI 13 / FRAME 4 / MATERIAL 4 / the 64-word spec.
+
+## M9 — Advanced shadows
+
+### Wave 21: M9 advanced shadows (ABI 12 / FRAME 3)
+
+- The shadow record grows to 128 words; `MAX_SHADOWS` 4. Type 0 single-face (directional/spot 2048²), type 1 point cube (6-face 1024² 2D-array atlas, major-axis face select), type 2 CSM (4 cascades fit to the camera frustum, 10% boundary blend), type 3 VSM (RG16F moments z/z² + 9-tap separable Gaussian blur + Chebyshev variance clamp).
+- Hosts bind 2D-array depth/color per face. GLSL/MSL shadow sampling 1:1 (MSL y-flip). CSM flag in light spec word 16, VSM flag word 17. `.bscene` round-trips `cascades` / `vsm`.
+- `parity_m9point` / `parity_m9csm` / `parity_m9vsm` (+ `gl` variants) are within strict thresholds (Web↔Metal MAE 0.000, VSM 0.006).
+
+## M8 — Animation and compression extensions
+
+### Wave 20: M8b KTX2 / Basis Universal compression (host decoder, no ABI delta)
+
+- Vendored basis_universal v1_50_0 transcoder and decode-only zstd (`native/basis_decode/`, `native/zstd/`). A freestanding wasm32 module plus native objects. Exports `bsk_transcode_rgba8` / `bsk_level_count`; transcodes ETC1S/UASTC (incl. Zstd supercompression) to RGBA8.
+- Engine: `KHR_texture_basisu` parsing (`source` → KTX2 image), image mime 2 (`image/ktx2`). The host transcodes then calls `texture_create`/`texture_upload`. Without a decoder, KTX2 import is `BS_ERR_UNSUPPORTED`.
+- The wasm transcoder output is byte-identical to native. `tests/ktx2_decode.test.mjs` (7 cases), `tests/m8_ktx2.test.mjs` (3 cases), `parity_m8ktx2` / `parity_m8ktx2gl` (all 4 modes, MAE 0.000).
+
+### Wave 19: M8 animation-driven kinematic bodies (ABI 11)
+
+- The `body_anim_driven` flag. `anim_update` syncs the sampled pose of kinematic-bodied entities into `body_pos` / `body_rot` and derives `body_vel` / `body_omega` from the pose delta for contact response. Physics skips kinematic rotation integration for flagged bodies. Static/dynamic bodies remain excluded.
+- `tests/m4.test.mjs` covers animation-driven bodies + deterministic replay.
+
+### Wave 18: M8 CUBICSPLINE animation (ABI 10 / SCENE 8)
+
+- `INTERP_CUBIC = 2`. In/out tangents live in a separate `clip_tangents` arena (8 words/key). `anim_clip_add` accepts 13-word cubic keys; glTF CUBICSPLINE channels (3 output accessors) import as Hermite tracks.
+- Sampling is cubic Hermite; rotation tracks normalize after component-wise Hermite. `.bscene` v8 round-trips at 13 words/key.
+- `tests/m4.test.mjs` covers analytic Hermite sampling + the v8 round-trip; `tests/m4_gltf.test.mjs` covers CUBICSPLINE import. Deterministic (pure f32, no host RNG).
+
+### Wave 17: M8 KHR_texture_transform rotation (MATERIAL 3)
+
+- Material spec words 28..31 carry the core-computed UV rotation matrix (R00,R01,R10,R11; identity default). glTF `KHR_texture_transform.rotation` is converted to the matrix in the core (no host-side trig). `.bmat` v3 adds the optional `uvRotationMatrix`.
+- The UV transform becomes `uv = R * (uv * scale) + offset` in GLSL main/shadow and MSL main/shadow (1:1). Metal's `ShadowVertexUniforms` grows `u_uv_rotation` (208 bytes); GL loads the uniform in the main/shadow/batch programs.
+- `parity_m8rot` / `parity_m8rotgl` (rotated checker texture, all 4 modes) match at MAE 0.000 across hosts.
+
+## M7 — HDR render targets
+
+### Wave 16: M7 HDR render targets (ABI 9 / SCENE 7)
+
+- `bs_rendertarget_add_fmt` (color RGBA8 / RGBA16F / RGBA32F, depth D24S8 / D32F, samples 1/2/4). The `World` gains `rt_format` / `rt_depth` columns; frame RT section words 4/5 carry format/depth, header word 91 is the HDR flag. `.bscene` v7 round-trips them (accepts 1-7).
+- Camera→RT drawing implemented on WebGL2 / Metal / OpenGL 3.3. MSAA is resolved. The post chain consumes the resolved RT; with post inactive the RT is presented to the default target (RGBA8 blit, float tone-mapped).
+- `tests/m3.test.mjs` covers HDR RT round-trip + frame-word checks. `parity_m7rt` / `parity_m7rtgl` (RGBA16F + MSAA4 + post tonemap) are within strict thresholds.
+
+## M5-M6 — Full glTF / loaders / optimization
+
+### Wave 15: glTF rotation channel (core change only)
+
+- Clip kind 2 = quaternion track. LINEAR uses slerp, STEP uses key values. Crossfade uses nlerp + normalize.
+- glTF `rotation` channel import (VEC4 output). Slerp verification added to `tests/m4_gltf`.
+
+### Wave 14: EXT_meshopt_compression (ABI 8 / SCENE 6)
+
+- Vendored meshoptimizer decoder (native object + import-free wasm; the selfcheck verifies an encode→decode roundtrip).
+- Engine: compressed-view enumeration exports (`bs_gltf_meshopt_count`/`info`) and a 4MiB decoded-view arena (`bs_gltf_decoded_view`).
+- Web decodes compressed views in JS before import; native decodes in `prepare_meshopt` in `gltf_images.c`.
+- `tests/m6_meshopt.test.mjs`, `parity_m6meshopt` / `parity_m6meshoptgl`, and meshopt GLB import steps in verify-native / verify-gl.
+
+### Wave 13: Editor UX (no core change)
+
+- Gizmo (translate / rotate / scale, axis-constrained drag, screen-space hit testing and ray projection).
+- Undo / redo (snapshot stack 128, 1-second coalescing, Ctrl+Z / Y / Shift+Z, toolbar).
+- Euler 6-order selection (three.js-style extraction + per-order gimbal restoration, roundtrip verified for all orders).
+- Sampler editing UI (Wrap / Mag / Min for the albedo map). E2E sections 23a-23e added (56 checks).
+
+### Wave 12: Audit Optimizations (ABI 7 / SCENE 6)
+
+- Shadow-cache hash: the core hashes shadow inputs with two FNV-1a streams into header words 87..90 (camera excluded). The three hosts compare only 4 words.
+- World-matrix cache: `matrix_revision` + a per-slot cache memoizes parent-chain multiplication (root→leaf order preserved, bit-match).
+- Physics: bounding-sphere pre-reject (conservative), solver tangent basis cached in the prepass.
+- `anim_update` bumps the revision only when the sampling result changes. The web palette uses a revision gate + texSubImage2D.
+- `camera_revision` added (camera operations separated from `scene_revision`). `bs_camera_revision` / `bs_matrix_revision` added (193 exports).
+- wasm boundary: zero-copy morph-weights view, model-matrix tmp reuse. Stats aggregation at 5Hz. Editor file limit 8MiB (consistent with the core).
+- (ABI 8 was raised when Wave 14 added the meshopt decoded-view arena.)
+
+### Wave 11: M5 Loaders / Utilities (ABI 6 / SCENE 6)
+
+- Full glTF 2.0: `.gltf` external buffers / data URI, sparse / normalized, samplers, `KHR_lights_punctual`, cameras, `KHR_texture_transform`. (Draco / meshopt / KTX2 / Basis returned unsupported errors at this wave; implemented across M6-M8.)
+- OBJ+MTL / STL / PLY parsers and samples, three-host parity.
+- Pointer lock + WASD fly (perspective camera), orbit / pan / zoom maintained.
+- `.bscene` v6 (texture samplers), the Three.js comparison table in the 3-language README, SPEC finalized.
+
+## M4 — Animation / Skinning / Morph
+
+### Wave 10: M4 Animation / Skinning / Morph (ABI 5 / SCENE 5)
+
+- Clips 64 / keys 16384 / players 64, STEP / LINEAR, crossfade, host `bs_anim_update(dt)`, rigid-body exclusion.
+- Skins 32 / joints 256 (64 per skin), RGBA32F palette, vertex-texture skinning on all three hosts (including shadows).
+- Morphs 128 (8 per mesh), entity weights 8, delta addition on all three hosts (including shadows).
+- glTF animations / skins / morphs import. (CUBICSPLINE / rotation returned unsupported errors at this wave; implemented in Waves 15 and 18.)
+- `.bscene` v5, `tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`, perf 8a, e2e 20a-20c, parity_m4 / parity_m4gl added, and all gates pass.
+
+## M3 — Instancing / LOD / Sprite / Particle / Post
+
+### Wave 9: M3 Instancing / LOD / Sprite / Particle / Post (ABI 4 / SCENE 4)
+
+- Instancer 64 (matrix pool 1024 at the time) and the batch section; instanced drawing on all three hosts (1 draw / 1 shadow draw).
+- LOD 4 levels × 256, `build_frame` distance selection, and the top LOD for shadows.
+- Sprites 1024 / points 4096 / lines 8192, transparent-pass merging, uint packed colors.
+- Particles 4096 (xorshift, fixed step), drawn as points.
+- RT 4 / post 8 / camera→RT, linear scene→composite, direct drawing maintained when post is disabled.
+- `.bscene` v4, `tests/m3.test.mjs`, perf 7a-7b, e2e 19a-19d, parity_m3 / parity_m3fx added, and all gates pass.
+
+## M2 — Textures / PBR / Transparency / IBL / Fog
+
+### Wave 8: M2 Texture / PBR / Transparency / IBL / Fog (ABI 3 / FRAME 2 / SCENE 3)
+
+- 64-byte vertices (tangent / color), 32-word materials (flags / maps / alpha / normalScale / occlusionStrength / uvTransform), and kind 3 Basic implemented.
+- The shared PNG/JPEG decoder (`native/image_decode/`, stb_image) built for both native and wasm; glTF embedded images (bufferView / data URI) imported as textures.
+- The texture API (63 slots, 16 MiB arena, 1024 limit, deterministic mips) and the 2-slot environment cube (7 mips), BRDF LUT, fog, and background modes.
+- The frame writes 2 passes — opaque original order + transparent far→near — with opaque / transparent / env / fog / bg in the header.
+- On three hosts: TBN normal mapping, metalRough / AO / emissive maps, vertex color, UV transform, MASK shadows, IBL, skybox, fog, and blending (output alpha 1).
+- `.bmat` v2 / `.bscene` v3 (textures / environment) save/load with v1 / v2 compatibility.
+- `tests/m2.test.mjs`, `tests/image_decode.test.mjs`, perf 6a-6b, parity_m2 / parity_m2gl, e2e 18a-18d added, and all gates pass.
+
+## M1 — Foundation
+
+### Wave 7: M1 Foundation (ABI 2 / FRAME 2 / SCENE 2)
+
+- Hierarchy (`parent`, Group, world matrices, reparenting on parent removal, bodies root-only), layers (16 bits), and entity-name revision updates.
+- The camera pool (8 slots, orbit / perspective / orthographic, layers, ortho height), triangle raycast, and picking.
+- 32 light slots (directional 4 / point 8 / spot 8 / hemisphere 2), 2 shadow slots (directional / spot), and frame v2 (section table, 24-word lights, 32-word instances, material table, 131072 words).
+- On three hosts (WebGL2 / Metal / OpenGL 3.3): 2 shadow maps, light arrays, layer filtering, frame v2 reading, and revision-aware cache keys.
+- The editor gains Group, Parent, Layer, cameras (add / remove / active / FOV / ortho height), and lights (spot / hemisphere add, intensity / color / shadow editing, remove).
+- `.bscene` v2 (camera pool, 4 light kinds, hierarchy, Group, layers, shadows) save/load with version-1 compatibility, and glTF hierarchy preservation.
+- `tests/abi.test.mjs`, `tests/parity.py` (M1 scene added), `tests/perf.mjs`, and `tools/e2e.mjs` (16 and 17 added) updated; `tools/verify.sh` and `tools/verify-gl.sh` pass.
+
+## Pre-M1 — Core and host bring-up
+
+### Wave 6: Linux / Windows native support
+
+- The portable OpenGL 3.3 host added under `native/gl/` (Linux: X11/GLX; Windows: Win32/WGL + runtime loading of `bloodstone.dll`; macOS: CGL offscreen).
+- `native/gl/build.sh`, `native/gl/build_windows.ps1`, and `tools/verify-gl.sh` prepared.
+- On Linux (Ubuntu 24.04, Mesa llvmpipe, Xvfb): build, offscreen 4 display modes, exit codes, determinism, windowed launch, and HUD operation confirmed.
+- Windows provides source and build scripts only; real-hardware build/run marked unverified. (Cross-build verified in Wave 31; real hardware remains unverified.)
+
+### Wave 5: Stabilization and polish
+
+- Physics stability, sleep, and performance tuned, and performance measured (web via `tests/perf.mjs`, native via the HUD and `perf:` lines).
+- All `tools/verify.sh` items pass; the README documents structure, launch, controls, and verification results.
+- Acceptance criteria 1-10 met.
+
+### Wave 4: Editor and UI polish
+
+- Scene list, inspector, add / remove, physics-body operations, material editing, file I/O, selection AABB, shortcuts, responsive layout, and notifications implemented.
+- Native HUD and input polished; accessibility confirmed.
+- All E2E items and visual screenshot confirmation performed.
+
+### Wave 3: Assets and scene
+
+- `json`, `.bmat` import/export, `.bscene` save/load, GLB import, `assets/sample.glb`, and the full material file set implemented.
+- Node ABI round-trip, broken-input, and GLB verification tests pass.
+- Scene save/load and glTF import confirmed on browser and native screens.
+
+### Wave 2: Metal and parity
+
+- MSL shaders, the Metal renderer, the Objective-C app, the HUD, and offscreen export implemented.
+- `tests/parity.py` stays within thresholds in the 4 display modes.
+- Native interactive launch and offscreen reproducibility confirmed.
+
+### Wave 1: Core and WebGL2 showcase
+
+- `world`, `ecs`, `camera`, `mesh`, `material`, `physics` (all shapes and the solver), `strings`, `showcase`, `frame`, and `api` implemented.
+- The WebGL2 host (wasm wrapper, GL renderer, shaders) with showcase display, playback controls, camera operations, and display modes implemented.
+- Blood physics / ECS / mesh tests and basic Node ABI verification pass.
+- The showcase runs in the browser; screenshots and 0 console errors confirmed.
+
+### Wave 0: Foundation (ABI 1)
+
+- `workspace.blood`, `engine/package.blood`, `package.lock`, `tools/build.sh`, and an empty `api.blood` prepared.
+- `blood check` and the wasm / staticlib builds pass, and `bs_abi_version()` returns 1.
+
+## Related pages
+
+- [Roadmap](/project/roadmap/) — known constraints and the M13-M16 plans
+- [Product Requirements Document](/project/prd/) — requirements and acceptance criteria
+- [C ABI Overview](/reference/abi/) — current versions and layout

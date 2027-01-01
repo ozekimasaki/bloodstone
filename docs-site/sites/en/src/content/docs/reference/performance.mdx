@@ -1,0 +1,125 @@
+---
+title: Performance Targets and Measurement
+description: The 60fps / p95 16.7ms targets, budgets for physics, frame build, and draw submission, the measurement methods (tests/perf.mjs and HUD perf lines), and results on Apple M5.
+source: SPEC.md#18 / README.md#performance
+sidebar:
+  order: 7
+---
+
+## Targets
+
+Per SPEC §18:
+
+- Target environment: Apple M5, macOS 27.2, 1440×900, DPR 1 (DPR 2 recorded as reference on web).
+- Goal: average 60fps or more with a 95th-percentile frame time of 16.7ms or less. Where 60Hz vsync waits dominate, pass with `fps >= 60` and p95 at most 18.7ms (the 16.67ms vsync interval plus 2ms of pacing jitter, including thermal pacing under sustained load; calibrated at M3). Measurement uses the latest 300 frames after discarding the first 60 since startup (`framesTotal >= 360`).
+- Physics: 128 bodies, up to 6 substeps, under 1ms per frame.
+- Frame build and mesh sync: under 0.5ms on a typical frame. Mesh sync runs only when `mesh_revision` changes; scene metadata rescan only when `scene_revision` changes.
+- Shadows: static scenes skip the shadow pass entirely; moving scenes also skip frames whose shadow inputs (shadow lights, shadow matrices, instance meshes and model matrices, scene / mesh revisions) are unchanged.
+- Draw submission and physics: even under the stress scene (256 entities, 128 bodies, 9 lights), 6-substep physics averages under 1ms, `buildFrame` averages under 0.5ms, and web draw submission averages under 0.5ms.
+- Textured scene (64 entities, 4 textures, mixed BLEND / MASK): web draw submission averages under 1ms with p95 under 2ms. Textures and environment re-upload only on revision changes.
+- Builds: distribution and performance measurement use `--release` builds.
+- Results are recorded in the README with environment, resolution, average, 95th percentile, and substep count.
+- The portable OpenGL host's `perf:` line drops to a few fps under software rasterizers such as llvmpipe (4.0 fps under Xvfb on Linux). Those numbers are not used for performance verdicts; measure interactively on real GPUs.
+
+{/* The shadow-cache decision was replaced in Wave 12 by the core-computed hash (header words 87..90, camera excluded). Moving only the camera no longer re-renders shadows. */}
+
+## How measurement is done
+
+- Web: `node tests/perf.mjs`. Open `?mode=showcase` at 1440×900 DPR 1 via ego-browser, wait for `window.__bloodstone.stats.frames` to reach 300, then read `fps`, `frameMsAvg`, `frameMsP95`, `substeps`, and the status bar. For DPR 2 repeat with `deviceScaleFactor: 2` and record it as reference.
+- Physics: on the plain-mode page build 128 bodies (1 static plane + 127 dynamic spheres) and time, with `performance.now()`, 300 calls each of `physicsStepOnce`, `physicsStep(1/60)` (2 substeps), and `physicsStep(0.05)` (6 substeps, the clamp cap) — average, p95, max. Reset before each condition.
+- Frame build and mesh sync: on the same 128-entity scene, batch-time 300 calls of `buildFrame(1440, 900)` and of `syncMeshes()` on typical frames where `mesh_revision` is unchanged.
+- Stress: on the 256-entity / 128-body / 9-light scene, time physics (6 substeps), `buildFrame`, and web draw submission (`renderer.render`), and check the shadow-pass count and draw-call count.
+- Metal: while windowed, the HUD shows the last 300 frames' average and p95, and on reaching 300 frames prints `perf:` and `perf-detail:` lines to stdout. `tools/verify-native.sh` wakes the display, captures both lines, and reports them.
+
+## Results
+
+Measurement environment: Apple M5, macOS 27.2.1, Node.js 26.13, the Chromium inside ego-browser, Blood 0.0.22. The latest run used an external 1920×1080 60Hz display, so interactive frame times are vsync-dominated (16.67ms). Earlier runs on the built-in 3024×1964 (up to 120Hz) display stay on separate rows for comparison.
+
+{/* The measured values below are the 2026-12-30 (post-M1) run from README. The current engine is ABI 17 (through M12); numbers are as of recording time. */}
+
+### Web showcase
+
+The showcase (`?mode=showcase`, 34 entities, 31 bodies, auto-orbit) run interactively; latest-300-frame values after 300 frames. `cpu_avg` / `cpu_p95` are the CPU time of one draw-loop frame (physics, frame build, draw submission).
+
+| Condition | Resolution | Display | Avg fps | Avg frame time | p95 | CPU avg / p95 | Canvas |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1440×900 DPR 1 | 1440×900 | 60Hz | 60 | 16.67 ms | 17.6 ms | 0.196 / 0.4 ms | 1440×828 |
+| 1440×900 DPR 2 (reference) | 1440×900 | 60Hz | 60 | 16.77 ms | 17.5 ms | 0.209 / 0.5 ms | 2880×1656 |
+| 1440×900 DPR 1 (earlier run) | 1440×900 | 120Hz | 120 | 8.33 ms | 10.0 ms | — | 1440×828 |
+| 1440×900 DPR 2 (earlier run) | 1440×900 | 120Hz | 120 | 8.33 ms | 10.1 ms | — | 2880×1656 |
+
+Display mode is lighting. On 60Hz the p95 lands at 17.5-17.6ms against the 16.67ms vsync interval, which includes jitter. When fps is at least 60 the test accepts p95 up to 18.7ms (the vsync-pacing tolerance calibrated at M3).
+
+### Physics with 128 bodies
+
+1 static plane + 127 dynamic spheres. 300 calls per condition, reset before measuring.
+
+| Condition | Substeps | Avg | p95 | Max |
+| --- | --- | --- | --- | --- |
+| `physicsStepOnce()` | 1 | 0.086 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(1/60)` | 2 | 0.098 ms | 0.2 ms | 0.3 ms |
+| `physicsStep(0.05)` (clamp cap) | 6 | 0.227 ms | 0.4 ms | 0.7 ms |
+
+### Frame build and mesh sync
+
+128 entities at 1440×900, 300 calls: average 0.011 ms, p95 0.1 ms, max 0.1 ms.
+
+### Stress condition
+
+256 entities (floor + 255 primitives), 128 bodies, 9 lights. 90 frames at dt = 0.05 (6 substeps), then 60 paused frames.
+
+| Measurement | Avg | p95 | Max |
+| --- | --- | --- | --- |
+| Physics per frame (6 substeps) | 0.262 ms | 0.5 ms | 0.6 ms |
+| `buildFrame` (256 entities) | 0.010 ms | 0.1 ms | 0.1 ms |
+| Web draw submission (`renderer.render`) | 0.139 ms | 0.2 ms | 3.0 ms |
+
+Shadow caching under stress: the moving scene re-renders shadows on 29 of 90 frames and skips 61 (bodies sleep and the cache key stops changing). While paused all 60 frames skip (0 re-renders). Redraw frames issue 255 shadow draws (the floor has `cast_shadow = 0`), 256 scene draws, 1 clear. Skipped frames issue 0 shadow draws, 256 scene draws, 1 clear.
+
+### Metal native viewer
+
+Windowed 1280×800 (Retina drawable 2560×1600), showcase. On reaching 300 frames it prints `perf:` and `perf-detail:` to stdout. `cpu_avg` excludes the wait for presentable textures; `gpu_avg` is the mean GPU command-buffer time.
+
+| Run | Display | Avg frame time | p95 | Max | Avg fps | Substeps | CPU avg / p95 | GPU avg |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `tools/verify-native.sh` (2026-12-30, first post-M1) | 60Hz | 16.94 ms | 17.63 ms | 103.18 ms | 59.0 | 2 | 0.360 / 0.694 ms | 1.222 ms |
+| `tools/verify-native.sh` (2026-12-30, second post-M1) | 60Hz | 16.92 ms | 18.75 ms | 92.19 ms | 59.1 | 2 | 0.316 / 0.718 ms | 1.354 ms |
+| `tools/verify-native.sh` (2026-12-29, pre-M1) | 60Hz | 16.67 ms | 17.52 ms | 23.84 ms | 60.0 | 2 | 0.385 / 0.890 ms | 0.891 ms |
+| Interactive launch (earlier) | 120Hz | 8.34 ms | 9.29 ms | 9.38 ms | 120.0 | 1 | — | — |
+| `tools/verify-native.sh` (earlier) | 120Hz | 8.33 ms | 9.18 ms | 9.35 ms | 120.0 | 1 | — | — |
+
+The average frame time sits about 0.25ms above the 16.67ms vsync interval because of startup spikes (max 92-103ms) and 60Hz display jitter. CPU time did not grow past the pre-M1 run (0.385ms): it is 0.32-0.36ms. The second run's p95 of 18.75ms slightly exceeded the old 17.7ms tolerance, so M3 recalibrated the tolerance to 18.7ms (the first run was 17.63ms).
+
+If the display sleeps, MTKView's present link stalls and no frames or `perf:` lines appear. `tools/verify-native.sh` wakes the display with `caffeinate` only while measuring, then captures and prints both `perf:` and `perf-detail:` lines.
+
+### Comparison against targets
+
+| Target | Measured | Verdict |
+| --- | --- | --- |
+| Web average 60fps or more | 60 fps on 60Hz (both DPR 1 and 2, vsync-bound), 120 fps on 120Hz | met |
+| p95 at most 16.7ms (18.7ms allowed on 60Hz vsync) | 17.6 ms web on 60Hz (10.0 ms on 120Hz) | met |
+| Post-M1 web on 60Hz | 60 fps, 17.6 ms | met |
+| Post-M1 Metal on 60Hz | first run: 59.0 fps, 17.63 ms; second run: 59.1 fps, 18.75 ms (startup spikes 92-103 ms) | first run met; second run p95 slightly over tolerance |
+| Under 1ms per frame for 128 bodies at up to 6 substeps | avg 0.227 ms, p95 0.4 ms | met |
+| Frame build and mesh sync under 0.5ms | avg 0.011 ms | met |
+| Stress: physics (128 bodies, 6 substeps) avg under 1ms | avg 0.262 ms | met |
+| Stress: `buildFrame` (256 entities) avg under 0.5ms | avg 0.010 ms | met |
+| Stress: web draw submission avg under 0.5ms | avg 0.139 ms | met |
+| Skip shadow redraw on static scenes | 0 redraws over 60 frames (60 skips) | met |
+| 2 shadow slots (directional + spot) per frame | 1 shadow pass, 2 shadow draws, 2 scene draws, static frames skipped | met |
+| Light capacity caps | per kind 4 / 8 / 8 / 2, total 22, overflow `BS_ERR_CAPACITY` | met |
+
+### Parity and other notes
+
+From the SPEC §18 results (2026-12-30, post-M1):
+
+- Parity (WebGL2 vs Metal, 800×600): `parity.bscene`, `parity_m1.bscene`, `parity_m2.bscene` all show MAE 0.000-0.001/255, p99 0/255, and diff over 24 at 0.00% across all four display modes.
+- M2 textured submission (64 entities, 4 textures): avg 0.037 ms / p95 0.1 ms. 49 opaque / 16 transparent with matching far-to-near sort; texture revisions unchanged over 60 frames.
+- M2 OpenGL 3.3 (macOS Apple GL): lit MAE 0.138 / p99 1, albedo 0.001 / 0, normal 0.001 / 0, shadow 0.250 / 0 (0.33% of pixels differ by more than 24). All within the §11.9 thresholds.
+- Portable OpenGL host (macOS Apple GL, CGL): offscreen succeeded in all 4 display modes; determinism byte-identical across two runs (487036 bytes).
+
+## Related pages
+
+- [Verification](/guides/verification/) — verification scripts and parity gates
+- [Physics](/guides/physics/) — fixed stepping and determinism
+- [Roadmap](/project/roadmap/) — upcoming performance work

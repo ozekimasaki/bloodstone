@@ -1,0 +1,96 @@
+---
+title: .bmat Material Format
+description: Material definition JSON. Versions 1-4 (save is 4), per-kind params, and the 64-word material spec with physical properties (clearcoat / sheen / iridescence / anisotropy / transmission).
+source: SPEC.md#13.1
+sidebar:
+  order: 3
+---
+
+`.bmat` is a JSON file defining one material. It is read and written by `bs_material_import` / `bs_material_export`, and the editor's material controls operate on the same fields.
+
+## Example
+
+The SPEC §13.1 example (the v2 key set):
+
+```json
+{
+  "format": "bloodstone.material",
+  "version": 2,
+  "name": "brass",
+  "kind": "pbr",
+  "baseColor": [0.72, 0.45, 0.12, 1.0],
+  "metallic": 0.95,
+  "roughness": 0.28,
+  "emissive": [0.0, 0.0, 0.0],
+  "emissiveStrength": 0.0,
+  "params": [0.0, 0.0, 0.0, 0.0],
+  "maps": { "albedo": 0, "metalRough": 0, "normal": 0, "occlusion": 0, "emissive": 0 },
+  "alphaMode": "OPAQUE",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "vertexColors": false,
+  "normalScale": 1.0,
+  "occlusionStrength": 1.0,
+  "uvTransform": [0.0, 0.0, 1.0, 1.0]
+}
+```
+
+{/* The example above is the SPEC §13.1 original (a v2 example). The current save is version 4, additionally writing v3's uvRotationMatrix and v4's physical array (engine/material.blood). */}
+
+## Rules
+
+- A `format` other than `"bloodstone.material"` gives `BS_ERR_FORMAT`. `version` accepts 1-4; saving always writes 4.
+- Required: `name`, `kind`. Defaults when absent: `baseColor` [1,1,1,1], `metallic` 0, `roughness` 0.5, `emissive` [0,0,0], `emissiveStrength` 0, `params` [0,0,0,0], all `maps` 0, `alphaMode` "OPAQUE", `alphaCutoff` 0.5, `doubleSided` true, `vertexColors` false, `normalScale` 1, `occlusionStrength` 1, `uvTransform` [0,0,1,1].
+- `kind` is one of `"pbr"`, `"grid"`, `"plasma"`, `"basic"`. Anything else is `BS_ERR_UNSUPPORTED`.
+- `alphaMode` is `"OPAQUE"` / `"MASK"` / `"BLEND"`. Values in `maps` are texture ids (0 = none). When loading v1 these are filled with the defaults.
+- `baseColor` has 4 elements, `emissive` 3, `params` 4. Wrong lengths give `BS_ERR_FORMAT`.
+- Unknown keys are ignored. Nesting depth is capped at 8.
+- On export all keys above are always written, with numbers precise enough to round-trip the f32.
+
+{/* SPEC §13.1's "version accepts 1 and 2, save is always 2" is the M2-time text. The current engine/material.blood accepts 1-4 and saves version 4 (MATERIAL_FORMAT_VERSION = 4). */}
+
+## Params per kind
+
+| kind | params[0] | params[1] | params[2] | params[3] |
+| --- | --- | --- | --- | --- |
+| pbr | unused | unused | unused | unused |
+| grid | cell size (m) | line intensity | major-line strength | fade distance (m) |
+| plasma | speed | spatial scale | rim exponent | pulse depth |
+| basic | unused | unused | unused | unused |
+
+## Version history
+
+| version | Added | Milestone |
+| --- | --- | --- |
+| 1 | base fields (name / kind / baseColor / metallic / roughness / emissive / emissiveStrength / params) | before M1 |
+| 2 | `maps` / `alphaMode` / `alphaCutoff` / `doubleSided` / `vertexColors` / `normalScale` / `occlusionStrength` / `uvTransform` | M2 (Wave 8) |
+| 3 | optional `uvRotationMatrix` (core-computed UV rotation matrix R00,R01,R10,R11; spec words 28..31; identity by default) | M8 (Wave 17) |
+| 4 | `physical` array (25 entries for spec words 32..56) | M10a (Wave 22) |
+
+## The 64-word material spec
+
+The material spec is `MAT_SPEC_WORDS` = 64 words (`f32`). Words 0..31 are the M2 32-word spec (flags / maps / alpha / normalScale / occlusionStrength / uvTransform / UV rotation matrix); words 32..63 are the physical properties. `mat_prepare` accepts 32-64 words, filling defaults (ior 1.5, specularIntensity 1.0, specularColor 1,1,1) when absent.
+
+Allocation of words 32..56 (`engine/material.blood`, SPEC §19 Waves 22/23):
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 32 | clearcoat | 45 | ior |
+| 33 | clearcoatRoughness | 46 | specularIntensity |
+| 34 | sheen | 47..49 | specularColor r, g, b |
+| 35 | sheenRoughness | 50 | dispersion |
+| 36..38 | sheenColor r, g, b | 51 | transmission |
+| 39 | iridescence | 52 | thickness |
+| 40 | iridescenceIOR | 53 | attenuationDistance |
+| 41 | iridescenceThicknessMin | 54..56 | attenuationColor r, g, b |
+| 42 | iridescenceThicknessMax | 57..63 | reserved |
+| 43 | anisotropy | | |
+| 44 | anisotropyRotation | | |
+
+glTF import maps `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` into words 32..56. Materials without the extensions still carry the physical defaults, keeping the correct dielectric F0 (`F0 = ((ior-1)/(ior+1))²·specularIntensity`).
+
+## Related pages
+
+- [Asset Formats Overview](/reference/asset-formats/) — the JSON foundation
+- [.bscene scene format](/reference/asset-formats/bscene/) — the materials array inside a scene
+- [Rendering](/guides/rendering/) — physical-material shading

@@ -1,0 +1,33 @@
+---
+title: Asset Formats Overview
+description: The three asset formats (.bmat / .bscene / glTF) and the no-allocation cursor-style JSON foundation. Currently MATERIAL 4 / SCENE 12.
+source: SPEC.md#13
+sidebar:
+  order: 2
+---
+
+Bloodstone handles three asset formats. All are processed by the engine's cursor-style JSON reader / writer (no dynamic allocation); on failure they return an error code and keep the `World` consistent.
+
+| Format | Content | Current version |
+| --- | --- | --- |
+| [`.bmat`](/reference/asset-formats/bmat/) | Material definition (JSON) | save 4, load 1-4 |
+| [`.bscene`](/reference/asset-formats/bscene/) | Self-contained whole-scene save (JSON + base64 binary) | save 12, load 1-12 |
+| [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF import (read-only) | glTF 2.0 |
+
+{/* The version notes in SPEC §13.1 / §13.2 (save 2 / save 6) are the M2 / M5-time values. Currently engine/world.blood defines MATERIAL_FORMAT_VERSION = 4 and SCENE_FORMAT_VERSION = 12. */}
+
+## JSON foundation
+
+- The engine uses a cursor-style JSON reader and writer with no dynamic allocation.
+- Supported: objects, arrays, strings (converting `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` to UTF-8), numbers (integer, fraction, exponent), `true`, `false`, `null`.
+- Duplicate object keys give `BS_ERR_FORMAT`. Array and object nesting is capped at 32 levels for scenes and materials and 64 levels for glTF.
+- Unknown keys are ignored by reading past their value.
+- Numbers must be finite; NaN and infinities are rejected.
+- Exported `f32` values use up to 9 significant decimal digits, switching to exponent notation when needed, so re-reading matches the original `f32` bit-for-bit.
+
+## Related pages
+
+- [.bmat material format](/reference/asset-formats/bmat/)
+- [.bscene scene format](/reference/asset-formats/bscene/)
+- [glTF 2.0 import](/reference/asset-formats/gltf/)
+- [Error Handling and Boundaries](/reference/error-handling/) — guarantees on failed loads

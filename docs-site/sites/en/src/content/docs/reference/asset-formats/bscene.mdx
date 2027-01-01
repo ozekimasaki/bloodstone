@@ -1,0 +1,278 @@
+---
+title: .bscene Scene Format
+description: Self-contained whole-scene JSON. Save version 12, load 1-12. Camera pool, lights, meshes (base64 64-byte vertices + u32 indices), entity hierarchy, bodies, textures, environment, animation.
+source: SPEC.md#13.2
+sidebar:
+  order: 4
+---
+
+`.bscene` is a JSON format that self-containedly saves and restores the whole scene (cameras, lights, materials, meshes, entities, bodies, simulation state). It is read and written by `bs_scene_save` / `bs_scene_load`.
+
+## Example
+
+Top-level example (the SPEC §13.2 original v3 sample; v1 / v2 files also load):
+
+```json
+{
+  "format": "bloodstone.scene",
+  "version": 3,
+  "time": 0.0,
+  "gravity": [0.0, -12.0, 0.0],
+  "restitutionScale": 1.0,
+  "camera": {
+    "target": [0.0, 1.6, 0.0],
+    "yaw": 0.65,
+    "pitch": 0.42,
+    "distance": 13.5,
+    "fovY": 0.785398,
+    "near": 0.1,
+    "far": 120.0,
+    "auto": true
+  },
+  "cameras": [
+    {
+      "kind": "orbit",
+      "layer": 65535,
+      "target": [0.0, 1.6, 0.0],
+      "position": [7.46, 7.11, 9.81],
+      "yaw": 0.65,
+      "pitch": 0.42,
+      "distance": 13.5,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 16.0,
+      "auto": true,
+      "active": true
+    },
+    {
+      "kind": "orthographic",
+      "layer": 1,
+      "target": [0.0, 1.0, 0.0],
+      "position": [10.0, 8.0, 10.0],
+      "yaw": 0.0,
+      "pitch": 0.0,
+      "distance": 0.0,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 12.0,
+      "auto": false,
+      "active": false
+    }
+  ],
+  "pulse": {
+    "enabled": true,
+    "light": 1,
+    "baseIntensity": 5.0,
+    "depth": 0.35,
+    "speed": 2.8
+  },
+  "materials": [
+    {
+      "name": "floor",
+      "kind": "grid",
+      "baseColor": [0.035, 0.040, 0.050, 1.0],
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "emissive": [0.10, 0.42, 0.50],
+      "emissiveStrength": 1.0,
+      "params": [1.5, 1.0, 1.0, 18.0]
+    },
+    {
+      "name": "brass",
+      "kind": "pbr",
+      "baseColor": [0.72, 0.45, 0.12, 1.0],
+      "metallic": 0.95,
+      "roughness": 0.28,
+      "emissive": [0.0, 0.0, 0.0],
+      "emissiveStrength": 0.0,
+      "params": [0.0, 0.0, 0.0, 0.0]
+    }
+  ],
+  "meshes": [
+    { "name": "plane", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "sphere", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "box", "vertices": "<base64>", "indices": "<base64>" }
+  ],
+  "lights": [
+    {
+      "kind": "directional",
+      "direction": [-0.45, 0.80, 0.40],
+      "color": [1.0, 0.94, 0.86],
+      "intensity": 3.2,
+      "range": 0.0,
+      "castsShadow": true,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    },
+    {
+      "kind": "point",
+      "position": [0.0, 2.4, 0.0],
+      "color": [0.40, 0.75, 1.0],
+      "intensity": 5.0,
+      "range": 14.0,
+      "castsShadow": false,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    }
+  ],
+  "entities": [
+    {
+      "name": "Floor",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [25.0, 1.0, 25.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 0,
+      "material": 0,
+      "body": {
+        "kind": "static",
+        "shape": "plane",
+        "radius": 0.0,
+        "halfExtents": [25.0, 0.5, 25.0],
+        "mass": 0.0,
+        "restitution": 0.0,
+        "friction": 0.5,
+        "linearDamping": 0.0,
+        "angularDamping": 0.0,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "Turntable",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 1.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "group": true
+    },
+    {
+      "name": "Cube",
+      "visible": true,
+      "castShadow": true,
+      "position": [1.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": 1,
+      "mesh": 2,
+      "material": 1
+    },
+    {
+      "name": "Sphere 01",
+      "visible": true,
+      "castShadow": true,
+      "position": [0.0, 4.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 1,
+      "material": 1,
+      "body": {
+        "kind": "dynamic",
+        "shape": "sphere",
+        "radius": 0.5,
+        "halfExtents": [0.5, 0.5, 0.5],
+        "mass": 1.2,
+        "restitution": 0.55,
+        "friction": 0.35,
+        "linearDamping": 0.02,
+        "angularDamping": 0.05,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    }
+  ]
+}
+```
+
+## Versions
+
+`format` must be `"bloodstone.scene"`. `version` accepts 1-12; saving always writes 12. A format mismatch gives `BS_ERR_FORMAT`, and a version outside 1-12 gives `BS_ERR_VERSION`.
+
+{/* SPEC §13.2's "version accepts 1-6 (and absent) and saving always writes 6" and "versions outside 1-5 give BS_ERR_VERSION" are M5-time text. The current engine/scene.blood accepts 1-12 and saves version 12 (SCENE_FORMAT_VERSION = 12). Also, the current scene_read_version treats a missing version key as BS_ERR_FORMAT (SPEC's "and absent" no longer matches behavior). */}
+
+| version | Added | Milestone |
+| --- | --- | --- |
+| 1 | single orbit camera (the `camera` object) | before M1 |
+| 2 | `cameras` pool, four light kinds, hierarchy, Group, layers, shadows | M1 (Wave 7) |
+| 3 | `textures` and `environment` | M2 (Wave 8) |
+| 4 | `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` and the entity `lod` | M3 (Wave 9) |
+| 5 | `clips` / `players` / `skins`, mesh `skin` / `morphs`, entity `morphWeights` | M4 (Wave 10) |
+| 6 | texture `sampler` (wrapS / wrapT / mag / min codes) | M5 (Wave 11) |
+| 7 | RT format / depth (the `bs_rendertarget_add_fmt` round-trip) | M7 (Wave 16) |
+| 8 | CUBICSPLINE keys (13 words/key) round-trip | M8 (Wave 18) |
+| 9 | light `cascades` / `vsm` (CSM / VSM flags) | M9 (Wave 21) |
+| 10 | alignment with the physical material foundation (64-word spec) | M10a (Wave 22) |
+| 11 | top-level `lightprobe` object (an active flag 0 or 1 plus 27 SH coefficients; always written. v ≤ 10 files have no key and load with the probe off) | M11 (Wave 27) |
+| 12 | morph-8 hi-weight / hi-tangent arena round-trip (high-precision deltas for morph clips) | ABI 17 |
+
+The only v1 → v2 difference is how cameras are written; both fields are read by the same parser.
+
+## Mesh binaries
+
+`meshes[].vertices` is the vertex store in base64. Each vertex is **64 bytes** (16 little-endian `f32`, the SPEC §6.6 layout):
+
+| Bytes | Content |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z (normalized) |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w (w is the mirror sign ±1; generated deterministically from the UVs) |
+| 48..63 | color r, g, b, a (linear; default 1,1,1,1) |
+
+`meshes[].indices` is the little-endian **u32** index stream in base64.
+
+## Textures and environment
+
+- `textures` is an array of entries with fields `id`, `width`, `height`, `srgb`, `pixels`, where `pixels` is level-0 RGBA8 in base64 (`null` means no pixels). ids are ascending and unique. Loading reserves slots with `texture_create_slot`, decodes the pixels, and regenerates mips. Exceeding the arena capacity (16 MiB) gives `BS_ERR_CAPACITY`.
+- `environment` has `active`, a `background` object (mode, color), a `fog` object (mode, color, density, near, far), and a `cubes` array of entries with `slot` and `faces`. `faces` is 6 faces × 64×64 linear RGBA8 concatenated in base64 (`null` skips restoring that cube). After loading, `env_set_active` / `env_set_background` / `fog_set` are applied.
+
+## References and defaults
+
+- References are array indices: `entities[].mesh` indexes `meshes` and `entities[].material` indexes `materials`. Out-of-range is `BS_ERR_RANGE`.
+- Defaults when absent: `time` 0, `gravity` [0,-9.81,0], `restitutionScale` 1 (clamped to [0,2]), no `camera` or `cameras` (one default orbit camera), `pulse` disabled, and empty `materials`, `meshes`, `lights`, `entities` arrays.
+
+## Cameras
+
+- The v2 `cameras` array defines the pool. An empty array means one orbit camera from `camera_defaults`. The last element with `active` true becomes active; if none, the first is activated. More than `MAX_CAMERAS` elements gives `BS_ERR_CAPACITY`.
+- Per-element fields and defaults: `kind` (`"orbit"` / `"perspective"` / `"orthographic"`, default `"perspective"`, anything else `BS_ERR_UNSUPPORTED`), `layer` (default `LAYER_ALL`; 0 normalizes to `LAYER_ALL`), `target` ([0,0,1.6]), `position` ([6,3,6]), `yaw` (0.65), `pitch` (0.42), `distance` (13.5), `fovY` (0.785398), `near` (0.1), `far` (120), `orthoHeight` (16), `auto` (false), `active` (false).
+- `orbit` sets `target`, `yaw`, `pitch`, `distance`, `fovY`, `near`, `far`, `auto` directly (ignoring `position` and `orthoHeight`). `perspective` and `orthographic` validate with the same rules as `bs_camera_set_transform` (invalid values `BS_ERR_RANGE`) and set `position`, `target`, `fovY`, `near`, `far`, `orthoHeight`.
+- The v1 `camera` object is backward compatibility that sets the active camera's orbit fields (`target`, `yaw`, `pitch`, `distance`, `fovY`, `near`, `far`, `auto`); for files without `cameras` it is the only camera specification. On load, target is clamped to ±1000, pitch to [-1.5,1.5], distance to [0.1,1000], fovY to [0.05,3.0], near to [0.001,100.0], and far to [near+0.001, 10000].
+- Saving writes both `camera` and `cameras`. `camera` holds the active camera's orbit fields (its stored values regardless of kind); `cameras` lists every in-use camera in slot order. `cameras[].position` carries the `cam_slot_eye` value (for orbit, the computed eye position).
+
+## Lights
+
+- `kind` is required and is `"directional"`, `"point"`, `"spot"`, or `"hemisphere"`; anything else is `BS_ERR_UNSUPPORTED`.
+- Defaults when absent: `color` [1,1,1], `intensity` 1.0, `range` 10.0 (point / spot), `castsShadow` false, `layer` 0 (`LAYER_ALL`), `direction` [0,1,0], `position` [0,0,0], `spotDirection` [0,-1,0], `groundColor` [0.25,0.25,0.25], `innerCos` 0.5, `outerCos` 0.7.
+- Values are normalized and clamped by the same `light_prepare` as `bs_light_add` (for example point / spot with `range <= 0` is `BS_ERR_RANGE`). Exceeding the per-kind totals (directional 4 / point 8 / spot 8 / hemisphere 2) gives `BS_ERR_CAPACITY`.
+
+## Entities
+
+- Defaults when absent: `name` is `Entity N` (N is the 1-based save order), `visible` true, `castShadow` true, `position` [0,0,0], `rotation` [0,0,0,1] (normalized when saved), `scale` [1,1,1], `layer` 1, `parent` -1.
+- When `group` is true, or neither `mesh` nor `material` is present, the entity is a Group (no mesh, `castShadow` forced false). Exactly one of `mesh` / `material` gives `BS_ERR_FORMAT`.
+- `parent` is an index in save order (-1 is root). Parents are set after all entities are created, so forward references load. Self-parenting, cycles, and chains deeper than 64 give `BS_ERR_STATE`; out of range is `BS_ERR_RANGE`. An entity with a parent that also has a `body` gives `BS_ERR_STATE`.
+- `body` has the same fields as the 16-word body spec (`kind`, `shape`, `radius`, `halfExtents`, `mass`, `restitution`, `friction`, `linearDamping`, `angularDamping`, `angularVelocity`).
+
+## Save and load rules
+
+- Inactive entities and bodies are not saved. Lights are compacted the same way, and `pulse.light` is remapped to the index in the saved lights array (-1 when the target is absent). Meshes and materials are all saved regardless of use.
+- `bs_scene_load` pauses the simulation after loading and zeroes the `accumulator`. The display mode resets to 0. `time` restores the saved value. If pulse is enabled with a valid target light, its intensity is recomputed from the loaded time, `baseIntensity`, `depth`, and `speed`.
+- Saving emits single-line JSON with minimal whitespace and no trailing newline. Key order is `format`, `version`, `time`, `gravity`, `restitutionScale`, `camera`, `cameras`, `pulse`, `materials`, `meshes`, `lights`, `entities`. Entity `parent` values are remapped to the saved order.
+- The save buffer and load input cap is 8388608 bytes (`MAX_SCENE_BYTES`). Load input over the cap, or a save buffer of at least the cap, gives `BS_ERR_CAPACITY`.
+- Loading verifies in two passes and preserves the original scene on failure (see [Error Handling and Boundaries](/reference/error-handling/)).
+
+## Related pages
+
+- [Asset Formats Overview](/reference/asset-formats/) — the JSON foundation
+- [.bmat material format](/reference/asset-formats/bmat/)
+- [Fixed Capacities and World](/concepts/world-and-capacities/) — capacities and revision counters

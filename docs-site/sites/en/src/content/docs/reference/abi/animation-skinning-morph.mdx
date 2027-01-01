@@ -1,0 +1,124 @@
+---
+title: Animation, Skinning, Morph
+description: Clip kinds (TRS / morph-8 / rotation / non-uniform scale), key layouts of 5, 9, 13 and 25 words, the mixer with additive blend and blend stack, skin palettes, and morph targets with entity weights.
+source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
+sidebar:
+  order: 10
+---
+
+Animation clips and the mixer (M4), skinning (M4), and morph targets (M4). Clip kinds 1 (morph 8 weights) and 3 (non-uniform scale) are current as of ABI 17.
+
+## Animation clips and mixer (M4)
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | clip number | keys ascending. kind 0 = TRS (pos3 + uniform scale), 1 = morph weights 0..7 (8 weights, ABI 17), 2 = rotation quat, 3 = non-uniform scale (scale3, ABI 17). interp 0 = STEP, 1 = LINEAR, 2 = CUBICSPLINE (Hermite, M8). Key layout: TRS / ROT / scale = (time, v0..v3) × count at 5 words/key (CUBIC 13 words/key = time, in0..3, val0..3, out0..3); morph = (time, v0..v7) × count at 9 words/key (CUBIC 25 words/key = time, in0..7, val0..7, out0..7). NaN or non-ascending is `BS_ERR_RANGE`; capacity overflow is `BS_ERR_CAPACITY`. |
+| `bs_anim_clip_remove / info / keys / count` | — | Removal also stops referencing players. info is 6 words (used, kind, interp, target, key_count, key_off). |
+| `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | player number | Starts playback. loop_on != 0 loops. |
+| `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | Mixer control. set_time must be ≥ 0. |
+| `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | Two-clip weighted blend (weight clamped to 0..1). |
+| `bs_anim_player_info / count` | — | info is 8 words (used, clip, clip_b, weight, time, speed, loop, playing). |
+| `bs_anim_update(mut w, dt: f32)` | — | Called by the host every frame. Advances player time and samples into the target's local TRS, non-uniform scale, and morph weights 0..7. Rigid bodies are excluded: static and dynamic bodies are never overwritten, while a kinematic body flagged animation-driven (M8, ABI 11) has its pose synced into the body. `build_frame` computes world matrices from the sampled local values. |
+| `bs_anim_revision(w) -> u32` | revision | Bumped by clip / player / sampling changes. Part of the shadow-cache key. |
+
+Key layout (words per key):
+
+| kind | STEP / LINEAR | CUBICSPLINE |
+| --- | --- | --- |
+| 0 TRS / 2 rotation / 3 scale | 5 words (time, v0..v3) | 13 words (time, in0..3, val0..3, out0..3) |
+| 1 morph | 9 words (time, v0..v7) | 25 words (time, in0..7, val0..7, out0..7) |
+
+Additive blend and blend stack (`engine/anim.blood`, SPEC §6.4.16):
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32` | 0 | Puts the clip in additive mode (anything nonzero means 1). When a crossfade's clip_b is additive, the delta from its t=0 sample is scaled by weight and added onto the main clip; rotations apply the delta quaternion via slerp. |
+| `bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32` | 0 | N-clip weighted blend stack of up to 4. While n > 0 it replaces the player's crossfade path: each clip is sampled at the current time and combined as sum(w_i * s_i) / sum(w_i) (rotations normalized). n = 0 restores the previous behavior. Same-kind clips assumed. |
+
+Full signatures (`engine/api.blood`; the SPEC tables abbreviate):
+
+```text
+bs_anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32
+bs_anim_clip_remove(mut w: World, idx: i32) -> i32
+bs_anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_count(w: World) -> u32
+bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32
+bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32
+bs_anim_play(mut w: World, clip: i32, loop_on: u32) -> i32
+bs_anim_stop(mut w: World, player: i32) -> i32
+bs_anim_pause(mut w: World, player: i32, paused: u32) -> i32
+bs_anim_set_time(mut w: World, player: i32, t: f32) -> i32
+bs_anim_set_speed(mut w: World, player: i32, speed: f32) -> i32
+bs_anim_set_loop(mut w: World, player: i32, loop_on: u32) -> i32
+bs_anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32) -> i32
+bs_anim_update(mut w: World, dt: f32) -> i32
+bs_anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_player_count(w: World) -> u32
+bs_anim_revision(w: World) -> u32
+```
+
+Capacities: 64 clips (`MAX_CLIPS`), 16384 keys in total (`MAX_KEYS`), 64 players (`MAX_PLAYERS`).
+
+## Skinning (M4)
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_skin_add(mut w, mesh: i32, joint_count: u32) -> i32` | skin number | One skin per mesh. joint_count is 1-64. |
+| `bs_skin_set_joint(mut w, skin, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32` | 0 | parent is the in-skin joint number (-1 = root), entity is the joint's entity, ibm is the 16-word inverse bind matrix (column-major). |
+| `bs_skin_info / joint_read / count / remove` | — | joint_read is 18 words (parent, entity, ibm16). |
+| `bs_skin_palette(w, skin, mut out: [f32]) -> i32` | 0 | Returns jointWorld × inverseBind as count×16 words. The host uploads it as an RGBA32F texture (4 texels per joint). |
+| `bs_mesh_set_skin_attrs(mut w, mesh, joints: [u16], weights: [f32]) -> i32` | 0 | Per vertex: joints u16×4 + weights f32×4, kept in a separate pool so `Vtx` stays 64 bytes. |
+| `bs_mesh_skin_read / bs_mesh_skin` | — | Attribute read-back and the mesh's skin number (-1 if none). |
+| `bs_skin_revision(w) -> u32` | revision | Bumped by skin / joint / attribute changes. |
+
+`bs_skin_info` returns 4 words (used, joint_count, joint_off, mesh). Capacities: 32 skins (`MAX_SKINS`), 256 joints in total (`MAX_JOINTS`, 64 per skin).
+
+Full signatures (`engine/api.blood`):
+
+```text
+bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32
+bs_skin_set_joint(mut w: World, skin: i32, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32
+bs_skin_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32
+bs_skin_palette(w: World, skin: i32, mut out: [f32]) -> i32
+bs_skin_remove(mut w: World, skin: i32) -> i32
+bs_skin_count(w: World) -> u32
+bs_skin_revision(w: World) -> u32
+bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [f32]) -> i32
+bs_mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32
+bs_mesh_skin(w: World, mesh: i32) -> i32
+```
+
+## Morph targets (M4)
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_morph_add(mut w, mesh: i32, vcount: u32, deltas: [f32]) -> i32` | target number | deltas are additive (pos3, normal3) × vcount. Up to 8 per mesh, 128 total, pool of 65536 vertices. |
+| `bs_morph_info / read / count` | — | info is 4 words (used, mesh, vcount, delta_off). |
+| `bs_mesh_morph_count / bs_mesh_morph_target` | count / number | The mesh's morph-set reference (instance word 23). |
+| `bs_entity_set_morph_weights / bs_entity_morph_weights` | 0 / — | 8 f32 per entity (clamped to 0..1). |
+| `bs_morph_revision(w) -> u32` | revision | Bumped by morph / weight changes. |
+
+`bs_morph_read` writes vcount×6 words (pos3 + normal3 deltas). `bs_entity_morph_weights` returns 8 words. Animation kind-1 clips are sampled into these weights by `bs_anim_update`.
+
+Full signatures (`engine/api.blood`):
+
+```text
+bs_morph_add(mut w: World, mesh: i32, vcount: u32, deltas: [f32]) -> i32
+bs_morph_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_read(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_count(w: World) -> u32
+bs_mesh_morph_count(w: World, mesh: i32) -> i32
+bs_mesh_morph_target(w: World, mesh: i32, i: u32) -> i32
+bs_entity_set_morph_weights(mut w: World, ent: i32, weights: [f32]) -> i32
+bs_entity_morph_weights(w: World, ent: i32, mut out: [f32]) -> i32
+bs_morph_revision(w: World) -> u32
+```
+
+## Related pages
+
+- [glTF 2.0 Import](/reference/asset-formats/gltf/) — importing animations / skins / morphs
+- [Entity and Light](/reference/abi/entity-and-light/) — local TRS and hierarchy
+- [Frame Packet](/reference/abi/frame-packet/) — instance words 21/23 (skin and morph references)
+- [Mesh and Material](/reference/abi/mesh-and-material/) — the 64-byte vertex layout

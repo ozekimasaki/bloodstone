@@ -1,0 +1,259 @@
+---
+title: Frame Packet
+description: The FRAME 6 packet written by bs_build_frame — header 128 words, section table, light 24 / material 64 / instance 32 / shadow 128 words, batch descriptors, per-instance extras, indirect draw commands, and the 64-byte vertex layout.
+source: SPEC.md#6.4.9 / SPEC.md#6.5 / SPEC.md#6.6
+sidebar:
+  order: 7
+---
+
+All words are 32-bit `f32`; integers are stored as exactly representable values. The current packet version is **6** (`FRAME_VERSION`). Sections sit at fixed offsets. The maximum word count is `FRAME_MAX_WORDS` = **409600**.
+
+{/* SPEC §6.5 still describes version 5 with 32-word materials, instance offset 9088, and 24-word shadows at word 41856 in 2 slots (pre-M9 text). Current values are FRAME_VERSION = 6, FRAME_MATERIAL_WORDS = 64, FRAME_INSTANCE_OFFSET = 17280, FRAME_SHADOW_OFFSET = 50048 with 128 words and 4 slots (engine/world.blood, engine/frame.blood). The tables below follow the current engine. */}
+
+## Frame generation
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_frame_max_words() -> u32` | 409600 | Maximum word count of the frame packet (in `f32` units, `FRAME_MAX_WORDS`). |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | words written | Writes the §6.5 packet. `width` or `height` of 0 gives `BS_ERR_RANGE`; an `out` shorter than 409600 words gives `BS_ERR_BUFFER_TOO_SMALL`. `clip_zero_to_one` is 0 for WebGL2 and 1 for the Metal and OpenGL 3.3 hosts. The return value is `17280 + 32 * instance_count`. |
+
+## Section layout
+
+| Section | Start word | Words per entry | Max entries |
+| --- | --- | --- | --- |
+| header | 0 | 128 | 1 |
+| lights | 128 (`FRAME_LIGHT_OFFSET`) | 24 | 32 |
+| materials | 896 (`FRAME_MATERIAL_OFFSET`) | 64 | 256 |
+| instances | 17280 (`FRAME_INSTANCE_OFFSET`) | 32 | 1024 |
+| shadows | 50048 (`FRAME_SHADOW_OFFSET`) | 128 | 4 |
+| batch descriptors | 50560 (`FRAME_BATCH_OFFSET`) | 5 | 64 |
+| per-instance extras | 50896 (`FRAME_IEXTRA_OFFSET`) | 1 | 16384 |
+| sprites | 67280 (`FRAME_SPRITE_OFFSET`) | 10 | 1024 |
+| points | 77520 (`FRAME_POINT_OFFSET`) | 5 | 4096 |
+| lines | 98000 (`FRAME_LINE_OFFSET`) | 4 | 8192 |
+| batch matrices | 131072 (`FRAME_BATCH_MATRIX_OFFSET`, tail) | 16 | 16384 |
+| render targets | 130768 (`FRAME_RT_OFFSET`) | 8 | 4 |
+| post | 130800 (`FRAME_POST_OFFSET`) | 8 | 8 |
+| camera→RT | 130864 (`FRAME_CAMTARGET_OFFSET`) | 2 | 8 |
+| LightProbe SH9 | 130880 (`FRAME_PROBE_OFFSET`) | 28 | 1 |
+| indirect draw command | 393216 (`FRAME_DRAWCMD_OFFSET`) | 8 | 64 |
+
+- Every build initializes the 128 header words (0..127) to 0 and writes only the words listed below. Unused slots inside a section are not written.
+- The host reads each section via the offset and count in the section table (96..127). A section with count 0 is treated as absent.
+
+## Header (words 0..127)
+
+| Word | Content |
+| --- | --- |
+| 0 | packet version (6) |
+| 1 | instance_count (opaque + transmissive + transparent total) |
+| 2 | light_count (emitted after filtering by the camera layer) |
+| 3 | shadow_count (0-4) |
+| 4 | width |
+| 5 | height |
+| 6 | time (shader animation time) |
+| 7 | view_mode (0-3) |
+| 8..10 | camera_pos xyz (eye of the active camera) |
+| 11..13 | ambient_sky r, g, b |
+| 14..16 | ambient_ground r, g, b |
+| 17 | ambient_intensity |
+| 18..20 | fog_color r, g, b (linear) |
+| 21 | fog_density |
+| 22 | fog_near |
+| 23 | fog_far |
+| 24 | reserved, 0 |
+| 25 | bg_mode (0 procedural, 1 solid color, 2 environment cube) |
+| 26..28 | bg_color r, g, b (linear) |
+| 29..31 | reserved, 0 |
+| 32..47 | view_proj (16 words, column-major; view-projection of the active camera) |
+| 48..79 | reserved, 0 |
+| 80 | opaque_count (opaque instance count) |
+| 81 | transparent_count (transparent instance count) |
+| 82 | shadow_count (mirror) |
+| 83 | exposure (1) |
+| 84 | env_map: active environment slot + 1 (0 = none) |
+| 85 | fog_mode (0-2) |
+| 86 | bg_mode (mirror) |
+| 87..90 | shadow cache hash (two FNV-1a streams packed 16 bits each across 4 words; camera excluded) |
+| 91 | hdr flag (1 if any render target is not RGBA8) |
+| 92 | transmission_count (instances with transmission greater than 0) |
+| 93..95 | reserved, 0 |
+| 96..127 | section table (16 offset/count pairs; table below) |
+
+{/* SPEC §6.5.1 says word 3 is "shadow_count (0-2)" and words 87..95 are reserved. Currently there are 4 shadow slots, words 87..90 hold the shadow cache hash (M9), word 91 the HDR flag (M7), and word 92 the transmission instance count (M10b). engine/frame.blood. */}
+
+Section table:
+
+| Words | Content |
+| --- | --- |
+| 96 / 97 | lights: offset 128, count light_count |
+| 98 / 99 | materials: offset 896, count `mat_count` (≤ 256) |
+| 100 / 101 | instances: offset 17280, count instance_count |
+| 102 / 103 | shadows: offset 50048, count shadow_count |
+| 104 / 105 | batch descriptors: offset 50560, count batch count |
+| 106 / 107 | batch matrices: offset 131072 (tail), count total instances (cap 16384) |
+| 108 / 109 | sprites: offset 67280, count |
+| 110 / 111 | points: offset 77520, count (user points followed by particles) |
+| 112 / 113 | lines: offset 98000, count of vertices |
+| 114 / 115 | render targets: offset 130768, count |
+| 116 / 117 | post: offset 130800, count of steps |
+| 118 / 119 | camera→RT: offset 130864, count 8 |
+| 120 / 121 | LightProbe SH9: offset 130880, count 28 when the probe is active (0 when inactive; M11) |
+| 122 / 123 | per-instance extras: offset 50896, count of batch instances (1 word each, for the LOD / cull-visible / layer pack; currently 1.0 for visible instances, 0 for unused) |
+| 124 / 125 | indirect draw command: offset 393216, count batch count (8 words × 64; filled per batch, unused slots zero) |
+| 126 / 127 | reserved, 0 |
+
+{/* The SPEC §6.5.1 section table lists instance offset 9088 and shadow offset 41856, and marks extras (122/123) and drawcmd (124/125) "reserved-zero at ABI 17". The current engine fills extras with the visibility flag 1.0 (I34) and fills drawcmd per batch (I35). Offsets 50896 / 393216 / 131072 are the current values. */}
+
+`view_proj` is the §10.1 matrix convention. Orbit / perspective cameras use `perspective_rh_no` (`clip_zero_to_one == 0`) or `perspective_rh_zo` (`1`); orthographic cameras use `orthographic_rh_zo/no(-half_w, half_w, -half_h, half_h, near, far)` with `half_h = ortho_h * 0.5` and `half_w = half_h * aspect`. The aspect is `width / height`.
+
+## Lights (24 words each, from word 128)
+
+Active lights are listed in slot order, and only those with `(light_layer & camera layer mask) != 0` are emitted, up to 32 (a light layer of 0 is treated as `LAYER_ALL`). Intensity is the current value after pulse.
+
+| Relative word | Content |
+| --- | --- |
+| 0 | kind (0 directional, 1 point, 2 spot, 3 hemisphere) |
+| 1 | shadow flag (1 for lights that got a shadow slot, else 0) |
+| 2 | layer (the mask that matched) |
+| 3..5 | point / spot: position xyz. directional / hemisphere: 0. |
+| 6..8 | directional: unit direction toward the light. spot: aim direction (unit). hemisphere: ground color r, g, b. point: 0. |
+| 9..11 | color r, g, b (hemisphere: sky color) |
+| 12 | intensity (current value after pulse) |
+| 13 | range (point / spot; 0 otherwise) |
+| 14 | innerCos (spot; 0 otherwise) |
+| 15 | outerCos (spot; 0 otherwise) |
+| 16 | shadow slot number (0-3). -1 for lights casting no shadow. |
+| 17..23 | reserved, 0 |
+
+## Materials (64 words each, from word 896)
+
+`mat_count` (up to 256) entries in material-number order. The content is the same (normalized) 64-word material spec as [Mesh and Material](/reference/abi/mesh-and-material/).
+
+| Relative word | Content |
+| --- | --- |
+| 0..14 | kind / base_color / metallic / roughness / emissive / emissiveStrength / params |
+| 15 | flags |
+| 16..20 | map texture ids (albedo, metalRough, normal, occlusion, emissive) |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform |
+| 28..31 | UV rotation matrix R00, R01, R10, R11 |
+| 32..63 | physical-property words (clearcoat / sheen / iridescence / anisotropy / ior / specular / dispersion / transmission; see [.bmat](/reference/asset-formats/bmat/)) |
+
+{/* SPEC §6.5.3 says "32 words each" with words 28..31 reserved. The current spec is 64 words (M10a). */}
+
+## Instances (32 words each, from word 17280)
+
+Up to 1024 entities that are active, `visible != 0`, `has_mesh != 0`, and `(entity_layer & camera layer mask) != 0`. Groups are excluded. The order is: opaque first (no BLEND flag and transmission 0) in original entity-ascending order, then transmissive (transmission > 0, no BLEND) in original order, then transparent (BLEND flag) sorted by view depth `dot(pos - eye, forward)` descending (ties by entity ascending). Header words 80 / 81 / 92 carry the three counts.
+
+| Relative word | Content |
+| --- | --- |
+| 0..15 | model (16 words, column-major). Product of local matrices from the root down. |
+| 16 | material number |
+| 17 | mesh number |
+| 18 | layer (entity layer mask) |
+| 19 | cast_shadow (0/1) |
+| 20 | shadow_mesh (mesh used by the shadow pass; for LOD, the top level) |
+| 21 | skin + 1 (0 for unskinned) |
+| 22 | entity number (source of morph weights) |
+| 23 | morph mesh + 1 (morph-set reference; 0 for none) |
+| 24..27 | reserved, write 1.0. |
+| 28..31 | reserved, 0 |
+
+{/* SPEC §6.5.4 uses offset 9088 and a two-way opaque→transparent split. The current offset is 17280 with a three-way opaque→transmissive→transparent split (M10b). */}
+
+## Shadows (128 words each, from word 50048)
+
+In emission order, up to 4 slots (`MAX_SHADOWS`) are assigned to lights with the `cast_shadow` flag whose kind is directional (0), point (1), or spot (2). The slot number is reflected in light relative word 16 and the header shadow_count. Directional and spot use a single 2048² face; point uses a 6-face 1024² 2D-array atlas (faces +X, -X, +Y, -Y, +Z, -Z in order, 90° each).
+
+| Relative word | Content |
+| --- | --- |
+| 0 | emitting light number (0-based index within the light section) |
+| 1 | texel_x (`SHADOW_TEXEL` = 1/2048) |
+| 2 | texel_y (same) |
+| 3 | normal_bias (0.02 m) |
+| 4 | depth_bias (0.0015, on a [0, 1] depth basis) |
+| 5 | shadow type (0 single-face directional/spot, 1 point cube, 2 CSM, 3 VSM) |
+| 6 | face count (1; point 6; CSM 4; VSM 1) |
+| 7 | reserved, 0 |
+| 8..23 | face 0 shadow_view_proj (16 words, column-major) |
+| 24..103 | faces 1..5 shadow_view_proj (5×16 words; point only) |
+| 104..106 | point-light position x, y, z (point only). CSM: cascade far splits 0..2 |
+| 107 | point-light range (point only). CSM: cascade far split 3 |
+| 108..127 | reserved, 0 |
+
+{/* SPEC §6.5.5 describes the 2-slot era of "24 words each, from word 41856". Currently it is 128 words at 50048 in 4 slots, with type words 5/6 and the face arrays for point cube (M9a), CSM (M9b), and VSM (M9c). engine/frame.blood. */}
+
+Shadow matrix construction:
+
+- Directional: `d` is the unit direction toward the light. Focus (0, 0.5, 0); light position `focus + d * 30`; target is the focus. Up is (0, 0, 1) when `|d.x| < 0.0001` and `|d.z| < 0.0001`, else (0, 1, 0). The product of `look_at_rh(light_pos, focus, up)` and `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)`.
+- Spot: position `p`, aim `d` (zero falls back to (0, -1, 0)), target `p + d * 10`. Up is (0, 0, 1) when `|d.y| > 0.999`, else (0, 1, 0). Range is clamped to at least 0.2, the outer cosine to [0.001, 1], `fov = 2 * acos(outer)`, and the product of `perspective_rh_zo/no(fov, 1.0, 0.1, range)` with `look_at_rh(p, target, up)`.
+- Point: position `p`, range clamped to at least 0.2. For each of the 6 faces with direction `fd` and up `fu` (+X:(0,-1,0), -X:(0,-1,0), +Y:(0,0,1), -Y:(0,0,-1), +Z:(0,-1,0), -Z:(0,-1,0)), the product of `perspective_rh_zo/no(π/2, 1.0, 0.1, range)` and `look_at_rh(p, p + fd, fu)`. The fragment shader picks the face by the major axis of `world_pos - p`.
+- CSM (directional with `cascades` ≥ 4): each of the 4 near/far splits fits the bounding sphere of its frustum segment (center `eye + forward * (nc+fc)/2`, radius = max corner distance). Ortho half-size = radius, light position `center + d * 2*radius`, far `4*radius`. The 4 cascade VPs occupy faces 0..3 and the far splits land in words 104..107. Because camera movement changes the VPs, the shadow hash is invalidated by camera movement only while CSM is active.
+- VSM (directional/spot with the `vsm` flag): the shadow pass draws window-space depth moments (z, z²) into an RG16F color target and applies a separable 9-tap Gaussian blur. The fragment shader applies the Chebyshev variance clamp (`p_max = variance / (variance + (z - m1)²)`, light-bleeding reduction `clamp((p_max - 0.3) / 0.7, 0, 1)`).
+
+Per `clip_zero_to_one`: 0 selects the `no` variants (-1..1 depth), 1 selects `zo` (0..1).
+
+Shadow cache: the core hashes the shadow-pass inputs (shadow VPs / texels / casters / batches / the revisions) with two FNV-1a streams into header words 87..90, 16 bits each (camera excluded). A host whose 4 words match the previous frame skips the shadow pass and reuses the previous depth texture.
+
+## Batch descriptors, extras, indirect draw commands
+
+A batch descriptor is 5 words (mesh, material, count, matrix_off, cast). The matrices are 16 words × count laid out contiguously in the batch matrix section (offset 131072, tail). The host issues one draw per instancer (`drawElementsInstanced` / `drawIndexedPrimitives:instanceCount:` / `glDrawElementsInstanced`).
+
+| Relative word | Content |
+| --- | --- |
+| 0 | mesh number |
+| 1 | material number |
+| 2 | count (visible instances after cull) |
+| 3 | matrix_off (word offset within the batch matrix section ÷ 16) |
+| 4 | cast (shadow casting 0/1) |
+
+Per-instance extras (offset 50896, 1 word per instance) exist for the LOD / cull-visible / layer pack. Currently visible instances get 1.0 and unused slots get 0.
+
+Indirect draw commands (offset 393216, 8 words × up to 64 batches):
+
+| Relative word | Content |
+| --- | --- |
+| 0 | index_count (mesh index count) |
+| 1 | instance_count (visible instance count) |
+| 2 | first_index (mesh index offset) |
+| 3 | base_vertex (mesh vertex offset) |
+| 4 | matrix_off (instance offset within the batch matrix section) |
+| 5 | mesh number |
+| 6 | material number |
+| 7 | cast (shadow casting 0/1) |
+
+{/* The 5-word batch descriptor is also in SPEC §6.4.12. The extras / drawcmd word layouts and their filling are in engine/frame.blood (I34 / I35). Metal / WebGPU consume them natively; GL reads the count and emulates. */}
+
+## Word layouts of the M3 sections
+
+- Sprites (10 words): pos xyz, size, rot, color rgba (4 words), tex.
+- Points (5 words): pos xyz, size, color (f32 bitcast of a packed RGBA8 u32). User points are followed by particles (size and alpha decayed by the lifetime ratio).
+- Lines (4 words): pos xyz, color (f32 bitcast of a packed RGBA8 u32).
+- Render targets (8 words): used, width, height, samples, format, depth, reserved 0 × 2.
+- Post (8 words): kind, mode, 6 param words.
+- Camera→RT (2 words × 8 slots): rt + 1 (-1 = the default framebuffer becomes 0), reserved 0.
+- LightProbe SH9 (28 words): the active flag 1.0 plus 27 SH9 coefficient words (written only when the probe is active).
+
+## Vertex layout
+
+Each vertex in the `vout` of `bs_mesh_read` is 64 bytes: 16 little-endian `f32`.
+
+| Bytes | Content |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z (normalized) |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w (w is the mirror sign ±1; generated deterministically from the UVs) |
+| 48..63 | color r, g, b, a (linear; default 1,1,1,1) |
+
+Indices are little-endian `u32`. Primitive-generation meshes always fill tangent and color. glTF import uses TANGENT / COLOR_0 when present and generates them otherwise.
+
+## Related pages
+
+- [C ABI Overview](/reference/abi/) — the offset / cap words of bs_abi_info
+- [Instancing, Sprites, Particles, Post](/reference/abi/instancing-sprites-particles-post/) — the batch and cull API
+- [Texture and Environment](/reference/abi/texture-and-environment/) — LightProbe SH9
+- [Rendering](/guides/rendering/) — the host draw passes

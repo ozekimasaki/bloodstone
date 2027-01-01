@@ -1,0 +1,45 @@
+---
+title: Error Handling and Boundaries
+description: ABI boundary validation rules, error-code semantics, guarantees on failed loads, trap handling, and the mapping from error codes to UI messages.
+source: SPEC.md#16
+sidebar:
+  order: 6
+---
+
+Every host input is validated at the ABI boundary and bad input returns an error code. The process never crashes, and the `World` stays consistent even when a load fails. The code list is in the [C ABI Overview](/reference/abi/).
+
+## Boundary validation rules
+
+- Every index argument is checked against the current count or slot count of its array. Out of range is `BS_ERR_RANGE`. Reading an inactive entity succeeds with zero-filled output.
+- Camera arguments: an out-of-range index or NaN is `BS_ERR_RANGE`. `bs_camera_set_transform` returns `BS_ERR_STATE` for orbit cameras and `BS_ERR_RANGE` for `near <= 0`, `far <= near`, `fov <= 0.01`, `fov >= 3.14159`, `ortho_h <= 0.001`, and clamps position and target to ±1e6. `bs_camera_set_ortho` returns `BS_ERR_STATE` for non-orthographic cameras and `BS_ERR_RANGE` for `height <= 0.001`, `near <= 0`, `far <= near`, NaN. In picking / raycast, NaN or a direction squared-length below 1e-12 is `BS_ERR_RANGE`.
+- Names are UTF-8 up to `MAX_NAME_BYTES` (64) bytes. `bs_entity_set_name` rejects longer input with `BS_ERR_RANGE`; scene load and glTF import truncate at a 64-byte boundary.
+- Hierarchy: `bs_entity_set_parent` rejects self-parenting, cycles, ancestor chains over 64, and parenting to a child with an active body (`BS_ERR_STATE`), plus inactive or out-of-range parents (`BS_ERR_RANGE`). `bs_entity_set_body` returns `BS_ERR_STATE` for an entity with a parent and `BS_ERR_BUFFER_TOO_SMALL` for input shorter than the required 16 words.
+- Lights: adding beyond the per-kind caps (directional 4, point 8, spot 8, hemisphere 2, total 22) is `BS_ERR_CAPACITY`; `range <= 0` or an out-of-range cone angle is `BS_ERR_RANGE`. `bs_light_set` excludes the target slot itself from the cap arithmetic.
+- A slice shorter than the spec requires is `BS_ERR_BUFFER_TOO_SMALL`. `bs_raycast` returns `BS_ERR_BUFFER_TOO_SMALL` when the output is below 2 words (one hit).
+- `bs_scene_load` and `bs_gltf_import` preserve the original scene on failure — `bs_scene_load` by two-pass validation, `bs_gltf_import` by rolling back the additions. `bs_scene_load` input is capped at `MAX_SCENE_BYTES` (8 MiB), exceeded gives `BS_ERR_CAPACITY`. `bs_scene_save` returns `BS_ERR_CAPACITY` when the output buffer is 8 MiB or larger. `bs_scene_load` accepts versions 1-12; others give `BS_ERR_VERSION`, and a `format` mismatch gives `BS_ERR_FORMAT`.
+- If physics produces a non-finite result, the body's velocity is zeroed, its position and orientation revert to the last valid values, and it sleeps. No NaN is left in the `World`.
+- In frame generation, a `width` or `height` of 0 is `BS_ERR_RANGE`, and an out shorter than `bs_frame_max_words()` (409600 words) is `BS_ERR_BUFFER_TOO_SMALL`. The frame packet is version 6.
+- Hosts catch traps around Blood calls, abort the current operation, and notify. When state is uncertain they recover via `bs_demo_build` or `bs_scene_load`.
+
+{/* SPEC §16's "bs_scene_load accepts version 1, 2, or absent" is pre-M1 text. The current engine/scene.blood accepts 1-12 and a missing version key is BS_ERR_FORMAT. The "131072 words" and "version 2" figures are pre-M1 frame values; currently FRAME_MAX_WORDS = 409600 and FRAME_VERSION = 6 (engine/world.blood). */}
+
+## UI messages
+
+Error codes map to UI messages, using the same English strings in the web `errorMessage` and in `bs_error_message` for Metal and OpenGL:
+
+| Code | UI message |
+| --- | --- |
+| `BS_ERR_FORMAT` | `Invalid file format.` |
+| `BS_ERR_VERSION` | `Unsupported version.` |
+| `BS_ERR_CAPACITY` | `Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).` |
+| `BS_ERR_RANGE` | `Value or index is out of range.` |
+| `BS_ERR_BUFFER_TOO_SMALL` | `Output buffer is too small.` |
+| `BS_ERR_UNSUPPORTED` | `Unsupported feature.` |
+| `BS_ERR_STATE` | `Cannot perform this action in the current state.` |
+| Other | `Unknown error (code <N>).` (`Unknown error.` when the code is unknown) |
+
+## Related pages
+
+- [C ABI Overview](/reference/abi/) — error codes and calling conventions
+- [.bscene Scene Format](/reference/asset-formats/bscene/) — load validation and rollback
+- [glTF 2.0 Import](/reference/asset-formats/gltf/) — import error mapping

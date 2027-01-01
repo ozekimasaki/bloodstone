@@ -1,0 +1,68 @@
+---
+title: Texture and Environment
+description: Texture creation, upload, mips and samplers; environment cube with background and fog; the deterministic BRDF LUT; and the M11 LightProbe SH9 ambient.
+source: SPEC.md#6.4.10 / SPEC.md#6.4.11
+sidebar:
+  order: 8
+---
+
+2D textures (material maps) together with the environment cube, background, fog, BRDF LUT, and LightProbe.
+
+## Textures
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_texture_revision(w: World) -> u32` | revision | Bumped by texture registration, upload, and removal. Used for host GPU sync and as a shadow-cache key component. |
+| `bs_texture_count(w: World) -> u32` | count | Number of in-use slots. |
+| `bs_texture_create(mut w: World, width: u32, height: u32, srgb: u32) -> i32` | id | Allocates all mip levels in a free slot (1-63). `BS_ERR_CAPACITY` when full, `BS_ERR_RANGE` for bad dimensions. |
+| `bs_texture_upload(mut w: World, idx: i32, level: u32, pixels: [u8]) -> i32` | 0 | Uploading level 0 regenerates all mips. A level above 0 updates that level only. |
+| `bs_texture_remove(mut w: World, idx: i32) -> i32` | 0 | Frees the slot. |
+| `bs_texture_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 words: used, width, height, mips, srgb, arena offset, base bytes, total bytes. |
+| `bs_texture_read(w: World, idx: i32, level: u32, mut out: [u8]) -> i32` | 0 | Writes the RGBA8 of the requested mip. |
+
+- Mips are generated deterministically by the engine (box filter; sRGB maps are averaged in linear space and converted back). Hosts never generate mips on the GPU and upload every level.
+- sRGB maps (albedo / emissive) upload as `SRGB8_ALPHA8` on the GPU (`RGBA8Unorm_sRGB` on Metal); data maps (metalRough / normal / occlusion) plus the environment cube and BRDF LUT upload as linear `RGBA8`.
+
+Samplers (SPEC §6.4.19, the target of glTF `samplers`):
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror, mag 0=nearest 1=linear, min 0..5 (nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear). |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 words (wrap_s, wrap_t, mag, min). |
+
+## Environment, fog, BRDF
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_env_revision(w: World) -> u32` | revision | Bumped by changes to the environment cube, active slot, background, and fog. |
+| `bs_env_set_cube(mut w: World, slot: u32, faces: [u8], srgb: u32) -> i32` | 0 | Sets the 6 faces (+X, -X, +Y, -Y, +Z, -Z order, 64×64 RGBA8 each) and generates prefiltered mips 1..6. |
+| `bs_env_set_equirect(mut w: World, slot: u32, width: u32, height: u32, pixels: [u8], srgb: u32) -> i32` | 0 | Converts an equirectangular image to the 6 cube faces and sets it. |
+| `bs_env_clear(mut w: World, slot: u32) -> i32` | 0 | Frees the slot; deactivates it if it was active. |
+| `bs_env_set_active(mut w: World, idx: i32) -> i32` | 0 | From -1 (none) to 1. Only used slots may be selected. |
+| `bs_env_set_background(mut w: World, mode: u32, r: f32, g: f32, b: f32) -> i32` | 0 | 0 procedural sky, 1 solid color (linear), 2 environment cube. |
+| `bs_env_info(w: World, slot: u32, mut out: [f32]) -> i32` | 0 | 8 words: used, size, levels, active, bg_mode, bg r, g, b. |
+| `bs_env_read(w: World, slot: u32, face: u32, level: u32, mut out: [u8]) -> i32` | 0 | Writes the RGBA8 (linear) of the requested face and mip. |
+| `bs_brdf_lut(mut w: World, mut out: [u8]) -> i32` | 0 | Deterministically generates and writes the 64×64 RGBA8 GGX split-sum LUT (R=scale, G=bias). |
+| `bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32` | 0 | 0 none, 1 linear, 2 exp2. Color is linear; density [0,64]; near/far [0,100000]. |
+
+There are 2 environment slots (`ENV_SLOTS`), the cube size is 64×64 (`ENV_SIZE`), and there are 7 mip levels (`ENV_LEVELS`; base plus prefiltered 1..6).
+
+## LightProbe (M11)
+
+An ambient probe of SH9 (spherical harmonics, 9 coefficients × RGB = 27 words). Enable it with `bs_lightprobe_set`; it is emitted into the frame packet's LightProbe section (offset 130880, 28 words = active flag 1.0 + 27 SH9 words).
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_lightprobe_set(mut w: World, sh: [f32]) -> i32` | 0 | Sets the 27 SH9 coefficient words and activates the probe. Fewer than 27 words is `BS_ERR_BUFFER_TOO_SMALL`; non-finite values are `BS_ERR_RANGE`. |
+| `bs_lightprobe_read(w: World, mut out: [f32]) -> i32` | 0 | Writes the 27 SH9 coefficient words. Fewer than 27 words is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_lightprobe_clear(mut w: World) -> i32` | 0 | Zeros the coefficients and deactivates the probe. |
+| `bs_lightprobe_active(w: World) -> u32` | 0/1 | 1 while the probe is active. |
+
+{/* The LightProbe API is not yet in the SPEC §6.4.11 table (added at M11, ABI 14; engine/env.blood, api.blood). Frame emission is in engine/frame.blood (section table words 120/121 get offset 130880, count 28 only while the probe is active). */}
+
+## Related pages
+
+- [glTF 2.0 Import](/reference/asset-formats/gltf/) — KTX2 / Basis transcoding and samplers
+- [Mesh and Material](/reference/abi/mesh-and-material/) — map texture ids
+- [Frame Packet](/reference/abi/frame-packet/) — header words for environment, fog, LightProbe
+- [Rendering](/guides/rendering/) — IBL and sky drawing

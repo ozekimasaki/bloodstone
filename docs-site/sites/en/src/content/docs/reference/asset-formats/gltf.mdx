@@ -1,0 +1,89 @@
+---
+title: glTF 2.0 Import
+description: Import scope and implementation decisions for GLB / glTF, the full glTF 2.0 path (external buffers / sparse / normalized / samplers / cameras / lights extension), and the host decoders (meshopt / Draco / KTX2 / Basis).
+source: SPEC.md#13.3 / SPEC.md#6.4.19
+sidebar:
+  order: 5
+---
+
+glTF 2.0 import is read-only. There are two paths: the base GLB import (`bs_gltf_import`) and the full `bs_gltf_import_ext` (`.gltf` JSON / external buffers / data URIs / compression extensions). Compressed geometry and textures are decoded by host-side decoders and handed to the engine.
+
+## Supported glTF 2.0 scope (base GLB)
+
+Per SPEC §13.3:
+
+- Container: GLB only. The header carries the magic `glTF`, version 2, and total length; chunks are JSON (`0x4E4F534A`) and BIN (`0x004E4942`). The JSON chunk comes first. Unknown chunks are skipped.
+- Buffers: `buffers` may only reference buffer 0 backed by the BIN chunk. Buffers with a `uri` or multiple buffers give `BS_ERR_UNSUPPORTED`.
+- Buffer views: `byteOffset`, `byteLength`, `byteStride` (tight packing when absent). The range must fit inside the BIN chunk.
+- Accessors: `componentType` FLOAT (5126), UNSIGNED_BYTE (5121), UNSIGNED_SHORT (5123), UNSIGNED_INT (5125). `type` SCALAR, VEC2, VEC3. `byteOffset` is honored; accessors with `normalized` true give `BS_ERR_UNSUPPORTED`. Sparse accessors give `BS_ERR_UNSUPPORTED`.
+- Primitives: `mode` absent or 4 (TRIANGLES) only; anything else is `BS_ERR_UNSUPPORTED`. `attributes.POSITION` is required. `NORMAL`, `TEXCOORD_0`, `indices`, `material` are optional. Other attributes are ignored.
+- Indices: type UNSIGNED_BYTE, UNSIGNED_SHORT, or UNSIGNED_INT. Values must be below the vertex count. Without an index buffer, indices are generated 0..n-1. The index count must be a multiple of 3, as must the vertex count when unindexed.
+- Normals: normalized when provided. For zero vectors or missing data, area-weighted vertex normals are computed from the primitive's triangles; remaining zeros become (0,1,0).
+- Materials: `pbrMetallicRoughness.baseColorFactor` (default [1,1,1,1]), `metallicFactor` (default 1), `roughnessFactor` (default 1), `emissiveFactor` (default [0,0,0]), `extensions.KHR_materials_emissive_strength.emissiveStrength` (default 1). The material name comes from `name`, else `Material N`. Primitives without a material share one `glTF Default` material created at first need.
+- Nodes: depth-first from `scenes[scene].nodes` (`scene` defaults to 0). Children follow the `children` array order. A `matrix` is a 16-element column-major matrix; otherwise the upper transform is computed from `translation`, `rotation` (xyzw), `scale`. Matrices are decomposed to TRS; a negative determinant is represented as a negative X scale (mirror).
+- Entities: the node parent-child relation is kept as the entity hierarchy. Transforms are the node's local TRS relative to its parent (`translation` / `rotation` / `scale`, or the decomposed `matrix`). A normal mesh node carries a mesh; Group nodes carry no mesh and bundle children. No bodies are created.
+- Names and return value: entity names are the node name (else `Node N`, N 0-based); mesh names are `node name:primitive index`. Both are truncated at a UTF-8 boundary beyond 64 bytes (`MAX_NAME_BYTES`). `bs_gltf_import` returns the number of added entities (Groups and primitives combined).
+- Capacity: required amounts are computed before adding; a shortfall in vertices, indices, meshes, materials, or entities returns `BS_ERR_CAPACITY`. On failure, added entities, meshes, materials, vertices, and indices are all rolled back.
+- Limits: JSON nesting 64 levels, node depth 64, vertices per mesh capped at `MAX_VERTICES`. A missing BIN chunk is treated as an empty buffer.
+
+{/* §13.3 is the base GLB import text from M1. "Image textures and texture wiring are ignored" was replaced at M2 by `bs_gltf_import_tex` / `bs_gltf_image_info` / `bs_gltf_image_read` importing embedded PNG / JPEG (bufferView / data URI); TANGENT / COLOR_0 also import since M2. sparse / normalized / external buffers arrived with M5's `bs_gltf_import_ext` (below). */}
+
+## Implementation decisions
+
+Per SPEC §13.3.1:
+
+- Error mapping: broken GLB, invalid references, index or vertex counts not divisible by 3, and inconsistencies other than `mode` give `BS_ERR_FORMAT`. A GLB version other than 2 gives `BS_ERR_VERSION`. Buffers with `uri`, multiple buffers, `bufferView.buffer` other than 0, `normalized: true`, sparse, non-triangle `mode`, unsupported `componentType` or `type`, and references with no `buffers` at all give `BS_ERR_UNSUPPORTED`. Table caps and engine capacities give `BS_ERR_CAPACITY`. NaN or infinities in vertex / normal binary data give `BS_ERR_RANGE`.
+- Table caps: bufferView 256, accessor 512, mesh 64, node 256, primitives per mesh 64; exceeding them gives `BS_ERR_CAPACITY`.
+- The GLB total length must match the file length; chunks must not cross the boundary. The first chunk is JSON, and a duplicate JSON chunk is `BS_ERR_FORMAT`. The BIN chunk is optional. Whitespace after the JSON object is tolerated.
+- Node depth counts roots as 0. Revisiting a node and cycles give `BS_ERR_FORMAT`. Specifying both `matrix` and TRS is `BS_ERR_FORMAT`. `scene` defaults to 0.
+- An accessor without `bufferView` reads as zeros. `byteStride` is 4..252 and at least the element size; it is honored for index accessors too. The span computed from `byteOffset` and `count` must fit the `bufferView` (`count == 0` checks `byteOffset <= byteLength`).
+- Attribute validation: POSITION and NORMAL are VEC3, TEXCOORD_0 is VEC2. Indices are SCALAR and not FLOAT. Vertex count is at least 1. Without indices the vertex count must be divisible by 3. An index count of 0 is allowed (divisible by 3). Index values are below the vertex count.
+- Default-name numbering N is 0-based (`Node N`, `Material N`, primitive index). Material and node names decode up to 256 bytes and truncate to 64 at a UTF-8 boundary. `glTF Default` reuses an existing material of the same name.
+- Node entity mapping:
+  - A node with a mesh whose primitive count is 1: the node itself becomes the mesh entity, parented to the parent node's entity via `entity_set_parent`. Local TRS from the node, name from the node, `visible` and `castShadow` true. Mesh name `node name:0`.
+  - A node without a mesh: a Group entity (`entity_add_group`, `visible` 1, `castShadow` 0) is created with the node's local TRS, and child node entities attach under it.
+  - A node with 2 or more primitives: a Group entity with the node's local TRS, then one child mesh entity per primitive at identity TRS under the Group. Child names are `node name:primitive index`, and mesh names match.
+  - Root node entities have no parent.
+- Materials import once at first use per glTF material number; unused materials are not added. Named material specs are normalized through `mat_prepare`.
+- Primitive validation and counting (pass A) run before application, and material JSON is validated in pass A as well. Application (pass C) happens after the engine-capacity check, rolling back to a snapshot on failure.
+- Top-level sections are order-independent in the JSON. All keys are first scanned to record each array's position and count, then parsed in dependency order: buffers → bufferViews → accessors → meshes → nodes → scenes. Duplicate keys per section give `BS_ERR_FORMAT`. The `scene` value is read during the scan.
+
+## Full glTF 2.0 (M5)
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_gltf_import_ext(mut w, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32` | added entities | Accepts both `.glb` and `.gltf` (JSON only). External-uri buffers are copied from the host-supplied `ext` table (in buffer-index order); `data:` uri buffers are base64-decoded by the engine. Exceeding `MAX_GLTF_DATA_BYTES` in total gives `BS_ERR_CAPACITY`. |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror, mag 0=nearest 1=linear, min 0..5 (nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear). |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 words (wrap_s, wrap_t, mag, min). |
+
+- Accessors: sparse (indices / values bufferViews and componentTypes), normalized (5120/5121/5122/5123 divided by 127/255/32767/65535), and signed 5120/5122.
+- Samplers: `samplers` magFilter / minFilter / wrapS / wrapT map to the codes above, applied to the engine at texture creation; hosts apply them to GPU sampling state.
+- `KHR_texture_transform`: offset / scale go into material spec words 24..27. The rotation arrived at M8 (Wave 17) as a core-computed UV rotation matrix (spec words 28..31).
+- `KHR_lights_punctual`: directional / point / spot map to engine lights (position and direction from the node's world matrix, spot cone angles converted to cosines, unspecified range 100).
+- `cameras`: perspective / orthographic are added to the camera pool (yfov / znear / zfar / ymag×2). The active camera is not changed.
+- `EXT_meshopt_compression`: the host decoder (`native/meshopt_decode/`, vendored meshoptimizer MIT) decodes and passes data through `bs_gltf_decoded_view`. Web uses `dist/meshopt_decode.wasm`, native a linked object. ATTRIBUTES (none/oct/quaternion/exp) and INDICES are supported. Without a decoder it is `BS_ERR_UNSUPPORTED`.
+- glTF `rotation` channels: quaternion tracks (clip kind 2, slerp under LINEAR).
+- Animations: glTF animations / skins / morphs import (M4). CUBICSPLINE channels import as Hermite tracks (M8, Wave 18).
+- Physical material extensions: `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` map into words 32..56 of the 64-word spec (M10a; see [.bmat](/reference/asset-formats/bmat/)).
+
+{/* SPEC §6.4.19's "unsupported: KHR_draco_mesh_compression / KHR_texture_basisu / CUBICSPLINE / KHR_texture_transform rotation / kinematic bodies" is the M5-time text. Draco arrived at M8a, KTX2/Basis at M8b (Wave 20), CUBICSPLINE at M8 (Wave 18), and texture-transform rotation at M8 (Wave 17). glTF import still creates no bodies (animation-driven kinematic bodies are an engine-side feature from Wave 19). */}
+
+## Host decoders (meshopt / Draco / KTX2 / Basis)
+
+Compressed data is decoded on the host side before reaching the engine. Without a decoder, importing the extension returns `BS_ERR_UNSUPPORTED`.
+
+| Extension | Decoder | Engine-side API | Notes |
+| --- | --- | --- | --- |
+| `EXT_meshopt_compression` | `native/meshopt_decode/` (vendored meshoptimizer MIT); Web uses `dist/meshopt_decode.wasm` | `bs_gltf_meshopt_count` / `bs_gltf_meshopt_info` / `bs_gltf_decoded_view` | ATTRIBUTES (none/oct/quaternion/exp) and INDICES. The decoded-view arena is 4 MiB (M6, Wave 14) |
+| `KHR_draco_mesh_compression` | `native/draco_decode/` (vendored Draco, `bsd_decode_mesh`); Web uses `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a. The Web host rewrites the glTF to uncompressed accessors after decoding; native remaps accessors inside the engine |
+| `KHR_texture_basisu` (KTX2) | `native/basis_decode/` (basis_universal v1_50_0 transcoder) + `native/zstd/` (decode-only zstd); exports `bsk_transcode_rgba8` / `bsk_level_count` | image mime 2 (`image/ktx2`), `texture_create` / `texture_upload` | M8b (Wave 20). ETC1S / UASTC (incl. Zstd supercompression) transcode to RGBA8. Web uses `basis_decode.js`, native `gltf_images.c`. The wasm output is byte-identical to native |
+
+## Future loaders
+
+FBX (ufbx) / USD (LightUSD) loaders are planned for M16 (see the [Roadmap](/project/roadmap/)). OBJ+MTL / STL / PLY shipped at M5 (`bs_obj_import` / `bs_stl_import` / `bs_ply_import`, SPEC §6.4.20).
+
+## Related pages
+
+- [Asset Formats Overview](/reference/asset-formats/) — the JSON foundation
+- [.bmat material format](/reference/asset-formats/bmat/) — physical material extension mapping
+- [Error Handling and Boundaries](/reference/error-handling/) — rollback on failed imports
