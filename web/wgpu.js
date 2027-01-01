@@ -551,12 +551,12 @@ export class Renderer {
         compute: { module: cullModule, entryPoint: 'cs_cull' },
       });
       this.cullParamBuf = buf('cull-params', CULL_PARAMS_WORDS * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-      this.cullResultBuf = buf('cull-result', CULL_RESULT_WORDS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      this.cullResultBuf = buf('cull-result', CULL_RESULT_WORDS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
       this.cullStagingBuf = buf('cull-staging', CULL_RESULT_WORDS * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
       this._cullParamBuf8 = new ArrayBuffer(CULL_PARAMS_WORDS * 4);
       this._cullParamF32 = new Float32Array(this._cullParamBuf8);
       this._cullParamU32 = new Uint32Array(this._cullParamBuf8);
-      this._cullZero = new Uint32Array(65);
+      this._cullZero = new Uint8Array(65 * 4);
       this.cullBindGroup = device.createBindGroup({
         label: 'cull',
         layout: this.cullPipeline.getBindGroupLayout(0),
@@ -1923,7 +1923,8 @@ export class Renderer {
       return;
     }
     const staging = this.cullStagingBuf;
-    staging.mapAsync(['read']).then(() => {
+    // mapAsync takes a GPUFlagsConstant, not a usage-dictionary array
+    staging.mapAsync(GPUMapMode.READ).then(() => {
       const gpu = new Uint32Array(staging.getMappedRange().slice(0));
       staging.unmap();
       const gpuTotal = gpu[C + 64];
