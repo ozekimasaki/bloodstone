@@ -1,12 +1,12 @@
 ---
 title: ロードマップ
-description: 実装済みマイルストーン（M1〜M12）、既知の制約、将来計画（M13 WebGPU / M14 アニメーション深度 / M15 大規模インスタンシング / M16 FBX・USD ローダー）、Three.js との機能ギャップ。
+description: 実装済みマイルストーン（M1〜M16・以降の各ウェーブ）、既知の制約、残っている作業（アニメのレイヤー合成 / indirect 描画消費 / ローダーの breadth）、Three.js との機能ギャップ。
 source: SPEC.ja.md#20
 sidebar:
   order: 1
 ---
 
-現在のエンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです（その後も W36 の WebGPU ホスト、W37 のパリティゲート、A35 のアニメ状態機械、A36 のアニメイベント通知 / ルートモーション、M16 の FBX / USD ホストローダーが実装済み）。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
+現在のエンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです（その後も W36 の WebGPU ホスト、W37 のパリティゲート、A35 のアニメ状態機械、A36 のアニメイベント通知 / ルートモーション、M16 の FBX / USD ホストローダーが実装済み）。このページは SPEC §20（既知の制約と将来拡張）と残っている作業をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
 
 ## 実装済みマイルストーン
 
@@ -53,16 +53,16 @@ SPEC §20 の記述（現行値で更新）:
 
 {/* SPEC §20 の World サイズ「31694392 バイト（ABI 15）」は旧値。現行は 33569576 バイト（ABI 18、engine/world.blood / tests/abi.test.mjs）。SPEC §20 の「インスタンシング 1024」系の記述と README の Three.js 対比表「1024 = 1 ドロー」は ABI 17 で MAX_BATCH_INSTANCES = 16384 に更新済み。 */}
 
-## 今後の計画（M13〜M16）
+## M13〜M16 の状態と残作業
 
 | マイルストーン | 内容 | 状態 |
 | --- | --- | --- |
 | M13 | WebGPU バックエンド（4 番目のホスト `web/wgpu.js`。バイト単位のゲートは WebGL2 / Metal / OpenGL 3.3 のまま） | 実装済み（W36）。全シーンパリティゲート（W37）も実装済み |
-| M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 一部実装済み（A35 実装済み: 状態機械 / 1D ブレンドツリー / クリップマスク、ABI 18。A36 も同 ABI のまま通知イベント / ルートモーション / glTF マッピング完成まで実装済みで、A37 のパリティ・ドキュメント反映も完了。レイヤー合成は未着手） |
+| M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 一部実装済み（A35 実装済み: 状態機械 / 1D ブレンドツリー / クリップマスク、ABI 18。A36 も同 ABI のまま通知イベント / ルートモーション / glTF マッピング完成まで実装済みで、A37 のパリティ・ドキュメント反映も完了。レイヤー合成 / IK / リターゲティングは未着手） |
 | M15 | 大規模インスタンシング: 16k インスタンス + CPU cull + indirect draw | 一部実装済み（下記） |
-| M16 | FBX（ufbx）/ USD ローダー | 実装済み（L2: ufbx wasm による FBX のジオメトリ / 階層 / マテリアル / テクスチャ / スキン / アニメーション。L3: pure-JS リーダーによる USD の `.usdc` crate + `.usda`。クロス形式ピクセルパリティゲート）。残る breadth: USDZ、USD のコンポジションアーク（references / subLayers / payloads / variants）、FBX のブレンドシェイプ / ライト / カメラ / 拘束 |
+| M16 | FBX（ufbx）/ USD ローダー | 実装済み（L2: ufbx wasm による FBX のジオメトリ / 階層 / マテリアル / テクスチャ / スキン / アニメーション。L3: pure-JS リーダーによる USD の `.usdc` crate + `.usda`。クロス形式ピクセルパリティゲート）。残る breadth: USDZ、USD のコンポジションアーク（references / subLayers / payloads / variants）、UsdSkel スキニング、FBX のブレンドシェイプ / ライト / カメラ / 拘束 |
 
-M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。I37 で WebGPU 側に cull のコンピュートミラー（`&cullgpu=1`）が乗り、ヘッドレス（`tests/m17_cull.test.mjs`）では語単位、ブラウザでは CPU cull とバイト単位で一致を検証済み。cull 自体はエンジン側で、残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）とさらなるスケールアウト。
+M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。I37 で WebGPU 側に cull のコンピュートミラー（`&cullgpu=1`）が乗り、ヘッドレス（`tests/m17_cull.test.mjs`）では語単位、ブラウザでは CPU cull とバイト単位で一致を検証済み。cull 自体はエンジン側で、残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）と 64k スケールの go/no-go 判断。
 
 その他の将来拡張（SPEC §20）: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。
 
@@ -72,10 +72,10 @@ M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_
 
 | 機能 | Bloodstone の現状 | Three.js | 計画 |
 | --- | --- | --- | --- |
-| WebGPU バックエンド | 対応（`?backend=webgpu`・W36。WebGL2 に対して画素単位で実測） | 対応（WebGPURenderer） | M13 |
-| アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）、加算ブレンド / ブレンドスタックは ABI 17、ステートマシン / 1D ブレンドツリー / クリップマスクは A35（ABI 18）、通知イベント / ルートモーション / glTF scale・morph-8 マッピングは A36 で実装済み。レイヤー合成とルートモーションの適用ヘルパーは未対応 | AnimationMixer + アドオン | M14（残: レイヤー合成、ルートモーション適用） |
+| WebGPU バックエンド | 対応（`?backend=webgpu`・W36。WebGL2 に対して画素単位で実測） | 対応（WebGPURenderer） | 完了 |
+| アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）、加算ブレンド / ブレンドスタックは ABI 17、ステートマシン / 1D ブレンドツリー / クリップマスクは A35（ABI 18）、通知イベント / ルートモーション / glTF scale・morph-8 マッピングは A36 で実装済み。レイヤー合成とルートモーションの適用ヘルパーは未対応 | AnimationMixer + アドオン | M14（残: レイヤー合成、ルートモーション適用、IK / リターゲティング） |
 | ローダーの breadth | glTF 2.0（Draco / meshopt / KTX2 / Basis 含む）/ OBJ+MTL / STL / PLY / **FBX** / **USD（.usdc / .usda）** が実装済み（M16、ホスト側ローダー）。USDZ と USD のコンポジションアークは未対応 | FBXLoader / USDZLoader 等 | M16 完了。USDZ / アークは残り |
-| インスタンシング規模 | 16384 インスタンス = 1 ドロー（ABI 17、旧 1024）+ CPU frustum cull。indirect 消費は一部 | InstancedMesh / BatchedMesh | M15 |
+| インスタンシング規模 | 16384 インスタンス = 1 ドロー（ABI 17、旧 1024）+ CPU frustum cull。indirect 消費は一部 | InstancedMesh / BatchedMesh | M15（残り: indirect 消費、64k go/no-go） |
 | エコシステム / ドキュメント | 整備中（このドキュメントサイトを含む） | 成熟 | 継続 |
 
 ギャップではない相違点（Bloodstone が既に持つもの）: コア内蔵の決定論的剛体物理（ブロードフェーズ + CCD）、LightProbe SH9（Three.js の LightProbe は SH3）、WebGL2 / Metal / OpenGL 3.3 での同一フレーム（画素パリティ検証）、固定容量 / コアに GC なし。PBR 5 マップ、物理マテリアル（clearcoat / transmission / dispersion / iridescence / anisotropy）、IBL、ポスト（AgX / Neutral / SSAO / DOF / Bloom / FXAA / ビネット）、GPU スキニング、モーフ（メッシュあたり 8）は Three.js と同等に対応済みです。
