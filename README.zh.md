@@ -2,10 +2,10 @@
 
 [English](README.md) | [日本語](README.ja.md) | **中文**
 
-![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
+![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / WEBGPU / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
 使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和四个渲染后端：浏览器内的 WebGL2 与 WebGPU、macOS Metal、以及适用于 Linux（X11 和 Wayland）和 Windows 的 OpenGL 3.3。
-支持带哈希网格宽相和连续碰撞检测（CCD）的刚体物理、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、带场景槽位的编辑器 UI 和原生查看器。
+支持带哈希网格宽相和连续碰撞检测（CCD）的刚体物理、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、宿主侧 FBX / USD 导入、动画状态机（事件通知 / 根运动）与确定性视锥剔除、带场景槽位的编辑器 UI 和原生查看器。
 
 - 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 247 个 `bs_*` C ABI 函数对外提供（ABI 版本 18、帧数据包 version 6、场景格式 version 13、材质格式 version 4）。
 - 固定容量，不做动态分配：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽（每类上限为方向光 4、点光源 8、聚光灯 8、半球光 2）、4 个阴影槽（方向/聚光 2048²、点光 6 面 1024² 立方体、CSM/VSM）、名称 64 字节。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
@@ -359,12 +359,13 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | Alpha mask / blend 与深度排序 | 支持 | 支持 |
 | IBL / 天空盒 / 雾 | 支持 | 支持（IBL 需 PMREMGenerator） |
 | LightProbe SH9 环境光（替换半球光，3 主机一致） | 支持（M11） | 支持（LightProbe 仅 SH3）|
-| 实例化（1024 = 1 draw，含阴影） | 支持 | 支持（InstancedMesh） |
+| 实例化（16384 = 1 draw，含阴影）+ 确定性 CPU 视锥剔除 | 支持（ABI 17） | 支持（InstancedMesh / BatchedMesh） |
 | 相机距离 LOD | 支持 | 支持（LOD） |
 | 精灵 / 点 / 线 | 支持 | 支持 |
 | 确定性固定步长 CPU 粒子 | 支持 | 无内置（插件） |
 | 后处理（ACES / AgX / Neutral 色调映射 / SSAO / DOF / Bloom / FXAA / 暗角）/ RT | 支持（M11） | 支持（examples/jsm） |
 | 动画剪辑 / 混合器 / crossfade | 支持 | 支持（AnimationMixer） |
+| 动画深度：状态机 / 一维混合树 / 逐剪辑遮罩 / 事件通知 / 根运动 | 支持（A35 / A36，ABI 18） | 部分（Mixer + 附加组件） |
 | GPU 蒙皮（关节调色板，含阴影） | 支持 | 支持 |
 | 形态目标（每网格 8 个） | 支持 | 支持 |
 | glTF 2.0 导入（含 KHR_lights_punctual / 相机 / texture transform） | 支持 | 支持（GLTFLoader） |
@@ -378,13 +379,14 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | 带图层的三角形射线 / 拾取 | 支持 | 支持（Raycaster） |
 | 指针锁定 + WASD 飞行 / orbit / pan / zoom | 支持 | 支持（PointerLockControls / OrbitControls） |
 | 固定容量 / 核心无 GC | 支持 | 不支持 |
+| WebGPU 宿主（第 4 后端，`?backend=webgpu`；与 WebGL2 按像素实测一致） | 支持（W36 / W37） | 支持（WebGPURenderer） |
 | WebGL2 / Metal / OpenGL 3.3 同帧 | 支持 | 不支持（仅 WebGL / WebGPU） |
 
 ## 已知限制
 
 - 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、4 个阴影槽）。超出即报错。
 - 编辑器: 变换 gizmo（移动 / 旋转 / 缩放、轴约束拖拽）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、128 步快照）、六种欧拉序、采样器编辑。
-- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）、EXT_meshopt_compression、CUBICSPLINE 动画、texture transform 的 rotation、动画驱动运动学刚体、KTX2/Basis 压缩（宿主转码为 RGBA8）已支持。Draco 网格压缩（宿主解码器＋引擎访问器重映射，3 宿主一致）已支持（M8a）。点光源立方体阴影（6 面 2D-array 图集、4 个阴影槽、跨宿主一致的主轴面选择）已支持（M9a）。级联阴影贴图（相机视锥拟合 4 级联＋边界混合）已支持（M9b）。方差阴影贴图（RG16F 矩＋可分离模糊＋方差钳制）已支持（M9c）。M16 已支持 FBX（将 ufbx 编译为无导入依赖的 wasm 的宿主解码器）与 USD（纯 JS 的 `.usdc` crate 0.4-0.8 + `.usda` 读取器）。两者均为桥接到 glTF 导入 ABI 的宿主侧加载器，并带跨格式像素一致性门禁；引擎 ABI 不变（USDZ、USD 合成弧、FBX blend shape / 灯光 / 相机 / 约束不支持）。
+- 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（16384 实例 = 1 draw + 确定性 CPU 视锥剔除）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）、EXT_meshopt_compression、CUBICSPLINE 动画、texture transform 的 rotation、动画驱动运动学刚体、KTX2/Basis 压缩（宿主转码为 RGBA8）已支持。Draco 网格压缩（宿主解码器＋引擎访问器重映射，3 宿主一致）已支持（M8a）。点光源立方体阴影（6 面 2D-array 图集、4 个阴影槽、跨宿主一致的主轴面选择）已支持（M9a）。级联阴影贴图（相机视锥拟合 4 级联＋边界混合）已支持（M9b）。方差阴影贴图（RG16F 矩＋可分离模糊＋方差钳制）已支持（M9c）。M16 已支持 FBX（将 ufbx 编译为无导入依赖的 wasm 的宿主解码器）与 USD（纯 JS 的 `.usdc` crate 0.4-0.8 + `.usda` 读取器）。两者均为桥接到 glTF 导入 ABI 的宿主侧加载器，并带跨格式像素一致性门禁；引擎 ABI 不变（USDZ、USD 合成弧、FBX blend shape / 灯光 / 相机 / 约束不支持）。
 - 每帧最多渲染 4 张阴影贴图（4 个槽，按确定规则选出）：方向/聚光单张 2048²、点光 6 面 1024² 立方体图集、级联阴影贴图（CSM，4 级视锥拟合＋边界混合）与方差阴影贴图（VSM）。半球光不投射阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入和 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽）编辑变换。旋转可选六种欧拉序（XYZ / XZY / YXZ / YZX / ZXY / ZYX），内部为四元数。
@@ -395,6 +397,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 
 ## 文档
 
+- [文档站点](https://ozekimasaki.github.io/bloodstone/) —— 由 SPEC 生成的说明文档（日本語 / English / 简体中文）
 - [docs/PRD.md](docs/PRD.md) — 需求、非功能需求、成功指标与验收条件（英文）
 - [docs/SPEC.md](docs/SPEC.md) — ABI、物理、渲染、着色器、资源格式、UI、验证、性能测试的规范（英文）
 - [docs/PRD.ja.md](docs/PRD.ja.md) — PRD 日文原版

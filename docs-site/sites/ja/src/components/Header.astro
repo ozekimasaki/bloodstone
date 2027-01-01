@@ -59,6 +59,17 @@ const showSections = sections.length >= 2;
 const homeHref = withBase("/", import.meta.env.BASE_URL);
 const resolveSectionHref = (href: string): string =>
   withBase(href, import.meta.env.BASE_URL);
+
+// The three site shells share identical URL shapes under /bloodstone/<locale>/,
+// so every page has a one-to-one counterpart under the other two bases.
+const LOCALE_CODES = ["en", "ja", "zh"];
+const currentLocale =
+  LOCALE_CODES.find((l) => Astro.url.pathname.startsWith(`/bloodstone/${l}/`)) ?? "";
+const localePath = currentLocale
+  ? Astro.url.pathname.slice(`/bloodstone/${currentLocale}`.length) || "/"
+  : "/";
+const LANG_ARIA = { en: "Language", ja: "言語", zh: "语言" };
+const LANG_NAMES = { en: "English", ja: "日本語", zh: "简体中文" };
 ---
 
 <header class="sticky top-0 z-30 border-b border-border bg-card/80 backdrop-blur-lg">
@@ -110,6 +121,27 @@ const resolveSectionHref = (href: string): string =>
         >
           <Icon name="ph:github-logo" class="w-4 h-4" />
         </LinkButton>
+      )}
+      {currentLocale && (
+        <nav aria-label={LANG_ARIA[currentLocale]} class="flex items-center gap-0.5">
+          {LOCALE_CODES.map((l) => (
+            <a
+              href={`/bloodstone/${l}${localePath}`}
+              lang={l}
+              hreflang={l}
+              title={LANG_NAMES[l]}
+              aria-current={l === currentLocale ? "page" : undefined}
+              class:list={[
+                "px-1.5 py-1 rounded-md text-[0.75rem] leading-4 font-medium no-underline transition-colors shrink-0",
+                l === currentLocale
+                  ? "text-foreground bg-accent"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
+              ]}
+            >
+              {l.toUpperCase()}
+            </a>
+          ))}
+        </nav>
       )}
       <ThemeToggle />
       {showSidebar && (

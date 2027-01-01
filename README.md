@@ -2,10 +2,10 @@
 
 **English** | [日本語](README.ja.md) | [中文](README.zh.md)
 
-![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
+![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / WEBGPU / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and four rendering backends: WebGL2 and WebGPU in the browser, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
-It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI with saved scene slots, and native viewers.
+It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, host-side FBX / USD import, animation state machines with notify events and root motion, deterministic frustum culling, an editor UI with saved scene slots, and native viewers.
 
 - The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 247 `bs_*` C ABI functions (ABI version 18, frame packet version 6, scene format version 13, material format version 4).
 - Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 4 shadow slots (directional/spot 2048², point 6-face 1024² cube atlas), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
@@ -361,12 +361,13 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Alpha mask / blend with depth sorting | Yes | Yes |
 | IBL, skybox, fog | Yes | Yes (PMREMGenerator for IBL) |
 | LightProbe SH9 ambient (probe replaces hemi, 3-host parity) | Yes (M11) | Yes (LightProbe, SH3 only)|
-| Instancing (1024 instances = 1 draw, shadows included) | Yes | Yes (InstancedMesh) |
+| Instancing (16384 instances = 1 draw, shadows included) + deterministic CPU frustum cull | Yes (ABI 17) | Yes (InstancedMesh / BatchedMesh) |
 | LOD by camera distance | Yes | Yes (LOD) |
 | Sprites / points / lines | Yes | Yes |
 | Deterministic fixed-step CPU particles | Yes | No built-in (addons) |
 | Post-processing (ACES / AgX / Neutral tonemap, SSAO, DOF, bloom, FXAA, vignette), render targets | Yes (M11) | Yes (examples/jsm) |
 | Animation clips, mixer, crossfade | Yes | Yes (AnimationMixer) |
+| Animation depth: state machines, 1D blend trees, clip masks, notify events, root motion | Yes (A35 / A36, ABI 18) | Partial (mixer + addons) |
 | GPU skinning with joint palette, shadows included | Yes | Yes |
 | Morph targets (8 per mesh) | Yes | Yes |
 | glTF 2.0 import incl. KHR_lights_punctual, cameras, texture transform | Yes | Yes (GLTFLoader) |
@@ -380,12 +381,13 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Triangle raycast / picking with layers | Yes | Yes (Raycaster) |
 | Pointer-lock + WASD fly, orbit / pan / zoom | Yes | Yes (PointerLockControls / OrbitControls) |
 | Fixed capacities, no GC in the engine core | Yes | No |
+| WebGPU host (4th backend, `?backend=webgpu`, pixel parity against WebGL2) | Yes (W36 / W37) | Yes (WebGPURenderer) |
 | Identical frames on WebGL2, Metal and OpenGL 3.3 | Yes | No (WebGL / WebGPU only) |
 
 ## Known limitations
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 4 shadow slots). Exceeding it is an error.
-- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp), EXT_meshopt_compression, CUBICSPLINE animation, texture-transform rotation, animation-driven kinematic bodies, and KTX2/Basis compression (host transcoder to RGBA8) are supported. Draco mesh compression (host decoder + engine accessor remap, 3-host parity) is supported (M8a). Point-light cube shadows (6-face 2D-array atlas, 4 shadow slots, major-axis face selection identical across hosts) are supported (M9a). Cascaded shadow maps (4 camera-frustum-fit cascades with boundary blending) are supported (M9b). Variance shadow maps (RG16F moments + separable blur + variance clamp) are supported (M9c). FBX (vendored ufbx compiled to an import-free wasm) and USD (pure-JS `.usdc` crate 0.4-0.8 + `.usda` reader) import at M16 as host-side loaders bridged into the glTF import ABI with a cross-format pixel-parity gate — no engine ABI change (USDZ, USD composition arcs, and FBX blend shapes / lights / cameras / constraints are unsupported).
+- Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (16384 instances = 1 draw with deterministic CPU frustum cull), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp), EXT_meshopt_compression, CUBICSPLINE animation, texture-transform rotation, animation-driven kinematic bodies, and KTX2/Basis compression (host transcoder to RGBA8) are supported. Draco mesh compression (host decoder + engine accessor remap, 3-host parity) is supported (M8a). Point-light cube shadows (6-face 2D-array atlas, 4 shadow slots, major-axis face selection identical across hosts) are supported (M9a). Cascaded shadow maps (4 camera-frustum-fit cascades with boundary blending) are supported (M9b). Variance shadow maps (RG16F moments + separable blur + variance clamp) are supported (M9c). FBX (vendored ufbx compiled to an import-free wasm) and USD (pure-JS `.usdc` crate 0.4-0.8 + `.usda` reader) import at M16 as host-side loaders bridged into the glTF import ABI with a cross-format pixel-parity gate — no engine ABI change (USDZ, USD composition arcs, and FBX blend shapes / lights / cameras / constraints are unsupported).
 - Up to 4 shadow maps are rendered per frame (4 slots, chosen deterministically): directional/spot single 2048², point-light 6-face 1024² cube atlas, cascaded shadow maps (CSM, 4 camera-frustum-fit cascades with boundary blending) and variance shadow maps (VSM). Hemisphere lights cast no shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and with a 3D gizmo (translate / rotate / scale, axis-constrained drag). Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX); internally quaternion.
@@ -396,6 +398,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 
 ## Documentation
 
+- [Documentation site](https://ozekimasaki.github.io/bloodstone/) — reference docs generated from docs/SPEC.md (English / 日本語 / 简体中文)
 - [docs/PRD.md](docs/PRD.md) — requirements, non-functional requirements, success metrics, and acceptance criteria (English)
 - [docs/SPEC.md](docs/SPEC.md) — ABI, physics, rendering, shaders, asset formats, UI, verification, and performance specification (English)
 - [docs/PRD.ja.md](docs/PRD.ja.md) — PRD Japanese original

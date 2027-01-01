@@ -2,10 +2,10 @@
 
 [English](README.md) | **日本語** | [中文](README.zh.md)
 
-![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
+![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / WEBGPU / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
 [Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / WebGPU / macOS Metal / Linux（X11・Wayland）・Windows OpenGL 3.3 の 4 つのバックエンド。
-ハッシュグリッドのブロードフェーズと連続衝突検出（CCD）を備えた剛体物理、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、シーンタブ付きのエディタ UI、ネイティブビューアを含む。
+ハッシュグリッドのブロードフェーズと連続衝突検出（CCD）を備えた剛体物理、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、ホスト側の FBX / USD インポート、アニメ状態機械（イベント通知 / ルートモーション）と決定的な視錐台カリング、シーンタブ付きのエディタ UI、ネイティブビューアを含む。
 
 - コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、247 個の `bs_*` C ABI で公開する（ABI バージョン 18、フレームパケット version 6、シーン形式 version 13、マテリアル形式 version 4）。
 - 動的確保を行わない固定容量: エンティティ 1024、物理ボディ 128、メッシュ 128、マテリアル 256、カメラ 8、ライトスロット 32（種類別の上限は方向 4・点 8・スポット 8・半球 2）、影スロット 4（方向/スポット 2048²、点 6 面 1024² キューブ、CSM/VSM）、名前 64 バイト。`engine/` に `Vec<`、`HashMap`、`unsafe` は使わない。
@@ -359,12 +359,13 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | アルファマスク / ブレンドと深度ソート | 対応 | 対応 |
 | IBL / スカイボックス / フォグ | 対応 | 対応（IBL は PMREMGenerator） |
 | LightProbe SH9 アンビエント（hemi を置換、3 ホスト一致） | 対応（M11） | 対応（LightProbe は SH3） |
-| インスタンシング（1024 = 1 ドロー、影含む） | 対応 | 対応（InstancedMesh） |
+| インスタンシング（16384 = 1 ドロー、影含む）+ 決定的な CPU 視錐台カリング | 対応（ABI 17） | 対応（InstancedMesh / BatchedMesh） |
 | カメラ距離 LOD | 対応 | 対応（LOD） |
 | スプライト / ポイント / ライン | 対応 | 対応 |
 | 決定論的固定ステップ CPU パーティクル | 対応 | 本体なし（アドオン） |
 | ポスト（ACES / AgX / Neutral トーンマップ / SSAO / DOF / Bloom / FXAA / ビネット）/ RT | 対応（M11） | 対応（examples/jsm） |
 | アニメーションクリップ / ミキサー / crossfade | 対応 | 対応（AnimationMixer） |
+| アニメの深さ: 状態機械 / 1D ブレンドツリー / クリップマスク / イベント通知 / ルートモーション | 対応（A35 / A36、ABI 18） | 部分的（Mixer + アドオン） |
 | GPU スキニング（ジョイントパレット、影含む） | 対応 | 対応 |
 | モーフターゲット（メッシュあたり 8） | 対応 | 対応 |
 | glTF 2.0 取込（KHR_lights_punctual / カメラ / texture transform 含む） | 対応 | 対応（GLTFLoader） |
@@ -378,13 +379,14 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | レイヤー付き三角形レイキャスト / ピック | 対応 | 対応（Raycaster） |
 | ポインターロック + WASD フライ / orbit / pan / zoom | 対応 | 対応（PointerLockControls / OrbitControls） |
 | 固定容量 / コアに GC なし | 対応 | 非対応 |
+| WebGPU ホスト（第 4 バックエンド、`?backend=webgpu`。WebGL2 に対し画素一致を実測） | 対応（W36 / W37） | 対応（WebGPURenderer） |
 | WebGL2 / Metal / OpenGL 3.3 で同一フレーム | 対応 | 非対応（WebGL / WebGPU のみ） |
 
 ## 既知の制約
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 4）。超過はエラーになる。
 - エディタ: ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、快照 128）、オイラー 6 次数、サンプラー編集。
-- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。ポイントライト cube シャドウ（6-face 2D-array アトラス、影4スロット、ホスト共通の major-axis face 選択）に対応（M9a）。カスケードシャドウマップ（カメラフラスタム fit 4 カスケード＋境界ブレンド）に対応（M9b）。VSM（RG16F モーメント＋分離可能 blur＋variance clamp）に対応（M9c）。M16 で FBX（ufbx を import 無しの wasm にビルドしたホストデコーダ）と USD（pure-JS の `.usdc` crate 0.4-0.8 + `.usda` リーダ）に対応。どちらも glTF 取り込み ABI へブリッジするホスト側ローダーで、クロスフォーマットの画素パリティゲートを備え、エンジン ABI は不変（USDZ / USD コンポジションアーク / FBX の blend shape・ライト・カメラ・コンストレイントは未対応）。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（16384 インスタンス = 1 ドロー + 決定的な CPU 視錐台カリング）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。ポイントライト cube シャドウ（6-face 2D-array アトラス、影4スロット、ホスト共通の major-axis face 選択）に対応（M9a）。カスケードシャドウマップ（カメラフラスタム fit 4 カスケード＋境界ブレンド）に対応（M9b）。VSM（RG16F モーメント＋分離可能 blur＋variance clamp）に対応（M9c）。M16 で FBX（ufbx を import 無しの wasm にビルドしたホストデコーダ）と USD（pure-JS の `.usdc` crate 0.4-0.8 + `.usda` リーダ）に対応。どちらも glTF 取り込み ABI へブリッジするホスト側ローダーで、クロスフォーマットの画素パリティゲートを備え、エンジン ABI は不変（USDZ / USD コンポジションアーク / FBX の blend shape・ライト・カメラ・コンストレイントは未対応）。
 - 1 フレームに描く影マップは最大 4 枚（4 スロット、決定的に選択）: 方向・スポットは単一 2048²、点光源は 6-face 1024² cube アトラス、カスケードシャドウマップ（CSM、カメラフラスタム fit 4 カスケード＋境界ブレンド）、バリアンスシャドウマップ（VSM）。半球ライトは影を落とさない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）でトランスフォームを編集する。回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX）を選択可能で、内部はクォータニオン。
@@ -395,6 +397,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 ## ドキュメント
 
+- [ドキュメントサイト](https://ozekimasaki.github.io/bloodstone/) — SPEC から生成した解説（日本語 / English / 简体中文）
 - [docs/PRD.md](docs/PRD.md) — 要件、非機能要件、成功指標と受け入れ条件（英語）
 - [docs/SPEC.md](docs/SPEC.md) — ABI、物理、レンダリング、シェーダー、アセット形式、UI、検証、性能計測の仕様（英語）
 - [docs/PRD.ja.md](docs/PRD.ja.md) — PRD 日本語原版
