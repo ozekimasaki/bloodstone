@@ -662,12 +662,12 @@ export class CrateFile {
       const isInt = kind === 'i' || kind === 'i2';
       if (isInt || (kind === 'f' || kind === 'd' || kind === 'h')) {
         if (isInt) {
+          const per = rep.type === 22 ? 2 : rep.type === 26 ? 3 : rep.type === 30 ? 4 : 1;
           const out = kind === 'i2'
-            ? (rep.type === 22 ? new Int32Array(n * 2) : new Int32Array(n * (rep.type === 26 ? 3 : 4)))
+            ? new Int32Array(n * per)
             : new Int32Array(n);
-          off = this._readCompressedInts(off, n, out);
+          off = this._readCompressedInts(off, kind === 'i2' ? n * per : n, out);
           if (kind === 'i2') {
-            const per = rep.type === 22 ? 2 : rep.type === 26 ? 3 : 4;
             const v = [];
             for (let i = 0; i < n; i++) v.push(Array.from(out.subarray(i * per, i * per + per)));
             return { t: name, arr: true, v };
@@ -679,11 +679,13 @@ export class CrateFile {
         const scalarName = kind === 'f' ? 'float' : kind === 'd' ? 'double' : 'half';
         const elems = ELEMS[rep.type] || 1;
         if (code === 0x69 /* 'i' */) {
-          const ints = new Int32Array(n);
-          off = this._readCompressedInts(off, n, ints);
+          // Component counts are coded: n * elems integer components.
+          const ints = new Int32Array(n * elems);
+          off = this._readCompressedInts(off, n * elems, ints);
           const v = [];
-          for (let i = 0; i < n; i++) v.push(ints[i]);
-          void scalarName; void elems;
+          if (elems === 1) for (let i = 0; i < n; i++) v.push(ints[i]);
+          else for (let i = 0; i < n; i++) v.push(Array.from(ints.subarray(i * elems, i * elems + elems)));
+          void scalarName;
           return { t: name, arr: true, v };
         } else if (code === 0x74 /* 't' */) {
           const lutN = dv.getUint32(off, true); off += 4;
@@ -692,9 +694,16 @@ export class CrateFile {
             lut[i] = this._readScalarAt(off, scalarName);
             off += td[1] / elems;
           }
-          const idx = new Uint32Array(n);
-          off = this._readCompressedInts(off, n, idx);
-          return { t: name, arr: true, v: idx.map((k) => lut[k] ?? 0) };
+          const idx = new Uint32Array(n * elems);
+          off = this._readCompressedInts(off, n * elems, idx);
+          const v = [];
+          if (elems === 1) for (let i = 0; i < n; i++) v.push(lut[idx[i]] ?? 0);
+          else for (let i = 0; i < n; i++) {
+            const c = [];
+            for (let k = 0; k < elems; k++) c.push(lut[idx[i * elems + k]] ?? 0);
+            v.push(c);
+          }
+          return { t: name, arr: true, v };
         }
       }
     }
@@ -743,6 +752,8 @@ const BASET = {
   float3: ['float3', 3, 'f'], double3: ['double3', 3, 'd'], float2: ['float2', 2, 'f'],
   double2: ['double2', 2, 'd'], int2: ['int2', 2, 'i'], int3: ['int3', 3, 'i'], int4: ['int4', 4, 'i'],
   float4: ['float4', 4, 'f'], double4: ['double4', 4, 'd'],
+  texCoord2f: ['texCoord2f', 2, 'f'], texCoord3f: ['texCoord3f', 3, 'f'],
+  texCoord2d: ['texCoord2d', 2, 'd'], texCoord3d: ['texCoord3d', 3, 'd'],
   quatf: ['quatf', 4, 'f'], quatd: ['quatd', 4, 'd'], quath: ['quath', 4, 'h'],
   matrix3d: ['matrix3d', 9, 'd'], matrix4f: ['matrix4f', 16, 'f'], matrix4d: ['matrix4d', 16, 'd'],
 };
@@ -862,9 +873,23 @@ function rawValue(sc) {
   }
   if (c === '{') {
     sc.p++; const entries = [];
+    const name = () => {
+      const m = /^[A-Za-z_][A-Za-z0-9_:]*/.exec(sc.s.slice(sc.p));
+      if (!m) throw new UsdaError(`line ${sc.line}: dict key expected`);
+      sc.p += m[0].length;
+      return m[0];
+    };
     for (;;) {
       if (sc.tryCh('}')) break;
-      const k = sc.string();
+      let k;
+      if (sc.peekC() === '"') k = sc.string();
+      else {
+        // usda dict entries may carry an optional type word: `bool generated = 1`,
+        // `dictionary Blender = { ... }`
+        k = name();
+        sc.ws();
+        if (sc.s[sc.p] !== '=') { k = name(); sc.ws(); }
+      }
       sc.needCh('=');
       entries.push([k, rawValue(sc)]);
       sc.tryCh(',');
@@ -923,9 +948,15 @@ function conv(raw, typeName) {
       return String(r.v);
     }
     if (n === 1) return r.k === 'num' ? r.v : Number(r.v);
-    // compound: tuple of numbers; quat gets real-last reorder
+    // compound: tuple of numbers; quat gets real-last reorder. Nested
+    // tuples (matrix rows authored as (x,y,z,w)) are flattened first.
     const items = r.k === 'tup' ? r.v : (r.k === 'arr' ? r.v : [r]);
-    let v = items.map((x) => x.k === 'num' ? x.v : Number(x.v));
+    const num = (x) => {
+      if (x && typeof x === 'object') return Number(x.v !== undefined ? x.v : x);
+      return Number(x);
+    };
+    const flatten = (arr) => arr.flatMap((x) => (x && (x.k === 'tup' || x.k === 'arr')) ? flatten(x.v) : [num(x)]);
+    let v = flatten(items);
     if (base.startsWith('quat') && v.length === 4) v = [v[1], v[2], v[3], v[0]]; // usda (w,x,y,z) -> [x,y,z,w]
     if (base.startsWith('matrix')) {
       const per = Math.round(Math.sqrt(v.length));
@@ -1072,6 +1103,12 @@ export function parseUsda(text) {
     if (sc.peekC() === '(') {
       sc.p++;
       while (!sc.tryCh(')')) {
+        // list-editing prefixes on metadata keys, e.g. ( prepend apiSchemas = [...] )
+        for (;;) {
+          const save = sc.p;
+          if (sc.isKw('prepend') || sc.isKw('append') || sc.isKw('delete') || sc.isKw('add') || sc.isKw('block') || sc.isKw('custom')) continue;
+          sc.p = save; break;
+        }
         const key = sc.ident();
         sc.needCh('=');
         const raw = rawValue(sc);
@@ -1172,10 +1209,12 @@ function matQuat(q) { // [x,y,z,w]
 
 // matrix4d in usda/crate is row-ordered; convert to column-major.
 function matFromRows(flat) {
+  // USD matrix4d is row-vector with the translation in the LAST ROW. The
+  // engine matrix is column-vector, column-major linear (translation at
+  // m[12..15]) — the transpose of a row-major linear array — so the same
+  // linear order carries over unchanged: m[i] = f[i].
   const f = Array.isArray(flat[0]) ? flat.flat() : flat;
-  const o = new Array(16);
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[c * 4 + r] = Number(f[r * 4 + c]);
-  return o;
+  return f.slice(0, 16).map(Number);
 }
 
 function decomposeTRS(m) {
@@ -1608,7 +1647,11 @@ export function buildScene(specsIn, warnings) {
       const interp = String(f.get('interpolation')?.v || (name === 'primvars:st' ? 'vertex' : 'vertex'));
         if (interp === 'faceVarying') {
         const vals = def.v;
-        if (vals.length !== nc) { warn.push(`${p}.${name} faceVarying count ${vals.length} != corners ${nc}`); }
+        if (vals.length !== nc) {
+          // e.g. authored on untriangulated quads; caller falls back (flat normals / no uv)
+          warn.push(`${p}.${name} faceVarying count ${vals.length} != corners ${nc}, ignoring`);
+          return false;
+        }
         for (let c = 0; c < nc; c++) {
           const e = vals[c];
           for (let k = 0; k < width; k++) outArr[c * stride + k] = num(Array.isArray(e) ? e[k] : e);
@@ -1629,7 +1672,7 @@ export function buildScene(specsIn, warnings) {
       // flat normals from the triangle plane
       for (let t = 0; t < triangles.length; t++) {
         const [a, b, c] = triangles[t];
-        const pa = positions[a], pb = positions[b], pc = positions[c];
+        const pa = positions[a] || [0, 0, 0], pb = positions[b] || [0, 0, 0], pc = positions[c] || [0, 0, 0];
         const u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
         const v2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
         let nx = u[1] * v2[2] - u[2] * v2[1], ny = u[2] * v2[0] - u[0] * v2[2], nz = u[0] * v2[1] - u[1] * v2[0];
@@ -1710,11 +1753,14 @@ export function buildScene(specsIn, warnings) {
     if (skPath) {
       const jf = attrDefault(`${skPath}.joints`);
       const rel = jf && Array.isArray(jf.v) ? jf.v : [];
-      jointPaths = rel.map((tok) => (skPath === '/' ? '/' + tok : skPath + '/' + tok));
+      jointPaths = rel
+        .map((tok) => (skPath === '/' ? '/' + tok : skPath + '/' + tok))
+        .filter((jp) => prims.has(jp)); // dangling joint tokens must not add phantom nodes
     } else if (rootPath) {
       jointPaths.push(rootPath);
       for (const q of prims.keys()) if (isUnder(q, rootPath) && q !== rootPath && !q.includes('.')) jointPaths.push(q);
     }
+    jointPaths = jointPaths.filter((jp) => prims.has(jp));
     if (!jointPaths.length) { warn.push(`mesh ${m.path}: no reachable skeleton joints`); continue; }
     // ensure joint prims are nodes
     const joints = [];
