@@ -11,7 +11,7 @@
 // transmission scene-color copy. Render-target camera targets (rtInfo) stay
 // on the WebGL2 host.
 
-const SHADER_FILES = ['common.wgsl', 'main.wgsl', 'shadow.wgsl', 'blur.wgsl', 'post.wgsl', 'passes.wgsl', 'sky.wgsl', 'line.wgsl'];
+const SHADER_FILES = ['common.wgsl', 'main.wgsl', 'shadow.wgsl', 'blur.wgsl', 'post.wgsl', 'passes.wgsl', 'sky.wgsl', 'line.wgsl', 'cull.wgsl'];
 
 const VERTEX_STRIDE = 64;
 const MAX_INSTANCES = 1024;
@@ -39,6 +39,16 @@ const SPRITE_WORDS = 24; // SpriteUniforms vec4 count
 const PALETTE_INIT_VEC4 = 4096;
 const MORPH_INIT_VEC4 = 65536;
 const DUMMY_SKIN_VERTS = 65536;
+
+// I37 compute-cull prototype (shaders/wgsl/cull.wgsl). Params uniform is 788
+// words: vp 16 | cap/batch_n/chunk/pad 4 | bounds 128*4 | ranges 64*4
+// (per-batch vec4: x=start, y=count; uniform arrays need stride 16).
+// Result u32 layout: vis[0, MAX_BATCH_MATS) | batch counts [C, C+64) | total
+// C+64 | compacted indices [C+65, 2C+65).
+const CULL_PARAMS_WORDS = 788;
+const CULL_RESULT_WORDS = MAX_BATCH_MATS * 2 + 65;
+const CULL_CHUNK = 64;
+const CULL_CHECK_INTERVAL_MS = 1000;
 
 const MAT_FLAG_ALPHA_MASK = 1;
 const MAT_FLAG_ALPHA_BLEND = 2;
@@ -161,6 +171,24 @@ export class Renderer {
     this._shadowPassBits = new Int32Array(this._shadowPassData.buffer);
     this._spriteBits = new Int32Array(this._spriteData.buffer);
     this._maxVerts = 0;
+    // I37 compute-cull prototype state. URL flag &cullgpu=1 (or options.cullGpu)
+    // enables a compute pass over the batch pool; the default host path is
+    // untouched when disabled.
+    let cullGpuOpt = options.cullGpu === true;
+    if (options.cullGpu === undefined && typeof window !== 'undefined' && window.location) {
+      try {
+        const q = new URLSearchParams(window.location.search).get('cullgpu');
+        cullGpuOpt = q === '1' || q === 'true';
+      } catch { /* non-browser context */ }
+    }
+    this.cullGpu = cullGpuOpt;
+    this.cullGpuLastCheck = null;
+    this._cullPending = false;
+    this._cullLastCheck = 0;
+    this._cullBoundsCache = new Map();
+    this._cullBoundsRev = -1;
+    this._cullParamF32 = null;
+    this._cullParamU32 = null;
     // Resource caches (populated in _createResources / reset below).
     this.meshes = [];
     this.meshRevision = -1;
@@ -513,6 +541,38 @@ export class Renderer {
       label: 'line-nodepth', layout: lineLayout, vertex: lineVertex, fragment: lineFragment,
       primitive: { topology: 'line-list', cullMode: 'none' },
     });
+
+    // ---- I37 compute-cull prototype (&cullgpu=1) ----
+    if (this.cullGpu) {
+      const cullModule = await this._createModule('cull', s['cull.wgsl']);
+      this.cullPipeline = device.createComputePipeline({
+        label: 'cull',
+        layout: 'auto',
+        compute: { module: cullModule, entryPoint: 'cs_cull' },
+      });
+      this.cullParamBuf = buf('cull-params', CULL_PARAMS_WORDS * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      this.cullResultBuf = buf('cull-result', CULL_RESULT_WORDS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      this.cullStagingBuf = buf('cull-staging', CULL_RESULT_WORDS * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+      this._cullParamBuf8 = new ArrayBuffer(CULL_PARAMS_WORDS * 4);
+      this._cullParamF32 = new Float32Array(this._cullParamBuf8);
+      this._cullParamU32 = new Uint32Array(this._cullParamBuf8);
+      this._cullZero = new Uint32Array(65);
+      this.cullBindGroup = device.createBindGroup({
+        label: 'cull',
+        layout: this.cullPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.cullParamBuf } },
+          { binding: 1, resource: { buffer: this.batchBuf } },
+          { binding: 2, resource: { buffer: this.cullResultBuf } },
+        ],
+      });
+    } else {
+      this.cullPipeline = null;
+      this.cullBindGroup = null;
+      if (this.cullParamBuf) { this.cullParamBuf.destroy(); this.cullParamBuf = null; }
+      if (this.cullResultBuf) { this.cullResultBuf.destroy(); this.cullResultBuf = null; }
+      if (this.cullStagingBuf) { this.cullStagingBuf.destroy(); this.cullStagingBuf = null; }
+    }
 
     // ---- Static textures / samplers ----
     this.whiteTex = device.createTexture({ label: 'white', size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -1605,6 +1665,10 @@ export class Renderer {
     const encoder = device.createCommandEncoder();
     const draws = { shadowPass: 0, shadowDraws: 0, opaqueDraws: 0, transparentDraws: 0, sceneDraws: 0, lineDraws: 0, skyDraws: 0 };
 
+    // I37: compute-cull prototype pass (no-op unless &cullgpu=1). Draw submit
+    // itself is unchanged; the pass validates GPU vs CPU cull semantics.
+    const cullChecked = this._runCullPass(encoder, frame);
+
     // gl.js: sceneFbo = postFbo[0] whenever postActive || hasTrans (the
     // transmission copy needs a COPY_SRC color surface). Targets must exist
     // before the shadow bind groups resolve their scene-color fallback.
@@ -1715,6 +1779,190 @@ export class Renderer {
 
     device.queue.submit([encoder.finish()]);
     this.lastDraws = draws;
+    if (cullChecked) {
+      try {
+        this._cullVerify(frame, width, height);
+      } catch (err) {
+        this._cullPending = false;
+        console.warn('[cullgpu] verification failed:', err);
+      }
+    }
+  }
+
+  // ---- I37 compute-cull prototype (engine/cull.blood + shaders/wgsl/cull.wgsl) ----
+
+  // Packs the CullParams uniform from the frame packet: vp words 32..47, the
+  // per-batch pool start/count from the batch descriptors (frame 104..105 /
+  // 106..107) and the per-batch mesh AABBs (engine meshInfo, mesh-revision
+  // cached). Returns { batchN, maxCount } or null when the pass must be
+  // skipped (no batches / mesh info unavailable).
+  _packCullParams(frame) {
+    const descs = this.batchDescs;
+    const batchN = Math.min(descs.length, MAX_BATCH_DESCS);
+    const poolTotal = Math.min(frame[107] | 0, MAX_BATCH_MATS);
+    if (batchN <= 0 || poolTotal <= 0) return null;
+    const meshRev = this.engine.meshRevision();
+    if (meshRev !== this._cullBoundsRev) {
+      this._cullBoundsCache.clear();
+      this._cullBoundsRev = meshRev;
+    }
+    const f = this._cullParamF32;
+    const u = this._cullParamU32;
+    f.fill(0);
+    f.set(frame.subarray(32, 48), 0);
+    u[16] = MAX_BATCH_MATS;
+    u[17] = batchN;
+    u[18] = CULL_CHUNK;
+    let maxCount = 0;
+    for (let i = 0; i < batchN; i++) {
+      const d = descs[i];
+      let info = this._cullBoundsCache.get(d.mesh);
+      if (info === undefined) {
+        info = this.engine.meshInfo(d.mesh) || null;
+        this._cullBoundsCache.set(d.mesh, info);
+      }
+      if (!info) return null; // mesh vanished mid-frame: skip the prototype pass
+      const start = Math.max(0, d.off | 0);
+      let count = Math.max(0, d.count | 0);
+      if (start + count > poolTotal) count = Math.max(0, poolTotal - start);
+      const bo = 20 + i * 8;
+      f[bo] = info.min[0]; f[bo + 1] = info.min[1]; f[bo + 2] = info.min[2];
+      f[bo + 4] = info.max[0]; f[bo + 5] = info.max[1]; f[bo + 6] = info.max[2];
+      u[532 + i * 4] = start;
+      u[532 + i * 4 + 1] = count;
+      if (count > maxCount) maxCount = count;
+    }
+    if (maxCount <= 0) return null;
+    return { batchN, maxCount };
+  }
+
+  // Records the compute pass into the frame encoder. When a check is due
+  // (>=1s since the last, none pending, engine cull off so the pool is the
+  // full un-compacted one), also records the result -> staging copy and
+  // returns true so render() runs _cullVerify after submit.
+  _runCullPass(encoder, frame) {
+    if (!this.cullGpu || !this.cullPipeline) return false;
+    const packed = this._packCullParams(frame);
+    if (!packed) return false;
+    const device = this.device;
+    device.queue.writeBuffer(this.cullParamBuf, 0, this._cullParamBuf8, 0, CULL_PARAMS_WORDS * 4);
+    device.queue.writeBuffer(this.cullResultBuf, MAX_BATCH_MATS * 4, this._cullZero, 0, 65 * 4);
+    const pass = encoder.beginComputePass({ label: 'cull' });
+    pass.setPipeline(this.cullPipeline);
+    pass.setBindGroup(0, this.cullBindGroup);
+    pass.dispatchWorkgroups(Math.ceil(packed.maxCount / CULL_CHUNK), packed.batchN, 1);
+    pass.end();
+    if (this._cullPending) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this._cullLastCheck < CULL_CHECK_INTERVAL_MS) return false;
+    if ((this.engine.cullStats()[0] | 0) !== 0) return false; // engine already culls
+    encoder.copyBufferToBuffer(this.cullResultBuf, 0, this.cullStagingBuf, 0, CULL_RESULT_WORDS * 4);
+    this._cullPending = true;
+    this._cullLastCheck = now;
+    return true;
+  }
+
+  // Byte-equality check against the engine CPU cull for this exact frame:
+  // snapshot the mode-0 pool from the live frame view, toggle the engine to
+  // cull mode 1, rebuild, and derive per-instance visibility from the
+  // compacted stream (word identity, instance-index order). GPU results are
+  // compared on the async map; the engine mode is restored synchronously.
+  _cullVerify(frame, width, height) {
+    const engine = this.engine;
+    const C = MAX_BATCH_MATS;
+    const poolTotal = Math.min(frame[107] | 0, C);
+    const matOff = frame[106] | 0;
+    const bytes = (view, wordOff, wordCount) => new Uint32Array(
+      view.buffer.slice(view.byteOffset + wordOff * 4, view.byteOffset + (wordOff + wordCount) * 4));
+    const pool0 = bytes(frame, matOff, poolTotal * 16);
+    const desc0 = [];
+    for (let i = 0; i < this.batchDescs.length && i < MAX_BATCH_DESCS; i++) {
+      const d = this.batchDescs[i];
+      let count = Math.max(0, d.count | 0);
+      if ((d.off | 0) + count > poolTotal) count = Math.max(0, poolTotal - (d.off | 0));
+      desc0.push({ mesh: d.mesh | 0, mat: d.mat | 0, off: d.off | 0, count });
+    }
+    engine.cullSetMode(1);
+    const f1 = engine.buildFrameView(width, height, true);
+    const batchN1 = Math.min(f1[105] | 0, MAX_BATCH_DESCS);
+    const db1 = f1[104] | 0;
+    const visTotal = Math.min(f1[107] | 0, C);
+    const pool1 = bytes(f1, f1[106] | 0, visTotal * 16);
+    const desc1 = [];
+    for (let i = 0; i < batchN1; i++) {
+      desc1.push({ mesh: f1[db1 + i * 5] | 0, mat: f1[db1 + i * 5 + 1] | 0, count: f1[db1 + i * 5 + 2] | 0 });
+    }
+    const stats = Array.from(engine.cullStats());
+    engine.cullSetMode(0);
+    // CPU flags: walk each surviving batch's pool segment against the
+    // compacted stream (mode-1 descriptors are an order-preserving subsequence).
+    const cpuFlags = new Uint8Array(poolTotal);
+    let streamAt = 0;
+    let j0 = 0;
+    let flagErr = null;
+    for (const d1 of desc1) {
+      while (j0 < desc0.length && (desc0[j0].mesh !== d1.mesh || desc0[j0].mat !== d1.mat)) j0 += 1;
+      if (j0 >= desc0.length) { flagErr = `mode-1 descriptor ${d1.mesh}/${d1.mat} unmatched`; break; }
+      const d0 = desc0[j0];
+      j0 += 1;
+      let found = 0;
+      for (let k = 0; k < d0.count; k++) {
+        const p0 = (d0.off + k) * 16;
+        if (streamAt + 16 <= pool1.length && pool0.subarray(p0, p0 + 16).every((w, t) => w === pool1[streamAt + t])) {
+          cpuFlags[d0.off + k] = 1;
+          streamAt += 16;
+          found += 1;
+          if (found === d1.count) break;
+        }
+      }
+      if (found !== d1.count) { flagErr = `batch ${d1.mesh}: stream ${found} != desc ${d1.count}`; break; }
+    }
+    if (flagErr || streamAt !== pool1.length) {
+      this._cullPending = false;
+      console.warn('[cullgpu] CPU snapshot inconsistency:', flagErr || `stream ${streamAt} vs pool ${pool1.length}`);
+      return;
+    }
+    const staging = this.cullStagingBuf;
+    staging.mapAsync(['read']).then(() => {
+      const gpu = new Uint32Array(staging.getMappedRange().slice(0));
+      staging.unmap();
+      const gpuTotal = gpu[C + 64];
+      let mismatches = 0;
+      let firstMismatch = -1;
+      for (let i = 0; i < poolTotal; i++) {
+        if ((gpu[i] & 1) !== cpuFlags[i]) {
+          mismatches += 1;
+          if (firstMismatch < 0) firstMismatch = i;
+        }
+      }
+      // Per-batch running totals: the GPU count slots are indexed by the
+      // mode-0 descriptor slots packed into CullParams, so compare them
+      // against the CPU flag sums over the same pool segments.
+      let countMismatch = 0;
+      for (let jj = 0; jj < desc0.length; jj++) {
+        const d0 = desc0[jj];
+        let expect = 0;
+        for (let k = 0; k < d0.count; k++) expect += cpuFlags[d0.off + k];
+        if (gpu[C + jj] !== expect) countMismatch += 1;
+      }
+      const totalMismatch = gpuTotal !== stats[1];
+      const ok = !totalMismatch && mismatches === 0 && countMismatch === 0;
+      this.cullGpuLastCheck = {
+        ok, poolTotal, batchN0: desc0.length, batchN1,
+        cpuVisible: stats[1] | 0, gpuVisible: gpuTotal,
+        flagMismatches: mismatches, firstFlagMismatch: firstMismatch,
+        countMismatches: countMismatch, ts: Date.now(),
+      };
+      if (ok) {
+        console.info(`[cullgpu] byte-equal vs CPU: ${gpuTotal}/${poolTotal} visible, ${batchN1} batches`);
+      } else {
+        console.warn(`[cullgpu] MISMATCH vs CPU: gpu total ${gpuTotal} vs ${stats[1] | 0}, flags ${mismatches} (first ${firstMismatch}), counts ${countMismatch}`);
+      }
+      this._cullPending = false;
+    }).catch((err) => {
+      this._cullPending = false;
+      console.warn('[cullgpu] readback failed:', err);
+    });
   }
 
   drawGizmoLines(vertices, count, color) {

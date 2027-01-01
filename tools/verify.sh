@@ -43,7 +43,7 @@ blood test
 blood test --release
 
 step "7/11 Node ABI / M2 / decoder tests"
-node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs tests/m14_ev.test.mjs tests/m16_fbx.test.mjs tests/m16_usd.test.mjs tests/m16_cross.test.mjs
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs tests/m14_ev.test.mjs tests/m16_fbx.test.mjs tests/m16_usd.test.mjs tests/m16_cross.test.mjs tests/m17_cull.test.mjs
 
 step "8/11 parity (WebGL2 vs Metal)"
 python3 tests/parity.py
