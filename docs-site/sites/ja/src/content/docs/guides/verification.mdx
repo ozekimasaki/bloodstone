@@ -25,7 +25,7 @@ Bloodstone の検証は `tools/verify.sh` が一括実行し、最初の失敗�
 5. `blood lint`（0 件）。
 6. `blood test`（デバッグと `--release` の両方）。
 7. Node ABI / M2 / デコーダテスト: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`。
-8. パリティ: `python3 tests/parity.py`（WebGL2 vs Metal）。
+8. パリティ: `python3 tests/parity.py`（WebGL2 vs Metal vs OpenGL 3.3、加えて WebGPU ホスト vs WebGL2）。
 9. ブラウザ性能 + E2E: `node tests/perf.mjs`、`node tools/e2e.mjs`。
 10. ネイティブ検証: `./tools/verify-native.sh`。
 11. ポータブル OpenGL ホスト: `./tools/verify-gl.sh`（Linux で DISPLAY が無い場合はスキップし、`xvfb-run -a ./tools/verify.sh` での実行を案内）。
@@ -36,7 +36,7 @@ Bloodstone の検証は `tools/verify.sh` が一括実行し、最初の失敗�
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テストを実際に実行
 node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node スイート
-python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 の画素比較
+python3 tests/parity.py               # WebGL2 / WebGPU / Metal / OpenGL 3.3 の画素比較
 node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
 ./tools/verify-native.sh              # ネイティブ検証
 node tests/perf.mjs                   # 性能計測（ego-browser）
@@ -90,6 +90,8 @@ node tests/perf.mjs                   # 性能計測（ego-browser）
 - 差が 24/255 を超える画素が全体の 1% 未満。
 
 WebGL2 / Metal は厳密一致（MAE 0.000〜0.001）が典型で、OpenGL 3.3 はフィルタ誤差として同じ閾値で比較する。shadow 表示は影の境界に幅 1 テクセルの差が出やすく、p99 が閾値を超える場合がある（lit / albedo / normal は一致）。
+
+同じスクリプトは WebGPU ホスト（`web/wgpu.js`）も全シーンで WebGL2 と比較する。両バックエンドはブラウザ合成経由の同じスクリーンショット経路で捕捉するため色管理の差に汚染されず、上の閾値を適用する。スプライト／ポイントの多いシーン（`parity_m3fx`）は、ANGLE の `gl_PointSize` の丸めが実装依存で、WebGPU ホストのエミュレート point クアッドがベンダー固有の輪郭をビット単位で再現できないため、p99 と large の許容を広げている（MAE 閾値は同じ）。
 
 ## 決定性ゲート
 
@@ -145,6 +147,6 @@ Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）と macOS（Apple GL、CGL）で�
 
 ## 関連ページ
 
-- [レンダリング](/guides/rendering/) — パリティの閾値と 3 ホスト
+- [レンダリング](/guides/rendering/) — パリティの閾値と 4 ホスト
 - [物理](/guides/physics/) — 決定性と CCD テスト
 - [ネイティブビューア](/guides/native-viewer/) — 終了コードとオフスクリーン

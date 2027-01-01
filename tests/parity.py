@@ -28,6 +28,14 @@ HEIGHT = 600
 STEPS = 180
 
 MAE_LIMIT = 4.0
+WGPU_MAE_LIMIT = 4.0
+WGPU_P99_LIMIT = 64
+WGPU_LARGE_LIMIT = 0.02
+# ANGLE rounds/anchors gl_PointSize per-vendor; the WebGPU host's emulated
+# point/sprite quads can't reproduce that halo bit-for-bit. Sprite-heavy scenes
+# get a wider p99/large allowance (MAE gate unchanged).
+WGPU_SPRITE_P99_LIMIT = 160
+WGPU_SPRITE_LARGE_LIMIT = 0.03
 P99_LIMIT = 24
 LARGE_DIFF = 24
 LARGE_LIMIT = 0.01
@@ -611,6 +619,104 @@ console.log("parity space finished");
 """
 
 
+WGPU_SCRIPT = r"""
+const fs = await import("node:fs");
+const OUT = __OUT__;
+const PORT = __PORT__;
+const W = __W__;
+const H = __H__;
+const SCENE = __SCENE__;
+const PREFIX = __PREFIX__;
+const NAME = "bloodstone parity wgpu";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+let task;
+if (!entry) task = await createTaskSpace(NAME);
+else if (entry.ownership === "user") task = await claimTaskSpace(NAME);
+else if (entry.ownership === "agentDelegatedToUser") task = await takeOverTaskSpace(NAME);
+else {
+  try {
+    task = await useTaskSpace(NAME);
+  } catch (err) {
+    task = await claimTaskSpace(NAME);
+  }
+}
+let page;
+try {
+  page = task.page("p1");
+} catch (err) {
+  const tabs = await task.tabs();
+  page = task.page(tabs[0].label);
+}
+await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: [
+  "window.__e2eErrors = [];",
+  "window.addEventListener('error', (e) => window.__e2eErrors.push('error: ' + e.message));",
+  "window.addEventListener('unhandledrejection', (e) => window.__e2eErrors.push('rejection: ' + ((e.reason && e.reason.message) || e.reason)));",
+].join("\n") });
+let failed = false;
+const done = [];
+async function shoot(url, file) {
+  await page.goto(url);
+  await page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
+  const status = await page.evaluate(() => {
+    const c = document.getElementById("view");
+    const r = c.getBoundingClientRect();
+    return { ready: window.__bloodstoneReady, error: window.__bloodstoneError, w: c ? c.width : 0, h: c ? c.height : 0,
+             x: r.x, y: r.y, cw: r.width, ch: r.height, errors: (window.__e2eErrors || []).slice(0, 3) };
+  });
+  if (status.error || status.ready !== "1" || status.w !== W || status.h !== H || (status.errors && status.errors.length)) {
+    console.log("WEBGPU_FAIL " + file + " " + JSON.stringify(status));
+    return false;
+  }
+  const shot = await page.cdp("Page.captureScreenshot", {
+    format: "png",
+    clip: { x: status.x, y: status.y, width: status.cw, height: status.ch, scale: 1 },
+    captureBeyondViewport: true,
+  });
+  fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
+  return true;
+}
+// Both backends captured through the same compositor path (CDP screenshot) so color
+// management cancels; toDataURL (raw buffer) vs screenshot would not be comparable.
+for (const view of ["lit", "albedo", "normal", "shadow"]) {
+  const scene = encodeURIComponent(SCENE);
+  const base = `http://localhost:${PORT}/web/?mode=plain&w=${W}&h=${H}&steps=0&view=${view}&scene=${scene}`;
+  const okWeb = await shoot(`${base}`, `${OUT}/${PREFIX}_shotweb_${view}.png`);
+  const okGpu = await shoot(`${base}&backend=webgpu`, `${OUT}/${PREFIX}_webgpu_${view}.png`);
+  if (okWeb && okGpu) done.push(view); else failed = true;
+}
+console.log("WEBGPU_DONE " + done.join(","));
+if (failed) process.exit(1);
+"""
+
+FINISH_WGPU_SCRIPT = r"""
+const NAME = "bloodstone parity wgpu";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+if (entry) {
+  const task = await useTaskSpace(NAME);
+  await task.finish({ keep: [] });
+}
+console.log("parity wgpu space finished");
+"""
+
+
+def capture_webgpu(port, scene_url, prefix):
+    script = (WGPU_SCRIPT
+              .replace("__OUT__", repr(str(OUT)))
+              .replace("__PORT__", str(port))
+              .replace("__W__", str(WIDTH))
+              .replace("__H__", str(HEIGHT))
+              .replace("__SCENE__", repr(scene_url))
+              .replace("__PREFIX__", repr(prefix)))
+    res = subprocess.run(["ego-browser", "nodejs"], input=script, text=True, capture_output=True, cwd=str(ROOT), timeout=240)
+    sys.stdout.write(res.stdout)
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr)
+        raise RuntimeError("WebGPU のスクリーンショット取得に失敗しました。")
+    fin = subprocess.run(["ego-browser", "nodejs"], input=FINISH_WGPU_SCRIPT, text=True, capture_output=True, cwd=str(ROOT), timeout=60)
+    if fin.returncode == 0:
+        sys.stdout.write(fin.stdout)
+
+
 def capture_web(port, scene_url, prefix):
     script = (WEB_SCRIPT
               .replace("__OUT__", repr(str(OUT)))
@@ -657,15 +763,7 @@ def render_native_gl(scene, prefix):
             raise RuntimeError(f"GL ネイティブ描画に失敗しました（{prefix}/{mode}、終了コード {res.returncode}）:\n{res.stderr}")
 
 
-def compare(prefix, mode, mae_limit=MAE_LIMIT, p99_limit=P99_LIMIT, large_limit=LARGE_LIMIT):
-    web_path = OUT / f"{prefix}_web_{mode}.png"
-    native_path = OUT / f"{prefix}_native_{mode}.png"
-    diff_path = OUT / f"{prefix}_diff_{mode}.png"
-    web = Image.open(web_path).convert("RGB")
-    native = Image.open(native_path).convert("RGB")
-    if web.size != (WIDTH, HEIGHT) or native.size != (WIDTH, HEIGHT):
-        raise RuntimeError(f"{mode}: 画像サイズが {WIDTH}x{HEIGHT} ではありません（Web {web.size}、ネイティブ {native.size}）")
-    diff = ImageChops.difference(web, native)
+def _diff_stats(diff):
     pixels = diff.getdata()
     total = WIDTH * HEIGHT
     hist = [0] * 256
@@ -684,8 +782,43 @@ def compare(prefix, mode, mae_limit=MAE_LIMIT, p99_limit=P99_LIMIT, large_limit=
             p99 = v
             break
     large = sum(hist[LARGE_DIFF + 1:]) / total
+    return mae, p99, large
+
+
+def compare(prefix, mode, mae_limit=MAE_LIMIT, p99_limit=P99_LIMIT, large_limit=LARGE_LIMIT):
+    web_path = OUT / f"{prefix}_web_{mode}.png"
+    native_path = OUT / f"{prefix}_native_{mode}.png"
+    diff_path = OUT / f"{prefix}_diff_{mode}.png"
+    web = Image.open(web_path).convert("RGB")
+    native = Image.open(native_path).convert("RGB")
+    if web.size != (WIDTH, HEIGHT) or native.size != (WIDTH, HEIGHT):
+        raise RuntimeError(f"{mode}: 画像サイズが {WIDTH}x{HEIGHT} ではありません（Web {web.size}、ネイティブ {native.size}）")
+    diff = ImageChops.difference(web, native)
+    mae, p99, large = _diff_stats(diff)
     ok = mae <= mae_limit and p99 <= p99_limit and large < large_limit
     print(f"{prefix:9s} {mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'}")
+    if ok:
+        if diff_path.exists():
+            diff_path.unlink()
+    else:
+        amp = diff.point(lambda v: min(255, v * 8))
+        amp.save(diff_path)
+        print(f"  差分画像を保存しました: {diff_path}")
+    return ok
+
+
+def compare_webgpu(prefix, mode, mae_limit=WGPU_MAE_LIMIT, p99_limit=WGPU_P99_LIMIT, large_limit=WGPU_LARGE_LIMIT):
+    a_path = OUT / f"{prefix}_shotweb_{mode}.png"
+    b_path = OUT / f"{prefix}_webgpu_{mode}.png"
+    diff_path = OUT / f"{prefix}_wgpu_diff_{mode}.png"
+    a = Image.open(a_path).convert("RGB")
+    b = Image.open(b_path).convert("RGB")
+    if a.size != (WIDTH, HEIGHT) or b.size != (WIDTH, HEIGHT):
+        raise RuntimeError(f"{mode}: 画像サイズが {WIDTH}x{HEIGHT} ではありません（WebGL2 shot {a.size}、WebGPU {b.size}）")
+    diff = ImageChops.difference(a, b)
+    mae, p99, large = _diff_stats(diff)
+    ok = mae <= mae_limit and p99 <= p99_limit and large < large_limit
+    print(f"{prefix:9s} {mode:6s} MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'} [wgpu]")
     if ok:
         if diff_path.exists():
             diff_path.unlink()
@@ -850,6 +983,23 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m15big.bscene", "parity_m15biggl")
         render_native_gl(OUT / "parity_m15big.bscene", "parity_m15biggl")
         results.append(compare("parity_m15biggl", "lit"))
+        # W37: WebGPU host vs WebGL2, pixel-level (MAE gate, not byte-identical).
+        wgpu_all = ("parity", "parity_m1", "parity_m2", "parity_m3", "parity_m4", "parity_m3fx",
+                    "parity_m5gltf", "parity_m5", "parity_m6meshopt", "parity_m8ktx2", "parity_m8draco",
+                    "parity_m9point", "parity_m9csm", "parity_m9vsm", "parity_m8rot", "parity_m10phys")
+        wgpu_lit = ("parity_m7rt", "parity_m10trans", "parity_m11agx", "parity_m11neutral",
+                    "parity_m11ssao", "parity_m11dof", "parity_m11probe", "parity_m15big")
+        wgpu_sprite = {"parity_m3fx": (WGPU_MAE_LIMIT, WGPU_SPRITE_P99_LIMIT, WGPU_SPRITE_LARGE_LIMIT)}
+        for prefix in wgpu_all:
+            capture_webgpu(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
+            lim = wgpu_sprite.get(prefix)
+            if lim:
+                results.extend(compare_webgpu(prefix, mode, *lim) for mode in MODES)
+            else:
+                results.extend(compare_webgpu(prefix, mode) for mode in MODES)
+        for prefix in wgpu_lit:
+            capture_webgpu(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
+            results.append(compare_webgpu(prefix, "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()

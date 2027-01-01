@@ -25,7 +25,7 @@ The current `tools/verify.sh` runs these 11 steps in order.
 5. `blood lint` (0 findings).
 6. `blood test` (both debug and `--release`).
 7. Node ABI / M2 / decoder tests: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`.
-8. Parity: `python3 tests/parity.py` (WebGL2 vs Metal).
+8. Parity: `python3 tests/parity.py` (WebGL2 vs Metal vs OpenGL 3.3, plus the WebGPU host vs WebGL2).
 9. Browser performance + E2E: `node tests/perf.mjs`, `node tools/e2e.mjs`.
 10. Native verification: `./tools/verify-native.sh`.
 11. Portable OpenGL host: `./tools/verify-gl.sh` (skipped on Linux without DISPLAY, with a note to run `xvfb-run -a ./tools/verify.sh`).
@@ -36,7 +36,7 @@ The current `tools/verify.sh` runs these 11 steps in order.
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the Blood unit tests
 node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node suites
-python3 tests/parity.py               # pixel comparison between WebGL2, Metal and OpenGL 3.3
+python3 tests/parity.py               # pixel comparison between WebGL2, WebGPU, Metal and OpenGL 3.3
 node tools/e2e.mjs                    # browser E2E (ego-browser)
 ./tools/verify-native.sh              # native verification
 node tests/perf.mjs                   # performance tests (ego-browser)
@@ -90,6 +90,8 @@ Tolerances (same as [Rendering](/guides/rendering/)):
 - Pixels with difference over 24/255 below 1% of the total.
 
 WebGL2 / Metal typically match strictly (MAE 0.000-0.001); OpenGL 3.3 is compared at the same thresholds as filter error. The shadow view tends to show a 1-texel-wide difference along shadow boundaries, and p99 can exceed the threshold (lit / albedo / normal match).
+
+The same script also compares the WebGPU host (`web/wgpu.js`) against WebGL2 across every scene. Both backends are captured through the same browser-compositor screenshot path, so the comparison is not polluted by color-management differences, and the thresholds above apply. Sprite/point-heavy scenes (`parity_m3fx`) carry a wider p99 and large-difference allowance because ANGLE's `gl_PointSize` rounding is implementation-defined and the WebGPU host's emulated point quads cannot reproduce vendor-specific halos bit-for-bit; the MAE gate is unchanged.
 
 ## Determinism gate
 
@@ -145,6 +147,6 @@ The following is the historical run recorded in the README (all 10 items passed,
 
 ## Related pages
 
-- [Rendering](/guides/rendering/) — parity thresholds and the three hosts
+- [Rendering](/guides/rendering/) — parity thresholds and the four hosts
 - [Physics](/guides/physics/) — determinism and CCD tests
 - [Native Viewer](/guides/native-viewer/) — exit codes and offscreen

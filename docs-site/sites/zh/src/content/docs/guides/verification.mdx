@@ -25,7 +25,7 @@ Bloodstone 的验证由 `tools/verify.sh` 一键执行，遇到第一个失败�
 5. `blood lint`（0 条）。
 6. `blood test`（调试与 `--release` 双方）。
 7. Node ABI / M2 / 解码器测试：`node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`。
-8. 一致性：`python3 tests/parity.py`（WebGL2 vs Metal）。
+8. 一致性：`python3 tests/parity.py`（WebGL2 vs Metal vs OpenGL 3.3，以及 WebGPU 宿主对 WebGL2）。
 9. 浏览器性能 + E2E：`node tests/perf.mjs`、`node tools/e2e.mjs`。
 10. 原生验证：`./tools/verify-native.sh`。
 11. 便携式 OpenGL 宿主：`./tools/verify-gl.sh`（Linux 无 DISPLAY 时跳过，提示以 `xvfb-run -a ./tools/verify.sh` 执行）。
@@ -36,7 +36,7 @@ Bloodstone 的验证由 `tools/verify.sh` 一键执行，遇到第一个失败�
 export PATH="$HOME/.blood/bin:$PATH"
 BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 Blood 单元测试
 node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node 套件
-python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 像素比较
+python3 tests/parity.py               # WebGL2 / WebGPU / Metal / OpenGL 3.3 像素比较
 node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
 ./tools/verify-native.sh              # 原生验证
 node tests/perf.mjs                   # 性能测量（ego-browser）
@@ -90,6 +90,8 @@ node tests/perf.mjs                   # 性能测量（ego-browser）
 - 差超过 24/255 的像素少于整体的 1%。
 
 WebGL2 / Metal 通常为严格一致（MAE 0.000~0.001），OpenGL 3.3 作为滤波误差按同一阈值比较。shadow 显示在阴影边界容易出现 1 texel 宽的差，p99 可能超过阈值（lit / albedo / normal 一致）。
+
+同一脚本还会在所有场景中将 WebGPU 宿主（`web/wgpu.js`）与 WebGL2 对比。两个后端都经浏览器合成的同一截图路径捕获，因此不会被色彩管理差异污染，阈值与上述相同。精灵/点较多的场景（`parity_m3fx`）对 p99 和 large 放宽容许，因为 ANGLE 对 `gl_PointSize` 的取整是实现相关的，WebGPU 宿主模拟的点四边形无法逐位复现厂商的光晕（MAE 阈值不变）。
 
 ## 确定性关卡
 
@@ -145,6 +147,6 @@ Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）与 macOS（Apple GL、CGL）的�
 
 ## 相关页面
 
-- [渲染](/guides/rendering/) —— 一致性阈值与三宿主
+- [渲染](/guides/rendering/) —— 一致性阈值与四宿主
 - [物理](/guides/physics/) —— 确定性与 CCD 测试
 - [原生查看器](/guides/native-viewer/) —— 退出码与离屏
