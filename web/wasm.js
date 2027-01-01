@@ -1194,6 +1194,24 @@ export class Engine {
   setFbxDecoder(decoder) {
     this.fbxDecoder = decoder;
   }
+  setUsdDecoder(decoder) {
+    this.usdDecoder = decoder;
+  }
+
+  // USD import (Track L3). Decodes host-side via the injected pure-JS USD
+  // reader (web/usd_decode.js: .usdc crate + .usda ASCII), then feeds the
+  // engine through the existing glTF import ABI -- exactly the FBX bridge.
+  // Returns the added entity count (>0) or an error.
+  usdImport(bytes) {
+    if (!this.usdDecoder) return BS_ERR_UNSUPPORTED;
+    let glb;
+    try {
+      glb = this.usdDecoder.buildGlb(this.usdDecoder.decodeScene(bytes));
+    } catch {
+      return BS_ERR_FORMAT;
+    }
+    return this.gltfImport(glb);
+  }
 
   // FBX import (Track L1/L2). Decodes host-side via the injected ufbx wasm
   // decoder, then feeds the engine through the existing glTF import ABI.
