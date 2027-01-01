@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Coverage gate for the Bloodstone docs migration (SPEC.md / PRD.md -> docs-site).
-// Enforces that every markdown heading at level 2-4 in docs/SPEC.md and docs/PRD.md
+// Coverage gate for the Bloodstone docs migration (SPEC.md -> docs-site).
+// The PRD (docs/PRD.md) is an internal planning artifact and is deliberately not
+// published to the docs site; only SPEC headings must map to pages.
+// Enforces that every markdown heading at level 2-4 in docs/SPEC.md
 // is assigned exactly once in docs-site/migration-map.json, that no map key is stale,
 // and that every mapped page exists as .mdx under sites/en, sites/ja and sites/zh.
 // Run from anywhere: paths are resolved relative to this file. Zero dependencies.
@@ -15,7 +17,6 @@ const docsSite = path.join(root, 'docs-site');
 
 const SOURCES = [
   { name: 'SPEC', file: path.join(root, 'docs', 'SPEC.md') },
-  { name: 'PRD', file: path.join(root, 'docs', 'PRD.md') },
 ];
 const LANGS = ['en', 'ja', 'zh'];
 const key = (source, text) => `${source} §${text}`;
