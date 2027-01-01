@@ -38,6 +38,8 @@ jobs:
       - run: npm ci
       - name: nimbus check
         run: npm run check --workspaces --if-present
+      - name: SPEC/PRD coverage audit
+        run: npm run coverage
       - name: build all locales
         run: npm run build:all
       - name: link check

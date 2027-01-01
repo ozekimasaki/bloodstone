@@ -13,6 +13,7 @@
     "dev:ja": "npm run dev --workspace @bloodstone/site-ja",
     "build": "npm run build --workspaces --if-present",
     "check": "npm run check --workspaces --if-present",
+    "coverage": "node scripts/coverage.mjs",
     "lint": "npm run lint --workspaces --if-present",
     "parity": "echo \"parity: reserved for D1 (ja/en/zh combined-build parity); D0 ships ja only\"",
     "preview": "npm run preview --workspace @bloodstone/site-ja",
