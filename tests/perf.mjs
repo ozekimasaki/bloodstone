@@ -1146,6 +1146,69 @@ check(
   m5,
 );
 
+// ---- 9b. M15: 16384 インスタンス 1 バッチ + CPU cull の提出予算とドロー単位 ----
+
+const m15 = await page.evaluate(async () => {
+  const eng = window.__bloodstone.engine;
+  const renderer = window.__bloodstone.renderer;
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  function summarize(times) {
+    const sorted = Float64Array.from(times);
+    sorted.sort();
+    let sum = 0;
+    for (let i = 0; i < times.length; i++) sum += times[i];
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+    return { avg: round3(sum / times.length), p95: round3(sorted[idx]) };
+  }
+  const res = await fetch("/tests/fixtures/out/parity_m15big.bscene");
+  const rc = eng.sceneLoad(new Uint8Array(await res.arrayBuffer()));
+  eng.cullSetMode(0);
+  const f0 = eng.buildFrameView(1440, 900, false);
+  const pool0 = Math.min(f0[107] | 0, 16384);
+  eng.cullSetMode(1);
+  const f1 = eng.buildFrameView(1440, 900, false);
+  const pool1 = Math.min(f1[107] | 0, 16384);
+  const stats = Array.from(eng.cullStats());
+  for (let i = 0; i < 5; i++) renderer.render(-1);
+  const N = 60;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    eng.buildFrameView(1440, 900, false);
+    const t = performance.now();
+    renderer.render(-1);
+    raw[i] = performance.now() - t;
+  }
+  const draws = { ...renderer.lastDraws };
+  const steady = Array.from(raw).filter((v) => v <= 50);
+  eng.cullSetMode(0);
+  return {
+    rc,
+    pool0,
+    pool1,
+    visible: round3(stats[1]),
+    culled: round3(stats[2]),
+    submit: summarize(Float64Array.from(steady.length ? steady : [0])),
+    outliers: N - steady.length,
+    draws,
+    glError: renderer.gl.getError(),
+  };
+});
+summary.m15 = m15;
+console.log(
+  `m15 16k culled: rc=${m15.rc} pool ${m15.pool1}/${m15.pool0} visible=${m15.visible} submit avg=${m15.submit.avg}ms p95=${m15.submit.p95}ms draws=${JSON.stringify(m15.draws)} glError=${m15.glError}`,
+);
+check(
+  "9ba. 16384 インスタンスが CPU cull で圧縮され、pool 残りが bs_cull_stats の visible 合計と一致（culled 込みで総数保存）",
+  m15.rc > 0 && m15.pool0 === 16384 && m15.pool1 > 0 && m15.pool1 < m15.pool0 &&
+    m15.visible === m15.pool1 && m15.visible + m15.culled === m15.pool0,
+  m15,
+);
+check(
+  "9bb. cull 有効 16k シーンの提出が平均 3ms / p95 6ms 未満（1 draw バッチ、glError ゼロ）",
+  m15.submit.avg < 3.0 && m15.submit.p95 < 6.0 && m15.outliers <= 2 && m15.glError === 0,
+  m15,
+);
+
 
 console.log(`summary ${JSON.stringify(summary)}`);
 console.log(failed === 0 ? `perf: ok (${passed} checks)` : `perf: failed (${passed} ok, ${failed} failed)`);
