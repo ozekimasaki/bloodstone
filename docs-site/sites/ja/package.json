@@ -9,7 +9,7 @@
     "sync": "astro sync",
     "build": "astro build",
     "preview": "astro preview",
-    "check": "nimbus-docs check --src-dir src",
+    "check": "nimbus-docs check --structure --lint --types --migrations --src-dir src",
     "lint": "nimbus-docs lint"
   },
   "dependencies": {

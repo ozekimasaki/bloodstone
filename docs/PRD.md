@@ -1,5 +1,7 @@
 # Bloodstone Product Requirements Document
 
+> Canonical documentation: https://ozekimasaki.github.io/bloodstone/en/project/prd/ (this file is the migration source and archive).
+
 ## 1. Overview
 
 Bloodstone is a 3D engine written in the Blood language. The core of the engine (ECS, physics simulation, the draw data handed to shaders, glTF import, scene save/load, material assets, cameras, picking, and showcase scene construction) is implemented entirely in Blood. Only screen rendering and OS integration are delegated to thin hosts, and the same Blood core runs on WebGL2, macOS Metal, and Linux / Windows OpenGL 3.3 backends.

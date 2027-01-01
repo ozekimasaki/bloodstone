@@ -1,5 +1,7 @@
 # Bloodstone Technical Specification
 
+> Canonical documentation: https://ozekimasaki.github.io/bloodstone/en/ (this file is the migration source and archive).
+
 Corresponding product requirements: `docs/PRD.md`
 Target version: Bloodstone 0.1.0, ABI version 17, frame packet version 6, scene format version 12, material format version 4
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)

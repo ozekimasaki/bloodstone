@@ -1,5 +1,7 @@
 # Bloodstone 技術仕様書
 
+> 正典となるドキュメントは https://ozekimasaki.github.io/bloodstone/ja/（このファイルは移行元兼アーカイブです）。
+
 対応する製品要件: `docs/PRD.md`
 対象バージョン: Bloodstone 0.1.0、ABI バージョン 17、フレームパケットバージョン 6、シーン形式バージョン 12、マテリアル形式バージョン 4
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）

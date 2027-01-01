@@ -1,5 +1,7 @@
 # Bloodstone 製品要件定義書
 
+> 正典となるドキュメントは https://ozekimasaki.github.io/bloodstone/ja/project/prd/（このファイルは移行元兼アーカイブです）。
+
 ## 1. 概要
 
 Bloodstone は、Blood 言語で書かれた 3D エンジンである。エンジンの中心部分（ECS、物理演算、シェーダーへ渡す描画データ、glTF 読み込み、シーン入出力、マテリアル資産、カメラ、ピッキング、ショーケースのシーン構築）をすべて Blood で実装する。画面描画と OS 連携だけを薄いホストに任せ、同じ Blood コアを WebGL2、macOS の Metal、Linux / Windows の OpenGL 3.3 のバックエンドで動かす。

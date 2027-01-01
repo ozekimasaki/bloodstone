@@ -1,0 +1,25 @@
+---
+title: Bloodstone
+description: Bloodstone —— 在浏览器与原生环境运行的 3D 引擎官方文档。
+sidebar:
+  order: 0
+---
+
+Bloodstone 是用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，共享同一个核心，提供三种渲染后端：WebGL2、macOS Metal，以及面向 Linux（X11 与 Wayland）和 Windows 的 OpenGL 3.3。
+核心包含：带哈希网格宽相与扫掠连续碰撞检测的刚体物理、带纹理贴图的 PBR 着色、alpha 遮罩/混合透明、基于图像的照明、雾与天空盒、层级与 Group 节点、多相机与多灯光类型、阴影、场景保存/加载、含内嵌图像的 glTF 导入、带场景存档槽位的编辑器 UI，以及原生查看器。
+
+本站是简体中文文档外壳（`/bloodstone/zh/`）。日文外壳位于 `/bloodstone/ja/`，英文外壳位于 `/bloodstone/en/`。简体中文正文正在按 `docs/SPEC.md` 与英文页面逐页迁移，敬请期待。
+
+## 当前版本
+
+| 项目 | 版本 / 数量 |
+| --- | --- |
+| ABI | 17 |
+| FRAME 数据包 | 6 |
+| SCENE 格式 | 12（保存 12，加载 1-12） |
+| MATERIAL 格式 | 4（加载 1-4） |
+| 导出函数 | 212 |
+
+## 固定容量，无动态分配
+
+核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 212 个 `bs_*` C ABI 函数对外提供。所有状态存放在由宿主分配、容量固定的 World 中：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽位、4 个阴影槽位、64 字节名称。`engine/` 不使用 `Vec<`、`HashMap` 或 `unsafe`。

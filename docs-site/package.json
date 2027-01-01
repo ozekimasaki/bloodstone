@@ -15,7 +15,9 @@
     "check": "npm run check --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "parity": "echo \"parity: reserved for D1 (ja/en/zh combined-build parity); D0 ships ja only\"",
-    "preview": "npm run preview --workspace @bloodstone/site-ja"
+    "preview": "npm run preview --workspace @bloodstone/site-ja",
+    "build:all": "node build-all.mjs",
+    "preview:site": "node preview.mjs"
   },
   "engines": {
     "node": ">=22.23.4"

@@ -1,0 +1,63 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs-site/**"
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs-site/**"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: docs-site/.nvmrc
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci
+      - name: nimbus check
+        run: npm run check --workspaces --if-present
+      - name: build all locales
+        run: npm run build:all
+      - name: link check
+        run: |
+          node preview.mjs &
+          for i in $(seq 1 20); do curl -sf "http://127.0.0.1:4174/bloodstone/" >/dev/null && break; sleep 0.5; done
+          npx --yes --package=linkinator@6 linkinator "http://127.0.0.1:4174/bloodstone/" \
+            --recurse --timeout 10000 --skip "ozekimasaki.github.io/bloodstone|github.com|discord.com|twitter.com"
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: docs-site/_site/bloodstone
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
