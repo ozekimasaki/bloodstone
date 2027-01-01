@@ -1,18 +1,19 @@
 ---
 title: 资产格式概览
-description: .bmat / .bscene / glTF 三种资产格式，以及无动态分配的游标式 JSON 基础。现行 MATERIAL 4 / SCENE 13。
+description: .bmat / .bscene / glTF 三种资产格式，加上桥接入 glTF 路径的 FBX / USD 宿主加载器，以及无动态分配的游标式 JSON 基础。现行 MATERIAL 4 / SCENE 13。
 source: SPEC.md#13
 sidebar:
   order: 2
 ---
 
-Bloodstone 处理三种资产格式。全部由引擎内的游标式 JSON 读取器 / 写入器（无动态分配）处理，失败时返回错误码并保持 `World` 的一致性。
+Bloodstone 处理三种资产格式。全部由引擎内的游标式 JSON 读取器 / 写入器（无动态分配）处理，失败时返回错误码并保持 `World` 的一致性。FBX 与 USD 文件在宿主侧解码进 glTF 导入路径（参见 [FBX / USD 加载器](/reference/asset-formats/fbx-usd/)），不新增引擎格式或导出。
 
 | 格式 | 内容 | 现行版本 |
 | --- | --- | --- |
 | [`.bmat`](/reference/asset-formats/bmat/) | 材质定义（JSON） | 保存 4、读取 1-4 |
 | [`.bscene`](/reference/asset-formats/bscene/) | 整个场景的自包含保存（JSON + base64 二进制） | 保存 13、读取 1-13 |
 | [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF 导入（只读） | glTF 2.0 |
+| [FBX / USD](/reference/asset-formats/fbx-usd/) | 桥接入 glTF 导入的宿主侧加载器（只读） | 引擎 ABI 不变 |
 
 {/* SPEC §13.1 / §13.2 的版本记述（保存 2 / 保存 6）是 M2 / M5 时点的值。现行为 engine/world.blood 的 MATERIAL_FORMAT_VERSION = 4、SCENE_FORMAT_VERSION = 13。 */}
 
@@ -30,4 +31,5 @@ Bloodstone 处理三种资产格式。全部由引擎内的游标式 JSON 读取
 - [.bmat 材质格式](/reference/asset-formats/bmat/)
 - [.bscene 场景格式](/reference/asset-formats/bscene/)
 - [glTF 2.0 导入](/reference/asset-formats/gltf/)
+- [FBX / USD 加载器](/reference/asset-formats/fbx-usd/)
 - [错误处理与边界](/reference/error-handling/) —— 读取失败时的保证

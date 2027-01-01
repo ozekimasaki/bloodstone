@@ -1835,6 +1835,14 @@ output = color
 - プリミティブの検証と計数（パス A）は適用前に行い、材質の JSON もパス A で検証する。エンジン容量の確認後に適用（パス C）を行い、失敗時はスナップショットへ巻き戻す。
 - トップレベルのセクションは JSON 内の出現順に依存しない。まず全キーを走査して各配列の位置と件数を記録し、その後 buffers → bufferViews → accessors → meshes → nodes → scenes の依存順に解析する。各セクションの重複キーは `BS_ERR_FORMAT`。`scene` の値は走査時に読む。
 
+#### 13.3.2 FBX / USD ホストローダー（M16）
+
+FBX と USD は**ホスト側**でメモリ上の GLB にデコードし、既存の glTF ABI（`bs_gltf_import`）で取り込む。エンジン側の export / フォーマット版本は増えない（ABI 18 / SCENE 13 のまま）。デコーダを注入しないと `BS_ERR_UNSUPPORTED`（Draco と同型）。plain モードは `?scene=` を拡張子で振り分ける: `.fbx` → FBX、`.glb` / `.gltf` → glTF、`.usd` / `.usda` / `.usdc` → USD、その他 `.bscene`。
+
+- **FBX**: ufbx（MIT・単一 C99 ファイル）を `native/fbx_decode/` に vendor、`bsf_open/mesh_count/mesh_info/mesh_data/close` + `bs_alloc/bs_reset/memory` を export。`build_wasm.sh` が import 無しの `dist/fbx_decode.wasm` を生成する。ufbx は double 計算で、f64→f32 はすべて境界に集約するため wasm とネイティブがビット単位で一致する。対応: ジオメトリ（64 バイト Vtx: pos3/nrm3/uv2/tangent4/color4）、評価済みローカル TRS のノード階層、Lambert/Phon フォールバック付き PBR マテリアル、埋め込み / 参照テクスチャ（名前は公開、取得はしない）、スキンデフォルマ（cluster → JOINTS_0/WEIGHTS_0 + IBM）、LINEAR/CUBIC アニメスタック。意図的未対応: blend shape / モーフ、デュアル Quaternion スキニング、スキンメッシュの面別マテリアル分割、ライト / カメラ / コンストレイント。
+- **USD**: `web/usd_decode.js` は pure-JS のリーダで、Pixar crate `.usdc` 0.4.0-0.8.0（LZ4 構造セクション、intcode インデックス配列、圧縮 int/float 配列、u64 サイズ）と ASCII `.usda` を読む。対応: Xform（+TimeSamples）、Mesh（三角化、法線、`primvars:st`）、UsdPreviewSurface（+接続テクスチャ）、material:binding、skel:rootJoint スキニング。意図的未対応: USDZ、コンポジションアーク（references / subLayers / payloads / variants / inherits / specializes）、SkelAnimation 評価、サブディビジョン、非 LINEAR スプライン、UV transform 入力、外部テクスチャ読み込み、upAxis 変換、ライトスキーマ。
+- **ゲート**: `tests/parity.py` は同一アセット（`tests/fixtures/usd/cross.glb/fbx/usda/usdc`）を 4 ローダーで WebGL2 ホスト描画し、GLB 基準の lit スクリーンショットを §11.9 閾値で比較する。
+
 ### 13.4 JSON 基盤
 
 - エンジンは動的確保なしのカーソル方式 JSON リーダとライタを使う。
@@ -2442,4 +2450,4 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
 - OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- その後の実装: M9 ポイントキューブ / カスケード / バリアンスシャドウ、M10a/b 物理マテリアル + transmission / dispersion、M11 AgX / Neutral トーンマップ・SSAO・DOF・LightProbe、M12a 空間分割ブロードフェーズ、M12b OBB 連続衝突 + 速度 API、M12c エディタのシーン枠、M12d Wayland ネイティブ + EGL surfaceless + Windows クロスビルド検証。将来拡張: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。
+- その後の実装: M9 ポイントキューブ / カスケード / バリアンスシャドウ、M10a/b 物理マテリアル + transmission / dispersion、M11 AgX / Neutral トーンマップ・SSAO・DOF・LightProbe、M12a 空間分割ブロードフェーズ、M12b OBB 連続衝突 + 速度 API、M12c エディタのシーン枠、M12d Wayland ネイティブ + EGL surfaceless + Windows クロスビルド検証、M16 FBX（ufbx ホスト wasm）/ USD（.usdc crate + .usda pure-JS リーダ）のホストローダーを glTF 取り込みにブリッジしクロスフォーマット画素パリティゲート付き（§13.3.2。USDZ / コンポジションアーク / FBX blend shape は未対応）。将来拡張: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。

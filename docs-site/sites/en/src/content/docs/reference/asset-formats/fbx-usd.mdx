@@ -1,0 +1,61 @@
+---
+title: FBX / USD Loaders
+description: M16 loader breadth. FBX via vendored ufbx compiled to wasm, USD via a pure-JS crate/ASCII reader; both bridge into the engine through the existing glTF import ABI with no engine version bump. Supported scope and documented limitations.
+source: web/fbx_decode.js / web/usd_decode.js / native/fbx_decode/
+sidebar:
+  order: 6
+---
+
+FBX and USD import are **host-side loaders** that reuse the engine's glTF import path: the file is decoded to an in-memory GLB and fed to `bs_gltf_import`. The engine stays alloc-free and format-agnostic, so **neither loader adds engine exports** — the ABI remains 18 with 247 exports. Both follow the Draco host-decode pattern: without a decoder the import returns `BS_ERR_UNSUPPORTED`.
+
+Entry points on the Web / Node host:
+
+```js
+const engine = await loadEngine(wasmUrl());
+engine.setFbxDecoder(await loadFbxDecoder("dist/fbx_decode.wasm")); // web/fbx_decode.js
+const added = engine.fbxImport(bytes); // >0 added entities, <0 error code
+
+engine.setUsdDecoder(createUsdDecoder()); // web/usd_decode.js (pure JS, no wasm)
+const added2 = engine.usdImport(bytes);
+```
+
+Plain mode routes by file extension: `?scene=…fbx` → FBX, `?scene=….usd|.usda|.usdc` → USD, `?scene=….glb|.gltf` → glTF, anything else → `.bscene` (`bs_scene_load`). The editor's Import button still accepts `.glb` only.
+
+## FBX (ufbx)
+
+`native/fbx_decode/` vendors ufbx (MIT, single-file C99) behind a small export surface (`bsf_open` / `bsf_mesh_count` / `bsf_mesh_info` / `bsf_mesh_data` / `bsf_close` plus `bs_alloc` / `bs_reset` / `memory`). All f64→f32 conversions happen at that boundary (ufbx computes in double), which keeps the wasm build (`build_wasm.sh` → `dist/fbx_decode.wasm`, ~303 KB, import-free) bit-identical to native. `web/fbx_decode.js` wraps the instance into `decodeScene()` / `buildGlb()`.
+
+Supported (L1 geometry + L2 full scene data):
+
+- **Geometry**: meshes converted to the engine's 64-byte vertex layout (pos3 / nrm3 / uv2 / tangent4 / color4) with sequential u32 indices, one vertex per triangle corner. Binary and ASCII FBX.
+- **Hierarchy**: node tree with ufbx-evaluated local TRS (quaternion rotation), parent-child relations kept as the entity hierarchy.
+- **Materials**: PBR properties from the FBX shading nodes with Lambert / Phong factor fallbacks; embedded texture bytes are kept as glTF images; referenced texture file names are surfaced on `decodeScene().textures` (no disk fetch).
+- **Skinning**: deformers (clusters) with `geometry_to_bone` mapping, per-corner joint indices / weights, inverse bind matrices from the node pose — exported as `JOINTS_0` / `WEIGHTS_0` + `skin` like a GLB.
+- **Animation**: animation stacks to clips — per-component keyframes with LINEAR and CUBIC (tangent → Hermite) interpolation, rotation channels as quaternion clips.
+
+Deliberately unsupported (documented subset): blend shapes / morph targets (blend-weight channels are dropped), texture binding into the engine texture table, dual-quaternion skinning (linear blending is used), per-face material splitting of skinned meshes (the first material wins), lights / cameras / constraints, and NURBS tessellation.
+
+Fixtures: `tests/fixtures/fbx/{tri_quad,rig}.fbx` (deterministic ASCII FBX 7.4.0 from `tools/make_fbx_rig_fixture.mjs`) and the shared `tests/fixtures/usd/cross.fbx`. Tests: `tests/m16_fbx.test.mjs` (10 cases: geometry, determinism, hierarchy, materials, textures, skin, animation sampling).
+
+## USD (.usdc crate / .usda ASCII)
+
+`web/usd_decode.js` is a hand-written **pure-JS** reader (no native dependency, no wasm): Pixar crate binary format and the ASCII layer. (The original plan vendored tinyusdz; the crate reader route was taken instead for wasm weight and determinism, matching the loader policy of keeping parsing host-side.)
+
+- **Crate versions 0.4.0–0.8.0** as written by OpenUSD `usdcat`: LZ4-compressed structural sections (TOKENS / STRINGS / FIELDS / FIELDSETS / PATHS / SPECS), Sdf integer-coded index arrays, compressed int / float value arrays, u64 array sizes from 0.7. Value reps cover scalar numerics, string / token / asset, arrays, dictionaries, list ops, and time samples.
+- **ASCII `.usda`** covers the same scene subset, single layer.
+- **Scene features**: `Xform` (static ops and per-op TimeSamples), `Mesh` (points, polygons triangulated, faceVarying / uniform / vertex normals and `primvars:st`), `UsdPreviewSurface` (diffuseColor / metallic / roughness / emissiveColor / opacity, including connected `Texture` inputs), `material:binding`, and skinning via `skel:rootJoint` + `skel:jointIndices` / `skel:jointWeights` with the bind pose taken from the joints' static transforms.
+- Animation TimeSamples import as engine clips with LINEAR sampling; the bridge output is the same GLB path as glTF.
+
+Deliberately unsupported: USDZ packages, composition arcs (references / subLayers / payloads), variants, inherits / specializes, `SkelAnimation` jointTargets evaluation, subdivision (the base mesh ships and the scheme is recorded), non-LINEAR spline interpolation (samples are treated as linear), UV transform inputs, external texture file loading (asset paths surface on `scene.textures`), `upAxis` conversion (geometry is imported as authored), and light schemas.
+
+Fixtures: `tools/make_usd_fixture.mjs` generates the deterministic cross-format set `tests/fixtures/usd/cross.{usda,usdc,glb,fbx}` (the GLB is built from the same IR, so the four files describe one scene); real Blender 5.2 exports (`blender_quad.usdc/.usda`) cover the crate reader against production output. Tests: `tests/m16_usd.test.mjs` (13 cases) and `tests/m16_cross.test.mjs` (7 cross-format agreement cases, tolerances 1e-6 for glb/usd, 1e-5 for fbx).
+
+## Pixel parity gate
+
+`tests/parity.py` renders the **same asset** through all four loaders in the WebGL2 host (`?mode=plain&steps=0&view=lit&scene=/tests/fixtures/usd/cross.…`) and compares lit screenshots against the GLB reference (thresholds MAE ≤ 4 / p99 ≤ 64 / large-diff share under 2 %; measured: usda / usdc 0.000, fbx 0.456 — see [Verification](/guides/verification/)).
+
+## Related pages
+
+- [glTF 2.0 Import](/reference/asset-formats/gltf/) — the shared import ABI both loaders bridge into
+- [Asset Formats Overview](/reference/asset-formats/)
+- [Verification](/guides/verification/) — the loader parity gate

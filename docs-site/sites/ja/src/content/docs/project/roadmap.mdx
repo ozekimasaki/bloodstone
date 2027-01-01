@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-現在のエンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです（その後も W36 の WebGPU ホスト、W37 のパリティゲート、A35 のアニメ状態機械、A36 のアニメイベント通知 / ルートモーションが実装済み）。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
+現在のエンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです（その後も W36 の WebGPU ホスト、W37 のパリティゲート、A35 のアニメ状態機械、A36 のアニメイベント通知 / ルートモーション、M16 の FBX / USD ホストローダーが実装済み）。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
 
 ## 実装済みマイルストーン
 
@@ -26,6 +26,7 @@ sidebar:
 | M12 | 空間ハッシュ・ブロードフェーズ（M12a）、スイープ CCD + 速度 API（M12b）、エディタのシーン枠（M12c）、Wayland / Windows クロスビルド検証（M12d） | ABI 15 |
 | M12 以降 | 16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`） | ABI 17 / FRAME 6 / SCENE 12 |
 | M13 以降 | WebGPU 第四ホスト（W36）、WebGPU ↔ WebGL2 全シーンパリティゲート（W37）、アニメ状態機械 / 1D ブレンドツリー / クリップマスク（A35）、アニメイベント通知 / ルートモーション / glTF マッピング完成（A36） | ABI 18 / SCENE 13 |
+| M16 | FBX ローダー（vendored ufbx → `dist/fbx_decode.wasm`: ジオメトリ / 階層 / マテリアル / テクスチャ / スキニング / アニメーション）と USD ローダー（pure-JS の `.usdc` crate 0.4〜0.8 + `.usda`）、いずれも glTF 取り込みへ橋渡し。クロス形式パリティゲート付き | ABI 18 のまま |
 
 ## 既知の制約
 
@@ -59,7 +60,7 @@ SPEC §20 の記述（現行値で更新）:
 | M13 | WebGPU バックエンド（4 番目のホスト `web/wgpu.js`。バイト単位のゲートは WebGL2 / Metal / OpenGL 3.3 のまま） | 実装済み（W36）。全シーンパリティゲート（W37）も実装済み |
 | M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 一部実装済み（A35 実装済み: 状態機械 / 1D ブレンドツリー / クリップマスク、ABI 18。A36 も同 ABI のまま通知イベント / ルートモーション / glTF マッピング完成まで実装済みで、A37 のパリティ・ドキュメント反映も完了。レイヤー合成は未着手） |
 | M15 | 大規模インスタンシング: 16k インスタンス + CPU cull + indirect draw | 一部実装済み（下記） |
-| M16 | FBX（ufbx）/ USD（LightUSD）ローダー | 計画中 |
+| M16 | FBX（ufbx）/ USD ローダー | 実装済み（L2: ufbx wasm による FBX のジオメトリ / 階層 / マテリアル / テクスチャ / スキン / アニメーション。L3: pure-JS リーダーによる USD の `.usdc` crate + `.usda`。クロス形式ピクセルパリティゲート）。残る breadth: USDZ、USD のコンポジションアーク（references / subLayers / payloads / variants）、FBX のブレンドシェイプ / ライト / カメラ / 拘束 |
 
 M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）とさらなるスケールアウト。
 
@@ -73,7 +74,7 @@ M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_
 | --- | --- | --- | --- |
 | WebGPU バックエンド | 対応（`?backend=webgpu`・W36。WebGL2 に対して画素単位で実測） | 対応（WebGPURenderer） | M13 |
 | アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）、加算ブレンド / ブレンドスタックは ABI 17、ステートマシン / 1D ブレンドツリー / クリップマスクは A35（ABI 18）、通知イベント / ルートモーション / glTF scale・morph-8 マッピングは A36 で実装済み。レイヤー合成とルートモーションの適用ヘルパーは未対応 | AnimationMixer + アドオン | M14（残: レイヤー合成、ルートモーション適用） |
-| ローダーの breadth | glTF 2.0（Draco / meshopt / KTX2 / Basis 含む）/ OBJ+MTL / STL / PLY は実装済み。FBX / USD は未対応 | FBXLoader / USDZLoader 等 | M16 |
+| ローダーの breadth | glTF 2.0（Draco / meshopt / KTX2 / Basis 含む）/ OBJ+MTL / STL / PLY / **FBX** / **USD（.usdc / .usda）** が実装済み（M16、ホスト側ローダー）。USDZ と USD のコンポジションアークは未対応 | FBXLoader / USDZLoader 等 | M16 完了。USDZ / アークは残り |
 | インスタンシング規模 | 16384 インスタンス = 1 ドロー（ABI 17、旧 1024）+ CPU frustum cull。indirect 消費は一部 | InstancedMesh / BatchedMesh | M15 |
 | エコシステム / ドキュメント | 整備中（このドキュメントサイトを含む） | 成熟 | 継続 |
 

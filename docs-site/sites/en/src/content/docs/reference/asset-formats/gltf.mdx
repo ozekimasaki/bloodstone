@@ -78,9 +78,9 @@ Compressed data is decoded on the host side before reaching the engine. Without 
 | `KHR_draco_mesh_compression` | `native/draco_decode/` (vendored Draco, `bsd_decode_mesh`); Web uses `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a. The Web host rewrites the glTF to uncompressed accessors after decoding; native remaps accessors inside the engine |
 | `KHR_texture_basisu` (KTX2) | `native/basis_decode/` (basis_universal v1_50_0 transcoder) + `native/zstd/` (decode-only zstd); exports `bsk_transcode_rgba8` / `bsk_level_count` | image mime 2 (`image/ktx2`), `texture_create` / `texture_upload` | M8b (Wave 20). ETC1S / UASTC (incl. Zstd supercompression) transcode to RGBA8. Web uses `basis_decode.js`, native `gltf_images.c`. The wasm output is byte-identical to native |
 
-## Future loaders
+## FBX / USD loaders (M16)
 
-FBX (ufbx) / USD (LightUSD) loaders are planned for M16 (see the [Roadmap](/project/roadmap/)). OBJ+MTL / STL / PLY shipped at M5 (`bs_obj_import` / `bs_stl_import` / `bs_ply_import`, SPEC §6.4.20).
+FBX (vendored ufbx wasm) and USD (pure-JS crate/ASCII reader) import via host-side decoders that emit a GLB and reuse `bs_gltf_import` — exactly the pattern above — with no engine ABI change. See [FBX / USD Loaders](/reference/asset-formats/fbx-usd/). OBJ+MTL / STL / PLY shipped at M5 (`bs_obj_import` / `bs_stl_import` / `bs_ply_import`, SPEC §6.4.20).
 
 ## Related pages
 

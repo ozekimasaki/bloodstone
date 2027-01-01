@@ -78,9 +78,9 @@ SPEC §13.3.1 的记述：
 | `KHR_draco_mesh_compression` | `native/draco_decode/`（内附 Draco、`bsd_decode_mesh`）。Web 用 `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a。Web 宿主在解码后把 glTF 重写为非压缩访问器再导入。原生使用引擎的访问器重映射 |
 | `KHR_texture_basisu`（KTX2） | `native/basis_decode/`（basis_universal v1_50_0 转码器）+ `native/zstd/`（仅解码的 zstd）。`bsk_transcode_rgba8` / `bsk_level_count` | 图像 mime 2（`image/ktx2`）、`texture_create` / `texture_upload` | M8b（Wave 20）。把 ETC1S / UASTC（含 Zstd 超压缩）转码为 RGBA8。Web 用 `basis_decode.js`，原生用 `gltf_images.c`。wasm 输出与原生按字节一致 |
 
-## 后续的加载器
+## FBX / USD 加载器（M16）
 
-FBX（ufbx）/ USD（LightUSD）加载器计划在 M16（参见[路线图](/project/roadmap/)）。OBJ+MTL / STL / PLY 已在 M5 实现（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
+FBX（内附 ufbx 的 wasm）与 USD（纯 JS 的 crate/ASCII 读取器）经由宿主侧解码器导入：解码器产出 GLB 并复用 `bs_gltf_import`——与上述完全相同的模式——引擎 ABI 不变。详见 [FBX / USD 加载器](/reference/asset-formats/fbx-usd/)。OBJ+MTL / STL / PLY 已在 M5 实现（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
 
 ## 相关页面
 

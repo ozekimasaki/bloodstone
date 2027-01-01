@@ -10,7 +10,13 @@ sidebar:
 
 {/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12、W36 的 WebGPU 第四宿主与文档反映、A35 的状态机 / 混合树 / 逐剪辑遮罩（SCENE 13），以及 A36 的动画通知事件 / 根运动 / glTF 映射补全——ABI 18 / SCENE 13 不变，导出到 247）。这些未收录在 SPEC §19 的波次记述中。 */}
 
-## M12 之后 — WebGPU 宿主与动画状态机（2027-01-02）
+## M12 之后 — WebGPU 宿主、动画状态机与加载器广度（2027-01-02）
+
+### Wave L2/L3: FBX 与 USD 加载器 + 跨格式一致性门（无引擎改动，ABI 18 / 247 导出，2027-01-02）
+
+- **FBX（L2）**：`native/fbx_decode/` 内附 ufbx（MIT C99），以 `bsf_*` 导出暴露；`build_wasm.sh` 产出无 import 的 `dist/fbx_decode.wasm`（约 303 KB），f64→f32 转换全部落在该边界，使 wasm 与原生的解码逐位一致。`web/fbx_decode.js`（`decodeScene` / `buildGlb`）+ `Engine.setFbxDecoder` / `Engine.fbxImport` 经 glTF ABI 接入引擎：带求值局部 TRS 的层级、带 Lambert/Phong 回退的 PBR 材质、内嵌 / 引用纹理（暴露文件名、不读盘）、蒙皮变形器（cluster、逐角 joints/weights、IBM）、LINEAR + CUBIC 动画栈。刻意不支持：混合形状、双四元数蒙皮、蒙皮网格的按面材质拆分、灯光 / 相机 / 约束。夹具 `tests/fixtures/fbx/{tri_quad,rig}.fbx`（确定性的 ASCII 7.4.0 写入器），`tests/m16_fbx.test.mjs`（10 例）。
+- **USD（L3）**：`web/usd_decode.js` 是手写的纯 JS 读取器——Pixar crate `.usdc` 0.4.0-0.8.0（LZ4 压缩结构段、intcode 索引数组、压缩 int/float 数组、u64 尺寸）与 ASCII `.usda`——覆盖 Xform（+TimeSamples）、Mesh（法线 / `primvars:st`）、UsdPreviewSurface（+连接的纹理）、材质绑定，以及 `skel:rootJoint` 蒙皮。刻意不支持：USDZ、合成弧、变体、SkelAnimation 求值、细分、非 LINEAR 样条、UV 变换、外部纹理加载、upAxis、灯光 schema。`tools/make_usd_fixture.mjs` 由同一 IR 写出共享的跨格式场景 `cross.{usda,usdc,glb,fbx}`；真实 Blender 5.2.3 导出也已验证。`tests/m16_usd.test.mjs`（13）+ `tests/m16_cross.test.mjs`（7）注册进 `tools/verify.sh`，node 套件合计 147 → 173。
+- **一致性门**：plain 模式现在按扩展名分派 `?scene=`（`.fbx` / `.glb|.gltf` / `.usd*` / `.bscene`），`tests/parity.py` 用全部 4 个加载器在 WebGL2 中渲染同一 `cross` 资产，把 lit 截图与 GLB 参照比较（MAE ≤ 4 / p99 ≤ 64 / 大差异低于 2 %；实测 usda / usdc 0.000、fbx 0.456）。参见 [FBX / USD 加载器](/reference/asset-formats/fbx-usd/)。
 
 ### A36: 动画通知事件 + 根运动 + glTF 映射补全（ABI 保持 18、SCENE 保持 13、导出 236 → 247，2027-01-02）
 

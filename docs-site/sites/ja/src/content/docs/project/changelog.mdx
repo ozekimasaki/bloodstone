@@ -10,7 +10,13 @@ SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新�
 
 {/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また現行エンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12、W36 の WebGPU 第四ホストとドキュメント反映、A35 のステートマシン / ブレンドツリー / クリップマスク（SCENE 13）、A36 のアニメ通知イベント / ルートモーション / glTF マッピング完成（ABI 18 / SCENE 13 のままエクスポート 247 まで）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
 
-## M12 以降 — WebGPU ホストとアニメ状態機械（2027-01-02）
+## M12 以降 — WebGPU ホストとアニメ状態機械、ローダーの breadth（2027-01-02）
+
+### Wave L2/L3: FBX と USD のローダー + クロス形式パリティゲート（エンジン変更なし、ABI 18 / エクスポート 247、2027-01-02）
+
+- **FBX（L2）**: `native/fbx_decode/` は ufbx（MIT C99）を `bsf_*` エクスポートの裏に vendored。`build_wasm.sh` はインポートなしの `dist/fbx_decode.wasm`（約 303 KB）を出力し、f64→f32 のキャストをすべてその境界に寄せることで wasm とネイティブがビット単位の同一デコードになる。`web/fbx_decode.js`（`decodeScene` / `buildGlb`）+ `Engine.setFbxDecoder` / `Engine.fbxImport` は glTF ABI 経由でエンジンへ接続: 評価済みローカル TRS 付きの階層、Lambert/Phong フォールバック付き PBR マテリアル、埋め込み / 参照テクスチャ（ファイル名は通知、取得はしない）、スキニングのデフォーマ（クラスタ、角ごとの joints/weights、IBM）、LINEAR + CUBIC のアニメスタック。意図的に未対応: ブレンドシェイプ、デュアル四元数スキニング、スキニングメッシュの面単位のマテリアル分割、ライト / カメラ / 拘束。フィクスチャは `tests/fixtures/fbx/{tri_quad,rig}.fbx`（ASCII 7.4.0 の決定性ライター）、`tests/m16_fbx.test.mjs`（10 ケース）。
+- **USD（L3）**: `web/usd_decode.js` は手書きの pure-JS リーダー — Pixar crate `.usdc` 0.4.0-0.8.0（LZ4 圧縮の構造セクション、intcode 索引配列、圧縮 int/float 配列、u64 サイズ）と ASCII `.usda` — で、Xform（+TimeSamples）、Mesh（法線 / `primvars:st`）、UsdPreviewSurface（+接続テクスチャ）、マテリアル結線、`skel:rootJoint` スキニングをカバーする。意図的に未対応: USDZ、コンポジションアーク、バリアント、SkelAnimation 評価、サブディビジョン、非 LINEAR スプライン、UV 変換、外部テクスチャ読み込み、upAxis、ライトスキーマ。`tools/make_usd_fixture.mjs` は共有のクロス形式シーンを 1 つの IR から `cross.{usda,usdc,glb,fbx}` として出力。実際の Blender 5.2.3 書き出しでも検証済み。`tests/m16_usd.test.mjs`（13）+ `tests/m16_cross.test.mjs`（7）を `tools/verify.sh` に登録し、node スイート合計は 147 → 173。
+- **パリティゲート**: plain モードは `?scene=` を拡張子で分派する（`.fbx` / `.glb|.gltf` / `.usd*` / `.bscene`）。`tests/parity.py` は同じ `cross` アセットを 4 ローダーすべてで WebGL2 描画し、GLB 基準へ lit スクリーンショットを比較する（MAE ≤ 4 / p99 ≤ 64 / large < 2 %。実測は usda / usdc 0.000、fbx 0.456）。[FBX / USD ローダー](/reference/asset-formats/fbx-usd/) 参照。
 
 ### A36: アニメ通知イベント + ルートモーション + glTF マッピング完成（ABI 18 のまま、SCENE 13 のまま、エクスポート 236 → 247、2027-01-02）
 

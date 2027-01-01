@@ -1,18 +1,19 @@
 ---
 title: Asset Formats Overview
-description: The three asset formats (.bmat / .bscene / glTF) and the no-allocation cursor-style JSON foundation. Currently MATERIAL 4 / SCENE 13.
+description: The three asset formats (.bmat / .bscene / glTF) plus the FBX / USD host loaders bridged into the glTF path, and the no-allocation cursor-style JSON foundation. Currently MATERIAL 4 / SCENE 13.
 source: SPEC.md#13
 sidebar:
   order: 2
 ---
 
-Bloodstone handles three asset formats. All are processed by the engine's cursor-style JSON reader / writer (no dynamic allocation); on failure they return an error code and keep the `World` consistent.
+Bloodstone handles three asset formats natively. All are processed by the engine's cursor-style JSON reader / writer (no dynamic allocation); on failure they return an error code and keep the `World` consistent. FBX and USD files are decoded host-side into the glTF import path (see [FBX / USD Loaders](/reference/asset-formats/fbx-usd/)), adding no engine formats or exports.
 
 | Format | Content | Current version |
 | --- | --- | --- |
 | [`.bmat`](/reference/asset-formats/bmat/) | Material definition (JSON) | save 4, load 1-4 |
 | [`.bscene`](/reference/asset-formats/bscene/) | Self-contained whole-scene save (JSON + base64 binary) | save 13, load 1-13 |
 | [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF import (read-only) | glTF 2.0 |
+| [FBX / USD](/reference/asset-formats/fbx-usd/) | Host-side loaders bridged into glTF import (read-only) | no engine ABI change |
 
 {/* The version notes in SPEC §13.1 / §13.2 (save 2 / save 6) are the M2 / M5-time values. Currently engine/world.blood defines MATERIAL_FORMAT_VERSION = 4 and SCENE_FORMAT_VERSION = 13. */}
 
@@ -30,4 +31,5 @@ Bloodstone handles three asset formats. All are processed by the engine's cursor
 - [.bmat material format](/reference/asset-formats/bmat/)
 - [.bscene scene format](/reference/asset-formats/bscene/)
 - [glTF 2.0 import](/reference/asset-formats/gltf/)
+- [FBX / USD loaders](/reference/asset-formats/fbx-usd/)
 - [Error Handling and Boundaries](/reference/error-handling/) — guarantees on failed loads

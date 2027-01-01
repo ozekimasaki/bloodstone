@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-The current engine is ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4, with milestones M1 through M12 implemented (followed by the W36 WebGPU host, the W37 parity gate, the A35 animation state machines, and the A36 animation events / root motion). This page summarizes SPEC §20 (known constraints and future work) together with the coming plans. For the implementation history see the [Changelog](/project/changelog/).
+The current engine is ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4, with milestones M1 through M12 implemented (followed by the W36 WebGPU host, the W37 parity gate, the A35 animation state machines, the A36 animation events / root motion, and the M16 FBX / USD host loaders). This page summarizes SPEC §20 (known constraints and future work) together with the coming plans. For the implementation history see the [Changelog](/project/changelog/).
 
 ## Implemented milestones
 
@@ -26,6 +26,7 @@ The current engine is ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4, with milestones 
 | M12 | Spatial-hash broadphase (M12a), swept CCD + velocity API (M12b), editor scene slots (M12c), Wayland / Windows cross-build verification (M12d) | ABI 15 |
 | Post-M12 | 16384-instance batch matrix pool, morph-8 hi-weight / hi-tangent arenas, ANIM_SCALE scale tracks, deterministic CPU frustum cull (`bs_cull_set_mode` / `bs_cull_stats`) | ABI 17 / FRAME 6 / SCENE 12 |
 | Post-M13 | WebGPU fourth host (W36), WebGPU ↔ WebGL2 full-scene parity gate (W37), animation state machines / 1D blend trees / clip masks (A35), animation events / root motion / glTF mapping completion (A36) | ABI 18 / SCENE 13 |
+| M16 | FBX loader (vendored ufbx → `dist/fbx_decode.wasm`: geometry / hierarchy / materials / textures / skinning / animation) and USD loader (pure-JS `.usdc` crate 0.4-0.8 + `.usda`), both bridged into glTF import; cross-format parity gate | ABI 18 unchanged |
 
 ## Known constraints
 
@@ -59,7 +60,7 @@ SPEC §20 as described (updated to current values):
 | M13 | WebGPU backend (`web/wgpu.js`, the fourth host; the byte-level gate stays WebGL2 / Metal / OpenGL 3.3) | Implemented (W36); the full-scene parity gate (W37) has also landed |
 | M14 | Animation depth: state machine / transition management (additive blend and the N-clip blend stack already landed at ABI 17) | Partially implemented (A35 landed: state machines / 1D blend trees / clip masks at ABI 18; A36 landed: notify events / root motion / glTF mapping completion at the same ABI, with the A37 parity + docs follow-up done; layer composition not started) |
 | M15 | Large-scale instancing: 16k instances + CPU cull + indirect draw | Partially implemented (below) |
-| M16 | FBX (ufbx) / USD (LightUSD) loaders | Planned |
+| M16 | FBX (ufbx) / USD loaders | Implemented (L2: FBX geometry / hierarchy / materials / textures / skins / animation via ufbx wasm; L3: USD `.usdc` crate + `.usda` via a pure-JS reader; cross-format pixel-parity gate). Remaining breadth: USDZ, USD composition arcs (references / subLayers / payloads / variants), FBX blend shapes / lights / cameras / constraints |
 
 M15 status: the 16384-instance batch matrix pool (`MAX_BATCH_INSTANCES` = 16384, formerly 1024) and the deterministic CPU frustum cull (`bs_cull_set_mode` / `bs_cull_stats`, Gribb-Hartmann planes + bounding-sphere test + compaction) are implemented at ABI 17. The frame packet already emits the indirect draw-command section (`FRAME_DRAWCMD_OFFSET`, 8 words × 64). Remaining work is native indirect consumption per host (Metal / WebGPU consume it natively, GL reads the counts and emulates) and further scale-out.
 
@@ -73,7 +74,7 @@ Other future extensions (SPEC §20): a BVH / broadphase for raycast, and multi-t
 | --- | --- | --- | --- |
 | WebGPU backend | Supported (`?backend=webgpu`, W36; parity measured against WebGL2) | Supported (WebGPURenderer) | M13 |
 | Animation depth | Mixer implemented (M4: STEP / LINEAR / crossfade; M8: CUBICSPLINE / slerp / animation-driven kinematic bodies; ABI 17: additive blend and a 4-clip blend stack; A35 / ABI 18: state machines, 1D blend trees, clip masks; A36: notify events, root motion, glTF scale / morph-8 mapping). Layer composition and a root-motion apply helper not yet | AnimationMixer + addons | M14 (remainder: layer composition, root-motion apply) |
-| Loader breadth | glTF 2.0 (incl. Draco / meshopt / KTX2 / Basis) / OBJ+MTL / STL / PLY implemented. FBX / USD not supported | FBXLoader / USDZLoader etc. | M16 |
+| Loader breadth | glTF 2.0 (incl. Draco / meshopt / KTX2 / Basis) / OBJ+MTL / STL / PLY / **FBX** / **USD (.usdc / .usda)** implemented (M16, host-side loaders). USDZ and USD composition arcs not supported | FBXLoader / USDZLoader etc. | M16 done; USDZ / arcs remain |
 | Instancing scale | 16384 instances = 1 draw (ABI 17, formerly 1024) + CPU frustum cull. Indirect consumption is partial | InstancedMesh / BatchedMesh | M15 |
 | Ecosystem / documentation | In progress (including this documentation site) | Mature | Ongoing |
 

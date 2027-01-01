@@ -372,6 +372,8 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | Draco 圧縮 | 対応（M8a） | 対応（デコーダ） |
 | meshopt 圧縮（EXT_meshopt_compression） | 対応（ホストデコーダ + wasm 分割） | 対応（デコーダ） |
 | OBJ+MTL / STL / PLY 取込 | 対応 | 対応（examples ローダー） |
+| FBX 取込（ufbx ベースのホスト wasm デコーダ） | 対応（M16。blend shape / ライト / カメラ除く） | 対応（FBXLoader） |
+| USD 取込（.usdc crate / .usda） | 対応（M16、pure-JS ホストリーダ。USDZ / コンポジションアーク除く） | 一部（実験的 USDZLoader） |
 | コア内蔵の決定論的剛体物理 | 対応 | 本体なし |
 | レイヤー付き三角形レイキャスト / ピック | 対応 | 対応（Raycaster） |
 | ポインターロック + WASD フライ / orbit / pan / zoom | 対応 | 対応（PointerLockControls / OrbitControls） |
@@ -382,7 +384,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 - 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 4）。超過はエラーになる。
 - エディタ: ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、快照 128）、オイラー 6 次数、サンプラー編集。
-- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。ポイントライト cube シャドウ（6-face 2D-array アトラス、影4スロット、ホスト共通の major-axis face 選択）に対応（M9a）。カスケードシャドウマップ（カメラフラスタム fit 4 カスケード＋境界ブレンド）に対応（M9b）。VSM（RG16F モーメント＋分離可能 blur＋variance clamp）に対応（M9c）。
+- アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。ポイントライト cube シャドウ（6-face 2D-array アトラス、影4スロット、ホスト共通の major-axis face 選択）に対応（M9a）。カスケードシャドウマップ（カメラフラスタム fit 4 カスケード＋境界ブレンド）に対応（M9b）。VSM（RG16F モーメント＋分離可能 blur＋variance clamp）に対応（M9c）。M16 で FBX（ufbx を import 無しの wasm にビルドしたホストデコーダ）と USD（pure-JS の `.usdc` crate 0.4-0.8 + `.usda` リーダ）に対応。どちらも glTF 取り込み ABI へブリッジするホスト側ローダーで、クロスフォーマットの画素パリティゲートを備え、エンジン ABI は不変（USDZ / USD コンポジションアーク / FBX の blend shape・ライト・カメラ・コンストレイントは未対応）。
 - 1 フレームに描く影マップは最大 4 枚（4 スロット、決定的に選択）: 方向・スポットは単一 2048²、点光源は 6-face 1024² cube アトラス、カスケードシャドウマップ（CSM、カメラフラスタム fit 4 カスケード＋境界ブレンド）、バリアンスシャドウマップ（VSM）。半球ライトは影を落とさない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）でトランスフォームを編集する。回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX）を選択可能で、内部はクォータニオン。

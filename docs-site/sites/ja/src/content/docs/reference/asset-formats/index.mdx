@@ -1,18 +1,19 @@
 ---
 title: アセット形式の概要
-description: .bmat / .bscene / glTF の 3 つのアセット形式と、動的確保なしのカーソル方式 JSON 基盤。現行 MATERIAL 4 / SCENE 13。
+description: .bmat / .bscene / glTF の 3 つのアセット形式と、glTF 経路へ橋渡しする FBX / USD のホストローダー、動的確保なしのカーソル方式 JSON 基盤。現行 MATERIAL 4 / SCENE 13。
 source: SPEC.ja.md#13
 sidebar:
   order: 2
 ---
 
-Bloodstone は 3 つのアセット形式を扱います。いずれもエンジン内のカーソル方式 JSON リーダ / ライタ（動的確保なし）で処理され、失敗時はエラーコードを返して `World` の一貫性を保ちます。
+Bloodstone は 3 つのアセット形式を扱います。いずれもエンジン内のカーソル方式 JSON リーダ / ライタ（動的確保なし）で処理され、失敗時はエラーコードを返して `World` の一貫性を保ちます。FBX と USD のファイルはホスト側で glTF 取り込み経路へデコードされます（[FBX / USD ローダー](/reference/asset-formats/fbx-usd/) 参照）。エンジンに形式もエクスポートも増えません。
 
 | 形式 | 内容 | 現行バージョン |
 | --- | --- | --- |
 | [`.bmat`](/reference/asset-formats/bmat/) | マテリアル定義（JSON） | 保存 4、読み込み 1〜4 |
 | [`.bscene`](/reference/asset-formats/bscene/) | シーン全体の自己完結保存（JSON + base64 バイナリ） | 保存 13、読み込み 1〜13 |
 | [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF 取り込み（読み込み専用） | glTF 2.0 |
+| [FBX / USD](/reference/asset-formats/fbx-usd/) | glTF 取り込みへ橋渡しするホスト側ローダー（読み込み専用） | エンジン ABI 変更なし |
 
 {/* SPEC §13.1 / §13.2 のバージョン記述（保存 2 / 保存 6）は M2 / M5 時点の値。現行は engine/world.blood の MATERIAL_FORMAT_VERSION = 4、SCENE_FORMAT_VERSION = 13。 */}
 
@@ -30,4 +31,5 @@ Bloodstone は 3 つのアセット形式を扱います。いずれもエンジ
 - [.bmat マテリアル形式](/reference/asset-formats/bmat/)
 - [.bscene シーン形式](/reference/asset-formats/bscene/)
 - [glTF 2.0 取り込み](/reference/asset-formats/gltf/)
+- [FBX / USD ローダー](/reference/asset-formats/fbx-usd/)
 - [エラー処理と境界](/reference/error-handling/) — 読み込み失敗時の保証

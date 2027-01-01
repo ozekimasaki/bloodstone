@@ -1,0 +1,61 @@
+---
+title: FBX / USD ローダー
+description: M16 のローダー breadth。FBX は vendored ufbx を wasm にコンパイルして、USD は pure-JS の crate/ASCII リーダーで読み込み、両者を既存の glTF 取り込み ABI 経由でエンジンへ接続する（エンジンバージョンの引き上げなし）。対応範囲と文書化した制限。
+source: web/fbx_decode.js / web/usd_decode.js / native/fbx_decode/
+sidebar:
+  order: 6
+---
+
+FBX と USD の取り込みは、エンジンの glTF 取り込み経路を再利用する**ホスト側ローダー**です。ファイルはメモリ上の GLB にデコードされ、`bs_gltf_import` に渡されます。エンジンは動的確保なし・形式非依存のままなので、**どちらのローダーもエンジンエクスポートを増やしません** — ABI は 18 のまま 247 エクスポートです。両者とも Draco のホスト側デコードパターンに従い、デコーダがないと取り込みは `BS_ERR_UNSUPPORTED` を返します。
+
+Web / Node ホストでのエントリーポイント:
+
+```js
+const engine = await loadEngine(wasmUrl());
+engine.setFbxDecoder(await loadFbxDecoder("dist/fbx_decode.wasm")); // web/fbx_decode.js
+const added = engine.fbxImport(bytes); // >0 added entities, <0 error code
+
+engine.setUsdDecoder(createUsdDecoder()); // web/usd_decode.js (pure JS, no wasm)
+const added2 = engine.usdImport(bytes);
+```
+
+plain モードは拡張子で振り分けます: `?scene=…fbx` → FBX、`?scene=….usd|.usda|.usdc` → USD、`?scene=….glb|.gltf` → glTF、それ以外 → `.bscene`（`bs_scene_load`）。エディタの取り込みボタンは従来どおり `.glb` のみを受け付けます。
+
+## FBX（ufbx）
+
+`native/fbx_decode/` は ufbx（MIT、単一ファイルの C99）を vendored し、小さなエクスポート面（`bsf_open` / `bsf_mesh_count` / `bsf_mesh_info` / `bsf_mesh_data` / `bsf_close` に `bs_alloc` / `bs_reset` / `memory` を加えたもの）の裏に隠します。f64→f32 の変換はすべてその境界で行います（ufbx は倍精度で計算する）。そのため wasm ビルド（`build_wasm.sh` → `dist/fbx_decode.wasm`、約 303 KB、インポートなし）はネイティブとビット単位で一致します。`web/fbx_decode.js` はそのインスタンスを `decodeScene()` / `buildGlb()` にラップします。
+
+対応（L1 ジオメトリ + L2 シーンデータ全体）:
+
+- **ジオメトリ**: メッシュはエンジンの 64 バイト頂点レイアウト（pos3 / nrm3 / uv2 / tangent4 / color4）へ変換し、インデックスは連番の u32、三角形の角ごとに頂点 1 個。バイナリと ASCII の両方の FBX に対応。
+- **階層**: ufbx が評価したローカル TRS（回転は四元数）を持つノードツリー。親子関係はエンティティの階層として保つ。
+- **マテリアル**: FBX のシェーディングノードから PBR プロパティを取得（Lambert / Phong の係数フォールバック付き）。埋め込みテクスチャのバイト列は glTF の画像として保持。参照テクスチャのファイル名は `decodeScene().textures` に載せる（ディスク読み込みはしない）。
+- **スキニング**: `geometry_to_bone` マッピングを持つデフォーマ（クラスタ）、角ごとのジョイント索引 / ウェイト、ノードポーズから作る逆バインド行列 — GLB と同じ形式で `JOINTS_0` / `WEIGHTS_0` + `skin` として出力。
+- **アニメーション**: アニメーションスタックをクリップへ — コンポーネント単位のキーフレームで LINEAR と CUBIC（タンジェント → Hermite 補間）に対応。回転チャンネルは四元数クリップにする。
+
+意図的に未対応（文書化したサブセット）: ブレンドシェイプ / モーフターゲット（ブレンドウェイトのチャンネルは破棄）、エンジン側テクスチャテーブルへのテクスチャ結線、デュアル四元数スキニング（線形ブレンドを使う）、スキニングメッシュの面単位のマテリアル分割（最初のマテリアルを採用）、ライト / カメラ / 拘束、NURBS のテッセレーション。
+
+フィクスチャ: `tests/fixtures/fbx/{tri_quad,rig}.fbx`（`tools/make_fbx_rig_fixture.mjs` による決定的な ASCII FBX 7.4.0）と、共有の `tests/fixtures/usd/cross.fbx`。テスト: `tests/m16_fbx.test.mjs`（10 ケース: ジオメトリ、決定性、階層、マテリアル、テクスチャ、スキン、アニメーションのサンプリング）。
+
+## USD（.usdc crate / .usda ASCII）
+
+`web/usd_decode.js` は手書きの**pure-JS**リーダー（ネイティブ依存なし、wasm なし）で、Pixar の crate バイナリ形式と ASCII 層を読みます。（元の計画は tinyusdz を vendored するものだったが、wasm の重さと決定性から crate リーダー経路に切り替えた。これは解析をホスト側に置くというローダー方針に沿う。）
+
+- **crate バージョン 0.4.0〜0.8.0**（OpenUSD の `usdcat` が出力する形式）: LZ4 圧縮の構造セクション（TOKENS / STRINGS / FIELDS / FIELDSETS / PATHS / SPECS）、Sdf の整数符号化による索引配列、圧縮された int / float の値配列、0.7 以降は配列サイズが u64。value rep はスカラー数値、string / token / asset、配列、辞書、list op、タイムサンプルをカバーする。
+- **ASCII `.usda`** は同じシーンサブセットを単一レイヤーでカバーする。
+- **シーン機能**: `Xform`（静的 op と op ごとの TimeSamples）、`Mesh`（points、三角化したポリゴン、faceVarying / uniform / vertex の法線と `primvars:st`）、`UsdPreviewSurface`（diffuseColor / metallic / roughness / emissiveColor / opacity、接続された `Texture` 入力を含む）、`material:binding`、`skel:rootJoint` + `skel:jointIndices` / `skel:jointWeights` によるスキニング（バインドポーズは関節の静的変換から取る）。
+- アニメーションの TimeSamples は LINEAR サンプリングでエンジンクリップとして取り込む。ブリッジ出力は glTF と同じ GLB 経路を使う。
+
+意図的に未対応: USDZ パッケージ、コンポジションアーク（references / subLayers / payloads）、バリアント、inherits / specializes、`SkelAnimation` の jointTargets 評価、サブディビジョン（ベースメッシュを出し、スキームは記録する）、非 LINEAR のスプライン補間（サンプルは線形として扱う）、UV 変換入力、外部テクスチャファイルの読み込み（アセットパスは `scene.textures` に載せる）、`upAxis` 変換（ジオメトリは作成時のまま取り込む）、ライトスキーマ。
+
+フィクスチャ: `tools/make_usd_fixture.mjs` は決定的なクロス形式セット `tests/fixtures/usd/cross.{usda,usdc,glb,fbx}` を生成する（GLB も同じ IR から作るため、4 ファイルは同一のシーンを記述する）。実際の Blender 5.2 書き出し（`blender_quad.usdc/.usda`）で crate リーダーを本番出力に対して検証している。テスト: `tests/m16_usd.test.mjs`（13 ケース）と `tests/m16_cross.test.mjs`（クロス形式の一致 7 ケース、許容誤差は glb/usd が 1e-6、fbx が 1e-5）。
+
+## ピクセルパリティゲート
+
+`tests/parity.py` は**同一アセット**を 4 つのローダーすべてで WebGL2 ホストに描画し（`?mode=plain&steps=0&view=lit&scene=/tests/fixtures/usd/cross.…`）、lit のスクリーンショットを GLB 基準と比較する（閾値は MAE ≤ 4 / p99 ≤ 64 / 大差画素の割合 2 % 未満。実測は usda / usdc が 0.000、fbx が 0.456 — [テストと検証](/guides/verification/) 参照）。
+
+## 関連ページ
+
+- [glTF 2.0 取り込み](/reference/asset-formats/gltf/) — 両ローダーが橋渡しする共通の取り込み ABI
+- [アセット形式の概要](/reference/asset-formats/)
+- [テストと検証](/guides/verification/) — ローダーのパリティゲート

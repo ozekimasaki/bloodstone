@@ -78,9 +78,9 @@ SPEC §13.3.1 の記述:
 | `KHR_draco_mesh_compression` | `native/draco_decode/`（vendored Draco、`bsd_decode_mesh`）。Web は `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a。Web ホストは復号後に glTF を非圧縮アクセサへ書き換えて取り込む。ネイティブはエンジンのアクセサ再マップ |
 | `KHR_texture_basisu`（KTX2） | `native/basis_decode/`（basis_universal v1_50_0 トランスコーダ）+ `native/zstd/`（デコード専用 zstd）。`bsk_transcode_rgba8` / `bsk_level_count` | 画像 mime 2（`image/ktx2`）、`texture_create` / `texture_upload` | M8b（Wave 20）。ETC1S / UASTC（Zstd 超圧縮含む）を RGBA8 へトランスコード。Web は `basis_decode.js`、ネイティブは `gltf_images.c`。wasm 出力はネイティブとバイト一致 |
 
-## 今後のローダー
+## FBX / USD ローダー（M16）
 
-FBX（ufbx）/ USD（LightUSD）ローダーは M16 で計画しています（[ロードマップ](/project/roadmap/) 参照）。OBJ+MTL / STL / PLY は M5 で実装済みです（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
+FBX（vendored ufbx の wasm）と USD（pure-JS の crate/ASCII リーダー）は、GLB を出力して `bs_gltf_import` を再利用するホスト側デコーダ経由で取り込みます——上記とまったく同じパターンで、エンジン ABI の変更はありません。詳細は [FBX / USD ローダー](/reference/asset-formats/fbx-usd/) を参照。OBJ+MTL / STL / PLY は M5 で実装済みです（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
 
 ## 関連ページ
 

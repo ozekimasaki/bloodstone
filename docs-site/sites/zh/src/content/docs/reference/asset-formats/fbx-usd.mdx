@@ -1,0 +1,61 @@
+---
+title: FBX / USD 加载器
+description: M16 加载器广度。FBX 用内附 ufbx 编译的 wasm，USD 用纯 JS 的 crate/ASCII 读取器；两者都经既有 glTF 导入 ABI 接入引擎，不提升引擎版本。支持范围与已记录的局限。
+source: web/fbx_decode.js / web/usd_decode.js / native/fbx_decode/
+sidebar:
+  order: 6
+---
+
+FBX 与 USD 的导入是**宿主侧加载器**，复用引擎的 glTF 导入路径：文件先解码为内存中的 GLB，再喂给 `bs_gltf_import`。引擎保持无分配、与格式无关，因此**两个加载器都不新增引擎导出**——ABI 保持 18、导出 247 个。二者都沿用 Draco 的宿主解码模式：没有解码器时导入返回 `BS_ERR_UNSUPPORTED`。
+
+Web / Node 宿主上的入口：
+
+```js
+const engine = await loadEngine(wasmUrl());
+engine.setFbxDecoder(await loadFbxDecoder("dist/fbx_decode.wasm")); // web/fbx_decode.js
+const added = engine.fbxImport(bytes); // >0 added entities, <0 error code
+
+engine.setUsdDecoder(createUsdDecoder()); // web/usd_decode.js (pure JS, no wasm)
+const added2 = engine.usdImport(bytes);
+```
+
+plain 模式按扩展名分派：`?scene=…fbx` → FBX，`?scene=….usd|.usda|.usdc` → USD，`?scene=….glb|.gltf` → glTF，其余 → `.bscene`（`bs_scene_load`）。编辑器的导入按钮仍只接受 `.glb`。
+
+## FBX（ufbx）
+
+`native/fbx_decode/` 内附 ufbx（MIT、单文件 C99），放在一个小导出面之后（`bsf_open` / `bsf_mesh_count` / `bsf_mesh_info` / `bsf_mesh_data` / `bsf_close`，外加 `bs_alloc` / `bs_reset` / `memory`）。所有 f64→f32 转换都发生在该边界（ufbx 以双精度计算），因此 wasm 构建（`build_wasm.sh` → `dist/fbx_decode.wasm`，约 303 KB、无 import）与原生逐位一致。`web/fbx_decode.js` 把实例包装为 `decodeScene()` / `buildGlb()`。
+
+支持范围（L1 几何 + L2 完整场景数据）：
+
+- **几何**：网格转换为引擎的 64 字节顶点布局（pos3 / nrm3 / uv2 / tangent4 / color4），索引为顺序 u32，每个三角形角一个顶点。支持二进制与 ASCII FBX。
+- **层级**：节点树带 ufbx 求值的局部 TRS（旋转为四元数），父子关系保留为实体层级。
+- **材质**：从 FBX 着色节点取 PBR 属性，带 Lambert / Phong 系数回退；内嵌纹理字节保留为 glTF 图像；引用的纹理文件名暴露在 `decodeScene().textures` 上（不读盘）。
+- **蒙皮**：带 `geometry_to_bone` 映射的变形器（cluster）、逐角的关节索引 / 权重、由节点姿态求出的逆绑定矩阵——像 GLB 一样输出 `JOINTS_0` / `WEIGHTS_0` + `skin`。
+- **动画**：动画栈转为剪辑——逐分量关键帧，支持 LINEAR 与 CUBIC（切线 → 埃尔米特）插值，旋转通道输出为四元数剪辑。
+
+刻意不支持（已文档化的子集）：混合形状 / 形态目标（混合权重通道被丢弃）、纹理接入引擎纹理表、双四元数蒙皮（使用线性混合）、蒙皮网格的按面材质拆分（取第一个材质）、灯光 / 相机 / 约束，以及 NURBS 曲面细分。
+
+夹具：`tests/fixtures/fbx/{tri_quad,rig}.fbx`（由 `tools/make_fbx_rig_fixture.mjs` 生成的确定性 ASCII FBX 7.4.0）与共享的 `tests/fixtures/usd/cross.fbx`。测试：`tests/m16_fbx.test.mjs`（10 例：几何、确定性、层级、材质、纹理、蒙皮、动画采样）。
+
+## USD（.usdc crate / .usda ASCII）
+
+`web/usd_decode.js` 是手写的**纯 JS**读取器（无原生依赖、无 wasm）：读取 Pixar crate 二进制格式与 ASCII 层。（原计划内附 tinyusdz；出于 wasm 体积与确定性改走 crate 读取器路线，与把解析留在宿主侧的加载器方针一致。）
+
+- **crate 版本 0.4.0–0.8.0**（OpenUSD `usdcat` 写出的格式）：LZ4 压缩的结构段（TOKENS / STRINGS / FIELDS / FIELDSETS / PATHS / SPECS）、Sdf 整数编码的索引数组、压缩的 int / float 值数组、0.7 起数组大小为 u64。值表示覆盖标量数值、string / token / asset、数组、字典、list op 与时间样本。
+- **ASCII `.usda`** 覆盖相同的场景子集，单层。
+- **场景特性**：`Xform`（静态 op 与逐 op 的 TimeSamples）、`Mesh`（points、三角化的多边形、faceVarying / uniform / vertex 法线与 `primvars:st`）、`UsdPreviewSurface`（diffuseColor / metallic / roughness / emissiveColor / opacity，含连接的 `Texture` 输入）、`material:binding`，以及经 `skel:rootJoint` + `skel:jointIndices` / `skel:jointWeights` 的蒙皮（绑定姿态取关节的静态变换）。
+- 动画的 TimeSamples 按 LINEAR 采样导入为引擎剪辑；桥接输出与 glTF 走同一条 GLB 路径。
+
+刻意不支持：USDZ 包、合成弧（references / subLayers / payloads）、变体、inherits / specializes、`SkelAnimation` 的 jointTargets 求值、细分（输出基础网格并记录细分方案）、非 LINEAR 样条插值（样本按线性处理）、UV 变换输入、外部纹理文件加载（资产路径暴露在 `scene.textures` 上）、`upAxis` 转换（几何按创作时的原样导入），以及灯光 schema。
+
+夹具：`tools/make_usd_fixture.mjs` 生成确定性的跨格式集合 `tests/fixtures/usd/cross.{usda,usdc,glb,fbx}`（GLB 由同一 IR 构建，四个文件描述同一个场景）；真实的 Blender 5.2 导出（`blender_quad.usdc/.usda`）用生产输出校验 crate 读取器。测试：`tests/m16_usd.test.mjs`（13 例）与 `tests/m16_cross.test.mjs`（跨格式一致性 7 例，容差 glb/usd 为 1e-6、fbx 为 1e-5）。
+
+## 像素一致性门禁
+
+`tests/parity.py` 在 WebGL2 宿主中把**同一资产**经全部 4 个加载器渲染（`?mode=plain&steps=0&view=lit&scene=/tests/fixtures/usd/cross.…`），把 lit 截图与 GLB 参照比较（阈值 MAE ≤ 4 / p99 ≤ 64 / 大差异像素低于 2 %；实测 usda / usdc 0.000、fbx 0.456——见[测试与验证](/guides/verification/)）。
+
+## 相关页面
+
+- [glTF 2.0 导入](/reference/asset-formats/gltf/) —— 两个加载器共同桥接进的导入 ABI
+- [资产格式概览](/reference/asset-formats/)
+- [测试与验证](/guides/verification/) —— 加载器一致性门禁
