@@ -74,4 +74,16 @@ writeFileSync(
   join(ROOT, "_site", "index.html"),
   `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/bloodstone/"><title>Bloodstone</title>`,
 );
+const llmsIndex = [
+  "# Bloodstone documentation index",
+  "",
+  "Bloodstone is a 3D engine written in Blood, compiled to wasm/native, with WebGL2 / WebGPU / Metal / OpenGL hosts. ABI 18, 247 bs_* exports.",
+  "",
+  "## Locales",
+  "",
+  ...locales.map((l) => `- ${LABELS[l] ?? l}: /bloodstone/${l}/llms.txt (section index), /bloodstone/${l}/llms-full.txt (full text of all pages)`),
+  "",
+].join("\n");
+writeFileSync(join(BLOODSTONE, "llms.txt"), llmsIndex);
+writeFileSync(join(ROOT, "_site", "llms.txt"), llmsIndex);
 console.log(`picker -> _site/bloodstone/index.html (locales: ${locales.join(", ")})`);
