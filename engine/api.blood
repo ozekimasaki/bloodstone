@@ -1126,6 +1126,63 @@ pub fn bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32 {
     w.anim_clip_mask_read(clip, mut out)
 }
 
+// ---- A36: イベント通知 / ルートモーション ----
+
+@export("bs_anim_event_add")
+pub fn bs_anim_event_add(mut w: World, clip: i32, time: f32, name: [u8], ival: i32, fval: f32) -> i32 {
+    w.anim_event_add(clip, time, name, ival, fval)
+}
+
+@export("bs_anim_event_count")
+pub fn bs_anim_event_count(w: World, clip: i32) -> i32 {
+    w.anim_event_count(clip)
+}
+
+@export("bs_anim_event_read")
+pub fn bs_anim_event_read(w: World, clip: i32, idx: i32, mut out: [f32]) -> i32 {
+    w.anim_event_read(clip, idx, mut out)
+}
+
+@export("bs_anim_event_name")
+pub fn bs_anim_event_name(w: World, clip: i32, idx: i32, mut out: [u8]) -> i32 {
+    w.anim_event_name(clip, idx, mut out)
+}
+
+@export("bs_anim_event_queue_count")
+pub fn bs_anim_event_queue_count(w: World) -> u32 {
+    w.anim_event_queue_count()
+}
+
+@export("bs_anim_event_queue_dropped")
+pub fn bs_anim_event_queue_dropped(w: World) -> u32 {
+    w.anim_event_queue_dropped()
+}
+
+@export("bs_anim_event_queue_peek")
+pub fn bs_anim_event_queue_peek(w: World, k: u32, mut out: [f32]) -> i32 {
+    w.anim_event_queue_peek(k, mut out)
+}
+
+@export("bs_anim_event_queue_pop")
+pub fn bs_anim_event_queue_pop(mut w: World, mut out: [f32]) -> i32 {
+    w.anim_event_queue_pop(mut out)
+}
+
+@export("bs_anim_set_root")
+pub fn bs_anim_set_root(mut w: World, clip: i32, joint_or_neg: i32) -> i32 {
+    w.anim_set_root(clip, joint_or_neg)
+}
+
+@export("bs_anim_clip_root")
+pub fn bs_anim_clip_root(w: World, clip: i32) -> i32 {
+    w.anim_clip_root(clip)
+}
+
+@export("bs_anim_player_root_delta")
+pub fn bs_anim_player_root_delta(w: World, player: i32, mut out: [f32]) -> i32 {
+    w.anim_player_root_delta(player, mut out)
+}
+
 @export("bs_skin_add")
 pub fn bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32 {
     w.skin_add(mesh, joint_count)

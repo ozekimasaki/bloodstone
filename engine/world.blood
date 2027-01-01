@@ -111,6 +111,11 @@ pub const ANIM_SCALE: u32 = 3
 pub const INTERP_STEP: u32 = 0
 pub const INTERP_LINEAR: u32 = 1
 pub const INTERP_CUBIC: u32 = 2
+// A36: アニメ notify イベント固定容量（ABI 18 のまま追加のみ）
+pub const EV_MAX_PER_CLIP: u64 = 16
+pub const EV_TOTAL_MAX: u64 = 256
+pub const EV_QUEUE_MAX: u64 = 64
+pub const EV_FIRE_WEIGHT: f32 = 0.5
 pub const FRAME_BATCH_OFFSET: u64 = 50560
 pub const FRAME_BATCH_WORDS: u64 = 5
 pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 131072
@@ -541,6 +546,31 @@ pub struct World {
     pl_sm_src_time: [f32; 64] = [0.0; 64]
     cl_mask_n: [u8; 64] = [0u8; 64]
     cl_mask_joint: [i16; 4096] = [0i16; 4096]
+    // イベント通知 / ルートモーション（A36）。クリップ slot は c*EV_MAX_PER_CLIP の固定レイアウト。
+    cl_root: [i32; 64] = [-1i32; 64]
+    ev_count: [u8; 64] = [0u8; 64]
+    ev_total: u32 = 0u32
+    ev_time: [f32; 1024] = [0.0; 1024]
+    ev_ival: [i32; 1024] = [0i32; 1024]
+    ev_fval: [f32; 1024] = [0.0; 1024]
+    ev_nlen: [u8; 1024] = [0u8; 1024]
+    ev_name: [u8; 65536] = [0u8; 65536]
+    // ホストが毎フレーム drain する FIFO。満杯なら最古を drop（evq_n は EV_QUEUE_MAX で飽和）。
+    evq_n: u32 = 0u32
+    evq_head: u32 = 0u32
+    evq_dropped: u32 = 0u32
+    evq_clip: [i32; 64] = [0i32; 64]
+    evq_evt: [i32; 64] = [0i32; 64]
+    evq_player: [i32; 64] = [0i32; 64]
+    // プレイヤー 4 スロットの再生追跡（前サンプル時刻・前値）。clip -1 = 空。
+    pl_ev_clip: [i32; 256] = [-1i32; 256]
+    pl_ev_time: [f32; 256] = [0.0; 256]
+    pl_ev_pos: [f32; 768] = [0.0; 768]
+    pl_ev_rot: [f32; 1024] = [0.0; 1024]
+    // ステップ毎のリモーション量（前回の anim_update / SM step で蓄積）。quat は unit 保証なし（正規化して使用）。
+    pl_rt_pos: [f32; 192] = [0.0; 192]
+    pl_rt_quat: [f32; 256] = [0.0; 256]
+    pl_sm_src_loop: [u8; 64] = [0u8; 64]
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -615,7 +645,35 @@ pub fn World.m4_defaults(mut w: World) {
         w.pl_speed[i] = 1.0
         w.pl_loop[i] = 1
         w.pl_playing[i] = 0
+        w.cl_root[i] = -1
+        w.ev_count[i] = 0
+        w.evq_clip[i] = 0
+        w.evq_evt[i] = 0
+        w.evq_player[i] = 0
+        w.pl_rt_pos[i * 3u64] = 0.0
+        w.pl_rt_pos[i * 3u64 + 1u64] = 0.0
+        w.pl_rt_pos[i * 3u64 + 2u64] = 0.0
+        w.pl_rt_quat[i * 4u64] = 0.0
+        w.pl_rt_quat[i * 4u64 + 1u64] = 0.0
+        w.pl_rt_quat[i * 4u64 + 2u64] = 0.0
+        w.pl_rt_quat[i * 4u64 + 3u64] = 1.0
     }
+    for i in 0..256u64 {
+        w.pl_ev_clip[i] = -1
+        w.pl_ev_time[i] = 0.0
+    }
+    for i in 0..768u64 { w.pl_ev_pos[i] = 0.0 }
+    for i in 0..1024u64 { w.pl_ev_rot[i] = 0.0 }
+    for i in 0..1024u64 {
+        w.ev_time[i] = 0.0
+        w.ev_ival[i] = 0
+        w.ev_fval[i] = 0.0
+        w.ev_nlen[i] = 0
+    }
+    w.ev_total = 0
+    w.evq_n = 0
+    w.evq_head = 0
+    w.evq_dropped = 0
     for i in 0..256u64 { w.pl_blend_clip[i] = 0; w.pl_blend_w[i] = 0.0 }
     for i in 0..81920u64 { w.clip_keys[i] = 0.0 }
     for i in 0..131072u64 { w.clip_tangents[i] = 0.0 }
@@ -684,6 +742,7 @@ pub fn World.sm_defaults(mut w: World) {
         w.pl_sm_src_kind[i] = 255
         w.pl_sm_src_ref[i] = -1
         w.pl_sm_src_time[i] = 0.0
+        w.pl_sm_src_loop[i] = 0
         w.cl_mask_n[i] = 0
     }
     for i in 0..128u64 {

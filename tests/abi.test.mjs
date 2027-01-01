@@ -165,10 +165,13 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     "bs_anim_tree_create", "bs_anim_tree_free", "bs_anim_tree_stop_add", "bs_anim_tree_set",
     "bs_anim_tree_get", "bs_anim_tree_info", "bs_anim_tree_stop_info",
     "bs_anim_clip_set_mask", "bs_anim_clip_mask_n", "bs_anim_clip_mask_read",
+    "bs_anim_event_add", "bs_anim_event_count", "bs_anim_event_read", "bs_anim_event_name",
+    "bs_anim_event_queue_count", "bs_anim_event_queue_dropped", "bs_anim_event_queue_peek", "bs_anim_event_queue_pop",
+    "bs_anim_set_root", "bs_anim_clip_root", "bs_anim_player_root_delta",
   ]) {
     assert.ok(names.includes(required), `missing export ${required}`);
   }
-  assert.equal(names.filter((n) => n.startsWith("bs_")).length, 236, "bs_ export count");
+  assert.equal(names.filter((n) => n.startsWith("bs_")).length, 247, "bs_ export count");
   const instance = await WebAssembly.instantiate(mod, {});
   assert.equal(instance.exports.bs_abi_version(), 18);
 });
@@ -177,7 +180,7 @@ test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
   assert.equal(ex.bs_abi_version(), 18);
-  assert.equal(ex.bs_world_size(), 33478552, "world_size");
+  assert.equal(ex.bs_world_size(), 33569576, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
