@@ -36,6 +36,10 @@ WGPU_LARGE_LIMIT = 0.02
 # get a wider p99/large allowance (MAE gate unchanged).
 WGPU_SPRITE_P99_LIMIT = 160
 WGPU_SPRITE_LARGE_LIMIT = 0.03
+# L2/L3: same asset imported via glb vs fbx/usda/usdc must render identically (lit).
+LOADER_MAE_LIMIT = 4.0
+LOADER_P99_LIMIT = 64
+LOADER_LARGE_LIMIT = 0.02
 P99_LIMIT = 24
 LARGE_DIFF = 24
 LARGE_LIMIT = 0.01
@@ -704,6 +708,121 @@ console.log("parity wgpu space finished");
 """
 
 
+LOADER_SCRIPT = r"""
+import fs from "node:fs";
+const OUT = __OUT__;
+const PORT = __PORT__;
+const W = __W__;
+const H = __H__;
+const PREFIX = __PREFIX__;
+const NAME = "bloodstone parity loader";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+let task;
+if (!entry) task = await createTaskSpace(NAME);
+else if (entry.ownership === "user") task = await claimTaskSpace(NAME);
+else if (entry.ownership === "agentDelegatedToUser") task = await takeOverTaskSpace(NAME);
+else {
+  try {
+    task = await useTaskSpace(NAME);
+  } catch (err) {
+    task = await claimTaskSpace(NAME);
+  }
+}
+let page;
+try {
+  page = task.page("p1");
+} catch (err) {
+  const tabs = await task.tabs();
+  page = task.page(tabs[0].label);
+}
+await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: [
+  "window.__e2eErrors = [];",
+  "window.addEventListener('error', (e) => window.__e2eErrors.push('error: ' + e.message));",
+  "window.addEventListener('unhandledrejection', (e) => window.__e2eErrors.push('rejection: ' + ((e.reason && e.reason.message) || e.reason)));",
+].join("\n") });
+let failed = false;
+const done = [];
+async function shoot(scenePath, tag) {
+  const scene = encodeURIComponent(scenePath);
+  const url = `http://localhost:${PORT}/web/?mode=plain&w=${W}&h=${H}&steps=0&view=lit&scene=${scene}`;
+  await page.goto(url);
+  await page.waitForFunction(() => window.__bloodstoneReady === "1" || !!window.__bloodstoneError, undefined, { timeout: 20000 });
+  const status = await page.evaluate(() => {
+    const c = document.getElementById("view");
+    const r = c.getBoundingClientRect();
+    return { ready: window.__bloodstoneReady, error: window.__bloodstoneError, w: c ? c.width : 0, h: c ? c.height : 0,
+             x: r.x, y: r.y, cw: r.width, ch: r.height, errors: (window.__e2eErrors || []).slice(0, 3) };
+  });
+  const file = `${OUT}/${PREFIX}_loader_${tag}_lit.png`;
+  if (status.error || status.ready !== "1" || status.w !== W || status.h !== H || (status.errors && status.errors.length)) {
+    console.log("LOADER_FAIL " + file + " " + JSON.stringify(status));
+    return false;
+  }
+  const shot = await page.cdp("Page.captureScreenshot", {
+    format: "png",
+    clip: { x: status.x, y: status.y, width: status.cw, height: status.ch, scale: 1 },
+    captureBeyondViewport: true,
+  });
+  fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
+  return true;
+}
+for (const [tag, sp] of [["glb", "/tests/fixtures/usd/cross.glb"], ["fbx", "/tests/fixtures/usd/cross.fbx"],
+                         ["usda", "/tests/fixtures/usd/cross.usda"], ["usdc", "/tests/fixtures/usd/cross.usdc"]]) {
+  if (await shoot(sp, tag)) done.push(tag); else failed = true;
+}
+console.log("LOADER_DONE " + done.join(","));
+if (failed) process.exit(1);
+"""
+
+FINISH_LOADER_SCRIPT = r"""
+const NAME = "bloodstone parity loader";
+const entry = (await listTaskSpaces()).find((s) => s.name === NAME);
+if (entry) {
+  const task = await useTaskSpace(NAME);
+  await task.finish({ keep: [] });
+}
+console.log("parity loader space finished");
+"""
+
+
+def capture_loaders(port):
+    script = (LOADER_SCRIPT
+              .replace("__OUT__", repr(str(OUT)))
+              .replace("__PORT__", str(port))
+              .replace("__W__", str(WIDTH))
+              .replace("__H__", str(HEIGHT))
+              .replace("__PREFIX__", repr("parity_m16")))
+    res = subprocess.run(["ego-browser", "nodejs"], input=script, text=True, capture_output=True, cwd=str(ROOT), timeout=240)
+    sys.stdout.write(res.stdout)
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr)
+        raise RuntimeError("ローダーパリティのスクリーンショット取得に失敗しました。")
+    fin = subprocess.run(["ego-browser", "nodejs"], input=FINISH_LOADER_SCRIPT, text=True, capture_output=True, cwd=str(ROOT), timeout=60)
+    if fin.returncode == 0:
+        sys.stdout.write(fin.stdout)
+
+
+def compare_loader(fmt, mae_limit=LOADER_MAE_LIMIT, p99_limit=LOADER_P99_LIMIT, large_limit=LOADER_LARGE_LIMIT):
+    ref = OUT / "parity_m16_loader_glb_lit.png"
+    got = OUT / f"parity_m16_loader_{fmt}_lit.png"
+    if not ref.exists() or not got.exists():
+        print(f"parity_m16({fmt}) lit  画像不足 NG [loader]")
+        return False
+    diff = ImageChops.difference(Image.open(ref).convert("RGB"), Image.open(got).convert("RGB"))
+    mae, p99, large = _diff_stats(diff)
+    ok = mae <= mae_limit and p99 <= p99_limit and large < large_limit
+    print(f"parity_m16({fmt:4s}) lit  MAE={mae:6.3f}/255  p99={p99:3d}/255  diff>{LARGE_DIFF}={large * 100:5.2f}%  {'OK' if ok else 'NG'} [loader]")
+    if ok:
+        down = OUT / f"parity_m16_loader_diff_{fmt}_lit.png"
+        if down.exists():
+            down.unlink()
+    else:
+        diff_path = OUT / f"parity_m16_loader_diff_{fmt}_lit.png"
+        diff.point(lambda v: min(255, v * 8)).save(diff_path)
+        print(f"  差分画像を保存しました: {diff_path}")
+    return ok
+
+
 def capture_webgpu(port, scene_url, prefix):
     script = (WGPU_SCRIPT
               .replace("__OUT__", repr(str(OUT)))
@@ -996,6 +1115,9 @@ def main():
             capture_web(port, f"/tests/fixtures/out/{px}.bscene", px + "gl")
             render_native_gl(OUT / f"{px}.bscene", px + "gl")
             results.extend(compare(px + "gl", mode) for mode in MODES)
+        # L2/L3: glb/fbx/usda/usdc 同一アセットの WebGL2 描画一致性（lit）。
+        capture_loaders(port)
+        results.extend(compare_loader(fmt) for fmt in ("fbx", "usda", "usdc"))
         # W37: WebGPU host vs WebGL2, pixel-level (MAE gate, not byte-identical).
         wgpu_all = ("parity", "parity_m1", "parity_m2", "parity_m3", "parity_m4", "parity_m3fx",
                     "parity_m5gltf", "parity_m5", "parity_m6meshopt", "parity_m8ktx2", "parity_m8draco",

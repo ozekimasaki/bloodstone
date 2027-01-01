@@ -125,11 +125,19 @@ async function bootPlain() {
     const bytes = new Uint8Array(await res.arrayBuffer());
     // .usd/.usda/.usdc route through the JS USD reader (L3); everything else
     // stays on the native bscene path.
+    const scenePath = new URL(sceneUrl, window.location.href).pathname;
     let rc;
-    if (/\.usda?c?$/.test(new URL(sceneUrl, window.location.href).pathname)) {
+    if (/\.usda?c?$/i.test(scenePath)) {
       const { createUsdDecoder } = await import('./usd_decode.js');
       engine.setUsdDecoder(createUsdDecoder());
       rc = engine.usdImport(bytes);
+    } else if (/\.fbx$/i.test(scenePath)) {
+      const { loadFbxDecoder } = await import('./fbx_decode.js');
+      const decoder = await loadFbxDecoder(new URL('../dist/fbx_decode.wasm', import.meta.url).href);
+      engine.setFbxDecoder(decoder);
+      rc = engine.fbxImport(bytes);
+    } else if (/\.gl(b|tf)$/i.test(scenePath)) {
+      rc = engine.gltfImport(bytes);
     } else {
       rc = engine.sceneLoad(bytes);
     }
