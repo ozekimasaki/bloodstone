@@ -241,10 +241,11 @@ uint32_t bsf_node_count(int32_t handle) {
 //   [11] mesh index + 1 (0 = node has no mesh)
 //   [12] skin deformer index + 1 of that mesh's first skin (0 = none)
 //   [13] 1 if the node attribute is a bone
+//   [14] rotation order (ufbx_rotation_order, 0..5) -- for animated euler->quat
 int32_t bsf_node_info(int32_t handle, uint32_t i, double *info, uint32_t cap) {
     ufbx_scene *s = scene_of(handle);
     if (!s) return -5;
-    if (i >= s->nodes.count || !info || cap < 14) return -4;
+    if (i >= s->nodes.count || !info || cap < 15) return -4;
     const ufbx_node *n = s->nodes.data[i];
     ufbx_transform lt = n->local_transform;
     info[0] = n->parent ? (double)(bsf_node_idx(n->parent) + 1) : 0.0;
@@ -255,6 +256,7 @@ int32_t bsf_node_info(int32_t handle, uint32_t i, double *info, uint32_t cap) {
     info[12] = (n->mesh && n->mesh->skin_deformers.count > 0)
         ? (double)(bsf_skin_idx(n->mesh->skin_deformers.data[0]) + 1) : 0.0;
     info[13] = n->attrib_type == UFBX_ELEMENT_BONE ? 1.0 : 0.0;
+    info[14] = (double)n->rotation_order;
     return 0;
 }
 

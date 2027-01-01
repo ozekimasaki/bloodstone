@@ -1195,22 +1195,28 @@ export class Engine {
     this.fbxDecoder = decoder;
   }
 
-  // FBX geometry import (Track L1). Decodes meshes host-side via the injected
-  // fbx decoder (ufbx wasm), then feeds the engine through the existing glTF
-  // import ABI. NOTE: the engine does not export bs_mesh_add_raw (only the
-  // internal World.mesh_add_raw), and engine/ is alloc-free/off-limits, so we
-  // bridge decoded geometry through bs_gltf_import -- the same host-decode
-  // pattern used for Draco. Returns the added entity count (>0) or an error.
+  // FBX import (Track L1/L2). Decodes host-side via the injected ufbx wasm
+  // decoder, then feeds the engine through the existing glTF import ABI.
+  // L2 decoders expose decodeScene/buildGlb and produce materials, node TRS,
+  // skins and animations; older mesh-only decoders fall back to fbxBuildGlb.
+  // NOTE: the engine does not export bs_mesh_add_raw (only the internal
+  // World.mesh_add_raw), and engine/ is alloc-free/off-limits, so we bridge
+  // decoded data through bs_gltf_import -- the Draco host-decode pattern.
+  // Returns the added entity count (>0) or an error.
   fbxImport(bytes) {
     if (!this.fbxDecoder) return BS_ERR_UNSUPPORTED;
-    let meshes;
+    let glb;
     try {
-      meshes = this.fbxDecoder.decode(bytes);
+      if (this.fbxDecoder.decodeScene && this.fbxDecoder.buildGlb) {
+        glb = this.fbxDecoder.buildGlb(this.fbxDecoder.decodeScene(bytes));
+      } else {
+        const meshes = this.fbxDecoder.decode(bytes);
+        if (!meshes.length) return BS_ERR_FORMAT;
+        glb = fbxBuildGlb(meshes);
+      }
     } catch {
       return BS_ERR_FORMAT;
     }
-    if (!meshes.length) return BS_ERR_FORMAT;
-    const glb = fbxBuildGlb(meshes);
     return this.gltfImport(glb);
   }
 
