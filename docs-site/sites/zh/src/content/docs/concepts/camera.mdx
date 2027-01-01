@@ -1,0 +1,55 @@
+---
+title: 相机
+description: 8 台相机池（环绕 / 透视 / 正交）、视图与投影矩阵的生成、图层掩码，以及用 bs_raycast / bs_pick 进行的三角形拾取。
+source: SPEC.md#10.1-10.2
+sidebar:
+  order: 4
+---
+
+## 相机矩阵
+
+- 相机以最多 8 台的池管理，其中 1 台 `active` 作为绘制与输入操作的对象。类型有 0（环绕）、1（透视投影）、2（正交投影）3 种。
+- 相机位置 `eye` 与注视点 `target`：
+  - 环绕：`eye = target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。使用 `target`、`yaw`、`pitch`、`distance`。
+  - 透视投影、正交投影：`eye = pos`，注视点为 `target`（由 `bs_camera_set_transform` 设置的值）。
+- 视线方向 `forward = normalize(target - eye)`。
+- 视图矩阵为 `look_at_rh(eye, target, up)`。`up` 通常取 `(0,1,0)`，当 `|forward.y| > 0.999` 时取 `(0,0,-1)`。
+- 投影矩阵取 `aspect = width / height`，`clip_zero_to_one` 为 0 时用 RH no（-1..1）、为 1 时用 RH zo（0..1）。
+  - 环绕、透视投影：`perspective_rh_no/zo(fovY, aspect, near, far)`。
+  - 正交投影：取 `half_h = ortho_h * 0.5`、`half_w = half_h * aspect`，然后 `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`。
+- 视图投影矩阵 `view_proj = projection * view` 写入帧头部的 `[32..47]`。
+- 相对激活相机的图层掩码 `camera_layers`，`(layer & camera_layers) == 0` 的灯光与实例不写入帧数据包。同一掩码也用于 `bs_pick` 的对象判定。
+
+{/* SPEC §10.1 的「最多 2 盏灯」是 M9 以前的描述。现为 4 个阴影槽位（engine/world.blood MAX_SHADOWS = 4、README 已知约束）。 */}
+
+- 阴影矩阵按灯光类型写入阴影段。阴影槽位最多 4 个，定向光与聚光灯为单一 2048²，点光源为 6 面 1024² 立方体图集（支持 CSM / VSM）。阴影矩阵不依赖相机。
+- 在没有投射阴影的灯光的帧中 `shadow_count = 0`，着色器把阴影当作 1（受光）处理。
+
+## 拾取
+
+- 拾取由 `bs_raycast` 与 `bs_pick` 的三角形求交完成。不使用轴对齐包围盒或 slab 法。
+
+### bs_raycast
+
+`bs_raycast(origin, dir, max_dist, layer_mask, out)`：
+
+- 将原点 `origin` 与方向 `dir` 归一化，若长度平方小于 `1e-12` 则返回 `BS_ERR_RANGE`。
+- 对象为激活、可见（`visible != 0`）且持有网格、并满足 `(entity_layer & layer_mask) != 0` 的全部实体（`layer_mask == 0` 视作 `LAYER_ALL` 即全部图层）。`layer_mask` 只使用低 16 位。
+- 将射线变换到实体的局部空间，与网格的全部三角形做 Möller–Trumbore 求交。变换使用沿父链（最多 64 级）求出的世界矩阵的逆矩阵。行列式绝对值在 `1e-12` 以下、或缩放分量任一小于 `1e-9` 的实体不在对象内。
+- 求交条件为 `u ∈ [0,1]`、`v >= 0`、`u + v <= 1`、`t > 1e-6`。若 `max_dist > 0` 则排除 `t > max_dist` 的交点。
+- 交点按 `t` 升序、`t` 相同时按实体编号升序排列，从头部取 `min(max_hits, out.len()/2, 16)` 件（`max_hits == 0` 视作 1 件）按 `(entity, t)` 顺序写入 `out`。返回值为写入件数。
+
+### bs_pick
+
+`bs_pick(ndc_x, ndc_y)`：
+
+- NDC 假定在 `[-1,1]`，超出范围 clamp 到 `±1000`。视口使用 `bs_set_viewport` 的值（默认 800×600），`aspect = width / height`。
+- 基向量为 `right = normalize(cross(forward, (0,1,0)))`，长度平方小于 `1e-12` 时改用 `cross(forward, (0,0,1))`，`up = cross(right, forward)`。
+- 透视投影、环绕：`dir = normalize(forward + right * ndc_x * aspect * tan(fovY/2) + up * ndc_y * tan(fovY/2))`，原点为 `eye`。
+- 正交投影：`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`，原点 `eye + right * ndc_x * half_w + up * ndc_y * half_h`，方向为 `forward`。
+- 以激活相机的图层掩码、`max_dist = 0`、`max_hits = 1` 执行射线检测，返回最近的实体编号。无交点时返回 -1。
+
+## 相关页面
+
+- [共享核心的原则](/concepts/core-principles/) —— 坐标系、列主序矩阵、NDC
+- [操作](/getting-started/controls/) —— orbit / pan / zoom / 自由相机的操作

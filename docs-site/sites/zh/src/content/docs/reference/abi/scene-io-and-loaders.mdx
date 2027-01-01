@@ -1,0 +1,82 @@
+---
+title: 场景输入输出与加载器
+description: .bscene 的保存与读取（格式版本 12）、glTF 基础版与完整版导入、meshopt / Draco 压缩视图的枚举与解码视图、OBJ / STL / PLY 加载器。
+source: SPEC.md#6.4.8 / SPEC.md#6.4.19 / SPEC.md#6.4.20
+sidebar:
+  order: 6
+---
+
+汇总场景的保存、读取与外部资产（glTF / OBJ / STL / PLY）的导入。场景格式的现行版本为 **12**（保存为 12，读取接受 1-12）。
+
+{/* SPEC §6.4.8 的「格式版本 3」「接受格式版本 1-6」「非 1 亦非 2 则 BS_ERR_VERSION」是 M2 时点的记述。现行为 SCENE_FORMAT_VERSION = 12、读取 1-12（engine/scene.blood）。bs_gltf_image_info 的 mime 除 0 PNG / 1 JPEG 外还有 2 KTX2（M8b）。 */}
+
+## 场景输入输出
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | 字节数 | 写出 `.bscene` JSON（格式版本 12）。`out` 不足返回 `BS_ERR_BUFFER_TOO_SMALL`，超过 `MAX_SCENE_BYTES` 返回 `BS_ERR_CAPACITY`。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | 激活实体数 | 校验后替换。失败时保留原场景。接受格式版本 1-12。 |
+| `bs_scene_max_bytes() -> u32` | 8388608 | 保存缓冲区的最大字节数。读取输入的上限也相同（超出返回 `BS_ERR_CAPACITY`）。 |
+| `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加实体数 | 导入 GLB（不解码图像）。失败时保留原场景。 |
+| `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 字：图像数、idx 的编码字节数、mime（0 PNG / 1 JPEG / 2 KTX2）、srgb（0/1）。 |
+| `bs_gltf_image_read(w: World, bytes: [u8], idx: u32, mut out: [u8]) -> i32` | 0 | 写出 idx 的编码图像字节。 |
+| `bs_gltf_import_tex(mut w: World, bytes: [u8], tex_ids: [u32]) -> i32` | 追加实体数 | 为每张图像分配已注册的纹理 id 后导入 GLB。 |
+| `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | 实体编号 | 查找或创建图元网格并追加实体。位置为相机注视点（平面为 y=0）。 |
+| `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | 字节数 | 返回不与现有名称重复的 `base`、`base 2`、`base 3` …。 |
+
+`bs_scene_load` 分两趟进行。第 1 趟完整校验语法、版本、容量、引用、base64 长度、重复键、相机与灯光的类型上限，第 2 趟把 `World` 恢复到与 `bs_scene_clear` 相同的状态后再写入。第 1 趟失败则完全不触碰 `World`。语法、重复键、base64 错误返回 `BS_ERR_FORMAT`，指向不存在的网格、材质、灯光的引用，越界的相机编号与父编号，`layer < 0` 返回 `BS_ERR_RANGE`，格式版本不在 1-12 内返回 `BS_ERR_VERSION`，容量超限返回 `BS_ERR_CAPACITY`，给有父节点的实体指定刚体返回 `BS_ERR_STATE`。
+
+`bs_scene_load` 成功时先以与 `bs_scene_clear` 相同的内容初始化 `World` 再读取（相机池、环境光、模拟配置、暂停、显示模式回到默认值）。`cameras` 缺失或为空时按默认值创建 1 台环绕相机。各相机用 `bs_camera_add` 追加，把 `active: true` 中最后设为激活。若没有任何 `active` 指定则首台激活。旧格式的 `camera` 对象作为激活相机的环绕参数（target、yaw、pitch、distance、fovY、near、far、auto）套用。
+
+`bs_gltf_import` 先遍历顶层全部键，记录各段的位置与件数，再按 buffers → bufferViews → accessors → meshes → nodes → scenes 的依赖顺序解析（13.3.1）。节点层级保留为实体的父子关系（13.3）。失败时回滚追加部分，保留原场景。
+
+## glTF 2.0 完整版（M5）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_gltf_import_ext(mut w, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32` | 追加实体数 | 同时接受 `.glb` 与 `.gltf`（仅 JSON）。外部 uri buffer 从宿主供给的 `ext` 表（按 buffer 索引序）复制，`data:` uri buffer 由引擎做 base64 解码。合计超过 `MAX_GLTF_DATA_BYTES` 返回 `BS_ERR_CAPACITY`。 |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror、mag 0=nearest 1=linear、min 0..5（nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear）。 |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 字（wrap_s, wrap_t, mag, min）。 |
+
+- 访问器：支持 sparse（indices / values 的 bufferView 与 componentType）、normalized（5120/5121/5122/5123 各除以 127/255/32767/65535）、有符号 5120/5122。
+- 采样器：把 `samplers` 的 magFilter / minFilter / wrapS / wrapT 映射到上述编码，创建纹理时反映给引擎。宿主再应用到 GPU 的采样状态（§11.18）。
+- `KHR_texture_transform`：offset / scale 对应材质 spec 24..27。rotation 换算为核心已算好的 UV 旋转矩阵（spec 28..31），已支持（M8，Wave 17）。
+- `KHR_lights_punctual`：把 directional / point / spot 转为引擎灯光（位置和方向取自节点的世界矩阵，spot 的 cone 角换算为 cos，range 未指定则取 100）。
+- `cameras`：把 perspective / orthographic 追加进相机池（yfov / znear / zfar / ymag×2）。不改变激活相机。
+- `EXT_meshopt_compression`：由宿主侧解码器（native/meshopt_decode、内附 meshoptimizer MIT）解码后，用 `bs_gltf_decoded_view` 交给引擎。Web 用 dist/meshopt_decode.wasm，原生用已链接的目标文件。支持 ATTRIBUTES（none/oct/quaternion/exp）与 INDICES。无解码器时返回 `BS_ERR_UNSUPPORTED`。
+- glTF `rotation` 通道：支持四元数轨道（clip kind 2，LINEAR 为 slerp）。
+- 动画：导入 glTF 的 animations / skins / morphs（M4）。CUBICSPLINE 通道作为 Hermite 轨道导入（M8，Wave 18）。
+- 物理材质扩展：把 `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` 映射到 64 字规格的 32..56 字（M10a）。
+
+{/* SPEC §6.4.19 的「rotation != 0 返回 BS_ERR_UNSUPPORTED」「未支持：KHR_draco_mesh_compression / KHR_texture_basisu / CUBICSPLINE / KHR_texture_transform rotation / 运动学刚体」是 M5 时点的记述。Draco 在 M8a、KTX2/Basis 在 M8b（Wave 20）、CUBICSPLINE 与 texture transform rotation 已在 M8 实现。glTF 导入不创建刚体（动画驱动的运动学刚体是引擎侧功能，Wave 19）。 */}
+
+## 压缩视图的枚举与解码视图
+
+压缩几何由宿主侧解码器解码，在导入前用 `bs_gltf_decoded_view` 交给引擎。枚举与信息获取函数未列入 SPEC.ja §6.4.19 的表，签名与字布局以 `engine/gltf.blood` 为准。
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_gltf_meshopt_count(w: World, bytes: [u8]) -> i32` | 件数 | 带 EXT_meshopt_compression 的 bufferView 数。 |
+| `bs_gltf_meshopt_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 9 字：bv, buffer, byteOffset, byteLength, byteStride, mode（0 ATTRIBUTES / 1 INDICES）, filter（0 none / 1 oct / 2 quaternion / 3 exp）, count, index_size。 |
+| `bs_gltf_draco_count(w: World, bytes: [u8]) -> i32` | 件数 | 带 KHR_draco_mesh_compression 的图元数。 |
+| `bs_gltf_draco_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 9 字：bv, pos_acc, nrm_acc, uv_acc, idx_acc（访问器编号，无为 -1）, 顶点数, 索引数, byteOffset, byteLength。 |
+| `bs_gltf_decoded_view(mut w: World, bv: u32, bytes: [u8]) -> i32` | 0 | 注册宿主解码后的 bufferView `bv` 字节（在 import 之前调用）。`bv` 须小于 256，空字节返回 `BS_ERR_RANGE`。解码视图区合计 4 MiB（4194304 字节），超出返回 `BS_ERR_CAPACITY`。 |
+
+{/* meshopt / draco 的 count / info 与 decoded_view 的字布局见 engine/gltf.blood（M6、M8a）。解码视图区 4 MiB 自 M6（Wave 14）。Draco 的 Web 宿主在解码后把 glTF 重写为非压缩访问器再导入，原生使用引擎的访问器重映射。 */}
+
+## 加载器（M5）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_obj_import(mut w, obj: [u8], mtl: [u8], tex_ids: [u32]) -> i32` | 追加实体数 | 按 v/vt/vn/f（多边形做扇形三角化）、g/o/usemtl 分割。把 MTL 的 Kd/Ns/d/map_Kd 映射到材质（map_Kd 按出现顺序使用 tex_ids）。 |
+| `bs_stl_import(mut w, bytes: [u8]) -> i32` | 追加实体数 | 自动判别 ASCII / 二进制。使用面片法线。 |
+| `bs_ply_import(mut w, bytes: [u8]) -> i32` | 追加实体数 | 支持 ascii / binary_little_endian / binary_big_endian。位置、法线、颜色、面列表。 |
+
+解析器位于 `engine/loaders.blood`（§17.2.4）。超出为防栈溢出设置的固定上限（OBJ 顶点引用 8192 等）返回 `BS_ERR_CAPACITY`。
+
+## 相关页面
+
+- [glTF 2.0 导入](/reference/asset-formats/gltf/) —— 支持范围与实现决策
+- [.bscene 场景格式](/reference/asset-formats/bscene/) —— JSON schema
+- [纹理与环境](/reference/abi/texture-and-environment/) —— tex_ids 的注册
+- [错误处理与边界](/reference/error-handling/) —— 导入失败时的回滚

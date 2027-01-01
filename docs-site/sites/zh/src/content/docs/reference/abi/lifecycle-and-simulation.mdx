@@ -1,0 +1,118 @@
+---
+title: 生命周期与模拟
+description: World 的初始化与场景构建、bs_abi_info / bs_world_state 的字布局、修订号、物理步进与模拟控制。
+source: SPEC.md#6.4.1 / SPEC.md#6.4.2
+sidebar:
+  order: 2
+---
+
+汇总 `World` 的生成、初始化、场景构建，以及模拟（物理步进、暂停、重力、时间缩放、显示模式）的控制。现行 ABI 版本为 **17**、导出为 **212** 个 `bs_*` 函数、`bs_world_size()` 实测值为 **33466056** 字节。
+
+{/* SPEC §6.4.1 表中 bs_abi_version() 返回值「6」是 M5 时点的值。现为 engine/world.blood 的 ABI_VERSION = 17。导出数 212 与 world_size 33466056 为现行构建的实测值（engine/api.blood 的 @export 声明数、std.mem.size_of 求得的 World 尺寸）。 */}
+
+## 生命周期与信息
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_abi_version() -> u32` | 17 | ABI 版本。 |
+| `bs_abi_info(mut out: [f32]) -> i32` | 0 | 写出 ABI 信息（见下表）。len-tolerant：out 长度 ≥ 32 时写前 32 字，≥ 64 时也写扩展块（字 32–63）。小于 32 返回 `BS_ERR_BUFFER_TOO_SMALL`。旧的 32 字调用方照常工作。 |
+| `bs_world_size() -> u32` | 字节数 | `World` 的尺寸。现行构建为 33466056。 |
+| `bs_world_init(mut w: World) -> i32` | 0 | 全部区域清零，并设置默认相机（1 台环绕相机）、默认环境光、默认模拟值、视口 800×600、修订号 0。场景为空。 |
+| `bs_scene_clear(mut w: World) -> i32` | 0 | 清空场景内容，把相机池恢复到默认 1 台环绕相机、默认环境光、默认模拟值（时间 0、暂停、重力 (0,-9.81,0)、时间缩放 1、恢复缩放 1），显示模式置 0。`mesh_revision` 与 `material_revision` 也随之递增。 |
+| `bs_scene_default(mut w: World) -> i32` | 0 | 清空后放置默认材质（`default`、`grid`）与平面网格、1 块地面（静态平面刚体）、1 盏定向光。以未暂停、无自动环绕开始。 |
+| `bs_demo_build(mut w: World) -> i32` | 0 | 构建展示场景。内容与第 7 章一致。以运行状态（未暂停）开始。 |
+| `bs_scene_revision(w: World) -> u32` | 修订号 | 场景结构、层级、图层、可见性、阴影标志、灯光、相机、材质分配、网格变更时递增的编号。用于宿主的场景信息同步与阴影缓存失效。 |
+| `bs_mesh_revision(w: World) -> u32` | 修订号 | 网格存储变更（添加、全部清空、glTF 导入）时递增的编号。用于宿主的 GPU 网格同步。 |
+| `bs_material_revision(w: World) -> u32` | 修订号 | 材质数据变更（添加、设置、导入、分配到实体、场景清空）时递增的编号。包含在阴影缓存键中。 |
+| `bs_set_viewport(mut w: World, width: u32, height: u32) -> i32` | 0 | 设置用于 `bs_pick` 射线生成的视口（默认 800×600）。`width` 或 `height` 为 0 时返回 `BS_ERR_RANGE`。 |
+| `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | 写出 40 字的状态。out 长度不足 40 返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+## bs_abi_info 的布局
+
+前 32 字：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+扩展块（字 32–63，仅当 out 长度 ≥ 64 时写入）。宿主应从这里读取上限与偏移而非硬编码：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
+
+现行构建的前 4 字为 `17, 6, 12, 4`（ABI / FRAME / SCENE / MATERIAL）、`FRAME_MAX_WORDS` = 409600、`MAX_BATCH_INSTANCES` = 16384。
+
+## bs_world_state 的输出
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | paused（0/1） |
+| 1 | time_scale |
+| 2 | restitution_scale |
+| 3..5 | gravity x, y, z |
+| 6 | time |
+| 7 | pulse_enabled（0/1） |
+| 8 | view_mode（0-3） |
+| 9 | accumulator |
+| 10 | camera_auto（0/1） |
+| 11 | scene_revision |
+| 12 | entity_count |
+| 13 | active_entity_count |
+| 14 | body_count |
+| 15 | active_body_count |
+| 16..39 | 保留。0 |
+
+## 模拟控制
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_physics_step(mut w: World, dt: f32) -> i32` | 执行的子步数 | 按 9.1 的步骤推进。暂停中为 0。`dt` 为 NaN 时返回 `BS_ERR_RANGE`。 |
+| `bs_physics_step_once(mut w: World) -> i32` | 1 | 即使处于暂停也执行一次固定步长。不应用时间缩放。 |
+| `bs_physics_reset(mut w: World) -> i32` | 0 | 全部刚体恢复到初始姿态与初始速度，累积时间与时刻归 0，脉冲光回到基准强度。不改变暂停状态。 |
+| `bs_set_paused(mut w: World, paused: u32) -> i32` | 0 | 设置暂停（非 0 一律为 1）。 |
+| `bs_set_gravity(mut w: World, x: f32, y: f32, z: f32) -> i32` | 0 | 设置重力。各分量钳制到 [-100, 100]。唤醒休眠中的动态刚体。 |
+| `bs_set_restitution_scale(mut w: World, scale: f32) -> i32` | 0 | 恢复系数缩放到 [0, 2] 钳制。 |
+| `bs_set_time_scale(mut w: World, scale: f32) -> i32` | 0 | 时间缩放到 [0, 2] 钳制。 |
+| `bs_set_pulse(mut w: World, enabled: u32) -> i32` | 0 | 脉冲光的开关。关闭时立刻把目标灯光强度恢复到基准值。开启时在下一次子步按当前时刻的公式重算。 |
+| `bs_set_view_mode(mut w: World, mode: u32) -> i32` | 0 | 0 光照、1 基础颜色、2 法线、3 阴影系数。范围外返回 `BS_ERR_RANGE`。 |
+| `bs_view_mode(w: World) -> u32` | 0-3 | 当前显示模式。 |
+
+粒子的模拟也在 `bs_physics_step` / `bs_physics_step_once` 的固定步长内推进（参见[实例化、精灵、粒子与后处理](/reference/abi/instancing-sprites-particles-post/)）。
+
+## 相关页面
+
+- [C ABI 概览](/reference/abi/) —— 调用约定与错误码
+- [固定容量与 World](/concepts/world-and-capacities/) —— 容量常数与 World 的初始化
+- [物理](/guides/physics/) —— 步骤流程与求解器
+- [展示场景](/guides/showcase/) —— bs_demo_build 的内容

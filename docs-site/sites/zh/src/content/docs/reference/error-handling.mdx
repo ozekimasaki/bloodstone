@@ -1,0 +1,45 @@
+---
+title: 错误处理与边界
+description: ABI 边界的校验规则、错误码的区分使用、加载失败时的保证、trap 处理、错误码到 UI 消息的对应。
+source: SPEC.md#16
+sidebar:
+  order: 6
+---
+
+所有宿主输入都在 ABI 边界接受校验，非法输入以错误码返回。不会导致进程崩溃，加载失败时 `World` 也保持一致。错误码一览参见 [C ABI 概览](/reference/abi/)。
+
+## 边界校验规则
+
+- 所有索引参数都与目标数组的当前件数或槽位数比对。越界返回 `BS_ERR_RANGE`。读取非激活实体时以全零成功返回。
+- 相机参数：索引越界、NaN 返回 `BS_ERR_RANGE`。`bs_camera_set_transform` 对 orbit 相机返回 `BS_ERR_STATE`，对 `near <= 0`、`far <= near`、`fov <= 0.01`、`fov >= 3.14159`、`ortho_h <= 0.001` 返回 `BS_ERR_RANGE`，位置与注视点钳制到 ±1e6。`bs_camera_set_ortho` 对非正交返回 `BS_ERR_STATE`，对 `height <= 0.001`、`near <= 0`、`far <= near`、NaN 返回 `BS_ERR_RANGE`。拾取与射线检测中的 NaN、长度平方小于 1e-12 的方向返回 `BS_ERR_RANGE`。
+- 名称在 UTF-8 下最长 `MAX_NAME_BYTES`（64）字节。`bs_entity_set_name` 对超限以 `BS_ERR_RANGE` 拒绝，场景加载与 glTF 导入则在 64 字节边界截断。
+- 层级：`bs_entity_set_parent` 对设置自身、循环、祖先链超过 64 级、向带激活刚体的子节点设置，以 `BS_ERR_STATE` 拒绝；对非激活或越界的父以 `BS_ERR_RANGE` 拒绝。`bs_entity_set_body` 对带父节点的实体返回 `BS_ERR_STATE`，对短于所需长度（16 字）的输入返回 `BS_ERR_BUFFER_TOO_SMALL`。
+- 灯光：超过各类型上限（定向 4、点 8、聚光 8、半球 2，合计 22）的添加返回 `BS_ERR_CAPACITY`，`range <= 0` 与越界的 cone 角返回 `BS_ERR_RANGE`。`bs_light_set` 计算上限时排除目标槽位自身。
+- 切片长度短于规格时返回 `BS_ERR_BUFFER_TOO_SMALL`。`bs_raycast` 的输出不足 2 字（1 个命中）时返回 `BS_ERR_BUFFER_TOO_SMALL`。
+- `bs_scene_load` 与 `bs_gltf_import` 失败时保留原场景。`bs_scene_load` 以双趟校验保证，`bs_gltf_import` 以追加部分回退保证。`bs_scene_load` 的输入尺寸上限为 `MAX_SCENE_BYTES`（8MiB），超过返回 `BS_ERR_CAPACITY`。`bs_scene_save` 在输出缓冲达 8MiB 以上时返回 `BS_ERR_CAPACITY`。`bs_scene_load` 接受 version 1-12，其余返回 `BS_ERR_VERSION`，`format` 不符返回 `BS_ERR_FORMAT`。
+- 物理计算结果出现非有限值时，该刚体速度归 0，位置与姿态回退到上一个有效值并使其休眠。不在 `World` 中残留 NaN。
+- 帧生成时 `width` 或 `height` 为 0 返回 `BS_ERR_RANGE`。out 短于 `bs_frame_max_words()`（409600 字）时返回 `BS_ERR_BUFFER_TOO_SMALL`。帧数据包为 version 6。
+- 宿主捕获 Blood 调用的 trap，中止当前操作并发出通知。状态不明时用 `bs_demo_build` 或 `bs_scene_load` 恢复。
+
+{/* SPEC §16 的「bs_scene_load 接受 version 1、2 与省略」是 M1 以前的描述。现行 engine/scene.blood 接受 1-12，省略 version 键返回 BS_ERR_FORMAT。「131072 字」「version 2」是 M1 以前的帧值。现行为 FRAME_MAX_WORDS = 409600、FRAME_VERSION = 6（engine/world.blood）。 */}
+
+## UI 消息
+
+从错误码到 UI 消息的对应（Web 的 `errorMessage`、Metal 与 OpenGL 的 `bs_error_message` 使用相同的英文文案）：
+
+| 代码 | UI 消息 |
+| --- | --- |
+| `BS_ERR_FORMAT` | `Invalid file format.` |
+| `BS_ERR_VERSION` | `Unsupported version.` |
+| `BS_ERR_CAPACITY` | `Capacity limit reached (vertices, indices, meshes, materials, entities, bodies, or lights).` |
+| `BS_ERR_RANGE` | `Value or index is out of range.` |
+| `BS_ERR_BUFFER_TOO_SMALL` | `Output buffer is too small.` |
+| `BS_ERR_UNSUPPORTED` | `Unsupported feature.` |
+| `BS_ERR_STATE` | `Cannot perform this action in the current state.` |
+| 其他 | `Unknown error (code <N>).`（代码不明时为 `Unknown error.`） |
+
+## 相关页面
+
+- [C ABI 概览](/reference/abi/) —— 错误码与调用约定
+- [.bscene 场景格式](/reference/asset-formats/bscene/) —— 加载的校验与回退
+- [glTF 2.0 导入](/reference/asset-formats/gltf/) —— 导入的错误处理

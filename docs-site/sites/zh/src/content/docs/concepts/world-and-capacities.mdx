@@ -1,0 +1,104 @@
+---
+title: 固定容量与 World
+description: 容量常数一览、World 的尺寸（33466056 字节）与初始化、World 存放的状态、实体与组件的约定。
+source: SPEC.md#5
+sidebar:
+  order: 3
+---
+
+Bloodstone 的核心不做动态分配，所有状态都存放在由宿主分配的固定容量 `World` 中（参见[共享核心的原则](/concepts/core-principles/)）。
+
+## 容量
+
+{/* MAX_SHADOWS（4）与 MAX_BATCH_INSTANCES（16384）是 ABI 17 时点 engine/world.blood 的现行值。已从 SPEC §5.1 表中的旧值（2 / 1024）更新。 */}
+
+| 常数 | 值 | 内容 |
+| --- | --- | --- |
+| `MAX_VERTICES` | 65536 | 顶点存储总数。1 顶点 64 字节。 |
+| `MAX_INDICES` | 262144 | 索引存储总数。1 元素 32 位。 |
+| `MAX_MESHES` | 128 | 网格数。 |
+| `MAX_MATERIALS` | 256 | 材质数。 |
+| `MAX_ENTITIES` | 1024 | 实体槽位数。 |
+| `MAX_BODIES` | 128 | 刚体数。 |
+| `MAX_CONTACTS` | 2048 | 接触流形的固定池。 |
+| `MAX_LIGHTS` | 32 | 灯光槽位数（定向 4、点 8、聚光 8、半球 2 合计最多 22 盏灯）。 |
+| `MAX_NAME_BYTES` | 64 | 实体、网格、材质名的 UTF-8 字节长上限。 |
+| `MAX_CAMERAS` | 8 | 相机池的槽位数。 |
+| `MAX_SHADOWS` | 4 | 阴影槽位数（定向与聚光为单一 2048²，点光源为 6 面 1024² 立方体图集，CSM / VSM）。 |
+| `MAX_SCENE_BYTES` | 8388608 | `.bscene` 的保存缓冲与加载输入上限（8 MiB）。 |
+| `MAX_INSTANCERS` | 64 | 实例化器数。 |
+| `MAX_BATCH_INSTANCES` | 16384 | 实例化器矩阵池的实例总数。 |
+| `MAX_LOD_SETS` | 256 | LOD 集数。 |
+| `LOD_LEVELS` | 4 | 每个 LOD 集的层级数。 |
+| `MAX_SPRITES` | 1024 | 精灵（公告板）数。 |
+| `MAX_POINTS` | 4096 | 点数。 |
+| `MAX_LINE_VERTS` | 8192 | 线段顶点数。 |
+| `MAX_PARTICLES` | 4096 | 粒子数。 |
+| `MAX_RTS` | 4 | 渲染目标数。 |
+| `MAX_POST_STEPS` | 8 | 后处理 pass 段数。 |
+| `LAYER_ALL` | 0xFFFF | 16 位全部置起的图层掩码。灯光与相机的默认值。 |
+| `LAYER_DEFAULT` | 1 | 实体的默认图层。 |
+| `SHADOW_SIZE` | 2048 | 阴影深度纹理的边长（像素）。 |
+| `MAX_TEXTURES` | 64 | 纹理槽位数（id 1-63。0 表示「无贴图」）。 |
+| `TEXTURE_ARENA_BYTES` | 16777216 | 纹理像素竞技场（16 MiB）。含全部 mipmap 层级。 |
+| `MAX_TEXTURE_DIM` | 1024 | 纹理边长上限（像素）。 |
+| `ENV_SLOTS` | 2 | 环境立方体的槽位数。 |
+| `ENV_SIZE` | 64 | 环境立方体基准面的边长（像素）。 |
+| `ENV_LEVELS` | 7 | 环境立方体的 mipmap 层数（64-1）。 |
+| `BRDF_LUT_SIZE` | 64 | GGX split-sum BRDF LUT 的边长（像素）。 |
+| `MAX_CLIPS` | 64 | 动画剪辑数（M4）。 |
+| `MAX_KEYS` | 16384 | 关键帧总数（时间 + 值 4 个 f32，M4）。 |
+| `MAX_PLAYERS` | 64 | 混合器的播放器数（M4）。 |
+| `MAX_SKINS` | 32 | 蒙皮数（M4）。 |
+| `MAX_JOINTS` | 256 | 关节总数（M4）。 |
+| `MAX_JOINTS_PER_SKIN` | 64 | 单个蒙皮的关节上限（M4）。 |
+| `MAX_MORPH_TARGETS` | 128 | 形态目标总数（M4）。 |
+| `MAX_MORPH_PER_MESH` | 8 | 每个网格的形态目标上限（M4）。 |
+| `MAX_MORPH_VERTS` | 65536 | 形态增量池的顶点总数（M4）。 |
+| glTF 缓冲数 | 8 | `engine/gltf.blood` 的字面量上限（M5，无常量名）。 |
+| glTF 二进制工作区 | 786432 | GLB bin / 外部缓冲 / 数据 URI 解码的合计（M5，局部数组）。 |
+| glTF 采样器数 | 64 | 同上（M5）。 |
+| glTF 相机数 | 64 | 同上（M5）。 |
+| `GV_MAX_BV` / `GV_MAX_ACC` | 256 / 512 | glTF bufferView / 访问器表上限（gltf.blood:7-24）。 |
+| `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF 网格 / 节点 / 图元 / 纹理表上限。 |
+
+- 容量以 `World` 内定长数组长度的形式用数值字面量书写。`engine/world.blood` 的容量常数与数组长度保持一致。帧数据包的偏移常数（`FRAME_*`）也在同一文件定义。
+- 容量固定，超出即错误（`BS_ERR_CAPACITY`）。
+
+## World 的尺寸与初始化
+
+- `World` 的概算尺寸约 31.9MiB（33466056 字节，M4 追加剪辑 / 混合器 / 蒙皮 / 形态，M5 追加采样器 metadata，ABI 7 追加世界矩阵缓存 / 切线缓存 / camera_revision，ABI 8 追加 meshopt 解码视图竞技场，ABI 9 追加 RT 格式 / 深度列，ABI 10 追加 CUBICSPLINE 切线竞技场，ABI 11 追加运动学动画驱动标志，ABI 15 追加宽相 / CCD 列，ABI 17 追加 16384 实例的 batch 矩阵池与 morph-8 hi-weight / hi-tangent 竞技场）。精确值由 `bs_world_size()` 返回。
+- 宿主按 16 字节边界分配 `bs_world_size()` 字节，调用一次 `bs_world_init` 后使用。
+- wasm 中用 `blood_alloc(size, 16)`，原生中用 `calloc(1, size)` 或 `aligned_alloc`。
+- `World` 内部字段布局以生成的头文件为准。宿主可直接引用的只有生成头文件中的类型名与尺寸，状态的读写一律使用 ABI 函数。不过原生宿主可以经生成头文件读取 `World` 的值。
+
+## World 存放的内容
+
+- 网格存储：顶点数组、索引数组、顶点数、索引数、网格描述符列。
+- 材质表：名称、类型、颜色、金属度、粗糙度、自发光颜色与强度、4 个参数。
+- ECS 列：激活标志、局部变换、父节点（-1 为根）、图层、有无网格、渲染器信息、名称缓冲。
+- 刚体列：形状、类型、质量与逆质量、惯性、速度、摩擦、恢复、阻尼、休眠状态、初始姿态。
+- 灯光列：32 个槽位。类型（0 定向、1 点光源、2 聚光、3 半球）、方向或位置、颜色（半球为天空色）、地面色、强度、范围、阴影标志、图层、内外锥余弦。
+- 相机池：8 个槽位。类型（0 环绕、1 透视、2 正交）、图层、注视点、位置、方位、俯仰、距离、视场角、near、far、正交高度、自动环绕标志，以及激活的槽位号。
+- 模拟：重力、时间缩放、恢复系数缩放、暂停、累计时间、固定步长时刻、脉冲设置。
+- 显示：显示模式、环境光的上下半球颜色与强度、视口尺寸（默认 800×600）。
+
+### 修订号
+
+共有 `scene_revision`、`mesh_revision`、`material_revision` 三个。
+
+- `scene_revision` 在以下情况递增：实体的添加、删除、变换、名称、可见/阴影标志、网格分配、材质分配、父子关系、图层，相机的添加、设置、删除、激活切换，灯光的添加、设置、删除，材质的添加与更新，场景 / 演示的构建，glTF 导入，加载的回退，场景内容清空。用于宿主的场景元数据同步（实体遍历、取消选择、失效阴影缓存）。
+- `mesh_revision` 在以下情况递增：网格添加、全部清空、glTF 导入与回退。用于宿主的 GPU 网格缓冲同步。
+- `material_revision` 在以下情况递增：`material_clear_all`、`material_add`、`material_set`、`material_import`（新增与同名更新两者）、`entity_set_material`、场景清空 / 加载 / glTF 导入的回退。包含在三宿主的阴影缓存键中。`world_init` 将三个修订号都归 0。
+
+## 实体与组件
+
+- 实体以槽位编号引用。
+- 所有激活的实体都持有变换、名称、父节点（-1 为根）、16 位图层掩码（默认 `LAYER_DEFAULT`）。
+- 实体要么是持有网格与材质的绘制节点，要么是不持有的 Group（空节点）。Group 由 `entity_add_group` 创建，在场景格式中以 `group: true` 表示。Group 不参与绘制、阴影与射线检测，是子节点变换与可见性的基准。
+- 世界矩阵是从根到自己的局部矩阵（按 `scale`、`rotation`、`translation` 顺序合成）的乘积。父链深度上限为 64。
+- 物理刚体为可选，用 `entity` 字段表示所属实体。持有刚体的实体必须是根节点。给子节点设置刚体、以及向持有刚体的实体挂子节点的操作都会返回 `BS_ERR_STATE`。父节点有刚体的子节点，会跟随父节点的物理更新（姿态写回）反映到绘制、阴影与射线检测中。
+- 添加时优先复用最小的非激活槽位。不存在时递增 `entity_count`。
+- 删除时将槽位置为非激活，并把对应刚体置为非激活。直属子节点改挂到被删节点的父节点下。不改变其他实体的索引。
+- 结构变更（添加、删除、加载、导入）之后，宿主重新读取场景信息。被删除实体的选择会被取消。
+- 遍历顺序恒为索引升序。这决定了物理的数对生成顺序、帧数据包的实例顺序、场景保存的父引用顺序。

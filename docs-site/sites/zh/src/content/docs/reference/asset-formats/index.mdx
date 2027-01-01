@@ -1,0 +1,33 @@
+---
+title: 资产格式概览
+description: .bmat / .bscene / glTF 三种资产格式，以及无动态分配的游标式 JSON 基础。现行 MATERIAL 4 / SCENE 12。
+source: SPEC.md#13
+sidebar:
+  order: 2
+---
+
+Bloodstone 处理三种资产格式。全部由引擎内的游标式 JSON 读取器 / 写入器（无动态分配）处理，失败时返回错误码并保持 `World` 的一致性。
+
+| 格式 | 内容 | 现行版本 |
+| --- | --- | --- |
+| [`.bmat`](/reference/asset-formats/bmat/) | 材质定义（JSON） | 保存 4、读取 1-4 |
+| [`.bscene`](/reference/asset-formats/bscene/) | 整个场景的自包含保存（JSON + base64 二进制） | 保存 12、读取 1-12 |
+| [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF 导入（只读） | glTF 2.0 |
+
+{/* SPEC §13.1 / §13.2 的版本记述（保存 2 / 保存 6）是 M2 / M5 时点的值。现行为 engine/world.blood 的 MATERIAL_FORMAT_VERSION = 4、SCENE_FORMAT_VERSION = 12。 */}
+
+## JSON 基础
+
+- 引擎使用无动态分配的游标式 JSON 读取器与写入器。
+- 支持：对象、数组、字符串（把 `\"`、`\\`、`\/`、`\b`、`\f`、`\n`、`\r`、`\t`、`\uXXXX` 转换为 UTF-8）、数值（整数、小数、指数）、`true`、`false`、`null`。
+- 对象键重复返回 `BS_ERR_FORMAT`。数组与对象的嵌套在场景和材质中为 32 层，glTF 为 64 层。
+- 未知的键读跳过值并忽略。
+- 数值范围须为有限。不允许 NaN 与无穷大。
+- 导出的 `f32` 十进制最多使用 9 位有效数字，必要时用指数表示。读回后须与原始 `f32` 按位一致。
+
+## 相关页面
+
+- [.bmat 材质格式](/reference/asset-formats/bmat/)
+- [.bscene 场景格式](/reference/asset-formats/bscene/)
+- [glTF 2.0 导入](/reference/asset-formats/gltf/)
+- [错误处理与边界](/reference/error-handling/) —— 读取失败时的保证

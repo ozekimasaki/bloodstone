@@ -1,0 +1,255 @@
+---
+title: 变更日志（实现波次）
+description: 32 个实现波次（Wave 0-31）按新到旧排序、按里程碑归组。各波次的 ABI / FRAME / SCENE 版本差异与完成条件。
+source: SPEC.md#19
+sidebar:
+  order: 2
+---
+
+把 SPEC §19 的实现波次（Wave 0-31、共 32 波）按**新到旧**顺序按里程碑汇总。记录各波的标题、版本差异、完成条件摘要。
+
+{/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12）。这些未收录在 SPEC §19 的波次记述中。 */}
+
+## M12 — 物理扩展与平台验证
+
+### Wave 31：M12d 平台验证 — Linux/X11 实走、Wayland、Windows（无引擎变更）
+
+- `native/gl/platform_wayland.c`：EGL-on-Wayland 宿主（libdecor、xkbcommon、v120 滚轮累积）。`visible=0` 回退到 EGL surfaceless + pbuffer。用 `BSG_PLATFORM=wayland` 选择构建。
+- 在 Debian trixie 容器验证：Wayland 宿主在 Weston headless + llvmpipe 上实走（带窗口 300 帧的 perf 行），X11 路径在 Xvfb 上 `verify-gl: ok`。
+- `tools/build_windows_cross.sh`：用 Docker 生成 PE32+ 的宿主 exe（mingw-w64 静态链接）与 `bloodstone.dll`（用 xwin splat 的 MSVC/SDK 库链接）。在真实 Windows 机器上的运行仍未验证。
+- 靠 mingw 的 `-Warray-bounds` 发现并修复了真实 bug：`glrenderer.c` 的 `TEX_UNIT_COUNT` 11 → 14（unit 13 的 `scene_copy_tex` 绑定越界）。
+
+### Wave 30：M12c 编辑器的具名场景槽（无核心变更）
+
+- 顶栏文件操作加入场景槽管理器（最多 8 槽、自动命名 `scene-N`）。捕获 / 读取 / 删除。
+- 槽持久化到 `localStorage`（`bloodstone.sceneSlots.v1`、`.bscene` 字节的 base64）。超出配额时提示并保留既有槽。
+- 读取记录 1 条撤销（`scene-slot-load`）。e2e 第 24 节验证捕获 → 读取 → 删除且控制台错误为零。
+
+### Wave 29：M12b OBB 连续碰撞（CCD）+ 速度 API（ABI 14 → 15、导出 208 个）
+
+- `bs_entity_set_velocity` / `bs_entity_read_velocity`：NaN/Inf 返回 `BS_ERR_RANGE`，无刚体/静态刚体返回 `BS_ERR_STATE`。设定时唤醒。
+- 位置修正之后的扫掠通过（子步阶段 7b）：以位移² ≥ `CCD_MIN_DISP_SQ` 与按对的 `ccd_fast_enough` 为门。球-球用精确二次方程，球-盒用精确 slab 扫掠，盒-盒用保守窗口 + 4 点 lerp 探测。回滚仅限动态刚体。
+- 低速场景保持位一致（等价性测试装置以 4 个种子通过）。
+- `tests/m12_ccd.test.mjs`：v=−160 的球不能穿过薄盒、v=−300 的球不能贯穿平面、低速落下如既往静止在板上。参考 HEAD 在两个高速案例都发生隧穿。
+
+### Wave 28：M12a 物理宽相（空间哈希、无 ABI 变更）
+
+- 均匀网格的空间哈希（`broad_hash/broad_cell/broad_push/broad_sort/broad_span/broad_candidates`）。256 桶、配对键的基数排序、位集去重。候选列表是旧 O(n²) 配对列表的子集，窄相无变更。
+- World 加入宽相列（+512 字节），当时的 `bs_world_size()` = 31694392。
+- `tools/check_broad_equivalence.mjs` 验证与引入前引擎（`BS_REF_ENGINE`）4 种子 × 480 步的快照字节一致。既有物理测试无变更全部通过。
+
+## M11 — 后处理与环境光
+
+### Wave 27：M11 LightProbe SH9 环境光（ABI 14 / FRAME 5 / SCENE 11）
+
+- `bs_lightprobe_set/read/clear/active`。`World.probe_sh[27]` + `probe_active`。基序 `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`，A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 预烘焙。非有限值返回 `BS_ERR_RANGE`。
+- 帧 v5：探针激活时在偏移 130880 写 28 字。未激活则 hemi pass 与 v4 位一致。
+- 环境光优先级为 `env (IBL) > probe (SH9) > hemi`。GLSL↔MSL 1:1。
+- `.bscene` v11 恒写顶层 `lightprobe`。`parity_m11probe` / `parity_m11probegl` 在阈值内（Web↔Metal MAE 0.91 p99 1、Web↔GL MAE 0.33 p99 0）。
+
+### Wave 26：M11 景深（post op 5、无 ABI 差异）
+
+- 支持裁剪模式的视深度 → 弥散圆 `clamp(|z-focus|·aperture, 0, maxCoC)`、12 采样泊松盘收集模糊。`POST_DOF` 常量，`post_add` 受理 kind ≤ 5。
+- `parity_m11dof` / `parity_m11dofgl` 在阈值内（Web↔Metal MAE 0.99、Web↔GL 1.17）。
+
+### Wave 25：M11 SSAO（post op 4、无 ABI 差异）
+
+- 从可采样的深度纹理复原视深度，12 采样黄金角螺旋半球测试 + range check + 距离衰减。`POST_SSAO` 常量，`post_add` 受理 kind ≤ 4。
+- 后处理的深度附件由 renderbuffer 改为纹理（WebGL2 / GL）。Metal 保留 `_sceneDepth` 并绑定。
+- `parity_m11ssao` / `parity_m11ssaogl` 在阈值内（Web↔Metal MAE 0.94、Web↔GL 2.21）。
+
+### Wave 24：M11 AgX / Neutral 色调映射（post mode 4/5、无 ABI 差异）
+
+- mode 4（AgX：inset/outset 矩阵 + log2 编码 + sigmoid 对比近似）与 mode 5（Khronos PBR Neutral：start compression / 去饱和高光重映射）。GLSL↔MSL 1:1。`post_add` 受理 mode ≤ 5。
+- `parity_m11agx` / `parity_m11neutral`（+ `gl`）在阈值内（Web↔Metal MAE 0.62/0.64、Web↔GL 0.000）。
+
+## M10 — 物理材质
+
+### Wave 23：M10b transmission + dispersion（FRAME 4、头部字 92）
+
+- 帧把实例分为不透明（transmission 0、无 BLEND）→ 折射（transmission > 0、无 BLEND、原序）→ 透明（BLEND、深度排序）。头部字 92 为 transmissive_count。向后兼容（既有场景为 0）。
+- 折射着色（GLSL↔MSL 1:1）：视图空间法线 → 以屏幕空间折射偏移采样场景颜色拷贝。dispersion（字 50）为 RGB 3 采样，Beer-Lambert 衰减（字 52/53/54..56），按 transmission（字 51）与 PBR 颜色混合。
+- 宿主在 transmissive_count > 0 时把场景绘制到线性的离屏目标作为颜色拷贝（WebGL2 unit 13 blit、Metal texture 9 blit + encoder 拆分、GL unit 13 blit）。
+- `parity_m10trans` / `parity_m10transgl` 在阈值内（Web↔Metal MAE 0.97、Web↔GL 0.001）。
+
+### Wave 22：M10a 物理材质基础（ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10）
+
+- 材质规格从 32 字扩到 64 字（`MAT_SPEC_WORDS` 64）。Instance 与其后的帧段位移 +8192 字。字 32..63 供 clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission。`mat_prepare` 受理 32-64 字（默认 ior 1.5、specularIntensity 1.0、specularColor 1,1,1）。`.bmat` v4 追加 `physical` 数组（字 32..56），导入支持 v1-4。
+- 实现的着色（GLSL↔MSL 1:1）：clearcoat GGX 瓣、电介质 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`）+ specularColor、sheen（Charlie 微面分布 + Neubert 可见性）、各向异性 GGX、薄膜 iridescence（波长 650/550/450 nm 的 Airy 双界面干涉反射）。
+- glTF 导入把 `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` 映射到字 32..56。
+- `parity_m10phys` / `parity_m10physgl` MAE 0.000（Web↔Metal）。把 `tests/abi.test.mjs` / `m2` / `perf` 更新到 ABI 13 / FRAME 4 / MATERIAL 4 / 64 字规格。
+
+## M9 — 高级阴影
+
+### Wave 21：M9 高级阴影（ABI 12 / FRAME 3）
+
+- 阴影记录扩到 128 字，`MAX_SHADOWS` 4。类型 0 为单面（定向/聚光 2048²）、类型 1 为点光源立方体（6 面 1024² 的 2D-array 图集、主轴选面）、类型 2 为 CSM（贴合相机视锥的 4 级联、边界 10% 混合）、类型 3 为 VSM（RG16F 矩 z/z² + 9 抽头可分离高斯模糊 + Chebyshev 方差钳制）。
+- 宿主按面绑定 2D-array 的深度/颜色。GLSL/MSL 的阴影采样 1:1（MSL y 翻转）。灯光规格字 16 为 CSM 标志、字 17 为 VSM 标志。`.bscene` 往返 `cascades` / `vsm`。
+- `parity_m9point` / `parity_m9csm` / `parity_m9vsm`（+ `gl` 版）在严格阈值内（Web↔Metal MAE 0.000、VSM 0.006）。
+
+## M8 — 动画与压缩扩展
+
+### Wave 20：M8b KTX2 / Basis Universal 压缩（宿主解码器、无 ABI 差异）
+
+- 内附 basis_universal v1_50_0 转码器与仅解码的 zstd（`native/basis_decode/`、`native/zstd/`）。freestanding wasm32 模块 + 原生目标文件。导出 `bsk_transcode_rgba8` / `bsk_level_count`，把 ETC1S/UASTC（含 Zstd 超压缩）转码为 RGBA8。
+- 引擎：解析 `KHR_texture_basisu`（`source` → KTX2 image），图像 mime 2（`image/ktx2`）。宿主转码后调用 `texture_create`/`texture_upload`。无解码器时 KTX2 导入返回 `BS_ERR_UNSUPPORTED`。
+- wasm 转码器输出与原生按字节一致。`tests/ktx2_decode.test.mjs`（7 项）、`tests/m8_ktx2.test.mjs`（3 项）、`parity_m8ktx2` / `parity_m8ktx2gl`（4 模式全项、MAE 0.000）。
+
+### Wave 19：M8 动画驱动运动学刚体（ABI 11）
+
+- `body_anim_driven` 标志。`anim_update` 把带运动学刚体实体的采样姿态同步到 `body_pos` / `body_rot`，并从姿态差分导出 `body_vel` / `body_omega` 用于接触响应。物理侧跳过带标志刚体的运动学旋转积分。静态/动态刚体照旧排除。
+- `tests/m4.test.mjs` 加入动画驱动 + 确定性重放。
+
+### Wave 18：M8 CUBICSPLINE 动画（ABI 10 / SCENE 8）
+
+- `INTERP_CUBIC = 2`。出入切线存入独立区 `clip_tangents`（每 key 8 字）。`anim_clip_add` 受理 13 字/key 的立方关键帧，glTF 的 CUBICSPLINE 通道（输出访问器 3 组）作为 Hermite 轨道导入。
+- 采样为立方 Hermite。旋转轨道在逐分量 Hermite 后归一化。`.bscene` v8 以 13 字/key 往返。
+- `tests/m4.test.mjs` 加入解析式 Hermite 采样 + v8 往返，`tests/m4_gltf.test.mjs` 加入 CUBICSPLINE 导入。确定性（纯 f32、无宿主 RNG）。
+
+### Wave 17：M8 KHR_texture_transform 旋转（MATERIAL 3）
+
+- 材质规格字 28..31 为核心算好的 UV 旋转矩阵（R00,R01,R10,R11、默认单位矩阵）。glTF 的 `KHR_texture_transform.rotation` 由核心换算为矩阵（宿主侧无三角函数）。`.bmat` v3 追加可选的 `uvRotationMatrix`。
+- UV 变换在 GLSL main/shadow 与 MSL main/shadow 均为 `uv = R * (uv * scale) + offset`（1:1）。Metal 的 `ShadowVertexUniforms` 加入 `u_uv_rotation`（208 字节）。GL 在 main/shadow/batch 程序读取该 uniform。
+- `parity_m8rot` / `parity_m8rotgl`（带旋转的棋盘纹理、4 模式全项）跨宿主 MAE 0.000。
+
+## M7 — HDR 渲染目标
+
+### Wave 16：M7 HDR 渲染目标（ABI 9 / SCENE 7）
+
+- `bs_rendertarget_add_fmt`（颜色 RGBA8 / RGBA16F / RGBA32F、深度 D24S8 / D32F、采样 1/2/4）。`World` 加入 `rt_format` / `rt_depth` 列。帧的 RT 段字 4/5 为格式/深度，头部字 91 为 HDR 标志。`.bscene` v7 往返（受理 1-7）。
+- 在 WebGL2 / Metal / OpenGL 3.3 实现相机→RT 绘制。MSAA 做 resolve。后处理链消费已 resolve 的 RT，后处理未启用时把 RT 呈现（present）到默认目标（RGBA8 blit、float 走色调映射）。
+- `tests/m3.test.mjs` 加入 HDR RT 往返 + 帧字校验。`parity_m7rt` / `parity_m7rtgl`（RGBA16F + MSAA4 + 后处理色调映射）在严格阈值内。
+
+## M5-M6 — glTF 完整版 / 加载器 / 优化
+
+### Wave 15：glTF rotation 通道（仅核心变更）
+
+- clip kind 2 = 四元数轨道。LINEAR 为 slerp、STEP 为键值。crossfade 为 nlerp+归一化。
+- 导入 glTF `rotation` 通道（VEC4 输出）。tests/m4_gltf 追加 slerp 验证。
+
+### Wave 14：EXT_meshopt_compression（ABI 8 / SCENE 6）
+
+- 内附 meshoptimizer 解码器（原生目标文件 + 无 import 的 wasm、selfcheck 验证 encode→decode 往返）。
+- 引擎：压缩视图枚举的导出（`bs_gltf_meshopt_count`/`info`）与 decoded-view 区 4MiB（`bs_gltf_decoded_view`）。
+- Web 在 import 前用 JS 解码压缩视图，原生由 gltf_images.c 的 prepare_meshopt 解码。
+- tests/m6_meshopt.test.mjs、parity_m6meshopt / parity_m6meshoptgl、verify-native / verify-gl 加入 meshopt GLB 导入步骤。
+
+### Wave 13：编辑器 UX（无核心变更）
+
+- 操纵器（移动 / 旋转 / 缩放、轴约束拖拽、屏幕空间命中测试与射线投射）。
+- 撤销 / 重做（快照栈 128、1 秒合并、Ctrl+Z / Y / Shift+Z、工具栏）。
+- 欧拉 6 种顺序选择（three.js 式抽取 + 按顺序的万向节恢复、全顺序 roundtrip 验证）。
+- 采样器编辑 UI（albedo 贴图的 Wrap / Mag / Min）。追加 e2e 23a-23e（56 项检查）。
+
+### Wave 12：审计优化（ABI 7 / SCENE 6）
+
+- 阴影缓存哈希：核心用 FNV-1a 两路对阴影输入哈希并写入头部 87..90（不含相机）。3 宿主只做 4 字比较。
+- 世界矩阵缓存：`matrix_revision` + 按槽缓存，把父子链乘法记忆化（保持 root→leaf 顺序、位一致）。
+- 物理：保守的包围球预剔除，求解器切线基底在 prepass 缓存。
+- `anim_update` 仅在采样结果变化时 bump revision。Web 调色板为 revision 门 + texSubImage2D。
+- 新设 `camera_revision`（把相机操作从 scene_revision 分离）。追加 `bs_camera_revision` / `bs_matrix_revision`（export 193）。
+- wasm 边界：morph weights 零拷贝 view、model 矩阵复用 tmp。stats 汇总为 5Hz。编辑器文件上限 8MiB（与核心一致）。
+- （ABI 8 是在 Wave 14 追加 meshopt decoded-view 区时更新的）
+
+### Wave 11：M5 加载器 / 工具（ABI 6 / SCENE 6）
+
+- glTF 2.0 完整版：`.gltf` 外部 buffer / data URI、sparse / normalized、samplers、`KHR_lights_punctual`、cameras、`KHR_texture_transform`。（Draco / meshopt / KTX2 / Basis 当时返回不支持错误。已在 M6-M8 实现）
+- OBJ+MTL / STL / PLY 解析器与示例、3 宿主一致性。
+- 指针锁定 + WASD 自由飞行（透视相机），保留 orbit / pan / zoom。
+- `.bscene` v6（纹理采样器）、README 三语言的 Three.js 对比表、SPEC 定稿。
+
+## M4 — 动画 / 蒙皮 / 形态
+
+### Wave 10：M4 动画 / 蒙皮 / 形态（ABI 5 / SCENE 5）
+
+- 剪辑 64 / 关键帧 16384 / 播放器 64，STEP / LINEAR、crossfade，宿主 `bs_anim_update(dt)`、排除刚体。
+- 蒙皮 32 / 关节 256（每蒙皮 64）、RGBA32F 调色板、3 宿主的顶点纹理蒙皮（含阴影）。
+- 形态 128（每网格 8 个）、实体权重 8、3 宿主的增量叠加（含阴影）。
+- 导入 glTF animations / skins / morphs。（CUBICSPLINE / rotation 当时返回不支持错误。已在 Wave 15、18 实现）
+- 追加 `.bscene` v5、`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`、perf 8a、e2e 20a-20c、parity_m4 / parity_m4gl 并全部通过门槛。
+
+## M3 — 实例化 / LOD / 精灵 / 粒子 / 后处理
+
+### Wave 9：M3 实例化 / LOD / 精灵 / 粒子 / 后处理（ABI 4 / SCENE 4）
+
+- 实例化器 64（矩阵池 1024、当时）与 batch 段、3 宿主的实例化绘制（1 次 draw / 阴影 1 次 draw）。
+- LOD 4 级×256、`build_frame` 的距离选择与阴影取最高级 LOD。
+- 精灵 1024 / 点 4096 / 线 8192、透明 pass 统合、uint 打包颜色。
+- 粒子 4096（xorshift、固定步长），按点绘制。
+- RT 4 / 后处理 8 / 相机→RT，线性场景→合成，后处理未启用时维持直接绘制。
+- 追加 `.bscene` v4、`tests/m3.test.mjs`、perf 7a-7b、e2e 19a-19d、parity_m3 / parity_m3fx 并全部通过门槛。
+
+## M2 — 纹理 / PBR / 透射 / IBL / 雾
+
+### Wave 8：M2 纹理 / PBR / 透射 / IBL / 雾（ABI 3 / FRAME 2 / SCENE 3）
+
+- 实现顶点 64 字节（tangent / color）、材质 32 字（flags / maps / alpha / normalScale / occlusionStrength / uvTransform）、kind 3 Basic。
+- 把共享的 PNG/JPEG 解码器（`native/image_decode/`、stb_image）同时构建到 native 与 wasm，将 glTF 内嵌图像（bufferView / data URI）作为纹理导入。
+- 纹理 API（63 槽、16 MiB 区、1024 上限、确定性 Mip）与环境立方体 2 槽（7 级 Mip）、BRDF LUT、雾、背景模式。
+- 帧为不透明按源序 + 半透明远到近的 2 趟，头部写 opaque / transparent / env / fog / bg。
+- 在 3 宿主实现 TBN 法线贴图、metalRough / AO / emissive 贴图、顶点颜色、UV transform、MASK 阴影、IBL、天空盒、雾、混合（输出 alpha 1）。
+- `.bmat` v2 / `.bscene` v3（textures / environment）的保存与读取及 v1 / v2 兼容。
+- 追加 `tests/m2.test.mjs`、`tests/image_decode.test.mjs`、perf 6a-6b、parity_m2 / parity_m2gl、e2e 18a-18d 并全部通过门槛。
+
+## M1 — 基础
+
+### Wave 7：M1 基础（ABI 2 / FRAME 2 / SCENE 2）
+
+- 层级（`parent`、Group、世界矩阵、删父时改挂、刚体仅限根）、图层（16 位）、实体名的修订号更新。
+- 相机池（8 槽、orbit / perspective / orthographic、图层、正射高度）、三角形射线投射与拾取。
+- 灯光 32 槽（定向 4 / 点光源 8 / 聚光 8 / 半球 2）、阴影 2 槽（定向、聚光）、帧 v2（段表、24 字灯光、32 字实例、材质表、131072 字）。
+- 在 3 宿主（WebGL2 / Metal / OpenGL 3.3）实现 2 张阴影、灯光数组、图层过滤、帧 v2 读取、缓存键的修订号对应。
+- 编辑器加入 Group、Parent、Layer、相机（增删、激活、FOV、正射高度）、灯光（添加聚光与半球、强度、颜色、阴影编辑、删除）。
+- `.bscene` v2（相机池、4 种灯光、层级、Group、图层、阴影）的保存与读取及 version 1 兼容、glTF 的层级保留。
+- 更新 `tests/abi.test.mjs`、`tests/parity.py`（追加 M1 场景）、`tests/perf.mjs`、`tools/e2e.mjs`（追加 16 与 17），并通过 `tools/verify.sh` 与 `tools/verify-gl.sh`。
+
+## pre-M1 — 核心与宿主的启动
+
+### Wave 6：Linux / Windows 原生支持
+
+- 在 `native/gl/` 加入可移植 OpenGL 3.3 宿主（Linux：X11/GLX，Windows：Win32/WGL + `bloodstone.dll` 的运行时加载，macOS：CGL 的离屏）。
+- 备妥 `native/gl/build.sh`、`native/gl/build_windows.ps1`、`tools/verify-gl.sh`。
+- 在 Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）确认构建、离屏 4 种显示模式、退出码、确定性、带窗口启动与 HUD 操作。
+- Windows 到提供源码与构建脚本为止，明确记载真机构建与运行未验证。（Wave 31 已验证交叉构建，真机仍未验证）
+
+### Wave 5：稳定化与收尾
+
+- 调整物理的稳定性、休眠、性能并测量（Web 用 `tests/perf.mjs`、原生用 HUD 与 `perf:` 行）。
+- 通过 `tools/verify.sh` 全部项目，在 README 写入构成、启动方法、操作、验证结果。
+- 满足验收条件 1-10。
+
+### Wave 4：编辑器与 UI 收尾
+
+- 实现场景列表、检视面板、增删、物理刚体操作、材质编辑、文件输入输出、选择 AABB、快捷键、响应式、通知。
+- 收尾原生 HUD 与输入，检查无障碍。
+- E2E 全项与截图目视确认。
+
+### Wave 3：资产与场景
+
+- 实现 `json`、`.bmat` 输入输出、`.bscene` 保存与读取、GLB 导入、`assets/sample.glb`、整套材质文件。
+- 通过 Node ABI 测试的往返、损坏输入、GLB 验证。
+- 在浏览器与原生的画面确认场景保存读取与 glTF 导入。
+
+### Wave 2：Metal 与一致性
+
+- 实现 MSL 着色器、Metal 渲染器、Objective-C 应用、HUD、离屏导出。
+- `tests/parity.py` 在 4 种显示模式进入阈值内。
+- 确认原生交互启动与离屏可再现性。
+
+### Wave 1：核心与 WebGL2 展示场景
+
+- 实现 `world`、`ecs`、`camera`、`mesh`、`material`、`physics`（全形状与求解器）、`strings`、`showcase`、`frame`、`api`。
+- 实现 WebGL2 宿主（wasm 包装、GL 渲染器、着色器）与展示场景显示、播放控制、相机操作、显示模式。
+- 通过 Blood 的物理、ECS、网格测试与 Node ABI 的基础验证。
+- 浏览器中展示场景运行，确认截图与 0 条控制台错误。
+
+### Wave 0：基础（ABI 1）
+
+- 备妥 `workspace.blood`、`engine/package.blood`、`package.lock`、`tools/build.sh`、空的 `api.blood`。
+- `blood check` 与 wasm、staticlib 构建通过，`bs_abi_version()` 返回 1。
+
+## 相关页面
+
+- [路线图](/project/roadmap/) —— 已知约束与 M13-M16 计划
+- [产品需求文档](/project/prd/) —— 需求与验收条件
+- [C ABI 概览](/reference/abi/) —— 现行的版本与布局

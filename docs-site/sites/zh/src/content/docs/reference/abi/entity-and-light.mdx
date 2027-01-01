@@ -1,0 +1,154 @@
+---
+title: 实体与灯光
+description: 实体的层级、变换、刚体、速度 API，entity_read 40 字，灯光 spec 与 light_read 24 字，阴影类型（CSM / VSM / 点光源立方体）。
+source: SPEC.md#6.4.6 / SPEC.md#6.4.7
+sidebar:
+  order: 5
+---
+
+汇总场景节点（实体）与灯光的操作。
+
+## 实体
+
+取 `idx` 的函数，槽位越界返回 `BS_ERR_RANGE`，在槽位内但非激活返回 `BS_ERR_STATE`。唯独 `bs_entity_read` 对非激活槽位内的编号写出全 0 字并返回 0。
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_entity_count(w: World) -> u32` | 槽位数 | `entity_count`（含未使用槽位）。 |
+| `bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32` | 实体编号 | 按最小非激活槽位（没有则追加到末尾）添加渲染节点。`mesh` 与 `material` 越界返回 `BS_ERR_RANGE`，无空位返回 `BS_ERR_CAPACITY`。初值为原点、单位姿态、缩放 1、显示 1、阴影 1、名称 `Entity N`（N 为槽位编号 + 1）、父 -1、图层 `LAYER_DEFAULT`、无刚体。 |
+| `bs_entity_add_group(mut w: World) -> i32` | 实体编号 | 按相同规则添加不带网格与材质的 Group。阴影为 0，名称为 `Group N`。 |
+| `bs_entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32` | 0 | 设定父节点。`parent < -1`、越界或非激活的父返回 `BS_ERR_RANGE`。自身、循环、链超过 65 层、带有激活刚体的子节点返回 `BS_ERR_STATE`。用 `-1` 回到根。 |
+| `bs_entity_parent(w: World, idx: i32) -> i32` | 父编号或 -1 | 返回父节点。 |
+| `bs_entity_set_layer(mut w: World, idx: i32, layer: u32) -> i32` | 0 | 设定图层掩码。`layer & 0xFFFF`。 |
+| `bs_entity_layer(w: World, idx: i32) -> i32` | 图层掩码 | 返回图层。 |
+| `bs_entity_world_matrix(mut w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 以 16 字（列主序）返回世界矩阵。`out` 不足 16 字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_remove(mut w: World, idx: i32) -> i32` | 0 | 置为非激活，并一并禁用对应刚体。直属子节点改挂到被删节点的父下。不改动其他索引。 |
+| `bs_entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32` | 0 | 10 字：position xyz、quaternion xyzw、scale xyz。NaN 返回 `BS_ERR_RANGE`。位置钳制到 ±1000000，缩放钳制到 ±10000。四元数归一化（零则取单位姿态）。若有刚体则更新当前姿态与初始姿态，速度归零并唤醒休眠。 |
+| `bs_entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32` | 0 | 替换网格。越界返回 `BS_ERR_RANGE`。给 Group 设置网格后它成为渲染节点。不改变刚体形状。 |
+| `bs_entity_set_material(mut w: World, idx: i32, material: i32) -> i32` | 0 | 替换材质。越界返回 `BS_ERR_RANGE`。递增 `scene_revision` 与 `material_revision`。 |
+| `bs_entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32` | 0 | 设定显示与投射阴影（非 0 视为 1）。 |
+| `bs_entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32` | 0 | 设定名称。超过 `MAX_NAME_BYTES`（64 字节）返回 `BS_ERR_RANGE`。递增 `scene_revision`。 |
+| `bs_entity_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 写出 40 字信息。`out` 不足 40 字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_name(w: World, idx: i32, mut out: [u8]) -> i32` | 字节数 | 写出名称。`out` 短于名称返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | 设定或替换刚体（见下）。 |
+| `bs_entity_set_velocity(mut w: World, idx: i32, x: f32, y: f32, z: f32) -> i32` | 0 | 设定刚体的线速度。NaN 返回 `BS_ERR_RANGE`。无刚体、静态刚体返回 `BS_ERR_STATE`。唤醒休眠。 |
+| `bs_entity_read_velocity(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 写出刚体的线速度 3 字（x, y, z）。out 长度小于 3 返回 `BS_ERR_BUFFER_TOO_SMALL`。无刚体返回 `BS_ERR_STATE`。 |
+| `bs_entity_clear_body(mut w: World, idx: i32) -> i32` | 0 | 禁用刚体。没有刚体也返回 0。 |
+
+{/* bs_entity_set_velocity / bs_entity_read_velocity 未列入 SPEC.ja §6.4.6 的表（M12b 的速度 API，engine/ecs.blood）。bs_entity_world_matrix 在 SPEC.ja 写作 w: World，现行签名是 mut w: World（为更新世界矩阵缓存，engine/ecs.blood、api.blood）。 */}
+
+## bs_entity_read 的 40 字
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | active（0/1） |
+| 1 | mesh 编号 |
+| 2 | material 编号 |
+| 3 | visible（0/1） |
+| 4 | cast_shadow（0/1） |
+| 5 | has_body（0/1） |
+| 6 | body_kind（0 静态、1 动态、2 运动学） |
+| 7 | shape（0 球、1 盒、2 平面） |
+| 8..10 | position xyz（局部） |
+| 11..14 | rotation xyzw（局部） |
+| 15..17 | scale xyz（局部） |
+| 18 | radius（球体时。其余 0） |
+| 19..21 | half_extents xyz（盒体时。其余 0） |
+| 22 | mass |
+| 23 | restitution |
+| 24 | friction |
+| 25 | linear_damping |
+| 26 | angular_damping |
+| 27..29 | angular_velocity xyz（当前值） |
+| 30..32 | linear_velocity xyz（当前值） |
+| 33 | has_mesh（0/1。Group 为 0） |
+| 34 | parent（-1 为根） |
+| 35 | layer（图层掩码） |
+| 36..39 | 保留。0 |
+
+## 刚体 spec 的 16 字
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | kind：0 静态、1 动态、2 运动学 |
+| 1 | shape：0 球、1 盒、2 平面 |
+| 2 | radius（球。大于 0） |
+| 3..5 | half_extents xyz（盒。各大于 0） |
+| 6 | mass（动态时须大于 0。static/kinematic 忽略） |
+| 7 | restitution [0,1] |
+| 8 | friction [0,2] |
+| 9 | linear_damping [0,10] |
+| 10 | angular_damping [0,10] |
+| 11..13 | angular_velocity xyz（rad/s。kinematic 是持续保持的轴速度，dynamic 是初始角速度） |
+| 14..15 | 保留（0） |
+
+- 平面形状是通过实体位置、法线为旋转后局部 +Y 的半空间 `dot(n, p - position) >= 0` 的外侧作为碰撞区域。
+- 不能给有父节点的实体设置刚体（`BS_ERR_STATE`）。也不能给带有激活刚体的实体挂子节点（`bs_entity_set_parent` 返回 `BS_ERR_STATE`）。带刚体实体的子节点按根节点渲染，父节点被物理驱动移动时会跟随。
+- 刚体的初始姿态是调用 `bs_entity_set_body` 时刻实体的姿态。`bs_physics_reset` 恢复到该姿态。
+- 实体已有刚体时再次调用 `bs_entity_set_body`，会用新规格替换刚体，并把初始姿态设为当前变换。刚体槽位复用最小非激活槽位，没有则追加到末尾（超过 `MAX_BODIES` 返回 `BS_ERR_CAPACITY`）。
+- `bs_entity_set_transform` 同时更新当前姿态与初始姿态。静态、运动学刚体的姿态也立即反映。
+- `bs_entity_set_parent`、`bs_entity_set_layer`、`bs_entity_set_transform`、`bs_entity_set_flags`、`bs_entity_set_mesh`、`bs_entity_set_body`、`bs_entity_clear_body`、`bs_entity_add`、`bs_entity_add_group`、`bs_entity_remove` 成功时递增 `scene_revision`。
+
+## 矩阵修订号
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_matrix_revision(w: World) -> u32` | 修订号 | 变换、层级、物理步进、动画采样时递增的编号。世界矩阵缓存的键。 |
+
+{/* bs_matrix_revision 未列入 SPEC.ja §6.4.6 的表（engine/api.blood、world.blood）。 */}
+
+## 灯光
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_light_count(w: World) -> u32` | 槽位数 | `light_count`（含已删除的未使用槽位）。 |
+| `bs_light_add(mut w: World, spec: [f32]) -> i32` | 编号 | 校验 spec 后添加并返回槽位编号。复用最小非激活槽位，没有则追加到末尾。超过各类型上限或超过 `MAX_LIGHTS` 返回 `BS_ERR_CAPACITY`。 |
+| `bs_light_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | 替换槽位。可以改变类型（自身不计入类型上限）。越界返回 `BS_ERR_RANGE`，非激活返回 `BS_ERR_STATE`。若目标为脉冲点光源且新类型不是点光源，则解除脉冲。 |
+| `bs_light_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 写出归一化后的 24 字（下表）。`out` 不足 24 字返回 `BS_ERR_BUFFER_TOO_SMALL`。越界返回 `BS_ERR_RANGE`，非激活返回 `BS_ERR_STATE`。 |
+| `bs_light_remove(mut w: World, idx: i32) -> i32` | 0 | 不做索引紧凑化地置为非激活。越界返回 `BS_ERR_RANGE`，非激活返回 `BS_ERR_STATE`。若目标为脉冲点光源则解除脉冲。 |
+| `bs_set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32` | 0 | 设定脉冲目标点光源。`light` 为 -1 则无脉冲。NaN 返回 `BS_ERR_RANGE`。越界、非激活、非点光源返回 `BS_ERR_RANGE`。`base_intensity` 钳制到 [0, 1000]、`depth` 到 [0, 1]、`speed` 到 [0, 100]。 |
+
+灯光 spec（16 字以上，最多读 24 字。不足 16 字返回 `BS_ERR_BUFFER_TOO_SMALL`，NaN 返回 `BS_ERR_RANGE`）：
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | kind：0 定向、1 点光源、2 聚光、3 半球。其余返回 `BS_ERR_RANGE`。 |
+| 1..3 | 定向：指向光源的方向向量（钳制到 ±1000 后归一化。零向量取 (0, 1, 0)）。点光源、聚光：位置 xyz（钳制到 ±1000）。半球：忽略。 |
+| 4..6 | 颜色 r, g, b（钳制到 [0, 64]）。半球为天空色。 |
+| 7 | intensity（钳制到 [0, 1000]） |
+| 8 | range（点光源、聚光：必须大于 0，无效返回 `BS_ERR_RANGE`。钳制到 [0.001, 1000]。定向、半球忽略） |
+| 9 | casts_shadow（0 无、1 阴影贴图、2 及以上 VSM。定向、点光源、聚光有效） |
+| 10 | layer（大于 0 则取整后 `& 0xFFFF`，结果为 0 则 `LAYER_ALL`。小于等于 0 则 `LAYER_ALL`） |
+| 11..13 | 聚光：照射方向（归一化。零向量取 (0, -1, 0)）。半球：地面色 r, g, b（钳制到 [0, 64]）。定向：字 11 是级联数的另一指定（与字 16 取较大者）。点光源：忽略。 |
+| 14 | 聚光：内侧余弦（不小于 `outer`，上限 1） |
+| 15 | 聚光：外侧余弦（钳制到 [0.001, 1]） |
+| 16 | 定向：级联数（4 及以上启用 CSM，4 级联） |
+| 17 | VSM 标志（非 0 且阴影启用时强制 VSM） |
+| 18..23 | 保留（0。读取但忽略） |
+
+{/* SPEC.ja §6.4.7 的 spec 表是 M2 时点的描述：字 9 为「非 0 视为 1。仅定向与聚光有效」、字 16..23 为「保留」。现行点光源也投射阴影（M9a 点光源立方体）。字 16 = cascades（M9b CSM）、字 17 = vsm（M9c VSM，归一化后阴影值 2）。在字 9 直接指定 2 及以上也会成为 VSM（engine/light.blood light_prepare）。 */}
+
+`bs_light_read` 的 24 字：
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | kind（0-3） |
+| 1..3 | 定向：指向光源的单位方向。点光源、聚光：位置。半球：0。 |
+| 4..6 | 颜色（半球为天空色） |
+| 7 | intensity |
+| 8 | range（点光源、聚光。其余 0） |
+| 9 | casts_shadow（0/1/2。2 = VSM） |
+| 10 | layer |
+| 11..13 | 聚光：照射方向。半球：地面色。定向 CSM：(4, 0, 0)。其余 0。 |
+| 14 | innerCos（聚光。其余 0） |
+| 15 | outerCos（聚光。其余 0） |
+| 16..23 | 保留。0 |
+
+各类型上限为定向 4、点光源 8、聚光 8、半球 2（合计最多 22 盏，槽位 32）。输出到帧数据包时仅限「相机图层掩码与灯光图层掩码的按位与不为 0」的灯光（6.5.2）。能投射阴影的是定向、点光源、聚光，按发布顺序最多 `MAX_SHADOWS`（4）盏。脉冲仅适用于点光源，`pulse_apply` 从 `time` 计算强度。
+
+## 相关页面
+
+- [物理](/guides/physics/) —— 刚体与步进流程
+- [帧数据包](/reference/abi/frame-packet/) —— 灯光 24 字、阴影 128 字的布局
+- [实体与组件](/concepts/world-and-capacities/) —— 槽位管理
+- [动画、蒙皮与形态](/reference/abi/animation-skinning-morph/) —— 局部 TRS 的驱动

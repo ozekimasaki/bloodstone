@@ -1,0 +1,89 @@
+---
+title: 着色器规格
+description: GLSL 与 MSL 的 1:1 对应、共通常数、灯光上限、阴影 PCF、片段处理顺序、PBR 贴图与 IBL、雾、法线矩阵、Metal uniform 结构。
+source: SPEC.md#12
+sidebar:
+  order: 5
+---
+
+着色器置于 `shaders/glsl/*.glsl`（WebGL2 / OpenGL 3.3）与 `shaders/msl/shaders.metal`（Metal）。GLSL 与 MSL 在函数划分、变量名、常数值、计算顺序上保持对应（1:1）。
+
+{/* SPEC §12 的「阴影槽 2」是 M9 以前的描述、「MainFrameUniforms 1456 字节」是 M11 以前的描述。现为阴影 4 槽（MAX_SHADOWS = 4）、MainFrameUniforms 3168 字节（native/frame.h 的 _Static_assert，SH9 探针追加后）。材质表在 M10a 由 32 字扩为 64 字（MAT_SPEC_WORDS）。 */}
+
+## 文件构成
+
+```
+shaders/
+├── glsl/
+│   ├── fullscreen.vert.glsl   全屏三角形（空、后处理）
+│   ├── sky.frag.glsl          程序化天空 / 单色 / 天空盒
+│   ├── shadow.vert.glsl       阴影（单面）
+│   ├── shadow_inst.vert.glsl  阴影（实例 / batch）
+│   ├── shadow.frag.glsl       阴影（MASK discard）
+│   ├── shadow_vsm.frag.glsl   VSM 矩输出
+│   ├── blur.frag.glsl         VSM 分离式高斯模糊
+│   ├── main.vert.glsl         主通道（支持蒙皮 / 形态）
+│   ├── main.frag.glsl         主通道 PBR / IBL / 阴影 / 雾
+│   ├── batch.vert.glsl        batch 实例
+│   ├── line.vert.glsl / line.frag.glsl    选择 AABB 线段
+│   ├── line2.vert.glsl / line2.frag.glsl  泛化线条（精灵 / 点 / 线）
+│   ├── sprite.vert.glsl / sprite.frag.glsl  公告板
+│   ├── point.vert.glsl / point.frag.glsl    点 / 粒子
+│   └── post.vert.glsl / post.frag.glsl      后处理合成（色调映射 / bloom / fxaa / vignette / SSAO / DOF）
+└── msl/
+    └── shaders.metal          所有管线的着色器函数
+```
+
+- WebGL2 用 `fetch` 读取 `shaders/glsl/*.glsl`，在开头加上 `#version 300 es` 后编译。
+- OpenGL 3.3 读取同一 GLSL，在开头加 `#version 330 core`，移除原来的 `#version` 行与 `precision` 行后编译。链接前用 `glBindAttribLocation` 绑定 `a_position=0`、`a_normal=1`、`a_uv=2`、`a_tangent=3`、`a_color=4`（阴影程序只绑 0 与 2），并设置 `glBindFragDataLocation(prog, 0, "frag_color")`。
+- Metal 在运行时经 `newLibraryWithSource:` 编译 MSL。失败时显示错误字符串，离屏模式以退出码 4 结束。
+
+## 共通常数与上限
+
+- 共通常数：无恢复、镜面最小值 0.04、粗糙度下限 0.04、漫反射除以 pi、ACES 系数 (2.51, 0.03, 2.43, 0.59, 0.14)、抖动系数。
+- 灯光上限：定向 4、点光源 8、聚光灯 8、半球 2、阴影槽 4。
+- 阴影 PCF：按 `(texel_x, texel_y)` 间隔做 3×3 采样，`stored_depth + depth_bias < z` 判定为阴影。辅助函数 `eval_shadow(slot, world_pos, N)` 按[渲染](/guides/rendering/)的规则返回 `shadow`，槽位无效时返回 1。
+- 聚光灯锥：`t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`inner`、`outer` 为余弦值。
+- 抖动的 `pixel_coord` 是以左下为原点的像素中心。GLSL 与 MSL 取值相同。
+- `N·L`、`N·V`、`V·H` 先 `clamp(..., 0, 1)` 再使用。镜面项分母加 `+ 1e-4` 以防除以 0。
+- 双面修正：GLSL 为 `if (!gl_FrontFacing) N = -N;`、MSL 为 `if (!in.front_facing) N = -N;`。法线修正针对世界法线进行。
+
+## 片段处理顺序（M2）
+
+1. 显示模式 1-3 用与 M1 相同的公式提前 return（不看贴图与 flags）。
+2. 由 flags 判定 MASK / BLEND / UNLIT，依次乘上 UV 变换（`uv * scale + offset`）、顶点颜色、albedo 贴图，把 alpha clamp 到 [0,1]。MASK 在 `alpha < alphaCutoff` 时 discard。输出 alpha 在 BLEND 且非 MASK 时为 alpha，其余为 1。
+3. 无光照（flags UNLIT 或 kind 3）不做光照计算，把 `apply_fog(base_color)` 经色调映射后返回。
+4. PBR：metalRough 贴图以 B=metallic、G=roughness 作为系数相乘。occlusion 贴图取 R 以 `occlusionStrength` 与 1 插值，只乘到环境光（IBL 或半球环境光）上（不乘半球灯光）。normal 贴图仅 kind 0 应用，切线用法线矩阵变换过的 `a_tangent.xyz` 对 N 正交化，用 `a_tangent.w` 决定副切线符号。`normalScale` 乘到 nt.xy。
+5. 自发光为 `emissiveColor * emissiveStrength`。kind 0 且 MAP_EMISSIVE 时再乘贴图的 rgb。
+
+`KHR_texture_transform` 的旋转（M8）由核心算好的 UV 旋转矩阵（材质规格字 28..31，R00,R01,R10,R11，默认单位矩阵）完成，在 GLSL main/shadow 与 MSL main/shadow 中执行 `uv = R * (uv * scale) + offset`（1:1）。宿主侧没有三角函数。
+
+## IBL、雾、天空盒
+
+- IBL：`env_active > 0` 时，漫反射按 N 以 lod 5 采样环境立方体，镜面按反射向量 R 以 lod `rough * 5`，BRDF LUT 以 `(ndv, rough)` 查表，做 GGX split-sum 近似。没有 env 时回退到半球环境光。
+- 雾：在线性空间、色调映射之前应用。线性为 `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`，exp2 为 `exp(-(density * dist)^2)`，与雾颜色插值。天空对线性雾直接取雾颜色本身，exp2 以 `density * fog_far` 插值。
+- 天空盒：bg_mode 2 时由相机前方、fov、宽高比生成射线，以 lod 0 采样环境立方体（正交相机的前方固定）。bg_mode 1 为单色（线性），0 为程序化天空。
+
+## 法线矩阵与顶点着色器
+
+- 法线矩阵：模型矩阵左上 3×3 的逆转置，由 Web 与原生两宿主在 CPU 侧计算并传给着色器（GLSL 为 `uniform mat3`、MSL 为 `float3x3`）。顶点着色器中 `normal_world = normalize(normal_matrix * normal)`。为保证负缩放、非均匀缩放下法线仍正确，不直接使用 `mat3(model)`。
+- 顶点着色器计算 `world = model * vec4(position, 1)`、`gl_Position = view_proj * world`，把世界位置、世界法线、UV 传给片段着色器。视图投影直接使用帧头部的 `[32..47]`。
+- 天空着色器的顶点阶段生成全屏 3 顶点，无需几何缓冲即可绘制。
+- 顶点着色器把世界切线（`normal_matrix * a_tangent.xyz`，不归一化）、切线符号、顶点颜色传给片段着色器。
+
+## Metal uniform 结构
+
+- `MainInstanceUniforms` 为 64 字节（`u_base_color_t`、`u_emissive_t`（w 存强度）、`u_material_t`（x metallic、y roughness、z 材质表索引、w 时间）、`u_params_t`）。材质表经另一个缓冲（index 2）传入，片段侧读取 64 字。
+- `MainFrameUniforms` 为 3168 字节（含 fog / fog_color / env / SH9 探针）。`MainVertexUniforms` 为 224 字节、`ShadowVertexUniforms` 为 208 字节（含 `u_uv_rotation`）。
+- 结构体在 `native/frame.h` 与 `shaders/msl/shaders.metal` 中偏移一致，两处都有 `_Static_assert`。共通部分在场景 pass 中仅以 `setFragmentBytes:atIndex:0` 写一次，每个实例把 `MainInstanceUniforms` 写到 `atIndex:1`。
+- Metal 的 `MainInstanceUniforms` 中 `u_material_t.z` 是材质表索引。场景需设置 `setFrontFacingWinding:MTLWindingCounterClockwise`（若保持编码器默认的 Clockwise，`in.front_facing` 会与 GLSL 的 `gl_FrontFacing` 相反，双面修正的方向也会颠倒）。
+
+## 蒙皮与形态（M4）
+
+- 蒙皮：引擎用 `bs_skin_palette` 计算调色板，宿主以 RGBA32F（jointCount×4 × 1、NEAREST）按修订号上传。顶点着色器用 `texelFetch`（Metal 用 `read`）合成 4 权重。蒙皮顶点属性为 joints u16×4（整数属性）+ weights f32×4。阴影 pass 用同一调色板与属性蒙皮。
+- 形态：宿主按网格上传 RGBA32F（vcount × targets×2，第 t*2 行 = 位置增量、t*2+1 = 法线增量），用 `gl_VertexID` / `vertex_id` texelFetch。权重把实体的 8 个 f32 经 uniform 传入。阴影 pass 同理。
+
+## 相关页面
+
+- [渲染](/guides/rendering/) —— pass 构成与着色公式
+- [网格生成](/guides/mesh-generation/) —— 顶点布局（64 字节）

@@ -1,0 +1,150 @@
+---
+title: 测试与验证
+description: verify.sh 的一键执行（11 步）、Blood 单元测试、Node ABI 测试、一致性验证阈值、确定性关卡、原生 / OpenGL 验证、静态检查与性能测量。
+source: SPEC.md#17 / README.md#verification
+sidebar:
+  order: 8
+---
+
+Bloodstone 的验证由 `tools/verify.sh` 一键执行，遇到第一个失败即以非零退出。以下汇总各条命令与每个关卡的内容。
+
+{/* SPEC §17.2 的 bs_abi_version() == 8 / bs_frame_max_words() == 131072 是 M1 时点的描述。现为 ABI 17 / FRAME_MAX_WORDS 409600。§17.6 的 Node 测试列举也已过时，现行 tools/verify.sh 含 m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe 等。README 的「全 10 项目」表是 2026-12-30（M1 后）的记录，现行 verify.sh 为把 verify-gl 计入 11/11 的 11 步。 */}
+
+## 一键执行（tools/verify.sh）
+
+```
+./tools/verify.sh
+```
+
+现行的 `tools/verify.sh` 依次执行以下 11 步。
+
+1. 确认 Blood 版本（0.0.22）。
+2. 构建：`tools/build.sh`（wasm、staticlib，含共享图像解码器）与 `native/build.sh`。
+3. 静态检查：grep 确认 `engine/` 不出现 `Vec<`、`HashMap`、`unsafe`。
+4. `blood check`。
+5. `blood lint`（0 条）。
+6. `blood test`（调试与 `--release` 双方）。
+7. Node ABI / M2 / 解码器测试：`node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`。
+8. 一致性：`python3 tests/parity.py`（WebGL2 vs Metal）。
+9. 浏览器性能 + E2E：`node tests/perf.mjs`、`node tools/e2e.mjs`。
+10. 原生验证：`./tools/verify-native.sh`。
+11. 便携式 OpenGL 宿主：`./tools/verify-gl.sh`（Linux 无 DISPLAY 时跳过，提示以 `xvfb-run -a ./tools/verify.sh` 执行）。
+
+## 单独执行
+
+```
+export PATH="$HOME/.blood/bin:$PATH"
+BLOOD_NO_VERDICT_CACHE=1 blood test   # 实际运行 Blood 单元测试
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node 套件
+python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 像素比较
+node tools/e2e.mjs                    # 浏览器 E2E（ego-browser）
+./tools/verify-native.sh              # 原生验证
+node tests/perf.mjs                   # 性能测量（ego-browser）
+./tools/verify-gl.sh                  # 便携式 OpenGL 宿主验证（Linux 经 xvfb-run -a，macOS 仅离屏）
+```
+
+## Blood 单元测试（blood test）
+
+由 `engine/bloodstone_tests.blood` 验证核心。主要对象：
+
+- JSON：数值、字符串转义、`\uXXXX`、嵌套、键重复错误、深度限制、未知键跳过。
+- 字符串与数值：64 字节（`MAX_NAME_BYTES`）的 UTF-8 截断与名称、f32 的十进制往返、base64 的往返与非法输入。
+- 图元：顶点数、索引数、包围盒、法线归一化、容量超限拒绝。
+- ECS：添加、删除、复用、名称、变换、刚体同步、删除时刚体失效。
+- 相机：环绕、平移、缩放的钳制，矩阵的有限性，相机池（8 槽），三角形射线检测与拾取。
+- 物理：球对球正碰的动量守恒、球落平面静止、球与 OBB 的陷入推出、OBB 与平面的多点接触、OBB 与 OBB 的轴分离、动态盒的稳定、运动学盒推球、两次运行的确定性（全刚体位置、姿态、速度逐位一致）、300 步后所有值有限。
+- 修订号：`scene_revision` / `mesh_revision` / `material_revision` / `camera_revision` 各自独立递增、帧数据包的保留字保持 0。
+- 材质：默认值、钳制、`.bmat` 往返、未知 kind 拒绝、同名更新。
+- 灯光与阴影：4 种灯光的默认值、钳制、图层、上限（定向 4 / 点 8 / 聚光 8 / 半球 2，合计 22）、阴影槽位、图层过滤。
+- 场景：`bs_scene_save` / `bs_scene_load` 往返、损坏 JSON 时原场景不变、容量超限拒绝、旧 version 的加载。
+- 展示场景：`bs_demo_build` 后实体数 34、刚体数 31、网格数 4、材质数 13、灯光数 2、实例数 34、材质值与[展示场景](/guides/showcase/)的表一致。
+
+## Node ABI 测试（tests/abi.test.mjs）
+
+1. 读取 `dist/bloodstone.wasm`，在无 import 的情况下实例化。
+2. 确认 `bs_abi_version()`（现行 17）、`bs_abi_info` 的 32 字（版本、容量、帧段表）、`bs_world_size()`、`bs_frame_max_words()`（现行 409600）。
+3. 用 `blood_alloc(size, 16)` 把 `World` 与各缓冲分配到不同区域。
+4. 执行 `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)`，验证帧头部、段表、灯光、材质表、实例矩阵与材质值。
+5. 两次执行 180 步的 `bs_physics_step_once`，确认实体读取结果逐位一致。
+6. 用 `bs_mesh_info` 与 `bs_mesh_read` 获取网格数据，确认顶点长度、索引范围、法线长度。
+7. 经 `bs_scene_save` → `bs_scene_load` 往返，确认状态与帧数据包一致。
+8. 向 `bs_scene_load` 传入损坏输入（version 不符、越界引用、自父、循环、带父刚体、容量超限等），确认状态不变。
+9. 用 `bs_gltf_import` 导入 `assets/sample.glb`，确认网格、实体、材质、变换、层级被保留。
+10. 验证 `bs_material_export` → `bs_material_import` 往返与全部材质 `.bmat` 的值一致。
+11. 用无效索引、短缓冲、NaN、超长名称、截断文件确认返回错误码且状态不被破坏。
+12. 确认修订号相互独立、阴影 / 材质缓存随各修订号失效、保留字为 0。
+
+按里程碑的套件：M2（纹理 / mipmap / 材质 v2 / 场景 v3）、M3（实例化器 / LOD / 粒子 / 精灵 / RT / 后处理）、M4（剪辑 / 蒙皮 / 形态 / glTF 动画）、M5（glTF 完整版 / OBJ / STL / PLY）、M6（meshopt）、M8（KTX2 / Basis / Draco）、M10（物理材质 / transmission）、M11（LightProbe）、M12（CCD / 速度 API，`tests/m12_ccd.test.mjs`）。
+
+## 一致性验证（tests/parity.py）
+
+1. 在 Node 中 `bs_demo_build` 后执行 180 步保存场景，生成 `tests/fixtures/out/parity.bscene`。随后再生成 M1 用的场景 `tests/fixtures/out/parity_m1.bscene`。
+2. 用 Web 的 plain 模式加载两个 `.bscene`，以 4 种显示模式在 800×600 下绘制并保存截图。Web 侧图像从已绘制画布的 `toDataURL("image/png")` 保存（`preserveDrawingBuffer: true`）。
+3. 用原生（Metal）对同一 `.bscene` 做 4 种显示模式的离屏绘制。M2 以后的场景同时在 OpenGL 3.3 宿主绘制，按滤波误差的允许阈值比较。
+4. 用 Pillow 计算各场景各模式的平均绝对误差与 99 百分位，确认在阈值内。超出阈值时把差值图像保存到 `tests/fixtures/out/parity_diff_<场景>_<mode>.png`。
+
+允许值（与[渲染](/guides/rendering/)相同）：
+
+- 平均绝对误差 4/255 以下。
+- 差的 99 百分位 24/255 以下。
+- 差超过 24/255 的像素少于整体的 1%。
+
+WebGL2 / Metal 通常为严格一致（MAE 0.000~0.001），OpenGL 3.3 作为滤波误差按同一阈值比较。shadow 显示在阴影边界容易出现 1 texel 宽的差，p99 可能超过阈值（lit / albedo / normal 一致）。
+
+## 确定性关卡
+
+- 物理：同一进程内两次构建相同场景、执行相同步数后全刚体状态逐位一致（`blood test` 与 `tests/abi.test.mjs` 的 180 步 × 2）。
+- 宽相：`tools/check_broad_equivalence.mjs` 向引入前的引擎（`BS_REF_ENGINE`）重放 4 个种子 × 480 步，验证快照字节一致。
+- 离屏：同一场景绘制两次，PNG 逐字节一致（`verify-native.sh` / `verify-gl.sh`）。
+- 粒子：xorshift 两次运行逐位一致（`tests/m3.test.mjs`）。
+
+## 原生验证（tools/verify-native.sh）
+
+1. 确认 `dist/bloodstone-view` 存在。
+2. 离屏以 800×600、180 步导出 lit、albedo、normal、shadow 4 张图，用 `tests/image_check.py` 检查是 PNG、尺寸、RGBA、全像素 alpha 255、非单色。
+3. 确认无效参数（`--bogus`、`--view nope`、`--width abc`、无值的 `--scene`、负的 `--steps`）返回退出码 2，不存在或非法的 `.bscene`、`.glb` 返回退出码 7。
+4. 同一场景两次离屏绘制，确认 PNG 逐字节一致。
+5. 从临时 `.app` 包带窗口启动，确认进程拉起。测量期间用 `caffeinate` 防止显示器休眠，等待标准输出出现 300 帧的测量行 `perf: ...` 后显示并结束进程。
+6. 交互启动的窗口显示、HUD 与 3D 视图绘制、鼠标键盘操作引起的状态变化，由计算机操作确认并把截图保存到 `tests/fixtures/out/`。
+
+## 便携式 OpenGL 验证（tools/verify-gl.sh）
+
+Linux 需要 DISPLAY（没有则以报错结束）。macOS 只执行 CGL 离屏部分。
+
+1. 确认 `dist/bloodstone-gl` 可执行。
+2. 离屏导出 4 种显示模式 800×600、180 步，用 `tests/image_check.py` 检查。
+3. 确认无效参数返回退出码 2，非法 `.bscene` / `.glb` 返回退出码 7。
+4. 同一场景两次离屏绘制，确认 PNG 字节一致。
+5. Linux 带窗口启动（软件光栅化器下 800×600 跑 300 帧需数分钟，故用 320×240），最多等待 300 秒直至出现 300 帧的测量行 `perf: ...`，显示后结束进程。
+
+Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）与 macOS（Apple GL、CGL）的运行结果记录在 README.ja.md 的验证一节。macOS 的带窗口启动返回退出码 3（仅离屏）。
+
+## 静态检查与性能测量
+
+- 静态检查：grep 确认 `engine/` 不出现 `Vec<`、`HashMap`、`unsafe`，`blood lint` 以 0 条通过。
+- 性能在交互运行的 Web 与 Metal 上测量，把最近 300 帧的平均值与 95 百分位记录到 HUD 与 `window.__bloodstone.stats`。无头运行的数值不用于性能判定。
+- Web 的测量由 `node tests/perf.mjs` 在 ego-browser 上执行（`?mode=showcase` 以 1440×900、DPR 1 与参考的 DPR 2 各测 300 帧）。也测量压力条件（256 实体、128 刚体、9 灯光），验证阴影的重画、跳过与绘制调用数。
+- `window.__bloodstone.stats` 包含 `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend`。Web 渲染器公开 `shadowPasses` / `shadowSkips` 与 `lastDraws`。
+
+## 已记录的运行结果（README.ja.md，2026-12-30，M1 后）
+
+以下是记录在 README.ja.md 的历史运行结果（全部 10 项成功、退出码 0）。现行套件比这更大（参见上文 11 步）。
+
+| 项目 | 结果 |
+| --- | --- |
+| 1. Blood 版本 | 0.0.22 |
+| 2. 构建 | wasm、staticlib、原生均成功 |
+| 3. 静态检查 | `engine/` 无 `Vec<`、`HashMap`、`unsafe` |
+| 4. `blood check` | ok |
+| 5. `blood lint` | 0 条 |
+| 6. `blood test`（调试 + `--release`） | 39 项全部成功 |
+| 7. Node ABI 测试 | 13 项成功 |
+| 8. 一致性（WebGL2 vs Metal） | 2 场景 4 显示模式均 MAE 0.000/255、p99 0/255、差超 24/255 为 0.00% |
+| 9. 浏览器 E2E | 34 项成功、0 项失败（控制台错误 0） |
+| 10. 原生验证 | 离屏 4 显示模式 800×600、参数无效 5 个用例退出码 2、加载失败 4 个用例退出码 7、同一场景两次绘制字节一致、带窗口启动成功 |
+
+## 相关页面
+
+- [渲染](/guides/rendering/) —— 一致性阈值与三宿主
+- [物理](/guides/physics/) —— 确定性与 CCD 测试
+- [原生查看器](/guides/native-viewer/) —— 退出码与离屏

@@ -1,0 +1,61 @@
+---
+title: 在原生上运行
+description: macOS Metal 查看器 bloodstone-view 与 Linux / Windows 的 OpenGL 3.3 宿主 bloodstone-gl 的启动、命令行、退出码、着色器与字体查找顺序。
+source: README.md#running / SPEC.md#3.4-3.5
+sidebar:
+  order: 4
+---
+
+原生宿主有两系：macOS 的 Metal 查看器（`dist/bloodstone-view`），以及 Linux / Windows / macOS 的便携式 OpenGL 3.3 宿主（`dist/bloodstone-gl`）。两者使用相同的帧数据包、相同的 HUD、相同的命令行。构建方法参见[构建](/getting-started/building/)。
+
+## macOS Metal 查看器（bloodstone-view）
+
+```sh
+./dist/bloodstone-view
+./dist/bloodstone-view --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-view --offscreen out.png --scene scene.bscene
+./dist/bloodstone-view --offscreen out.png --gltf assets/sample.glb
+```
+
+- 命令行：`[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 着色器查找顺序：环境变量 `BLOODSTONE_SHADERS` → 可执行文件的 `../shaders/msl/shaders.metal` → 当前目录的 `shaders/msl/shaders.metal`
+- 退出码：0 成功、2 参数无效、3 Metal 初始化失败、4 着色器编译失败、5 Blood 错误、6 图像写出失败、7 场景 / glTF 加载失败
+- 离屏 PNG 默认 800×600、RGBA8、alpha 255、sRGB
+
+## OpenGL 3.3 宿主（Linux / Windows）
+
+```sh
+./dist/bloodstone-gl
+./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
+xvfb-run -a ./tools/verify-gl.sh     # Linux 无头验证
+```
+
+- 命令行与 Metal 版相同：`[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 退出码：0 成功、2 参数无效、3 OpenGL 上下文 / 渲染器初始化失败、4 着色器转译、编译失败、5 Blood 错误、6 图像写出失败、7 场景 / glTF 加载失败
+- Linux 上离屏也需要 X11 显示环境（没有 DISPLAY 时使用 `xvfb-run -a`）。没有 DISPLAY 时会以 `Could not connect to the X11 display (check DISPLAY)` 报错并返回退出码 3。
+- 着色器查找顺序：环境变量 `BLOODSTONE_SHADERS` → 可执行文件的 `../shaders/glsl` → 当前目录的 `shaders/glsl`
+- Windows 版按环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH 的顺序查找 `bloodstone.dll`。
+- HUD 的显示模式不用 Metal 版的下拉弹出，而是循环切换 `Lighting` `Albedo` `Normal` `Shadow` 的按钮（点击或按键 1-4）。
+
+### Wayland
+
+Wayland 版使用 `BSG_PLATFORM=wayland ./native/gl/build.sh` 构建出的 `dist/bloodstone-gl-wayland`。命令行与退出码和 X11 版相同。Linux 已在 X11（Xvfb）与 Wayland（Weston headless）两种环境下完成运行验证。
+
+### macOS 的 bloodstone-gl（仅离屏）
+
+macOS 的 `bloodstone-gl` 是 CGL 离屏专用，用于与 Metal 版比较。若带窗口启动会输出 `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` 并以退出码 3 结束。窗口显示请使用 Metal 版 `dist/bloodstone-view`。
+
+### 字体查找顺序（HUD）
+
+环境变量 `BLOODSTONE_FONT` → 各 OS 的候选：
+
+- Linux：Noto Sans CJK、DejaVu Sans
+- Windows：Yu Gothic、Meiryo、MS Gothic、Arial
+- macOS：Hiragino Sans、Arial Unicode
+
+HUD 的文案全部是英文，因此只要 TTF / OTF 含有拉丁字形即可，不要求中文字体。找不到字体时禁用 HUD 继续运行（离屏不受影响）。
+
+## 补充
+
+Web 与原生的 UI 文案（HUD、按钮、通知、错误消息、CLI 消息）全部是英文。PRD / SPEC 以英文管理，日文原版保存在 `docs/PRD.ja.md` / `docs/SPEC.ja.md`。代码注释保持日文。

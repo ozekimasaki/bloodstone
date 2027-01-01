@@ -1,0 +1,89 @@
+---
+title: glTF 2.0 导入
+description: GLB / glTF 的导入范围、实现决策、glTF 2.0 完整版（外部缓冲 / sparse / normalized / samplers / 相机 / 灯光扩展）、宿主解码器（meshopt / Draco / KTX2 / Basis）。
+source: SPEC.md#13.3 / SPEC.md#6.4.19
+sidebar:
+  order: 5
+---
+
+glTF 2.0 的导入为只读。分为基础 GLB 导入（`bs_gltf_import`）与完整版 `bs_gltf_import_ext`（`.gltf` JSON / 外部缓冲 / data URI / 压缩扩展）两条路径。压缩几何与压缩纹理由宿主侧解码器解码后交给引擎。
+
+## 支持的 glTF 2.0 范围（基础 GLB）
+
+SPEC §13.3 的记述：
+
+- 容器：仅 GLB。头部为魔数 `glTF`、版本 2、全长。区块为 JSON（`0x4E4F534A`）与 BIN（`0x004E4942`）。JSON 区块置于首位。未知区块读跳过。
+- 缓冲：`buffers` 仅接受 BIN 区块的 buffer 0。带 `uri` 的 buffer、多 buffer 返回 `BS_ERR_UNSUPPORTED`。
+- 缓冲视图：`byteOffset`、`byteLength`、`byteStride`（省略时按紧凑排列）。范围须落在 BIN 区块内。
+- 访问器：`componentType` 为 FLOAT (5126)、UNSIGNED_BYTE (5121)、UNSIGNED_SHORT (5123)、UNSIGNED_INT (5125)。`type` 为 SCALAR、VEC2、VEC3。考虑 `byteOffset`，`normalized` 为真的访问器返回 `BS_ERR_UNSUPPORTED`。稀疏访问器返回 `BS_ERR_UNSUPPORTED`。
+- 图元：`mode` 仅省略或 4（TRIANGLES）。其余返回 `BS_ERR_UNSUPPORTED`。`attributes.POSITION` 必填。`NORMAL`、`TEXCOORD_0`、`indices`、`material` 可选。其他属性忽略。
+- 索引：类型为 UNSIGNED_BYTE、UNSIGNED_SHORT、UNSIGNED_INT。值须小于顶点数。无索引时从 0 起顺序生成。索引数须为 3 的倍数，无索引时的顶点数也须为 3 的倍数。
+- 法线：提供时归一化。零向量或未提供时，从图元的三角形计算面积加权的顶点法线。计算后仍为零则取 (0,1,0)。
+- 材质：`pbrMetallicRoughness.baseColorFactor`（默认 [1,1,1,1]）、`metallicFactor`（默认 1）、`roughnessFactor`（默认 1）、`emissiveFactor`（默认 [0,0,0]）、`extensions.KHR_materials_emissive_strength.emissiveStrength`（默认 1）。材质名取 `name`，没有则 `Material N`。无材质的图元，在首次需要时创建 1 个 `glTF Default` 材质。
+- 节点：从场景的 `scenes[scene].nodes`（省略 `scene` 时为 0）深度优先遍历。子节点按 `children` 数组顺序。有 `matrix` 则为列主序 16 元素矩阵，否则从 `translation`、`rotation`（xyzw）、`scale` 计算上行变换。矩阵分解为 TRS。行列式为负时把 X 缩放取负以表示镜像。
+- 实体：保留节点的父子关系作为实体的父子关系。变换是节点相对父节点的局部 TRS（`translation`、`rotation`、`scale`，或分解 `matrix` 所得）。普通网格节点持有网格，Group 节点不持网格、用于聚合子节点。不创建刚体。
+- 名称与返回值：实体名取节点名（没有则 `Node N`，N 从 0 起），网格名为 `节点名:图元编号`。两者超过 64 字节（`MAX_NAME_BYTES`）时在 UTF-8 边界截断。`bs_gltf_import` 的返回值是追加的实体数（Group 与图元合计）。
+- 容量：追加前先计算所需量，顶点、索引、网格、材质、实体任一不足返回 `BS_ERR_CAPACITY`。失败时把已追加的实体、网格、材质、顶点、索引全部回滚。
+- 上限：JSON 嵌套 64 层、节点深度 64、每网格顶点数 `MAX_VERTICES`。无 BIN 区块时按空缓冲处理。
+
+{/* §13.3 是基础 GLB 导入（M1 时点）的记述。「忽略图像纹理与纹理连线」在 M2 被 bs_gltf_import_tex / bs_gltf_image_info / bs_gltf_image_read 的内嵌图像（bufferView / data URI 的 PNG、JPEG）导入取代。TANGENT / COLOR_0 也在 M2 导入。sparse / normalized / 外部 buffer 在 M5 的 bs_gltf_import_ext 中支持（见下）。 */}
+
+## 实现决策
+
+SPEC §13.3.1 的记述：
+
+- 错误码对应：损坏的 GLB、非法引用、非 3 倍数的索引数或顶点数、`mode` 以外的矛盾返回 `BS_ERR_FORMAT`。GLB 版本非 2 返回 `BS_ERR_VERSION`。带 `uri` 的 buffer、多 buffer、`bufferView.buffer` 不为 0、`normalized: true`、稀疏、非三角形的 `mode`、不支持的 `componentType` 或 `type`、缺 `buffers` 本身的引用返回 `BS_ERR_UNSUPPORTED`。超出表格上限或引擎容量返回 `BS_ERR_CAPACITY`。顶点、法线的二进制值含 NaN 或无穷大返回 `BS_ERR_RANGE`。
+- 表格上限：bufferView 256、accessor 512、mesh 64、node 256、每网格图元 64。超出返回 `BS_ERR_CAPACITY`。
+- GLB 全长须与文件长一致。区块不得越界。首个区块须为 JSON，JSON 区块重复返回 `BS_ERR_FORMAT`。BIN 区块可省略。允许 JSON 对象后的空白。
+- 节点深度以根为 0。多次到达同一节点与循环返回 `BS_ERR_FORMAT`。`matrix` 与 TRS 同时指定返回 `BS_ERR_FORMAT`。`scene` 的默认值为 0。
+- 无 `bufferView` 的访问器按 0 填充读取。`byteStride` 须在 4-252 之间且不小于元素尺寸。索引访问器也遵循 `byteStride`。由 `byteOffset` 与 `count` 算出的终点须落在 `bufferView` 内（`count == 0` 时为 `byteOffset <= byteLength`）。
+- 属性校验：POSITION 与 NORMAL 为 VEC3、TEXCOORD_0 为 VEC2。索引为 SCALAR 且非 FLOAT。顶点数不小于 1。无索引时顶点数须为 3 的倍数。索引数为 0 允许（因是 3 的倍数）。索引值须小于顶点数。
+- 默认名的编号 N 从 0 起（`Node N`、`Material N`、图元编号）。材质名与节点名以 256 字节为上限解码，再在 UTF-8 边界截断到 64 字节。`glTF Default` 若已存在同名材质则复用。
+- 节点的实体化：
+  - 有网格且该网格只有 1 个图元的节点：把节点本身变为网格实体，用 `entity_set_parent` 把父节点的实体设为其父。局部 TRS、名称取节点名，`visible` 与 `castShadow` 为真。网格名为 `节点名:0`。
+  - 无网格的节点：以节点的局部 TRS 创建 Group 实体（`entity_add_group`、`visible` 1、`castShadow` 0），把子节点的实体挂到该 Group 下。
+  - 有 2 个及以上图元的节点：创建带节点局部 TRS 的 Group 实体，每个图元以单位 TRS 作为子网格实体挂到 Group 下。子节点名为 `节点名:图元编号`，网格名相同。
+  - 根节点的实体无父节点。
+- 材质按 glTF 的材质编号在首次使用时只导入一次。未使用的材质不追加。具名材质的 spec 由 `mat_prepare` 归一化。
+- 图元的校验与计数（路径 A）在应用前进行，材质的 JSON 也在路径 A 校验。确认引擎容量后再应用（路径 C），失败时回滚到快照。
+- 顶层段不依赖其在 JSON 中的出现顺序。先遍历全部键记录各数组的位置与件数，再按 buffers → bufferViews → accessors → meshes → nodes → scenes 的依赖顺序解析。各段的重复键返回 `BS_ERR_FORMAT`。`scene` 的值在遍历时读取。
+
+## glTF 2.0 完整版（M5）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_gltf_import_ext(mut w, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32` | 追加实体数 | 同时接受 `.glb` 与 `.gltf`（仅 JSON）。外部 uri buffer 从宿主供给的 `ext` 表（按 buffer 索引序）复制，`data:` uri buffer 由引擎做 base64 解码。合计超过 `MAX_GLTF_DATA_BYTES` 返回 `BS_ERR_CAPACITY`。 |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror、mag 0=nearest 1=linear、min 0..5（nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear）。 |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 字（wrap_s, wrap_t, mag, min）。 |
+
+- 访问器：支持 sparse（indices / values 的 bufferView 与 componentType）、normalized（5120/5121/5122/5123 各除以 127/255/32767/65535）、有符号 5120/5122。
+- 采样器：把 `samplers` 的 magFilter / minFilter / wrapS / wrapT 映射到上述编码，创建纹理时反映给引擎。宿主再应用到 GPU 的采样状态。
+- `KHR_texture_transform`：offset / scale 对应材质 spec 24..27。rotation 已在 M8（Wave 17）支持，换算为核心算好的 UV 旋转矩阵（spec 28..31）。
+- `KHR_lights_punctual`：把 directional / point / spot 转为引擎灯光（位置和方向取自节点的世界矩阵，spot 的 cone 角换算为 cos，range 未指定则取 100）。
+- `cameras`：把 perspective / orthographic 追加进相机池（yfov / znear / zfar / ymag×2）。不改变激活相机。
+- `EXT_meshopt_compression`：由宿主侧解码器（native/meshopt_decode、内附 meshoptimizer MIT）解码后，用 `bs_gltf_decoded_view` 交给引擎。Web 用 dist/meshopt_decode.wasm，原生用已链接的目标文件。支持 ATTRIBUTES（none/oct/quaternion/exp）与 INDICES。无解码器时返回 `BS_ERR_UNSUPPORTED`。
+- glTF `rotation` 通道：支持四元数轨道（clip kind 2，LINEAR 为 slerp）。
+- 动画：导入 glTF 的 animations / skins / morphs（M4）。CUBICSPLINE 通道作为 Hermite 轨道导入（M8、Wave 18）。
+- 物理材质扩展：把 `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` 映射到 64 字规格的 32..56 字（M10a，参见 [.bmat](/reference/asset-formats/bmat/)）。
+
+{/* SPEC §6.4.19 的「未支持：KHR_draco_mesh_compression / KHR_texture_basisu / CUBICSPLINE / KHR_texture_transform rotation / 运动学刚体」是 M5 时点的记述。Draco 在 M8a、KTX2/Basis 在 M8b（Wave 20）、CUBICSPLINE 在 M8（Wave 18）、texture transform rotation 在 M8（Wave 17）已实现。glTF 导入不创建刚体（动画驱动的运动学刚体是引擎侧功能，Wave 19）。 */}
+
+## 宿主解码器（meshopt / Draco / KTX2 / Basis）
+
+压缩数据在宿主侧解码后再交给引擎。没有解码器时，对应扩展的导入返回 `BS_ERR_UNSUPPORTED`。
+
+| 扩展 | 解码器 | 引擎侧 API | 备注 |
+| --- | --- | --- | --- |
+| `EXT_meshopt_compression` | `native/meshopt_decode/`（内附 meshoptimizer MIT）。Web 用 `dist/meshopt_decode.wasm` | `bs_gltf_meshopt_count` / `bs_gltf_meshopt_info` / `bs_gltf_decoded_view` | ATTRIBUTES（none/oct/quaternion/exp）与 INDICES。decoded-view 区 4 MiB（M6、Wave 14） |
+| `KHR_draco_mesh_compression` | `native/draco_decode/`（内附 Draco、`bsd_decode_mesh`）。Web 用 `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a。Web 宿主在解码后把 glTF 重写为非压缩访问器再导入。原生使用引擎的访问器重映射 |
+| `KHR_texture_basisu`（KTX2） | `native/basis_decode/`（basis_universal v1_50_0 转码器）+ `native/zstd/`（仅解码的 zstd）。`bsk_transcode_rgba8` / `bsk_level_count` | 图像 mime 2（`image/ktx2`）、`texture_create` / `texture_upload` | M8b（Wave 20）。把 ETC1S / UASTC（含 Zstd 超压缩）转码为 RGBA8。Web 用 `basis_decode.js`，原生用 `gltf_images.c`。wasm 输出与原生按字节一致 |
+
+## 后续的加载器
+
+FBX（ufbx）/ USD（LightUSD）加载器计划在 M16（参见[路线图](/project/roadmap/)）。OBJ+MTL / STL / PLY 已在 M5 实现（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
+
+## 相关页面
+
+- [资产格式概览](/reference/asset-formats/) —— JSON 基础
+- [.bmat 材质格式](/reference/asset-formats/bmat/) —— 物理材质扩展的映射
+- [错误处理与边界](/reference/error-handling/) —— 导入失败时的回滚

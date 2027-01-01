@@ -1,0 +1,45 @@
+---
+title: 环境要求
+description: 构建与验证 Bloodstone 所需的工具链，以及 Linux / Windows 原生宿主的附加要求。
+source: README.md#requirements
+sidebar:
+  order: 1
+---
+
+Bloodstone 的核心用 [Blood](https://blood-lang.org/) 0.0.22 编写，构建需要 Blood 工具链与各宿主的编译器。
+
+## 基本环境（在 macOS 上验证）
+
+- 在 macOS 27.2（Apple M5、arm64）上验证
+- Blood 0.0.22（`~/.blood/bin`）
+- Xcode Command Line Tools（clang 21、Metal / AppKit 框架）
+- Node.js 26.13
+- Python 3 与 Pillow（`tests/parity.py`、`tests/image_check.py`）
+- ego-browser（浏览器 E2E 与性能测量）
+
+## 使用 Linux / Windows 原生宿主时
+
+### Linux
+
+- clang 16 及以上（在 Ubuntu 24.04 的 clang 18 上验证）
+- `libx11-dev`、`libgl-dev`
+- X11 显示环境（无头验证使用 Xvfb 与 Mesa llvmpipe）
+- Blood 0.0.22
+- `python3-pil`（验证时）
+- 含拉丁字形的 TTF / OTF 字体（用于 HUD 显示。例如 Noto Sans CJK、DejaVu Sans。不要求中文字体）
+
+Wayland 构建（`BSG_PLATFORM=wayland`）使用 `libwayland-dev`、`libegl-dev`、`libdecor-0-dev`、`libxkbcommon-dev` 代替 `libx11-dev`。
+
+### Windows
+
+- Visual Studio Build Tools（`cl` 或 `clang-cl`）
+- Blood 0.0.22
+- 支持 OpenGL 3.3 的 GPU 驱动
+
+已通过 Docker 的 mingw + xwin 交叉构建（`tools/build_windows_cross.sh`）验证构建。尚未在 Windows 实机上运行确认。
+
+## 下一步
+
+- [构建](/getting-started/building/) —— wasm、staticlib 与原生宿主的构建步骤
+- [在 Web 上运行](/getting-started/running-web/) —— 本地服务器与展示场景 / 编辑器
+- [在原生上运行](/getting-started/running-native/) —— Metal / OpenGL 查看器

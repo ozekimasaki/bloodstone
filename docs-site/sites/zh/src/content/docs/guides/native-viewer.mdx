@@ -1,0 +1,71 @@
+---
+title: 原生查看器
+description: macOS Metal 查看器（bloodstone-view）与便携式 OpenGL 3.3 宿主（bloodstone-gl）的窗口、HUD、输入、帧循环、命令行与离屏、退出码。
+source: SPEC.md#15
+sidebar:
+  order: 7
+---
+
+原生查看器有两系。macOS 的 Metal 版 `dist/bloodstone-view`（`native/`，Objective-C / AppKit），以及便携式 OpenGL 3.3 宿主 `dist/bloodstone-gl`（`native/gl/`，C。Linux X11/GLX、Wayland，Windows Win32/WGL，macOS CGL）。构建步骤参见[构建](/getting-started/building/)。
+
+{/* SPEC §15.3 / §16 的 BS_FRAME_MAX_WORDS 131072 是 M3 以前的值。现为 409600（engine/world.blood FRAME_MAX_WORDS、native/frame.h BS_FRAME_MAX_WORDS）。MainFrameUniforms 1456 字节是 M11 以前，现为 3168 字节。MainVertexUniforms 176→224、ShadowVertexUniforms 128→208、顶点步长 32→64 字节（native/frame.h 的 _Static_assert）。 */}
+
+## 窗口与 HUD
+
+- 窗口标题为 `Bloodstone`，初始尺寸 1280×800，最小 640×400，可调整大小。
+- 将 MTKView 置于全屏，其上叠加高 44px 的 HUD 栏。HUD 为不透明暗色（`#12151c`），从左到右依次显示 `Pause` / `Play`（运行中为 `Pause`、暂停中为 `Play`）、`Step`、`Reset`、`Auto-orbit` 按钮，显示模式下拉（`Lighting` / `Albedo` / `Normal` / `Shadow`），右侧显示 `Selected: <名称>`（无选择为 `Selected: none`）、`Entities <N> · Bodies <N> · Substeps <N>`、FPS 与 p95（`<FPS> fps · p95 <值> ms`）。HUD 与命令行、错误显示的文案为英文。
+- HUD 用 H 键切换显示与隐藏。鼠标操作仅在 HUD 之外传给 3D 视图。
+- 菜单为仅含应用名与 `Quit Bloodstone` 的最小构成。应用程序策略为 Regular。
+- 按钮状态与快捷键和 Web 相同。选择项把名称显示在 HUD 中。
+- 便携式 OpenGL 宿主用循环按钮代替显示模式下拉。与左侧按钮组重叠时省略右侧的统计与 fps 显示（宽 640px 时统计行被省略，800px 时显示）。
+
+## 输入
+
+- 左键拖拽环绕、右键拖拽或 Shift + 左键拖拽平移、滚轮缩放。
+- 点击（移动不足 4px）进行拾取并更新选择。
+- 按键：Space、`.`、R、A、1-4、Esc、H。没有文本输入，因此始终有效。
+- 指针操作期间停止自动环绕。
+- 窗口背景色与 HUD 文字色对齐[编辑器 UI](/guides/editor/)的颜色令牌。
+- OpenGL 宿主的按键重复：X11 用 Xkb 的 detectable autorepeat 判定，Win32 用 `lParam` 的 bit 30 判定，忽略带 Ctrl / Alt / Meta 的按键。swap interval 为 1。
+
+## 帧循环
+
+- Metal 在 `MTKViewDelegate` 的 `drawInRect:` 中绘制。把自上一帧的经过时间 clamp 到 0.05 秒，调用 `bs_camera_tick` 与 `bs_physics_step`。`preferredFramesPerSecond` 对齐显示器的最大刷新率。
+- 帧数据包用 `malloc` 分配的 `BS_FRAME_MAX_WORDS`（409600）字缓冲，经 `bs_build_frame(w, w, h, 1, out)` 写入。使用可复用的 1 个缓冲，`drawInRect:` 的函数体用 `@autoreleasepool` 包裹。
+- 场景绘制后绘制选择 AABB 的线段。AABB 由 `bs_entity_read` 与 `bs_mesh_info` 构建。
+- FPS 取最近 300 帧的平均值，p95 取同一 300 帧的 95 百分位帧时间，每 0.5 秒输出到 HUD（尚无帧时为 `-- fps`）。
+- 计满 300 帧时，向标准输出写一次 `perf: frames=300 avg_ms=<值> p95_ms=<值> max_ms=<值> fps=<值> substeps=<值>` 并 flush。
+- 同一时机再写一次 `perf-detail: cpu_avg_ms=<值> cpu_p95_ms=<值> gpu_avg_ms=<值> shadow_passes=<值> shadow_skips=<值>`。CPU 时间为绘制开始到命令缓冲提交的处理时间减去可绘制纹理获取的等待时间；GPU 时间为经 `MTLCommandBuffer` 的 `addCompletedHandler:` 汇总的 `GPUEndTime - GPUStartTime` 平均值；阴影次数为渲染器的累计值。
+- 场景 pass 的帧共通 uniform（`MainFrameUniforms`，3168 字节）每个 pass 只向缓冲 0 写一次，材质表写入缓冲 2，实例专属 uniform（`MainInstanceUniforms`，64 字节）每个实例写入缓冲 1。按不透明、半透明 2 个 pass，逐材质切换混合、深度写入与剔除。阴影 pass 按 `shadow_count` 个槽位各用独立的 render encoder 绘制，输入不变的帧跳过。
+- 便携式 OpenGL 宿主也在 `perf:` 紧随其后输出 `perf-detail: cpu_avg_ms=<值> cpu_p95_ms=<值> shadow_passes=<值> shadow_skips=<值>`。CPU 时间为相机更新到 swap 的一帧处理时间。
+
+## 命令行与离屏
+
+```
+bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>]
+                [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]
+```
+
+- 无参数：以窗口显示展示场景。
+- `--offscreen`：不打开窗口直接绘制并写出 PNG。`--width` 与 `--height` 默认 800×600。
+- `--steps N`：场景构建后执行 N 次 `bs_physics_step_once` 再绘制（无自动环绕、相机默认、时间为步进推进后的值）。与 `--scene` 或 `--gltf` 同时指定时，在加载、导入之后执行 N 次。
+- `--scene`：加载 `.bscene`。保持加载后的暂停状态，没有 `--steps` 则不执行额外步进。
+- `--gltf`：读取 `.glb` 并用 `bs_gltf_import` 添加。与 `--scene` 同时指定时加载后再添加；仅 `--gltf` 时添加到空场景（不构建演示）。
+- `--view`：显示模式。默认 `lit`。
+- 退出码：0 成功、2 参数无效、3 Metal 初始化失败、4 着色器编译失败、5 Blood 错误或 trap、6 图像写出失败、7 场景或 glTF 加载失败。
+- PNG 为 RGBA8、alpha 1、带 sRGB 颜色配置文件，行序从上到下。
+- 离屏不使用 MSAA，`clip_zero_to_one = 1`。
+
+## 便携式 OpenGL 3.3 宿主
+
+- 命令行与退出码和 Metal 版相同（`bloodstone-gl [--scene ...] [--gltf ...] [--width ...] [--height ...] [--offscreen ...] [--steps ...] [--view ...]`）。
+- Linux 支持 X11/GLX（默认）与 Wayland（`BSG_PLATFORM=wayland` 构建，`dist/bloodstone-gl-wayland`）。Wayland 的离屏使用 EGL surfaceless，X11 构建在 Xvfb 内做离屏绘制。
+- Windows 为 Win32/WGL。EXE 运行时用 `LoadLibraryA` 读取 `bloodstone.dll`（查找顺序：环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH）。尚未在实机运行，已完成交叉构建验证（参见[构建](/getting-started/building/)）。
+- macOS 为 CGL 离屏专用。带窗口启动会返回退出码 3 并提示仅支持离屏。窗口显示使用 Metal 版 `dist/bloodstone-view`。
+- 验证用 `tools/verify-gl.sh`（Linux 经 `xvfb-run -a`，macOS 仅离屏部分）。详情参见[验证](/guides/verification/)。
+
+## 相关页面
+
+- [在原生上运行](/getting-started/running-native/) —— 启动命令
+- [渲染](/guides/rendering/) —— pass 构成与一致性
+- [验证](/guides/verification/) —— verify-native.sh / verify-gl.sh

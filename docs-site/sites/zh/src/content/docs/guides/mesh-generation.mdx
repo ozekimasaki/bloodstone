@@ -1,0 +1,41 @@
+---
+title: 网格生成
+description: 平面、立方体、球、圆环面的图元生成，顶点布局（64 字节 / 16 个 f32），法线、UV 与包围盒的约定。
+source: SPEC.md#8 / SPEC.md#6.6
+sidebar:
+  order: 2
+---
+
+图元网格由 `engine/mesh.blood` 生成，写入固定容量的顶点存储（`MAX_VERTICES` 65536、1 顶点 64 字节）与索引存储（`MAX_INDICES` 262144、1 元素 32 位）。容量与 World 的详情参见[固定容量与 World](/concepts/world-and-capacities/)。
+
+## 顶点布局（64 字节）
+
+写入 `bs_mesh_read` 的 `vout` 的 1 顶点为 64 字节，是小端序的 16 个 `f32`。
+
+| 字节 | 内容 |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z（已归一化） |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w 为镜像符号 ±1。由 UV 确定性地生成） |
+| 48..63 | color r, g, b, a（线性。默认 1,1,1,1） |
+
+索引为小端序 `u32`。图元生成的网格始终填充 tangent 与 color。glTF 导入时若有 TANGENT / COLOR_0 则使用其值，没有则生成。
+
+## 生成约定
+
+- 顶点法线已归一化。UV 中 u 为经度、宽度方向，v 为纬度、高度方向，取值 [0,1]。
+- 平面：顶点按 (-0.5,0,-0.5)、(0.5,0,-0.5)、(-0.5,0,0.5)、(0.5,0,0.5) 排列，朝向以双面绘制为前提。法线 (0,1,0)。UV 为 (0,0)、(1,0)、(0,1)、(1,1)。
+- 立方体：6 个面各自独立的 4 顶点。法线为面法线。UV 为面内 0~1。
+- 球：纬度 `theta = pi * i / 20`（i=0..20）、经度 `phi = 2*pi * j / 32`（j=0..32）。位置 `(0.5*sin(theta)*cos(phi), 0.5*cos(theta), 0.5*sin(theta)*sin(phi))`，法线为位置归一化，UV `(j/32, i/20)`。索引把每个四边形分成 2 个三角形。极点处不生成退化三角形，而是共享同一极点顶点。
+- 圆环面：大圆 `theta = 2*pi * i / 48`（i=0..48）、管 `phi = 2*pi * j / 20`（j=0..20）。位置 `((R + r*cos(phi))*cos(theta), r*sin(phi), (R + r*cos(phi))*sin(theta))`，法线 `(cos(phi)*cos(theta), sin(phi), cos(phi)*sin(theta))`，UV `(i/48, j/20)`。
+
+## 包围与错误
+
+- 包围：由生成的全部顶点计算 AABB 并保存到 `Mesh`。球的包围为 ±0.5、圆环面的包围为 ±(R+r)。
+- 容量不足返回 `BS_ERR_CAPACITY`，不留下部分写入。
+
+## 相关页面
+
+- [展示场景](/guides/showcase/) —— 使用图元的演示场景
+- [渲染](/guides/rendering/) —— 顶点属性的绑定与双面绘制

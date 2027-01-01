@@ -1,0 +1,118 @@
+---
+title: C ABI 概览
+description: 调用约定、错误码、字符串与切片的约定、bs_abi_info 的 32/64 字布局。现行 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4。
+source: SPEC.md#6
+sidebar:
+  order: 1
+---
+
+Blood 核心以 `bs_` 前缀的扁平 C ABI 对外提供功能。现行 ABI 版本为 **17**、帧数据包为 version **6**、场景格式为 version **12**、材质格式为 version **4**。导出为 212 个 `bs_*` 函数，wasm 与原生 staticlib / cdylib 共享同一 ABI。
+
+{/* SPEC §6.4.1 表中 bs_abi_version() 返回值「6」是 M5 时点的值。现为 engine/world.blood 的 ABI_VERSION = 17。导出数 208 是 README.ja.md 与 SPEC §19 Wave 29（ABI 15）的记载值。现行构建实测为 212（engine/*.blood 的 @export 声明数；ABI 17 追加了 bs_cull_set_mode / bs_cull_stats 等）。 */}
+
+## 调用约定
+
+- 导出名以 `bs_` 开头。
+- 标量直接传 `u32`、`i32`、`f32`。
+- `World` 以指针传递。生成头文件中为 `bloodstone_World *` 或 `const bloodstone_World *`。
+- 可变切片 `mut [T]` 以「指针与元素数」传递。不可变切片 `[T]` 同理。
+- 空切片可用长度 0 与任意非空指针表示。不要传空指针。
+- 一次调用传入的全部指针必须指向互不重叠的内存区域。生成代码会对包含写参数的重叠组合触发 trap。宿主把 `World`、帧缓冲、场景缓冲、输入缓冲、暂存区作为独立区域分配。
+- wasm 中内存增长会使既有 `ArrayBuffer` 视图失效。JS 宿主在每次调用前立刻从最新的 `memory.buffer` 创建视图。
+- 原生宿主启动时调用 `blood_thread_enter()`、退出时调用 `blood_thread_leave()`。Blood 内部发生 trap 时读取 `blood_last_trap_code()` 与 `blood_last_trap_msg()`，按错误处理。
+- wasm 宿主捕获 `WebAssembly.RuntimeError`，在 UI 中显示错误。
+
+## 错误码
+
+| 名称 | 值 | 含义 |
+| --- | --- | --- |
+| `BS_OK` | 0 | 成功。 |
+| `BS_ERR_FORMAT` | -1 | JSON、GLB、数值格式无效。 |
+| `BS_ERR_VERSION` | -2 | 不支持的版本。 |
+| `BS_ERR_CAPACITY` | -3 | 超出固定容量。 |
+| `BS_ERR_RANGE` | -4 | 索引越界、值非有限、名称超长。 |
+| `BS_ERR_BUFFER_TOO_SMALL` | -5 | 输出缓冲不足。 |
+| `BS_ERR_UNSUPPORTED` | -6 | 不支持的功能（扩展、图元类型等）。 |
+| `BS_ERR_STATE` | -7 | 当前状态下不允许的操作。 |
+
+返回索引的函数成功时返回 0 或更大的索引，失败时返回负代码。返回件数的函数成功时为 0 或更大，失败时返回负代码。
+
+错误码到 UI 消息的对应参见[错误处理与边界](/reference/error-handling/)。
+
+## 字符串与切片的约定
+
+- 字符串是 UTF-8 字节序列，不以 NUL 结尾。长度以单独的参数传递。
+- 存入引擎的名称不超过 `MAX_NAME_BYTES`。超出的输入返回 `BS_ERR_RANGE`。
+- 从 glTF 或场景读入的名称过长时，在 UTF-8 字符边界处截断到 64 字节以内。
+- 含数值的结构化切片一律为固定个数 `f32` 数组。整数值也限定在 `f32` 可精确表示的范围（小于 16777216）内。
+- 含小数的输入为 NaN 时返回 `BS_ERR_RANGE`。无穷大与越界值钳制到规格化的范围。
+
+## bs_abi_info 的布局
+
+`bs_abi_info(mut out: [f32]) -> i32` 写出 ABI 信息。len-tolerant：out 长度 ≥ 32 时写前 32 字，≥ 64 时也写扩展块（字 32–63）。小于 32 返回 `BS_ERR_BUFFER_TOO_SMALL`。旧的 32 字调用方照常工作。
+
+前 32 字：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+扩展块（字 32–63，仅当 out 长度 ≥ 64 时写入）。宿主应从这里读取上限与偏移而非硬编码：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
+
+现行构建的前 4 字为 `17, 6, 12, 4`（ABI / FRAME / SCENE / MATERIAL）、`FRAME_MAX_WORDS` = 409600、`MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4、`MAX_BATCH_INSTANCES` = 16384。容量常数一览参见[固定容量与 World](/concepts/world-and-capacities/)。
+
+{/* SPEC §6.5 的帧数据包描述（version 5、阴影 2 槽、24 字，材质 32 字，实例偏移 9088）是 M9 以前的值。现行为 FRAME_VERSION = 6、FRAME_MATERIAL_WORDS = 64、FRAME_INSTANCE_OFFSET = 17280、FRAME_SHADOW_OFFSET = 50048、128 字、4 槽、FRAME_MAX_WORDS = 409600（engine/world.blood）。 */}
+
+## ABI 子页面
+
+按函数分组的多页参考：
+
+- [生命周期与模拟](/reference/abi/lifecycle-and-simulation/) —— World 初始化、abi_info / world_state、物理步进
+- [相机与选择](/reference/abi/camera-and-selection/) —— 相机池、环绕操作、raycast / pick
+- [网格与材质](/reference/abi/mesh-and-material/) —— 图元、64 字材质规格
+- [实体与灯光](/reference/abi/entity-and-light/) —— 层级、刚体、速度，灯光 spec 与阴影类型
+- [场景输入输出与加载器](/reference/abi/scene-io-and-loaders/) —— .bscene、glTF 完整版、meshopt / Draco、OBJ / STL / PLY
+- [帧数据包](/reference/abi/frame-packet/) —— FRAME 6 全部段落的字布局、顶点 64 字节
+- [纹理与环境](/reference/abi/texture-and-environment/) —— 纹理、环境立方体、雾、BRDF LUT、LightProbe
+- [实例化、精灵、粒子与后处理](/reference/abi/instancing-sprites-particles-post/) —— 实例化器、LOD、剔除、公告板、RT / 后处理
+- [动画、蒙皮与形态](/reference/abi/animation-skinning-morph/) —— 剪辑与混合器、蒙皮调色板、形态权重
+
+## 相关页面
+
+- [错误处理与边界](/reference/error-handling/) —— 边界校验与 UI 消息
+- [固定容量与 World](/concepts/world-and-capacities/) —— 容量常数与 World 的初始化
+- [资产格式概览](/reference/asset-formats/) —— `.bmat` / `.bscene` / glTF

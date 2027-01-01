@@ -1,0 +1,138 @@
+---
+title: 架构
+description: Blood 共享核心与三个宿主（WebGL2 / Metal / OpenGL 3.3）的整体构成，以及仓库的文件结构。
+source: SPEC.md#1 / SPEC.md#2
+sidebar:
+  order: 1
+---
+
+## 整体构成
+
+Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它的三系宿主构成。
+
+```
+                   ┌──────────────────────────────┐
+                   │  engine/ (Blood 包)           │
+                   │  bloodstone                   │
+                   │  ECS / 物理 / 相机 / 网格      │
+                   │  材质 / JSON / glTF           │
+                   │  场景 / 帧生成 / 演示          │
+                   └──────────────┬───────────────┘
+                                  │ 共享固定容量 World
+              ┌───────────────────┴───────────────────┐
+              │                                       │
+      wasm32 cdylib (C ABI)              native staticlib / cdylib (C ABI)
+              │                                       │
+      ┌───────┴────────┐            ┌─────────────────┴───────────────┐
+      │ web/           │            │ native/ (macOS) │ native/gl/     │
+      │ ES Modules     │            │ Objective-C     │ 便携式 C        │
+      │ WebGL2 宿主    │            │ AppKit + Metal  │ OpenGL 3.3 宿主 │
+      │ 展示场景 +     │            │ 查看器 + HUD    │ X11/GLX, Win32/WGL│
+      │ 编辑器         │            │ 离屏            │ CGL, HUD, CLI   │
+      └────────────────┘            └─────────────────┴─────────────────┘
+```
+
+- Blood 核心不调用 GPU API。它产出物理状态、场景状态与用于绘制的帧数据包。
+- 宿主为 `World` 分配内存与输入输出缓冲，调用 ABI 函数，解释帧数据包并绘制到 GPU。
+- Web 与原生使用相同的帧数据包、相同的场景格式、相同的光照公式。
+- `native/gl/` 是以 OpenGL 3.3 core 绘制同一帧数据包的便携式宿主。Linux 使用 X11/GLX（窗口与离屏），Windows 使用 Win32/WGL（运行时加载 `bloodstone.dll`），macOS 使用 CGL（仅离屏，用于与 Metal 版对比）。
+
+核心通过 212 个 `bs_*` C ABI 函数对外提供（ABI 版本 17、帧数据包 version 6、场景格式 version 12、材质格式 version 4）。
+
+## 仓库结构
+
+```
+.
+├── workspace.blood          工作区定义（members: ["engine"]）
+├── package.lock             依赖锁（math v0.0.22）
+├── README.md               英文（主）
+├── README.ja.md            日文
+├── README.zh.md            中文（简体）
+├── docs/
+│   ├── PRD.md
+│   └── SPEC.md
+├── engine/
+│   ├── package.blood        包 bloodstone
+│   ├── world.blood          World 定义、容量、常数、初始化
+│   ├── ecs.blood            实体与组件列
+│   ├── physics.blood        形状、碰撞检测、接触流形、求解器
+│   ├── camera.blood         相机池（环绕/透视/正交）、矩阵生成、射线检测、拾取
+│   ├── light.blood          灯光表（定向、点、聚光、半球）
+│   ├── mesh.blood           图元生成、网格信息、顶点读取
+│   ├── material.blood       材质表、.bmat 导入导出
+│   ├── json.blood           无动态分配的 JSON 游标与写入器
+│   ├── gltf.blood           GLB 导入
+│   ├── scene.blood          .bscene 保存与加载
+│   ├── frame.blood          帧数据包生成
+│   ├── showcase.blood       展示场景构建与默认场景
+│   ├── strings.blood        定长 UTF-8 字符串、base64、数值格式化
+│   ├── api.blood            @export 函数（bs_*）
+│   └── bloodstone_tests.blood  Blood 单元测试
+├── shaders/
+│   ├── glsl/
+│   │   ├── fullscreen.vert.glsl
+│   │   ├── sky.frag.glsl
+│   │   ├── shadow.vert.glsl
+│   │   ├── shadow.frag.glsl
+│   │   ├── main.vert.glsl
+│   │   ├── main.frag.glsl
+│   │   ├── line.vert.glsl
+│   │   └── line.frag.glsl
+│   └── msl/
+│       └── shaders.metal    所有管线的着色器函数
+├── web/
+│   ├── index.html
+│   ├── style.css
+│   ├── main.js              启动、模式切换、帧循环
+│   ├── wasm.js              wasm 加载、World 与缓冲分配、ABI 封装
+│   ├── gl.js                WebGL2 渲染器
+│   ├── editor.js            场景列表、检查器、操作
+│   ├── materials.js         .bmat 工具与 sRGB 转换
+│   └── icons.js             Lucide 内联 SVG
+├── native/
+│   ├── main.m               参数解析、应用启动、离屏
+│   ├── app.m / app.h        AppKit 窗口、HUD、输入
+│   ├── renderer.m / renderer.h  Metal 渲染器
+│   ├── frame.h              帧数据包偏移常数
+│   ├── Info.plist
+│   ├── build.sh
+│   └── gl/                  便携式 OpenGL 3.3 宿主（C）
+│       ├── glmain.c         CLI、窗口循环、HUD 状态、离屏
+│       ├── glrenderer.c / glrenderer.h  OpenGL 3.3 渲染器
+│       ├── glhud.c / glhud.h  字体图集与 HUD 绘制（stb_truetype）
+│       ├── glfuncs.c / glfuncs.h  GL 常数与函数指针加载
+│       ├── bsapi.h、bsapi_static.c（staticlib 链接）、bsapi_dll.c（DLL 加载）
+│       ├── glio.c / glio.h  文件读写与 PNG 导出（stb_image_write）
+│       ├── glplatform.h、bsg_frame.h  平台边界与数据包常数
+│       ├── platform_x11.c   Linux: X11/GLX
+│       ├── platform_win32.c Windows: Win32/WGL
+│       ├── platform_cgl.c   macOS: CGL（仅离屏）
+│       ├── vendor/          stb_truetype.h、stb_image_write.h
+│       ├── build.sh         Linux / macOS 构建
+│       └── build_windows.ps1 Windows 构建（DLL + EXE）
+├── materials/
+│   ├── index.json
+│   └── *.bmat               展示场景用材质
+├── assets/
+│   ├── sample.glb           验证用 GLB（可用生成脚本重新生成）
+│   ├── brand/               标识（bloodstone-banner.svg / .png、bloodstone-mark.svg / .png）
+│   └── screenshots/         README 用实际渲染画面（取自测试输出）
+├── tools/
+│   ├── build.sh             wasm 与 staticlib 构建
+│   ├── serve.mjs            静态 HTTP 服务器
+│   ├── e2e.mjs              浏览器自动验证（ego-browser）
+│   ├── make_sample_glb.mjs  生成验证用 GLB
+│   ├── verify.sh            一键执行全部验证
+│   └── verify-gl.sh         便携式 OpenGL 宿主的验证
+├── tests/
+│   ├── abi.test.mjs         基于 Node 的 ABI 验证
+│   ├── parity.py            WebGL2 与 Metal 的图像比较
+│   ├── image_check.py       截图基础检查
+│   └── fixtures/            验证用小 JSON 与图像输出目录
+└── dist/                    构建产物（.gitignore 对象）
+```
+
+## 相关页面
+
+- [共享核心的原则](/concepts/core-principles/) —— 无动态分配、坐标系、线性颜色、确定性
+- [固定容量与 World](/concepts/world-and-capacities/) —— 容量表与 World 的存放内容

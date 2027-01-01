@@ -1,0 +1,115 @@
+---
+title: 网格与材质
+description: 图元生成与网格读取、64 字材质规格（含物理特性）、flags、归一化规则、.bmat 输入输出。
+source: SPEC.md#6.4.4 / SPEC.md#6.4.5
+sidebar:
+  order: 4
+---
+
+汇总网格存储与材质存储的操作。材质规格现行 **64 字**（`MAT_SPEC_WORDS` = 64，材质格式版本 **4**）。
+
+{/* SPEC §6.4.4 的 bs_mesh_read「32 字节 × 顶点数」与 §6.4.5 的「32 字 spec」是 M2 时点的描述。现行为顶点 64 字节（§6.6，含 tangent / color）、材质 64 字（M10a，ABI 13 时由 32 字扩为 64 字）。bs_material_add / set 接受 32-64 字，bs_material_read 写出 64 字（engine/mesh.blood、material.blood）。 */}
+
+## 网格
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name: [u8]) -> i32` | 网格号 | 生成并添加图元。kind：0 平面、1 立方体、2 球、3 圆环面。名称为空时用默认名。 |
+| `bs_mesh_count(w: World) -> u32` | 件数 | 网格数。 |
+| `bs_mesh_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 字：顶点数、索引数、bounds min xyz、bounds max xyz。out 长度不足 8 为错误。 |
+| `bs_mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i32` | 0 | 顶点按 64 字节 × 顶点数、索引按 4 字节 × 索引数复制。不足返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+图元形状（参见第 8 章）：
+
+| kind | 形状 | 参数 | 顶点数 | 索引数 | 默认名 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1×1 平面。XZ 平面、y=0、法线 +Y。 | 无 | 4 | 6 | `plane` |
+| 1 | 1×1×1 立方体。原点为中心。每个面独立 4 顶点。 | 无 | 24 | 36 | `box` |
+| 2 | 半径 0.5 的球。经度 32 等分、纬度 20 等分。 | 无 | 693 | 3840 | `sphere` |
+| 3 | 圆环面。位于 XZ 平面，中心半径 `p0`、管半径 `p1`。 | `p0` 默认 0.5、`p1` 默认 0.15。两者为正、`p1 < p0 * 0.9` | 1029（48×21+接缝） | 5760 | `torus` |
+
+`p0`、`p1` 为 0 或以下时使用默认值。
+
+顶点 64 字节的构成（position / normal / uv / tangent / color）参见[帧数据包的顶点布局](/reference/abi/frame-packet/)。
+
+## 材质
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_material_count(w: World) -> u32` | 件数 | 材质数。 |
+| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | 编号 | 归一化 spec 后添加。接受 32-64 字，不足 32 字返回 `BS_ERR_BUFFER_TOO_SMALL`。省略的物理特性字补默认值。名称为空时为 `Material N`。 |
+| `bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | 替换参数（32-64 字）。名称保持不变。 |
+| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 写出 64 字的 spec。out 长度不足 64 返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32` | 字节数 | 写出名称。out 长度不足为错误。 |
+| `bs_material_find(w: World, name: [u8]) -> i32` | 编号或 -1 | 名称一致的第一个材质。 |
+| `bs_material_import(mut w: World, json: [u8]) -> i32` | 编号 | 导入 `.bmat`。同名则更新，否则添加。 |
+| `bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32` | 字节数 | 写出 `.bmat` JSON。不足返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+## 材质 spec（64 字）
+
+字 0..31（基本特性）：
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | kind：0 PBR、1 网格、2 等离子、3 Basic（无光照） |
+| 1..4 | base_color r, g, b, a（线性） |
+| 5 | metallic |
+| 6 | roughness |
+| 7..9 | emissive r, g, b（线性） |
+| 10 | emissiveStrength |
+| 11..14 | params[0..3] |
+| 15 | flags（见下表） |
+| 16..20 | 贴图的纹理 id：albedo、metalRough、normal、occlusion、emissive（0 = 无） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform：offset u, v / scale u, v |
+| 28..31 | UV 旋转矩阵 R00, R01, R10, R11（钳制到 [-1, 1]。全 0 输入变为单位矩阵 (1,0,0,1)） |
+
+{/* SPEC §6.4.5 的 32 字表把字 28..31 标为「保留（0）」。现行为 M8（Wave 17）的核心计算 UV 旋转矩阵（.bmat v3 的 uvRotationMatrix）。字 32..56 的物理特性为 M10a（Wave 22）。 */}
+
+字 32..56（物理特性，`engine/material.blood`）：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 32 | clearcoat | 45 | ior |
+| 33 | clearcoatRoughness | 46 | specularIntensity |
+| 34 | sheen | 47..49 | specularColor r, g, b |
+| 35 | sheenRoughness | 50 | dispersion |
+| 36..38 | sheenColor r, g, b | 51 | transmission |
+| 39 | iridescence | 52 | thickness |
+| 40 | iridescenceIOR | 53 | attenuationDistance |
+| 41 | iridescenceThicknessMin | 54..56 | attenuationColor r, g, b |
+| 42 | iridescenceThicknessMax | 57..63 | 保留 |
+| 43 | anisotropy | | |
+| 44 | anisotropyRotation | | |
+
+flags 的位：
+
+| 位 | 值 | 含义 |
+| --- | --- | --- |
+| 0 | 1 | ALPHA_MASK（alpha 测试） |
+| 1 | 2 | ALPHA_BLEND（alpha 混合） |
+| 2 | 4 | CULL_BACK（背面剔除。默认 0 = 双面） |
+| 3 | 8 | VERTEX_COLORS（乘顶点颜色） |
+| 4 | 16 | MAP_ALBEDO |
+| 5 | 32 | MAP_METAL_ROUGH |
+| 6 | 64 | MAP_NORMAL |
+| 7 | 128 | MAP_OCCLUSION |
+| 8 | 256 | MAP_EMISSIVE |
+| 9 | 512 | UNLIT（kind 3 自动设置） |
+
+## 归一化
+
+metallic 与 roughness 钳制到 [0,1]、base_color [0,1]、emissive [0,8]、emissiveStrength [0,32]、params [-64,64]、alphaCutoff 与 occlusionStrength [0,1]、normalScale [-16,16]、uvTransform [-1024,1024]。kind 不在 0-3 时返回 `BS_ERR_RANGE`。贴图 id 不在 0-63 时返回 `BS_ERR_RANGE`。MASK 与 BLEND 同时置位时以 MASK 优先（去掉 BLEND 位）。含 NaN 的 spec 返回 `BS_ERR_RANGE`。
+
+贴图位（MAP_ALBEDO 至 MAP_EMISSIVE）与 UNLIT 是导出值，`mat_prepare` 无视输入、由贴图 id 与 kind 重新计算。
+
+物理特性字的钳制（`mat_prepare`）：clearcoat / clearcoatRoughness / sheen / sheenRoughness / sheenColor / iridescence / anisotropy / specularIntensity / specularColor / transmission / attenuationColor 为 [0,1]，iridescenceIOR 与 ior 为 [1, 2.5]，iridescenceThicknessMin / Max 为 [0, 2000]，anisotropyRotation 为 [-6.2832, 6.2832]，dispersion 为 [0,1]，thickness 为 [0,64]，attenuationDistance 为 [0,1000]。省略时的默认值为 ior 1.5、specularIntensity 1.0、specularColor (1,1,1)，保证未扩展的材质也拥有正确的介质 F0。
+
+## 相关页面
+
+- [.bmat 材质格式](/reference/asset-formats/bmat/) —— JSON 字段与版本历史
+- [网格生成](/guides/mesh-generation/) —— 图元的生成步骤
+- [帧数据包](/reference/abi/frame-packet/) —— 材质段（64 字 × 最多 256）
+- [纹理与环境](/reference/abi/texture-and-environment/) —— 贴图的纹理 id

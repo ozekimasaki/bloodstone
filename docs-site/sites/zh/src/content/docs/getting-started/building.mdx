@@ -1,0 +1,104 @@
+---
+title: 构建
+description: Blood 核心的 wasm / staticlib 构建、macOS Metal 查看器、便携式 OpenGL 3.3 宿主（Linux / Wayland / macOS / Windows）的构建步骤。
+source: README.md#building / SPEC.md#3
+sidebar:
+  order: 2
+---
+
+所有命令都在仓库根目录执行。请先准备好[环境要求](/getting-started/requirements/)中列出的工具。
+
+## Blood 清单文件
+
+`workspace.blood`：
+
+```
+Workspace {
+    members: ["engine"]
+}
+```
+
+`engine/package.blood`：
+
+```
+Package {
+    name: "bloodstone"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["bs_*"] }
+    caps: []
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    test_caps: []
+}
+```
+
+用 `blood pkg lock` 把 `math` v0.0.22 固定到 `package.lock`。变更依赖后务必更新锁文件。
+
+## 核心构建命令
+
+```sh
+blood pkg lock
+blood check
+blood lint
+blood test
+blood test --release
+blood build bloodstone --release --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+blood build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+```
+
+- wasm 输出为 `dist/bloodstone.wasm`（无需任何 import）。
+- 原生输出为 `dist/libbloodstone.a` 与 `dist/bloodstone.h`。
+- `tools/build.sh` 依次带 `--release` 执行上述两个构建，并确认产物存在。分发物与性能测量使用 `--release` 构建。`blood test` 会同时运行调试版与 `--release` 版。
+- `native/gl/build.sh` 在 `dist/libbloodstone.a` 不存在、或 `engine/` 下的 `.blood` 比 staticlib 更新时，先带 `--release` 重新生成 staticlib，再链接 OpenGL 宿主。
+
+## wasm 与 staticlib（tools/build.sh）
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+./tools/build.sh      # dist/bloodstone.wasm, dist/libbloodstone.a, dist/bloodstone.h
+```
+
+`tools/build.sh` 在执行 `blood check` 后，用 `blood build --release` 输出 wasm（cdylib）与 staticlib + 头文件。单元测试同时运行调试版与 `--release` 版（`blood test` 与 `blood test --release`）。
+
+## macOS Metal 查看器（native/build.sh）
+
+```sh
+./native/build.sh     # 上述内容加上 dist/bloodstone-view
+```
+
+`native/build.sh` 先调用 `tools/build.sh`，再用 `clang -fobjc-arc` 链接原生查看器。使用的框架为 Foundation、AppKit、Metal、MetalKit、QuartzCore、ImageIO、CoreGraphics，无需链接额外库。
+
+## 便携式 OpenGL 3.3 宿主（Linux / macOS）
+
+```sh
+./native/gl/build.sh          # dist/bloodstone-gl
+```
+
+- 若没有 `dist/libbloodstone.a` 与 `dist/bloodstone.h`，或 `engine/**/*.blood` 比 staticlib 更新，先用 `blood build --release` 重新生成 staticlib。否则只编译与链接 C 源码。
+- 使用其他位置的 Blood 时执行 `BLOOD=/path/to/blood ./native/gl/build.sh`。C 编译器可用 `CC` 修改。
+- Linux 链接使用 `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 上安装 `sudo apt install clang libx11-dev libgl-dev`。
+- 在 macOS 上只构建 CGL 离屏版本（窗口显示使用 Metal 版 `dist/bloodstone-view`）。
+
+### Wayland 版
+
+```sh
+BSG_PLATFORM=wayland ./native/gl/build.sh    # dist/bloodstone-gl-wayland
+```
+
+链接使用 `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`。没有安装 libdecor 插件的环境中窗口不带装饰，不影响无头验证。
+
+## Windows（Win32/WGL）
+
+在 Visual Studio Build Tools（`cl` 或 `clang-cl`）的开发者命令提示符中执行。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
+```
+
+- 用 `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` 生成 DLL，再把宿主源码（`glmain.c`、`glrenderer.c`、`glhud.c`、`glfuncs.c`、`glio.c`、`bsapi_dll.c`、`platform_win32.c`）与图像、几何解码器（meshopt、Basis、Draco）编译后同 `opengl32.lib user32.lib gdi32.lib` 链接，生成 `dist\bloodstone-gl-win.exe`。
+- EXE 运行时通过 `LoadLibraryA` 加载 `bloodstone.dll`。查找顺序为环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH。
+- 尚未在 Windows 实机上验证。`tools/build_windows_cross.sh` 已用交叉构建（Docker、mingw + xwin 的 MSVC 库）证明同一套依赖可构建通过，并生成 PE32+ 的 EXE / DLL。
+
+## 下一步
+
+- [在 Web 上运行](/getting-started/running-web/)
+- [在原生上运行](/getting-started/running-native/)

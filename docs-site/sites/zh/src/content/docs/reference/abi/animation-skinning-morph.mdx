@@ -1,0 +1,124 @@
+---
+title: 动画、蒙皮与形态
+description: 剪辑类型（TRS / 形态 8 / 旋转 / 非均匀缩放）与关键帧布局（5/9/13/25 字）、混合器与加法混合、蒙皮调色板、形态目标与实体权重。
+source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
+sidebar:
+  order: 10
+---
+
+汇总动画剪辑与混合器（M4）、蒙皮（M4）、形态目标（M4）。剪辑类型 1（形态 8 权重）与 3（非均匀缩放）是 ABI 17 的现行规格。
+
+## 动画剪辑与混合器（M4）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | 剪辑编号 | keys 为升序。kind 0 = TRS（pos3 + 均匀缩放）、1 = 形态权重 0..7（8 权重，ABI 17）、2 = 旋转 quat、3 = 非均匀缩放（scale3，ABI 17）。interp 0 = STEP、1 = LINEAR、2 = CUBICSPLINE（Hermite，M8）。key layout：TRS / ROT / scale = (time, v0..v3) × count 每 key 5 字（CUBIC 每 key 13 字 = time, in0..3, val0..3, out0..3）、morph = (time, v0..v7) × count 每 key 9 字（CUBIC 每 key 25 字 = time, in0..7, val0..7, out0..7）。NaN、非升序返回 `BS_ERR_RANGE`，容量超限返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_clip_remove / info / keys / count` | — | 删除时参照中的播放器一并停止。info 为 6 字（used, kind, interp, target, key_count, key_off）。 |
+| `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | 播放器编号 | 开始播放。loop_on != 0 时循环。 |
+| `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | 混合器操作。set_time 须不小于 0。 |
+| `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | 两剪辑的权重混合（weight 钳制到 0..1）。 |
+| `bs_anim_player_info / count` | — | info 为 8 字（used, clip, clip_b, weight, time, speed, loop, playing）。 |
+| `bs_anim_update(mut w, dt: f32)` | — | 宿主每帧调用。推进播放器时间，采样到目标的局部 TRS、非均匀缩放、形态权重 0..7。带刚体的实体不在对象之列（§2）。`build_frame` 从已采样的局部值计算世界矩阵。 |
+| `bs_anim_revision(w) -> u32` | 修订号 | 剪辑 / 播放器 / 采样变更时递增。纳入阴影缓存键。 |
+
+关键帧布局（每 key 的字数）：
+
+| kind | STEP / LINEAR | CUBICSPLINE |
+| --- | --- | --- |
+| 0 TRS / 2 旋转 / 3 缩放 | 5 字（time, v0..v3） | 13 字（time, in0..3, val0..3, out0..3） |
+| 1 形态 | 9 字（time, v0..v7） | 25 字（time, in0..7, val0..7, out0..7） |
+
+加法混合与混合栈（`engine/anim.blood` / SPEC.ja §6.4.16）：
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32` | 0 | 把剪辑设为加法模式（非 0 视为 1）。交叉淡入的 clip_b 为加法时，以 t=0 的采样为基准的差值乘 weight 后叠加到主剪辑上。旋转以差值四元数经 slerp 应用。 |
+| `bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32` | 0 | 最多 4 个的 N 剪辑加权混合栈。n > 0 期间替换该 player 的交叉淡入路径：各剪辑按当前时间采样后以 sum(w_i * s_i) / sum(w_i) 合成（旋转做归一化）。n = 0 恢复原有行为。以同 kind 为前提。 |
+
+完整签名（`engine/api.blood`。SPEC 的表是省略形）：
+
+```text
+bs_anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32
+bs_anim_clip_remove(mut w: World, idx: i32) -> i32
+bs_anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_count(w: World) -> u32
+bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32
+bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32
+bs_anim_play(mut w: World, clip: i32, loop_on: u32) -> i32
+bs_anim_stop(mut w: World, player: i32) -> i32
+bs_anim_pause(mut w: World, player: i32, paused: u32) -> i32
+bs_anim_set_time(mut w: World, player: i32, t: f32) -> i32
+bs_anim_set_speed(mut w: World, player: i32, speed: f32) -> i32
+bs_anim_set_loop(mut w: World, player: i32, loop_on: u32) -> i32
+bs_anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32) -> i32
+bs_anim_update(mut w: World, dt: f32) -> i32
+bs_anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_player_count(w: World) -> u32
+bs_anim_revision(w: World) -> u32
+```
+
+容量：剪辑 64（`MAX_CLIPS`）、关键帧合计 16384（`MAX_KEYS`）、播放器 64（`MAX_PLAYERS`）。
+
+## 蒙皮（M4）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_skin_add(mut w, mesh: i32, joint_count: u32) -> i32` | 蒙皮编号 | 1 网格 1 蒙皮。joint_count 为 1-64。 |
+| `bs_skin_set_joint(mut w, skin, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32` | 0 | parent 是蒙皮内的关节编号（-1 = 根），entity 是关节的实体，ibm 是逆绑定矩阵 16 字（列主序）。 |
+| `bs_skin_info / joint_read / count / remove` | — | joint_read 为 18 字（parent, entity, ibm16）。 |
+| `bs_skin_palette(w, skin, mut out: [f32]) -> i32` | 0 | 以 count×16 字返回 jointWorld × inverseBind。宿主作为 RGBA32F 纹理（每关节 4 texel）上传。 |
+| `bs_mesh_set_skin_attrs(mut w, mesh, joints: [u16], weights: [f32]) -> i32` | 0 | 每顶点 joints u16×4 + weights f32×4。保存在独立池，维持 `Vtx` 64B。 |
+| `bs_mesh_skin_read / bs_mesh_skin` | — | 属性读取与网格的蒙皮编号（无为 -1）。 |
+| `bs_skin_revision(w) -> u32` | 修订号 | 蒙皮 / 关节 / 属性变更时递增。 |
+
+`bs_skin_info` 为 4 字（used, joint_count, joint_off, mesh）。容量：蒙皮 32（`MAX_SKINS`）、关节合计 256（`MAX_JOINTS`、每蒙皮 64）。
+
+完整签名（`engine/api.blood`）：
+
+```text
+bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32
+bs_skin_set_joint(mut w: World, skin: i32, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32
+bs_skin_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32
+bs_skin_palette(w: World, skin: i32, mut out: [f32]) -> i32
+bs_skin_remove(mut w: World, skin: i32) -> i32
+bs_skin_count(w: World) -> u32
+bs_skin_revision(w: World) -> u32
+bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [f32]) -> i32
+bs_mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32
+bs_mesh_skin(w: World, mesh: i32) -> i32
+```
+
+## 形态目标（M4）
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_morph_add(mut w, mesh: i32, vcount: u32, deltas: [f32]) -> i32` | 目标编号 | deltas 是 (pos3, normal3) × vcount 的加量增量。每网格 8 个、合计 128 个、池 65536 顶点。 |
+| `bs_morph_info / read / count` | — | info 为 4 字（used, mesh, vcount, delta_off）。 |
+| `bs_mesh_morph_count / bs_mesh_morph_target` | 件数 / 编号 | 网格的形态集引用（实例 word 23）。 |
+| `bs_entity_set_morph_weights / bs_entity_morph_weights` | 0 / — | 每实体 8 个 f32（钳制到 0..1）。 |
+| `bs_morph_revision(w) -> u32` | 修订号 | 形态 / 权重变更时递增。 |
+
+`bs_morph_read` 写出 vcount×6 字（pos3 + normal3 的增量）。`bs_entity_morph_weights` 为 8 字。动画的 kind 1 剪辑由 `bs_anim_update` 采样到这份权重。
+
+完整签名（`engine/api.blood`）：
+
+```text
+bs_morph_add(mut w: World, mesh: i32, vcount: u32, deltas: [f32]) -> i32
+bs_morph_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_read(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_count(w: World) -> u32
+bs_mesh_morph_count(w: World, mesh: i32) -> i32
+bs_mesh_morph_target(w: World, mesh: i32, i: u32) -> i32
+bs_entity_set_morph_weights(mut w: World, ent: i32, weights: [f32]) -> i32
+bs_entity_morph_weights(w: World, ent: i32, mut out: [f32]) -> i32
+bs_morph_revision(w: World) -> u32
+```
+
+## 相关页面
+
+- [glTF 2.0 导入](/reference/asset-formats/gltf/) —— animations / skins / morphs 的输入
+- [实体与灯光](/reference/abi/entity-and-light/) —— 局部 TRS 与层级
+- [帧数据包](/reference/abi/frame-packet/) —— 实例 word 21/23（蒙皮、形态引用）
+- [网格与材质](/reference/abi/mesh-and-material/) —— 顶点 64 字节布局

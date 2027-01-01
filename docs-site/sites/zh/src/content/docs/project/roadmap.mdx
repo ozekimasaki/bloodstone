@@ -1,0 +1,87 @@
+---
+title: 路线图
+description: 已实现的里程碑（M1-M12）、已知约束、未来计划（M13 WebGPU / M14 动画深度 / M15 大规模实例化 / M16 FBX・USD 加载器），与 Three.js 的功能差距。
+source: SPEC.md#20
+sidebar:
+  order: 1
+---
+
+当前引擎为 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4，已实现 M1-M12 的里程碑。本页汇总 SPEC §20（已知约束与未来扩展）与后续计划。实现历史请参见[变更日志](/project/changelog/)。
+
+## 已实现的里程碑
+
+| 里程碑 | 内容 | 版本 |
+| --- | --- | --- |
+| M1 | 层级 / Group / 图层、相机池、4 种灯光、阴影 2 槽、射线投射 | ABI 2 / FRAME 2 / SCENE 2 |
+| M2 | 纹理 / PBR 贴图 / 透射 / IBL / 雾 / 天空盒 | ABI 3 / SCENE 3 / MATERIAL 2 |
+| M3 | 实例化 / LOD / 精灵 / 粒子 / RT / 后处理 | ABI 4 / SCENE 4 |
+| M4 | 动画剪辑 / 混合器（STEP / LINEAR / crossfade）/ 蒙皮 / 形态 | ABI 5 / SCENE 5 |
+| M5 | glTF 2.0 完整版 / OBJ / STL / PLY / 自由飞行操作 | ABI 6 / SCENE 6 |
+| M6 | EXT_meshopt_compression、glTF rotation 通道（slerp） | ABI 8 |
+| M7 | HDR 渲染目标（RGBA16F / RGBA32F、MSAA、宿主绘制） | ABI 9 / SCENE 7 |
+| M8 | KHR_texture_transform rotation、CUBICSPLINE、动画驱动运动学刚体、KTX2/Basis（M8b）、Draco（M8a） | ABI 10、11 / SCENE 8 / MATERIAL 3 |
+| M9 | 点光源立方体 / 级联（CSM）/ 方差（VSM）阴影、阴影 4 槽 | ABI 12 / FRAME 3 |
+| M10 | 64 字物理材质（clearcoat / sheen / iridescence / anisotropy / ior / specular）、transmission + dispersion | ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10 |
+| M11 | AgX / Neutral 色调映射、SSAO、DOF、LightProbe SH9 环境光 | ABI 14 / FRAME 5 / SCENE 11 |
+| M12 | 空间哈希宽相（M12a）、扫掠 CCD + 速度 API（M12b）、编辑器场景槽（M12c）、Wayland / Windows 交叉构建验证（M12d） | ABI 15 |
+| M12 之后 | 16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、确定性 CPU 视锥剔除（`bs_cull_set_mode` / `bs_cull_stats`） | ABI 17 / FRAME 6 / SCENE 12 |
+
+## 已知约束
+
+SPEC §20 的记述（以现行值更新）：
+
+- 容量固定，超出即报错。要增大容量须同时更新 `world.blood` 的数组长度与容量表，并提升 ABI 版本。World 的大小用 `bs_world_size()` 获取（ABI 17 时点为 33466056 字节）。
+- 阴影最多 4 槽（`MAX_SHADOWS`）。定向 / 聚光使用单一 2048² 面，点光源使用 6 面 1024² 的立方图集（M9a），定向可选级联阴影贴图（4 级联、M9b）或方差阴影贴图（RG16F 矩 + 可分离模糊 + Chebyshev 钳制、M9c）。半球灯光不投影。阴影的 VP 由不依赖相机的固定注视点与范围（定向 ±18 / 1..70、聚光按锥角与范围）决定。CSM 级联贴合相机视锥，随相机移动重绘。
+- 射线投射仅做三角形相交，没有 AABB 宽相或 BVH。命中数最多 16 件（`bs_raycast`），`bs_pick` 只返回最近的 1 件。
+- 带刚体的实体必须位于根（对有父实体调用 `bs_entity_set_body` 返回 `BS_ERR_STATE`）。物理不把刚体的世界姿态直接写回实体的局部姿态，而是作为根变换同步。
+- 相机操作（orbit / pan / zoom / tick）递增 `camera_revision`（ABI 7 从 `scene_revision` 分离）。阴影缓存以核心计算哈希（头部 87..90、不含相机）判定，仅移动相机不重绘阴影。场景与相机静止时阴影 pass 被省略。
+- 编辑器通过数值输入与 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽、世界轴）编辑变换。操纵器操作作为 1 条记录进入撤销栈。
+- 撤销 / 重做：场景快照栈（上限 128、同一操作在 1 秒窗口内合并）。Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 与工具栏按钮。
+- 旋转可选欧拉 6 种顺序（XYZ / XZY / YXZ / YZX / ZXY / ZYX、应用顺序写法）。内部为四元数，切换顺序时保持显示角度重新解释。万向节死锁时把 1 个自由度固定为 0 再恢复（已验证 roundtrip）。
+- 材质有 albedo 贴图时，可从采样器 UI（Wrap S/T、Mag、Min）编辑 `bs_texture_set_sampler`。
+- 文件读取上限与核心相同为 8MiB（内嵌图像为 4MiB）。
+- 物理为单线程。宽相是刚体 AABB 网格单元的空间哈希（M12a、256 桶），向窄相保留保守包围球的预剔除，并以位一致复现旧总对总检查的结果。扫掠 CCD（M12b）防止高速刚体隧穿。
+- 实体名最长 64 字节（UTF-8）。场景读取与 glTF 导入时截断。
+- Windows 的原生宿主（Win32/WGL）已通过 Docker 交叉构建验证（`tools/build_windows_cross.sh`：mingw-w64 的宿主 exe + 用 xwin splat 的 MSVC/SDK 库链接 `blood --target windows-x64 --emit cdylib` 的 DLL）。在真实 Windows 机器上的运行仍未验证。
+- Linux 的 OpenGL 宿主支持 X11（默认）与 Wayland（`BSG_PLATFORM=wayland`）。Wayland 构建的离屏（`--offscreen`）使用 EGL surfaceless，X11 构建在 Xvfb 内做离屏绘制。Wayland 已用 Weston headless + llvmpipe 实走验证。
+- macOS 的 OpenGL 宿主仅限离屏。窗口显示请使用 Metal 版 `bloodstone-view`。
+- OpenGL 宿主的 shadow 显示与 Metal / WebGL2 相比，阴影边缘易出现 1 texel 宽的差异，p99 可能超过阈值。lit / albedo / normal 一致。
+- Linux 构建需要 Clang 16 以上（Blood 的要求）。Ubuntu 22.04 的 clang 14 无法构建。
+- 动画不以带刚体实体（静态/动态）为对象（运动学刚体已支持动画驱动，Wave 19）。glTF 二进制工作区固定 768KiB。
+
+{/* SPEC §20 的 World 大小「31694392 字节（ABI 15）」是旧值。现行为 33466056 字节（ABI 17，engine/world.blood / tests/abi.test.mjs）。SPEC §20 关于「实例化 1024」的记述与 README 的 Three.js 对比表「1024 = 1 次 draw」已在 ABI 17 更新为 MAX_BATCH_INSTANCES = 16384。 */}
+
+## 未来计划（M13-M16）
+
+| 里程碑 | 内容 | 状态 |
+| --- | --- | --- |
+| M13 | WebGPU 后端（第 4 个宿主。现行为 WebGL2 / Metal / OpenGL 3.3 三宿主） | 计划中 |
+| M14 | 动画深度：混合栈 / 状态机（加法混合、图层合成、迁移管理） | 计划中 |
+| M15 | 大规模实例化：16k 实例 + CPU 剔除 + indirect draw | 部分已实现（见下） |
+| M16 | FBX（ufbx）/ USD（LightUSD）加载器 | 计划中 |
+
+M15 现状：16384 实例的 batch 矩阵池（`MAX_BATCH_INSTANCES` = 16384、旧 1024）与确定性 CPU 视锥剔除（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球测试 + 压缩）已在 ABI 17 实现。帧数据包已输出 indirect draw command 段（`FRAME_DRAWCMD_OFFSET`、8 字 × 64）。剩余工作是各宿主的原生 indirect 消费（Metal / WebGPU 为原生消费，GL 读取 count 后模拟）与进一步的规模扩展。
+
+其余未来扩展（SPEC §20）：光追的 BVH / 宽相、物理的线程并行化。
+
+## 与 Three.js 的功能差距
+
+这里的「Three.js 级」指的不是 API 兼容，而是核心 3D 功能的覆盖面与 3 个宿主的同一结果（参见 README.ja.md 的对比表）。当前的差距：
+
+| 功能 | Bloodstone 现状 | Three.js | 计划 |
+| --- | --- | --- | --- |
+| WebGPU 后端 | 不支持（WebGL2 / Metal / OpenGL 3.3 三宿主） | 支持（WebGPURenderer） | M13 |
+| 动画深度 | 混合器已实现（M4：STEP / LINEAR / crossfade，M8：CUBICSPLINE / slerp / 动画驱动运动学）。加法混合 / 混合栈 / 状态机未支持 | AnimationMixer + 附加组件 | M14 |
+| 加载器广度 | glTF 2.0（含 Draco / meshopt / KTX2 / Basis）/ OBJ+MTL / STL / PLY 已实现。FBX / USD 未支持 | FBXLoader / USDZLoader 等 | M16 |
+| 实例化规模 | 16384 实例 = 1 次 draw（ABI 17、旧 1024）+ CPU 视锥剔除。indirect 消费部分实现 | InstancedMesh / BatchedMesh | M15 |
+| 生态 / 文档 | 建设中（含本文档站） | 成熟 | 持续 |
+
+并非差距的差异（Bloodstone 已具备的）：核心内置的确定性刚体物理（宽相 + CCD）、LightProbe SH9（Three.js 的 LightProbe 为 SH3）、WebGL2 / Metal / OpenGL 3.3 的同一帧（像素一致性验证）、固定容量 / 核心无 GC。PBR 5 贴图、物理材质（clearcoat / transmission / dispersion / iridescence / anisotropy）、IBL、后处理（AgX / Neutral / SSAO / DOF / Bloom / FXAA / 暗角）、GPU 蒙皮、形态（每网格 8 个）已与 Three.js 同等支持。
+
+{/* broadphase + CCD 已在 M12（Wave 28/29）实现。CSM / VSM / 点光源立方体阴影已在 M9（Wave 21）实现。morph-8 + ANIM_SCALE 与 CPU 视锥剔除已在 ABI 17 实现。「未支持」的记述为避免基于 SPEC / README 旧值的误读，统一为现行值。 */}
+
+## 相关页面
+
+- [变更日志](/project/changelog/) —— 实现波次（Wave 0-31）
+- [产品需求文档](/project/prd/) —— 需求与验收条件
+- [性能目标与测量](/reference/performance/) —— 性能目标

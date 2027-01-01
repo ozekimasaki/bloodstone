@@ -1,0 +1,101 @@
+---
+title: 编辑器 UI
+description: Web 编辑器的画面构成、播放控制与快捷键、场景列表、检查器、3D 操纵器、undo / redo、命名场景槽、材质与文件操作、外观与无障碍。
+source: SPEC.md#14
+sidebar:
+  order: 6
+---
+
+编辑器是由 `web/editor.js` 实现的 Web 专用场景编辑 UI。从展示场景视图经 `Editor` 按钮切换。界面显示的一切文案（按钮、标签、通知、错误、`aria-label`、`title`）均为英文，HTML 使用 `<html lang="en">`。
+
+{/* SPEC §14.5 的「保存格式 version 6 / 加载 version 1-6」是 M5 时点的描述。现为 SCENE 12（保存 version 12、加载 1-12，engine/scene.blood）。操纵器 / undo / redo / 欧拉 6 种顺序 / 采样器 UI 在 §14 正文而非 §19 Wave 13、§20 中有记载（M6-UX，核心无改动）。命名场景槽为 §19 Wave 30（M12c）。 */}
+
+## 画面构成
+
+- 顶部栏（高 48px）：左侧「BLOODSTONE」文字标识与状态显示，中央播放控制，右侧显示模式切换（4 按钮：`Lighting` / `Albedo` / `Normal` / `Shadow`）、编辑器切换（`Editor`）、新建、加载、保存（`New` / `Load` / `Save`）。
+- 展示场景视图：顶部栏只保留品牌、播放控制、显示模式、编辑器切换。底部中央显示操作提示 `Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode`。
+- 编辑器视图：左面板（宽 260px，标题 `Scene`，件数 `N items`）、中央 3D 视图、右面板（宽 320px，标题 `Inspector`）。
+- 底部状态栏（高 24px）：FPS、p95（最近 300 帧的 95 百分位帧时间，ms，格式 ` · p95 <值> ms`）、`Entities <N>`、`Bodies <N>`、`Substeps <N>`、后端名（`WebGL2`）、运行状态（`Running` / `Paused`）。FPS 由最近 300 帧的平均值求得。数值每 200ms 更新。
+- 宽度小于 900px 时左右面板改为浮层抽屉，顶部栏增加 `Scene` / `Inspector` 按钮。360px 宽度内不崩坏。小于 520px 时按钮只显示图标，以 `aria-label` 与 `title` 表示名称。收起的抽屉放在画面外，但不产生横向滚动。小于 520px 时隐藏状态栏的 p95、刚体数、子步数，保留 FPS、实体数、后端名、运行状态。
+
+## 播放控制与快捷键
+
+- 放置播放、暂停按钮、单步按钮（`Step`）、重置按钮（`Reset`）、自动环绕开关（`Auto-orbit`）。
+- 播放状态以文案（`Running` / `Paused`）与图标（Pause、Play）双重表示。播放按钮的 `aria-label` 运行中为 `Running (press to pause)`、暂停中为 `Paused (press to play)`，`title` 运行中为 `Pause (Space)`、暂停中为 `Play (Space)`。
+- Space：播放、暂停。`.`：单步。R：重置。A：自动环绕。1-4：显示模式。Esc：取消选择。Delete 或 Backspace：删除选中的实体（仅编辑器）。
+- 焦点位于输入框、文本域、select、颜色输入时禁用快捷键。
+- 重置只重置物理，不移动相机。
+
+## 场景列表
+
+- 把激活的实体按索引顺序排成扁平列表。父子关系不改变排列顺序，按祖先链深度（最多 64 级）施加 `min(depth, 6) × 10px` 的左缩进（缩进大于 0 时 `padding-left` 为 `2 + indent` px）。
+- 每行持有显示切换按钮（Eye / EyeOff）、名称、删除按钮（Trash2）。无网格的组行在显示切换与名称之间放置标记（`row-mark`，13px 文件夹图标，`aria-hidden="true"`），并给行加 `entity-row-group` 类与 `data-group="true"`。选中行以 `selected` 类与左侧 2px 强调色描边表示。
+- 点击行即选中并更新检查器。3D 视图的点击选择使用同一状态。
+- `Add` 菜单：`Sphere`、`Box`、`Plane`、`Torus`（`bs_scene_spawn_primitive`）与 `Group`（`bs_entity_add_group`，无网格的根节点）。按 Esc 或在菜单外按下指针关闭。添加图元后选中该实体并通知 `<名称> added.`。
+- `Import glTF` 按钮：选择 `.glb` 并调用 `bs_gltf_import`。成功后重新获取列表，通知 `Added <N> entities from glTF.`（`N` 为含组的追加实体数）。
+- 删除时取消选择、通知 `Entity deleted.` 并重新获取列表。
+- 场景列表在内部滚动，256 件也不超出高度。无选择时显示 `No entities.`。
+
+## 检查器
+
+可编辑当前实体的以下内容。段顺序为 Name、Transform、Hierarchy、Display、（有网格：Rendering、Material、Physics / 无网格：Group），随后无论有无选择都显示 Simulation、Cameras、Lights。值的变更每帧汇总一次发往 ABI。
+
+- **Name**：文本输入（`maxlength="64"`，UTF-8 超过 64 字节的部分由核心截断）。Enter 或失焦时确定。空字符串（或仅空白）不允许，恢复原名称并通知 `Name cannot be empty.`。
+- **Transform**：Position XYZ（数值，单位 m，步进 0.05）、Rotation XYZ（度，步进 1，范围 -180~180）、Scale XYZ（数值，步进 0.05，最小 0.01）。角度与四元数的转换由 UI 侧完成。旋转可选择欧拉 6 种顺序（XYZ / XZY / YXZ / YZX / ZXY / ZYX，按应用顺序记法），内部为 quaternion。切换顺序时保持显示角度数值并重新解释。
+- **Hierarchy**：`Parent` 下拉（首项 `None (root)`（值 -1），随后按索引顺序列出除当前实体自身及其子孙外的全部激活实体）。变更时调用 `bs_entity_set_parent`，失败则恢复原值并通知错误。`Layer` 数值输入（1-65535，步进 1）调用 `bs_entity_set_layer`。
+- **Display**：`Visible` 复选框。有网格的实体另外显示 `Cast shadow` 复选框。
+- **Rendering**（有网格）：网格类型 `Mesh type`（只读，`Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`）。`Material` 选择下拉。材质的 `Duplicate` / `Export`（下载 `.bmat`）/ `Import`（读取 `.bmat`）按钮。
+- **Material**（有网格）：按类型显示标题 `Material (PBR)` / `Material (Grid)` / `Material (Plasma)`。共通：`Base color`（颜色选择器与 sRGB 十六进制文本）、`Metallic`（0-1）、`Roughness`（0-1）、`Emissive color`、`Emissive strength`（0-16）。grid：`Cell size`（0.1-10）、`Line strength`（0-4）、`Major line strength`（0-4）、`Fade distance`（1-60）。plasma：`Speed`（0-6）、`Spatial scale`（0.1-8）、`Rim exponent`（0.5-6）、`Pulse depth`（0-1）。材质被多个实体共享，编辑会反映到所有引用的实体。有 albedo 贴图时可从采样器 UI（Wrap S/T、Mag、Min）编辑 `bs_texture_set_sampler`。
+- **Physics**（有网格）：无刚体时显示 `This entity has no physics body.` 与 `Add physics body` 按钮。按下后由网格决定形状（球图元为球、平面为静态平面、其余由包围盒生成长方体）。有刚体时可编辑 `Type`（`Dynamic`、`Static`、`Kinematic`）、`Mass`（kg，0.01-1000）、`Restitution`（0-1）、`Friction`（0-2）、`Linear damping`（0-10）、`Angular damping`（0-10）、`Angular velocity`（rad/s），并显示 `Remove physics body` 按钮。修改物理属性会以当前姿态为初始姿态重建刚体（速度被重置）。有父节点的实体若带刚体，把 `bs_entity_set_body` 的 `BS_ERR_STATE` 作为错误通知。
+- **Group**（无网格）：显示 `Group` 标题与说明 `Group nodes have no mesh. Transforms and visibility apply to child entities.`。
+- **Simulation**（无选择也显示）：`Gravity Y`（m/s²，-30~0）、`Restitution scale`（0-1.5）、`Time scale`（0-2）、`Enable pulse` 复选框。
+- **Cameras**（无选择也显示）：按使用中槽位顺序显示 `${种类} #${槽位}`（`Orbit` / `Perspective` / `Orthographic`）、`Use` / `Remove` 按钮。`Use` 调用 `bs_camera_set_active`、`Remove` 调用 `bs_camera_remove`。orthographic 有 `Ortho height`（0.5-40，步进 0.1），perspective 有 `Field of view`（10-150，步进 1）。非 orbit 且存在 orbit 相机时有 `Match orbit view` 按钮。底部有 `Add perspective` / `Add orthographic`（`bs_camera_add(kind, 0)`，超过 8 槽添加返回 `BS_ERR_CAPACITY`）。
+- **Lights**（无选择也显示）：按激活槽位顺序显示卡片（`${种类} #${槽位}`、`Directional` / `Point` / `Spot` / `Hemisphere`）与 `Remove` 按钮、颜色选择器、`Intensity` 滑块（directional / hemisphere 为 0-10 步进 0.05、point / spot 为 0-100 步进 0.5），directional 与 spot 有 `Cast shadow` 复选框。编辑改写 `bs_light_read` 的 24 字后发往 `bs_light_set`。底部有 `Add spot` / `Add hemisphere`。超过各类型上限的添加返回 `BS_ERR_CAPACITY`。
+- **无选择**：显示 `Select an entity` 以及 Simulation、Cameras、Lights。
+
+## 3D 操纵器与 undo / redo（M6-UX）
+
+- 编辑器以数值输入与 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽、世界轴）编辑变换。操纵器用屏幕空间命中测试与射线投射选择轴。操纵器操作在撤销栈中记为 1 条。
+- 撤销 / 重做：场景快照栈（上限 128，同一操作在 1 秒窗口内合并）。Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 与工具栏按钮。
+- 欧拉 6 种顺序选择（three.js 式抽取 + 按顺序的万向节恢复，全顺序往返已验证）。万向锁时把自由度 1 固定为 0 再恢复。
+
+## 命名场景槽（M12c）
+
+- 顶部栏的文件操作区含场景槽管理器（`#btn-scenes`）：把当前场景捕获到命名槽（最多 8、自动命名 `scene-N`）、读取、删除。
+- 槽位持久化到 `localStorage`（`bloodstone.sceneSlots.v1`，`.bscene` 字节的 base64），超出配额时通知并保留既有槽位。
+- 读取会记录 1 条撤销（`scene-slot-load`），并更新场景列表与检查器。
+
+## 材质与文件操作
+
+- 启动时先调用 `bs_demo_build`，随后用 `bs_material_import` 登记 `materials/index.json` 列出的 `.bmat`。名称相同的被覆盖，取值与内嵌定义一致。`index.json` 的格式为 `{"materials": ["名称", ...]}`，各名称对应 `materials/<名称>.bmat`。
+- 新建场景调用 `bs_scene_default`，取消选择并更新面板。
+- 保存把 `bs_scene_save` 的结果下载为 `scene.bscene`。保存格式为 version 12，包含相机池、灯光类型、层级（`parent`）、图层、纹理（含采样器）、环境、雾、背景、剪辑 / 播放器 / 蒙皮 / 形态、LightProbe。保存结果达到 `MAX_SCENE_BYTES`（8MiB）以上时 `bs_scene_save` 返回 `BS_ERR_CAPACITY`，并通知错误。
+- 加载读取 `.bscene`，调用 `bs_scene_load`，重新同步网格、纹理、环境并更新列表与检查器。version 1-12 的 `.bscene` 用同一解析器读取。
+- 材质导出把 `bs_material_export` 的结果下载为 `<name>.bmat`。导入读取 `.bmat`，调用 `bs_material_import`，更新下拉并应用到选中实体。
+- 文件读取在 UI 侧拒绝超过 8MiB 的文件（`size > 8 * 1024 * 1024`，与核心 `MAX_SCENE_BYTES` 相同）。glTF 嵌入图像的解码缓冲上限 4MiB。8MiB 以下先接受再校验内容，非法时给出错误通知。错误通知不自动消失。成功通知约 4 秒后消失。
+- 所有失败（容量、格式、读取错误、WebGL 错误）都在顶部中央的通知区域以英文显示，并附关闭按钮。通知为 `role="status"`、错误为 `role="alert"`。
+
+## 3D 视图操作
+
+- 左键拖拽：环绕（`bs_camera_orbit`）。左键拖拽移动不足 4px 即松开时：视为点击，用 `bs_pick`（三角形求交，按激活相机图层掩码过滤）选择。
+- 右键拖拽或 Shift + 左键拖拽：平移（`bs_camera_pan`）。滚轮：缩放（`bs_camera_zoom`）。以 `preventDefault` 阻止页面滚动。
+- 触控：单指拖拽环绕、双指捏合缩放、双指拖拽平移。
+- 指针操作期间向 `bs_camera_tick` 传 `input_hold = 1`，停止自动环绕。松开后若自动环绕标志有效则恢复。
+- M5 起支持指针锁定 + WASD 自由相机（透视相机）（F 开启自由、W 移动、Esc 返回）。
+
+## 外观与无障碍
+
+- 颜色令牌：背景 `#0b0d11`、面板 `#12151c`、边框 `#262b36`、正文 `#e7e9ee`、辅助 `#9aa3b2`、强调 `#5cc8d8`、危险 `#ff6b6b`。
+- 字体：`system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`。数值用 `ui-monospace, "SF Mono", monospace`。
+- 面板圆角 8px、1px 边框、不做半透明。不使用 emoji 与渐变装饰。
+- 焦点以 2px 的 `#7ad7e6` 外轮廓与 2px offset 表示。不隐藏焦点环。
+- 图标按钮附 `aria-label` 与 `title`。滑块与数值输入附对应 `label` 与单位。
+- `prefers-reduced-motion: reduce` 时自动环绕初始值为 0，并禁用 UI 的 `transition` 与 `animation`。3D 物理仅在用户按下播放时推进。
+- 颜色对比度保证辅助文本 `#9aa3b2` 与面板 `#12151c` 达 4.5:1 以上。强调色用于边框与选中显示，不用于正文。
+- 为屏幕阅读器，画布附 `aria-label="3D view"`、状态栏附 `aria-live="polite"`。
+
+## 相关页面
+
+- [相机](/concepts/camera/) —— 相机池与拾取
+- [展示场景](/guides/showcase/) —— 默认场景与材质初始值
+- [验证](/guides/verification/) —— 浏览器 E2E

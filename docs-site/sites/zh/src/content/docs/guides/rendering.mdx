@@ -1,0 +1,188 @@
+---
+title: 渲染
+description: pass 构成、PBR / IBL 着色、阴影（单面 / 点光源立方体 / CSM / VSM）、雾、天空盒与透射、后处理（AgX / Neutral / SSAO / DOF）、三宿主的一致性验证。
+source: SPEC.md#11 / SPEC.md#12
+sidebar:
+  order: 4
+---
+
+三个宿主（WebGL2 / Metal / OpenGL 3.3）使用相同的帧数据包、相同的场景格式、相同的光照公式（参见[架构](/concepts/architecture/)）。Blood 核心不调用 GPU API，只生成用于绘制的帧数据包（version 6），由宿主解释并绘制。
+
+{/* SPEC §11.1 / §11.2 的「阴影槽最多 2」是 M9 以前的描述。现为 MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4（engine/world.blood）。阴影记录已扩为 128 字（SPEC §19 Wave 21）。§11.1 的阴影缓存键（修订号 + VP + 投射者比较）在 Wave 12 被替换为核心计算哈希（头部 87..90）。§11.11 的矩阵池 1024 在 ABI 17 变为 MAX_BATCH_INSTANCES = 16384。§11.14 的「宿主侧 RT 绘制未实现（M6）」已在 M7（Wave 16）实现。 */}
+
+## pass 构成
+
+1. **天空 pass**：用全屏三角形绘制背景。不做深度测试、不写深度。bg_mode 0 为程序化渐变、1 为单色（线性）、2 为环境立方体天空盒。
+2. **阴影 pass**：按阴影段槽位数（最多 4）重复。用槽位 `s` 的矩阵 `VP_s`，把帧实例中 `castShadow`（`instance[19]`）置位者只以深度绘入深度纹理。对象是帧数据包内的实例（激活、可见、有网格、相机图层匹配），宿主无需遍历实体。单面为 2048×2048。
+3. **主 pass（不透明）**：按原顺序绘制头部 80 的 `opaque_count` 件。深度测试开启（less）、深度写入开启、无混合。剔除按材质 flags 的 CULL_BACK 位（默认双面）。
+4. **折射 pass（transmission > 0、无 BLEND）**：在不透明之后按原顺序绘制（M10b）。宿主把不透明颜色复制到场景颜色纹理，折射着色器采样它。
+5. **主 pass（半透明）**：按远→近顺序绘制剩余 `transparent_count` 件。深度测试开启、不写深度、混合为 `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`，alpha 通道为 `ZERO / ONE`（保持输出 alpha 恒为 1，遵守 PNG alpha 255 的约定）。
+6. **选择 pass**（仅编辑器与原生查看器）：绘制选中实体世界 AABB 外扩 0.04m 的 12 条线段。颜色为 (0.30, 0.90, 1.00)。深度测试开启、不写深度。选择状态不含在 `World` 内，由宿主持有。不参与一致性验证（验证时无选择）。
+
+- 材质从帧的材质表中查询。片元着色器对双面把法线按视线方向翻转（GLSL 用 `gl_FrontFacing`、MSL 用 `front_facing`）。
+- 纹理单元：0 阴影 0、1 阴影 1、2 环境立方体（阴影 pass 中为 2D albedo 或白色）、3 BRDF LUT、4 albedo、5 metalRough、6 normal、7 occlusion、8 emissive。无贴图的单元绑定 1×1 白色。transmission 的场景颜色复制在 WebGL2 / GL 用单元 13、Metal 用纹理 9（M10b）。
+- 阴影 pass 对 MASK 材质的投射者按 albedo 的 alpha 做 discard（`u_mask_enabled` / `u_base_alpha` / `u_mat_cutoff` / `u_uv_transform`）。OPAQUE 只写深度。
+- 分辨率取帧的 width 与 height。视口为全屏。
+
+### 阴影 pass 的缓存
+
+所有宿主都缓存阴影 pass。核心对阴影输入做两路 FNV-1a 哈希，写入帧头部字 87..90（不含相机）。宿主只比较 4 个字即可判定缓存命中，命中时跳过阴影 pass，主 pass 沿用上次深度纹理。
+
+- `shadow_count == 0` 的帧不执行阴影 pass，也不判定与更新缓存。上下文恢复、因尺寸变化重新初始化、网格重新同步同样使缓存失效。
+- 阴影缓存的输入包含 `instancer_revision`、`anim_revision` / `skin_revision` / `morph_revision`、`texture_revision`。动画播放期间每帧重画阴影，停止期间缓存命中。仅相机移动不重画阴影（CSM 除外。CSM 级联贴合相机视锥，相机移动时重画）。
+- 宿主以数值记录阴影 pass 次数与缓存命中次数（WebGL2 为 `shadowPasses` / `shadowSkips` 与 `lastDraws`，Metal 为 `_shadowPasses` / `_shadowSkips`，OpenGL 3.3 为 `shadow_passes` / `shadow_skips`）。
+
+## 着色（PBR）
+
+片元着色器的共通公式。世界法线 `N` 为双面修正之后，视线 `V = normalize(camera_pos - world_pos)`。
+
+- 输入：`baseColor`（线性 RGB）、`metallic`、`roughness`、`emissive`（线性 RGB）、`emissiveStrength`、`params`、材质类型 `kind`。
+- `rough = clamp(roughness, 0.04, 1.0)`、`alpha = rough * rough`。
+- `F0 = mix(vec3(0.04), baseColor, metallic)`。
+- 直接光把定向灯 4 盏、点光源 8 盏、聚光灯 8 盏、半球灯 2 盏以内以下列 BRDF 累加。
+
+```
+D = alpha^2 / (pi * ((N·H)^2 * (alpha^2 - 1) + 1)^2)
+G1(x) = x / (x * (1 - k) + k), k = (rough + 1)^2 / 8
+G = G1(N·L) * G1(N·V)
+F = F0 + (1 - F0) * (1 - V·H)^5
+spec = D * G * F / (4 * (N·L) * (N·V) + 1e-4)
+diff = (1 - F) * (1 - metallic) * baseColor / pi
+contribution = (spec + diff) * radiance * (N·L)
+```
+
+- `H = normalize(L + V)`。和的长度在 `1e-6` 以下时令 `H = N`。`N·L`、`N·V`、`V·H` 均 `clamp(..., 0, 1)`。
+- 定向光：`L = direction`（指向光源的单位向量）、`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * shadow`。`N·L <= 0` 时贡献为 0。
+- 点光源：`to_light = light_pos - world_pos`、`d = length(to_light)`、`L = to_light / max(d, 1e-6)`。`d < range` 时 `ratio = d / range`、`falloff = 1 - ratio^4`、`attenuation = falloff^2 / (d^2 + 0.25)`，否则为 0。`radiance = color * intensity * attenuation`。
+- 聚光灯：衰减与点光源相同。另外 `c = dot(-L, spot_dir)`、`t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`cone <= 0` 时贡献为 0。`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * attenuation * cone * shadow`。`inner`、`outer` 为余弦值。
+- 环境光：`hemi = mix(ambient_ground, ambient_sky, 0.5 + 0.5 * N.y) * ambient_intensity`。
+  - `F_amb = F0 + (max(vec3(1 - rough), F0) - F0) * (1 - max(N·V, 0))^5`。
+  - `ambient_diff = (1 - F_amb) * (1 - metallic) * baseColor * hemi`。
+  - `ambient_spec = F_amb * hemi * (1 - rough * 0.7)`。
+  - 半球灯光每盏按 `hemi_i = mix(ground, sky, 0.5 + 0.5 * N.y) * intensity` 计算同样的 `ambient_diff + ambient_spec`，累加到环境光上。
+- 合计 `linear = direct_sum + ambient + emissive_term`。`emissive_term` 由材质类型决定。
+
+M10a 起材质规格为 64 字（`MAT_SPEC_WORDS`），追加 clearcoat GGX 瓣、sheen（Charlie 微表面分布 + Neubert 可见性）、各向异性 GGX、薄膜 iridescence（波长 650/550/450 nm 的 Airy 双界面干涉）、介质 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`，默认 ior 1.5 / specularIntensity 1.0）（GLSL↔MSL 1:1）。
+
+### 阴影的计算
+
+`eval_shadow(slot, world_pos, N)`：
+
+- `slot < 0`、`slot >= shadow_count`、或超出槽位上限（4）时 `shadow = 1`。
+- 使用阴影段槽位 `slot` 的矩阵 `svp` 与 `texel = (texel_x, texel_y, normal_bias, depth_bias)`。默认 texel 1/2048、normal_bias 0.02 m、depth_bias 0.0015（以深度 [0,1] 为基准）。
+- 计算 `sp = svp * vec4(world_pos + N * normal_bias, 1)`。WebGL2 取 `uvz = sp.xyz / sp.w * 0.5 + 0.5`，Metal 取 `uv = sp.xy / sp.w * 0.5 + 0.5`、`z = sp.z / sp.w`。
+- `uv` 在 [0,1] 外、或 `z` 在 [0,1] 外时 `shadow = 1`。
+- 单面按 `(texel_x, texel_y)` 间隔比较 3×3 邻域，`stored_depth + depth_bias < z` 为阴影（0），否则为受光（1），取 9 采样的平均作为 `shadow`。
+- 阴影矩阵与槽位的对应由灯光的 `shadow_slot` 持有。渲染器只读槽位矩阵，不关心灯光类型。
+
+## 阴影类型（M9）
+
+阴影记录 128 字、`MAX_SHADOWS` 4。可投射阴影的是定向光、点光源、聚光灯，按发布顺序最多 4 盏。半球灯光不投射阴影。
+
+| 类型 | 内容 |
+| --- | --- |
+| 0 | 单面（定向 / 聚光、2048² 深度） |
+| 1 | 点光源立方体（6 面 1024² 的 2D-array 图集、主轴面选择） |
+| 2 | CSM（贴合相机视锥的 4 级联，边界 10% 混合） |
+| 3 | VSM（RG16F 矩 z/z² + 9 采样分离式高斯模糊 + 带漏光抑制的 Chebyshev 方差钳制） |
+
+- 宿主按面绑定 2D-array 的深度/颜色（WebGL2 `framebufferTextureLayer`、Metal 附件切片、GL `glFramebufferTextureLayer`）。GLSL/MSL 的阴影采样 1:1（MSL 有 y 翻转）。
+- 灯光规格字 16 为 CSM 标志（`cascades` ≥ 4），字 17 为 VSM 标志（阴影值 2）。`.bscene` 会往返保存 `cascades` / `vsm`。
+- 单面的阴影矩阵由不依赖相机的固定注视点与范围决定（定向光：焦点 (0, 0.5, 0)、±18 / 1..70 正交。聚光灯：由锥与范围构成的透视）。CSM 因贴合相机视锥，相机移动时需重画。
+- 一致性：`parity_m9point` / `parity_m9csm` / `parity_m9vsm`（另有 `gl` 版）在严格阈值内（Web↔Metal MAE 0.000、VSM 0.006）。
+
+## 材质类型
+
+按类型规定 `emissive_term` 与着色前对 `baseColor` 的加工。`time` 取帧头部的值。
+
+- **kind 0（PBR）**：`emissive_term = emissive * emissiveStrength`。`baseColor` 原样使用。
+- **kind 1（网格）**：`cell = params[0]`、`lineIntensity = params[1]`、`majorStrength = params[2]`、`fadeDistance = params[3]`。`p = world_pos.xz / cell`、`p4 = p * 0.25`。`g = abs(fract(p - 0.5) - 0.5) / fwidth(p)`、`minor = 1 - clamp(min(g.x, g.y), 0, 1)`。`g4 = abs(fract(p4 - 0.5) - 0.5) / fwidth(p4)`、`major = 1 - clamp(min(g4.x, g4.y), 0, 1)`。`fade = clamp(1 - length(world_pos.xz - camera_pos.xz) / fadeDistance, 0, 1)`。`line = max(minor * 0.45, major * majorStrength) * fade * lineIntensity`。`baseColor = mix(baseColor, emissive, clamp(line, 0, 1) * 0.25)`。`emissive_term = emissive * line`。
+- **kind 2（等离子）**：`speed = params[0]`、`scale = params[1]`、`rimPower = params[2]`、`pulseDepth = params[3]`。`q = world_pos * scale + vec3(0, time * speed, 0)`。`n1 = 0.5 + 0.5 * sin(q.x * 1.7 + 1.3 * sin(q.z * 2.3 + q.y * 1.1))`。`n2 = 0.5 + 0.5 * sin(q.z * 2.9 - q.y * 1.9 + 1.7 * sin(q.x * 1.3))`。`bands = pow(clamp(n1 * n2 * 1.6, 0, 1), 1.5)`。`pulse = 1 - pulseDepth * (0.5 + 0.5 * sin(time * speed * 2.0))`。`rim = pow(clamp(1 - max(dot(N, V), 0), 0, 1), rimPower)`。`energy = (0.25 + 0.75 * bands) * pulse`。`hot = mix(baseColor, vec3(1), clamp(rim * 0.8 + bands * 0.35, 0, 1))`。`emissive_term = hot * emissiveStrength * (energy + rim * 1.2)`。
+
+PBR 贴图（M2）：metalRough 贴图以 B=metallic、G=roughness 作为系数相乘。occlusion 贴图取 R 以 `occlusionStrength` 与 1 插值，只乘到环境光（IBL 或半球环境光）上（不乘半球灯光）。normal 贴图仅 kind 0 应用，切线用法线矩阵变换过的 `a_tangent.xyz` 对 N 正交化，用 `a_tangent.w` 决定副切线符号。`normalScale` 乘到 nt.xy。自发光为 `emissiveColor * emissiveStrength`。kind 0 且 MAP_EMISSIVE 时再乘贴图的 rgb。
+
+## IBL、雾、天空盒
+
+- **IBL**：`env_active > 0` 时，漫反射按 N 以 lod 5 采样环境立方体，镜面按反射向量 R 以 lod `rough * 5`，BRDF LUT 以 `(ndv, rough)` 查表，做 GGX split-sum 近似。没有 env 时回退到半球环境光。
+- **雾**：在线性空间、色调映射之前应用。线性为 `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`，exp2 为 `exp(-(density * dist)^2)`，与雾颜色插值。天空对线性雾直接取雾颜色本身，exp2 以 `density * fog_far` 插值。
+- **天空盒**：bg_mode 2 时由相机前方、fov、宽高比生成射线，以 lod 0 采样环境立方体（正交相机的前方固定）。bg_mode 1 为单色（线性），0 为程序化天空。
+- **程序化天空**：以画面坐标 `uv`（上端 0、下端 1）取 `t = clamp(uv.y, 0, 1)`。`grad = mix(vec3(0.020, 0.028, 0.055), vec3(0.004, 0.006, 0.012), t)`。`glow = vec3(0.025, 0.055, 0.075) * pow(clamp(1 - length((uv - vec2(0.5, 0.38)) * vec2(1.6, 1.0)) / 0.7, 0, 1), 2)`。天空的线性颜色为 `grad + glow`。经过与主 pass 相同的色调映射、gamma、抖动。
+- **LightProbe SH9（M11）**：环境光选择的优先级为 `env (IBL) > probe (SH9) > hemi`。探针替换 hemi 环境光并忽略 `ambient_intensity`（系数为绝对值）。27 个系数（`sh[i*3+c]`，基函数顺序 `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`）预先烘焙 A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086（UE4/Frostbite 惯例）。评估出的辐照度按通道 `max(0, e)` 钳制。帧数据包在探针激活时向固定偏移 130880 写 28 字。
+
+## 透射（M10b）
+
+- 帧把实例划分为不透明（transmission 0、无 BLEND）→ 折射（transmission > 0、无 BLEND、原顺序）→ 透明（BLEND、深度排序）。头部字 92 为 `transmissive_count`。
+- 折射着色（GLSL↔MSL 1:1）：以相机为基准的视图空间法线 → 用屏幕空间折射偏移采样场景颜色副本。dispersion（字 50）扩大 RGB 3 采样的按通道偏移，Beer-Lambert 衰减 `exp(-(1-attenuationColor)/attenuationDistance · thickness)`（字 52/53/54..56），以 transmission（字 51）与 PBR 颜色混合。
+- 宿主在 `transmissive_count > 0` 时把场景绘入线性离屏目标，将不透明颜色复制到场景颜色纹理（WebGL2 blit 到 unit 13、Metal blit 到 texture 9 并分割编码器 + StoreAndMultisampleResolve、GL blit 到 unit 13），再采样它绘制折射 pass，随后绘制透明，最后经色调映射呈现（aces + gamma + dither）。
+- `parity_m10trans` / `parity_m10transgl` 在阈值内（Web↔Metal MAE 0.97、Web↔GL 0.001）。
+
+## 色调映射与最终输出
+
+光照显示（view_mode 0）的最终输出：
+
+```
+x = linear
+aces(x) = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+color = pow(aces(x), vec3(1 / 2.2))
+n = fract(52.9829189 * fract(dot(pixel_coord, vec2(0.06711056, 0.00583715))))
+color += (n - 0.5) / 255
+output = color
+```
+
+`pixel_coord` 为片元的像素中心坐标（左下原点，含 +0.5）。GLSL 取 `gl_FragCoord.xy`、MSL 取 `in.position.xy`。
+
+调试显示的最终输出（不经色调映射、gamma、抖动直接写）：
+
+- view_mode 1（基础颜色）：`pow(baseColor.rgb, vec3(1/2.2))`。不做按材质类型对 `baseColor` 的加工。
+- view_mode 2（法线）：`N * 0.5 + 0.5`。
+- view_mode 3（阴影系数）：`vec3(shadow)`。
+- 天空在任何显示模式下都绘制常规天空。
+
+输出颜色与帧缓冲：
+
+- 着色器写入已 gamma 编码的值。帧缓冲为 8 位 UNORM（WebGL2 为 RGBA8、Metal 为 bgra8Unorm），不使用带 sRGB 转换的格式。不透明度恒为 1。
+- 一致性验证与离屏导出不使用 MSAA。交互显示的 WebGL2 用上下文的 `antialias: true`，Metal 用 `sampleCount = 4`（不支持则为 1）。
+
+## 后处理（M3 / M11）
+
+后处理段最多 8（`MAX_POST_STEPS`）。后处理启用时场景以线性输出（`u_linear_out=1`），在合成段应用色调映射 + gamma + 抖动。Metal 的后处理纹理原点在左上，采样时需反转 UV 的 Y。
+
+| op | 内容 |
+| --- | --- |
+| 0 | 色调映射。模式 0 ACES / 1 Reinhard / 2 Linear / 3 None / 4 AgX / 5 Neutral（Khronos PBR Neutral） |
+| 1 | Bloom |
+| 2 | FXAA |
+| 3 | Vignette |
+| 4 | SSAO（屏幕空间环境光遮蔽） |
+| 5 | DOF（景深） |
+
+- **AgX / Neutral（M11）**：AgX 为 inset/outset 矩阵 + log2 编码 + S 形对比近似，Neutral 为起始压缩 / 去饱和峰值重映射。GLSL↔MSL 1:1。`post_add` 接受模式 ≤ 5。`parity_m11agx` / `parity_m11neutral`（另有 `gl` 版）在阈值内（Web↔Metal MAE 0.62/0.64、Web↔GL 0.000）。
+- **SSAO（M11）**：从可采样的深度纹理恢复视图深度（用 `u_p1.z` 对应裁剪模式）、12 采样的黄金角螺旋半球测试 + 范围检查 + 距离衰减，乘到颜色上。后处理的深度附件已纹理化（WebGL2 / GL 从 renderbuffer 变更、Metal 保留 `_sceneDepth` 并绑定到 texture 1）。`parity_m11ssao` / `parity_m11ssaogl` 在阈值内（Web↔Metal MAE 0.94、Web↔GL 2.21）。
+- **DOF（M11）**：支持裁剪模式的视图深度 → 弥散圆 `clamp(|z-focus|·aperture, 0, maxCoC)`、12 采样的泊松圆盘采集模糊（对称核，无方向依赖）。参数 `u_p0=(focus, aperture, maxCoC, 0)`、`u_p1=(near, far, clipzo, 0)`。复用 SSAO 的深度纹理绑定。`parity_m11dof` / `parity_m11dofgl` 在阈值内（Web↔Metal MAE 0.99、Web↔GL 1.17）。
+
+## 实例化、LOD、精灵、粒子（M3）
+
+- 实例化器共享矩阵池（`MAX_BATCH_INSTANCES` 16384），经帧的 batch 段传给宿主。宿主仅在 `instancer_revision` 变化时把矩阵传输到 GPU 缓冲。阴影 pass 同样按实例绘制（1 次 draw）。
+- LOD 由 `build_frame` 按相机距离选择。阴影使用最高级 LOD。
+- 精灵以相机 right/up 公告板化（6 顶点）。点使用 `gl_PointSize` / `[[point_size]]`。线条宽 1px。三者都并入透明 pass、不写深度。
+- 粒子在引擎内做 CPU 模拟（固定步长 + xorshift）。宿主按点绘制（无阴影、混合、不写深度）。
+
+## 渲染目标（M7）
+
+- RT 的格式为颜色 RGBA8 / RGBA16F / RGBA32F、深度 D24S8 / D32F、MSAA 采样数 1/2/4（`bs_rendertarget_add_fmt`）。
+- 三宿主都已实现相机→RT 绘制与 MSAA resolve（WebGL2 blit、Metal 多重采样 resolve、GL blit）。后处理链消费 resolve 后的 RT；后处理未启用时把 RT 呈现到默认目标（RGBA8 blit、浮点经色调映射）。
+- `parity_m7rt` / `parity_m7rtgl`（RGBA16F + MSAA4 + 后处理色调映射、lit）在严格阈值内。
+
+## 三宿主的一致性验证
+
+- WebGL2 与 Metal（以及 OpenGL 3.3）以相同的 `.bscene`、相同分辨率（800×600）、相同时间、无 MSAA、无选择进行绘制。
+- WebGL2 用 `?mode=plain&w=800&h=600&steps=0&view=<mode>` 从保存的场景状态开始绘制，抓取 Canvas 截图。Metal / OpenGL 用 `--offscreen` 与 `--scene` 绘制同一文件。
+- 比较由 `tests/parity.py` 执行，对 4 种显示模式全部计算平均绝对误差与 99 百分位。
+- 允许值：平均绝对误差 4/255 以下、差的 99 百分位 24/255 以下。差较大的像素（超过 24/255）须少于整体的 1%。
+- OpenGL 3.3 作为滤波误差按同一阈值比较。shadow 显示在阴影边界容易出现 1 texel 宽的差（多边形偏移处理方式差异），p99 可能超过阈值。lit / albedo / normal 一致。详情参见[验证](/guides/verification/)。
+
+## 相关页面
+
+- [着色器规格](/guides/shaders/) —— GLSL / MSL 的对应与常数
+- [原生查看器](/guides/native-viewer/) —— 离屏绘制与命令行
+- [验证](/guides/verification/) —— parity.py 的步骤与阈值

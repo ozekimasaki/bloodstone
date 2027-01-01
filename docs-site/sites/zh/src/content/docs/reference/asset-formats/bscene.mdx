@@ -1,0 +1,278 @@
+---
+title: .bscene 场景格式
+description: 场景整体的自包含 JSON。保存 version 12、读取 1-12。相机池、灯光、网格（base64 的 64 字节顶点 + u32 索引）、实体层级、刚体、纹理、环境、动画。
+source: SPEC.md#13.2
+sidebar:
+  order: 4
+---
+
+`.bscene` 是以自包含方式保存与恢复整个场景（相机、灯光、材质、网格、实体、刚体、模拟状态）的 JSON 格式。用 `bs_scene_save` / `bs_scene_load` 输入输出。
+
+## 示例
+
+顶层示例（SPEC §13.2 原文的 v3 示例。v1/v2 也可读取）：
+
+```json
+{
+  "format": "bloodstone.scene",
+  "version": 3,
+  "time": 0.0,
+  "gravity": [0.0, -12.0, 0.0],
+  "restitutionScale": 1.0,
+  "camera": {
+    "target": [0.0, 1.6, 0.0],
+    "yaw": 0.65,
+    "pitch": 0.42,
+    "distance": 13.5,
+    "fovY": 0.785398,
+    "near": 0.1,
+    "far": 120.0,
+    "auto": true
+  },
+  "cameras": [
+    {
+      "kind": "orbit",
+      "layer": 65535,
+      "target": [0.0, 1.6, 0.0],
+      "position": [7.46, 7.11, 9.81],
+      "yaw": 0.65,
+      "pitch": 0.42,
+      "distance": 13.5,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 16.0,
+      "auto": true,
+      "active": true
+    },
+    {
+      "kind": "orthographic",
+      "layer": 1,
+      "target": [0.0, 1.0, 0.0],
+      "position": [10.0, 8.0, 10.0],
+      "yaw": 0.0,
+      "pitch": 0.0,
+      "distance": 0.0,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 12.0,
+      "auto": false,
+      "active": false
+    }
+  ],
+  "pulse": {
+    "enabled": true,
+    "light": 1,
+    "baseIntensity": 5.0,
+    "depth": 0.35,
+    "speed": 2.8
+  },
+  "materials": [
+    {
+      "name": "floor",
+      "kind": "grid",
+      "baseColor": [0.035, 0.040, 0.050, 1.0],
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "emissive": [0.10, 0.42, 0.50],
+      "emissiveStrength": 1.0,
+      "params": [1.5, 1.0, 1.0, 18.0]
+    },
+    {
+      "name": "brass",
+      "kind": "pbr",
+      "baseColor": [0.72, 0.45, 0.12, 1.0],
+      "metallic": 0.95,
+      "roughness": 0.28,
+      "emissive": [0.0, 0.0, 0.0],
+      "emissiveStrength": 0.0,
+      "params": [0.0, 0.0, 0.0, 0.0]
+    }
+  ],
+  "meshes": [
+    { "name": "plane", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "sphere", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "box", "vertices": "<base64>", "indices": "<base64>" }
+  ],
+  "lights": [
+    {
+      "kind": "directional",
+      "direction": [-0.45, 0.80, 0.40],
+      "color": [1.0, 0.94, 0.86],
+      "intensity": 3.2,
+      "range": 0.0,
+      "castsShadow": true,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    },
+    {
+      "kind": "point",
+      "position": [0.0, 2.4, 0.0],
+      "color": [0.40, 0.75, 1.0],
+      "intensity": 5.0,
+      "range": 14.0,
+      "castsShadow": false,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    }
+  ],
+  "entities": [
+    {
+      "name": "Floor",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [25.0, 1.0, 25.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 0,
+      "material": 0,
+      "body": {
+        "kind": "static",
+        "shape": "plane",
+        "radius": 0.0,
+        "halfExtents": [25.0, 0.5, 25.0],
+        "mass": 0.0,
+        "restitution": 0.0,
+        "friction": 0.5,
+        "linearDamping": 0.0,
+        "angularDamping": 0.0,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "Turntable",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 1.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "group": true
+    },
+    {
+      "name": "Cube",
+      "visible": true,
+      "castShadow": true,
+      "position": [1.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": 1,
+      "mesh": 2,
+      "material": 1
+    },
+    {
+      "name": "Sphere 01",
+      "visible": true,
+      "castShadow": true,
+      "position": [0.0, 4.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 1,
+      "material": 1,
+      "body": {
+        "kind": "dynamic",
+        "shape": "sphere",
+        "radius": 0.5,
+        "halfExtents": [0.5, 0.5, 0.5],
+        "mass": 1.2,
+        "restitution": 0.55,
+        "friction": 0.35,
+        "linearDamping": 0.02,
+        "angularDamping": 0.05,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    }
+  ]
+}
+```
+
+## 版本
+
+`format` 为 `"bloodstone.scene"`。`version` 接受 1-12，保存恒为 12。format 不一致返回 `BS_ERR_FORMAT`，版本不在 1-12 内返回 `BS_ERR_VERSION`。
+
+{/* SPEC §13.2 的「version 接受 1-6（以及未记载），保存恒为 6」「1-5 以外的版本返回 BS_ERR_VERSION」是 M5 时点的记述。现行 engine/scene.blood 受理 1-12，保存为 version 12（SCENE_FORMAT_VERSION = 12）。另外现行 scene_read_version 把 version 键未记载判为 BS_ERR_FORMAT（SPEC 的「以及未记载」与现行行为不同）。 */}
+
+| version | 追加内容 | 里程碑 |
+| --- | --- | --- |
+| 1 | 单一 orbit 相机（`camera` 对象） | M1 及更早 |
+| 2 | `cameras` 相机池、4 种灯光、层级、Group、图层、阴影 | M1（Wave 7） |
+| 3 | `textures` 与 `environment` | M2（Wave 8） |
+| 4 | `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` 与实体的 `lod` | M3（Wave 9） |
+| 5 | `clips` / `players` / `skins`、网格的 `skin` / `morphs`、实体的 `morphWeights` | M4（Wave 10） |
+| 6 | 纹理的 `sampler`（wrapS / wrapT / mag / min 编码） | M5（Wave 11） |
+| 7 | RT 的格式 / 深度（`bs_rendertarget_add_fmt` 的往返） | M7（Wave 16） |
+| 8 | CUBICSPLINE 关键帧（13 字/key）的往返 | M8（Wave 18） |
+| 9 | 灯光的 `cascades` / `vsm`（CSM / VSM 标志） | M9（Wave 21） |
+| 10 | 与物理材质基础（64 字规格）的一致性 | M10a（Wave 22） |
+| 11 | 顶层 `lightprobe`（恒写 `{"active":0\|1,"sh":[27]}`。v ≤ 10 无该键、按探针关闭读取） | M11（Wave 27） |
+| 12 | morph-8 hi-weight / hi-tangent 区的往返（形态剪辑的高精度增量） | ABI 17 |
+
+v1 与 v2 的差异仅在相机的写法，两种字段都由同一个解析器读取。
+
+## 网格的二进制
+
+`meshes[].vertices` 是把顶点存储写成 base64 的结果。1 顶点为 **64 字节**（小端序 `f32` 16 个、SPEC §6.6 的布局）：
+
+| 字节 | 内容 |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z（已归一化） |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w 为镜像符号 ±1。由 UV 确定性地生成） |
+| 48..63 | color r, g, b, a（线性。默认 1,1,1,1） |
+
+`meshes[].indices` 是把小端序 **u32** 索引列写成 base64 的结果。
+
+## 纹理与环境
+
+- `textures` 是 `{ id, width, height, srgb, pixels }` 的数组。`pixels` 是把 level 0 的 RGBA8 写成 base64 的结果（`null` 则无像素）。id 升序、不重复。读取时用 `texture_create_slot` 预留、解码像素并重新生成 Mip。超过区容量（16 MiB）返回 `BS_ERR_CAPACITY`。
+- `environment` 是 `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`。`faces` 是把 6 面 × 64×64 的线性 RGBA8 用 base64 串联的结果（`null` 则该立方体不恢复）。读取后套用 `env_set_active` / `env_set_background` / `fog_set`。
+
+## 引用与默认值
+
+- 引用以数组索引进行。`entities[].mesh` 是 `meshes` 的索引，`entities[].material` 是 `materials` 的索引。越界返回 `BS_ERR_RANGE`。
+- 省略时的默认值：`time` 0、`gravity` [0,-9.81,0]、`restitutionScale` 1（钳制到 [0,2]）、`camera` 与 `cameras` 无（默认 1 台 orbit 相机）、`pulse` 无效，`materials`、`meshes`、`lights`、`entities` 为空数组。
+
+## 相机
+
+- v2 的 `cameras` 数组决定相机池。空数组则按 `camera_defaults` 放 1 台 orbit 相机。把 `active` 为真的最后一个设为激活，没有真值则激活首个。要素数超过 `MAX_CAMERAS` 返回 `BS_ERR_CAPACITY`。
+- 要素的字段与默认值：`kind`（`"orbit"` / `"perspective"` / `"orthographic"`，默认 `"perspective"`，其余返回 `BS_ERR_UNSUPPORTED`）、`layer`（默认 `LAYER_ALL`，0 归一化为 `LAYER_ALL`）、`target`（[0,0,1.6]）、`position`（[6,3,6]）、`yaw`（0.65）、`pitch`（0.42）、`distance`（13.5）、`fovY`（0.785398）、`near`（0.1）、`far`（120）、`orthoHeight`（16）、`auto`（false）、`active`（false）。
+- `orbit` 直接设定 `target`、`yaw`、`pitch`、`distance`、`fovY`、`near`、`far`、`auto`（不使用 `position` 与 `orthoHeight`）。`perspective`、`orthographic` 按与 `bs_camera_set_transform` 相同的规则校验（非法值返回 `BS_ERR_RANGE`），设定 `position`、`target`、`fovY`、`near`、`far`、`orthoHeight`。
+- v1 的 `camera` 对象是向后兼容用的，用于设定激活相机的 orbit 字段（`target`、`yaw`、`pitch`、`distance`、`fovY`、`near`、`far`、`auto`），在没有 `cameras` 的文件里它是唯一的相机指定。读取时把 target 钳制到 ±1000、pitch 到 [-1.5,1.5]、distance 到 [0.1,1000]、fovY 到 [0.05,3.0]、near 到 [0.001,100.0]、far 到 [near+0.001, 10000]。
+- 保存同时写出 `camera` 与 `cameras`。`camera` 是激活相机的 orbit 字段（不论类型保存其值），`cameras` 按槽位顺序写出全部使用中的相机。`cameras[].position` 写 `cam_slot_eye` 的值（orbit 为算出的视点位置）。
+
+## 灯光
+
+- `kind` 必填，取 `"directional"`、`"point"`、`"spot"`、`"hemisphere"` 之一。其余返回 `BS_ERR_UNSUPPORTED`。
+- 省略时的默认值：`color` [1,1,1]、`intensity` 1.0、`range` 10.0（point / spot）、`castsShadow` false、`layer` 0（`LAYER_ALL`）、`direction` [0,1,0]、`position` [0,0,0]、`spotDirection` [0,-1,0]、`groundColor` [0.25,0.25,0.25]、`innerCos` 0.5、`outerCos` 0.7。
+- 数值用与 `bs_light_add` 相同的 `light_prepare` 归一化与钳制（point / spot 的 `range <= 0` 返回 `BS_ERR_RANGE` 等）。超过各类型合计上限（定向 4 / 点光源 8 / 聚光 8 / 半球 2）返回 `BS_ERR_CAPACITY`。
+
+## 实体
+
+- 省略时的默认值：`name` 为 `Entity N`（N 为保存顺序从 1 起）、`visible` true、`castShadow` true、`position` [0,0,0]、`rotation` [0,0,0,1]（归一化后保存）、`scale` [1,1,1]、`layer` 1、`parent` -1。
+- `group` 为真，或 `mesh` 与 `material` 皆无时为 Group 实体（无网格，`castShadow` 强制为假）。只有 `mesh` 与 `material` 之一时返回 `BS_ERR_FORMAT`。
+- `parent` 是保存顺序的索引（-1 为根）。因为是在创建完全部实体之后再设置父节点，所以前向引用也能读取。自身、循环、超过 64 层的链返回 `BS_ERR_STATE`，越界返回 `BS_ERR_RANGE`。有父节点的实体带 `body` 时返回 `BS_ERR_STATE`。
+- `body` 拥有与 16 字刚体规格相同的字段（`kind`、`shape`、`radius`、`halfExtents`、`mass`、`restitution`、`friction`、`linearDamping`、`angularDamping`、`angularVelocity`）。
+
+## 保存与读取规则
+
+- 非激活的实体与刚体不保存。灯光也剔除非激活后紧凑化，`pulse.light` 换算为保存后灯光数组的索引（无对象时为 -1）。网格与材质不论是否使用都全量保存。
+- `bs_scene_load` 读取后置为暂停状态，`accumulator` 归 0。显示模式回到 0。时刻 `time` 恢复保存值。脉冲启用且有目标灯光时，该灯光的强度从读取的时刻与 `baseIntensity`、`depth`、`speed` 重新计算。
+- 保存为加入最小空白的单行 JSON，末尾不加换行。键的顺序是 `format`、`version`、`time`、`gravity`、`restitutionScale`、`camera`、`cameras`、`pulse`、`materials`、`meshes`、`lights`、`entities`。实体的 `parent` 换算为保存后的顺序索引。
+- 保存缓冲区与读取输入的上限为 8388608 字节（`MAX_SCENE_BYTES`）。读取输入超过上限，以及保存缓冲区达到上限以上时返回 `BS_ERR_CAPACITY`。
+- 读取为两趟校验，失败时保留原场景（参见[错误处理与边界](/reference/error-handling/)）。
+
+## 相关页面
+
+- [资产格式概览](/reference/asset-formats/) —— JSON 基础
+- [.bmat 材质格式](/reference/asset-formats/bmat/)
+- [固定容量与 World](/concepts/world-and-capacities/) —— 容量与修订号

@@ -1,0 +1,68 @@
+---
+title: 纹理与环境
+description: 纹理的创建、上传、Mip、采样器，环境立方体与背景、雾、BRDF LUT，LightProbe SH9。
+source: SPEC.md#6.4.10 / SPEC.md#6.4.11
+sidebar:
+  order: 8
+---
+
+汇总 2D 纹理（材质贴图）与环境立方体、背景、雾、BRDF LUT、LightProbe。
+
+## 纹理
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_texture_revision(w: World) -> u32` | 修订号 | 纹理的注册、上传、删除时递增。用于宿主的 GPU 同步与阴影缓存键。 |
+| `bs_texture_count(w: World) -> u32` | 件数 | 使用中槽位数。 |
+| `bs_texture_create(mut w: World, width: u32, height: u32, srgb: u32) -> i32` | id | 在空槽（1-63）预留全部 Mip 级。容量不足返回 `BS_ERR_CAPACITY`，尺寸非法返回 `BS_ERR_RANGE`。 |
+| `bs_texture_upload(mut w: World, idx: i32, level: u32, pixels: [u8]) -> i32` | 0 | 写入 level 0 会重新生成全部 Mip。level > 0 只更新该级。 |
+| `bs_texture_remove(mut w: World, idx: i32) -> i32` | 0 | 释放槽位。 |
+| `bs_texture_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 字：used, width, height, mips, srgb, arena offset, base bytes, total bytes。 |
+| `bs_texture_read(w: World, idx: i32, level: u32, mut out: [u8]) -> i32` | 0 | 写出指定 Mip 级的 RGBA8。 |
+
+- Mip 由 engine 确定性地生成（盒式滤波。sRGB 贴图先在线性空间平均再转回 sRGB）。宿主不在 GPU 侧生成 Mip，而是上传全部层级。
+- sRGB 贴图（albedo / emissive）在 GPU 上用 `SRGB8_ALPHA8`（Metal 为 `RGBA8Unorm_sRGB`），数据贴图（metalRough / normal / occlusion）与环境立方体、BRDF LUT 以 `RGBA8` 线性上传。
+
+采样器（SPEC §6.4.19，glTF `samplers` 的映射目标）：
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror、mag 0=nearest 1=linear、min 0..5（nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear）。 |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 字（wrap_s, wrap_t, mag, min）。 |
+
+## 环境、雾与 BRDF
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_env_revision(w: World) -> u32` | 修订号 | 环境立方体、激活槽、背景、雾变更时递增。 |
+| `bs_env_set_cube(mut w: World, slot: u32, faces: [u8], srgb: u32) -> i32` | 0 | 设置 6 面（按 +X,-X,+Y,-Y,+Z,-Z 顺序、各 64×64 RGBA8），并生成预滤波 Mip 1..6。 |
+| `bs_env_set_equirect(mut w: World, slot: u32, width: u32, height: u32, pixels: [u8], srgb: u32) -> i32` | 0 | 把等距柱状全景图转换为立方体 6 面后设置。 |
+| `bs_env_clear(mut w: World, slot: u32) -> i32` | 0 | 释放槽位。若为激活槽则一并解除。 |
+| `bs_env_set_active(mut w: World, idx: i32) -> i32` | 0 | -1（无）到 1。只能指定已使用的槽位。 |
+| `bs_env_set_background(mut w: World, mode: u32, r: f32, g: f32, b: f32) -> i32` | 0 | 0 程序化天空、1 单色（线性）、2 环境立方体。 |
+| `bs_env_info(w: World, slot: u32, mut out: [f32]) -> i32` | 0 | 8 字：used, size, levels, active, bg_mode, bg r, g, b。 |
+| `bs_env_read(w: World, slot: u32, face: u32, level: u32, mut out: [u8]) -> i32` | 0 | 写出指定面、指定 Mip 的 RGBA8（线性）。 |
+| `bs_brdf_lut(mut w: World, mut out: [u8]) -> i32` | 0 | 确定性地生成并写出 64×64 RGBA8 的 GGX 分裂和 LUT（R=scale, G=bias）。 |
+| `bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32` | 0 | 0 无、1 线性、2 exp2。颜色为线性，density [0,64]、near/far [0,100000]。 |
+
+环境槽位为 2（`ENV_SLOTS`）、立方体尺寸 64×64（`ENV_SIZE`）、Mip 7 级（`ENV_LEVELS`，基准 + 预滤波 1..6）。
+
+## LightProbe（M11）
+
+SH9（球谐 9 系数 × RGB = 27 字）的环境光探针。用 `bs_lightprobe_set` 启用后，会输出到帧数据包的 LightProbe 段（offset 130880、28 字 = active 标志 1.0 + SH9 27 字）。
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_lightprobe_set(mut w: World, sh: [f32]) -> i32` | 0 | 设置 SH9 系数 27 字并启用探针。不足 27 字返回 `BS_ERR_BUFFER_TOO_SMALL`，非有限值返回 `BS_ERR_RANGE`。 |
+| `bs_lightprobe_read(w: World, mut out: [f32]) -> i32` | 0 | 写出 SH9 系数 27 字。不足 27 字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_lightprobe_clear(mut w: World) -> i32` | 0 | 系数归零并禁用探针。 |
+| `bs_lightprobe_active(w: World) -> u32` | 0/1 | 探针启用时为 1。 |
+
+{/* LightProbe API 未列入 SPEC.ja §6.4.11 的表（M11，ABI 14 追加。engine/env.blood、api.blood）。向帧的输出见 engine/frame.blood（仅探针激活时在字 120/121 写入 offset 130880、count 28）。 */}
+
+## 相关页面
+
+- [glTF 2.0 导入](/reference/asset-formats/gltf/) —— KTX2 / Basis 转码与采样器
+- [网格与材质](/reference/abi/mesh-and-material/) —— 贴图的纹理 id
+- [帧数据包](/reference/abi/frame-packet/) —— 环境、雾、LightProbe 的头部字
+- [渲染](/guides/rendering/) —— IBL 与天空的绘制

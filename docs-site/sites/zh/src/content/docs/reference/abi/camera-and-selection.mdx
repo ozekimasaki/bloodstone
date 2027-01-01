@@ -1,0 +1,104 @@
+---
+title: 相机与选择
+description: 相机池（环绕、透视、正交）、环绕操作、camera_read / camera_info 的字布局、bs_raycast / bs_pick 的规格。
+source: SPEC.md#6.4.3
+sidebar:
+  order: 3
+---
+
+相机以槽位 `0..MAX_CAMERAS-1` 的池管理。类型为 0 环绕（orbit）、1 透视（perspective）、2 正交（orthographic）。始终存在 1 个激活槽位，`bs_world_init`、`bs_scene_clear`、`bs_scene_default`、`bs_demo_build` 会在槽位 0 创建环绕相机并置为激活。
+
+## 函数一览
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32` | 0 | 旋转激活的环绕相机。拖拽移动量（像素）钳制到 [-100000, 100000]，`yaw -= dx * 0.005`、`pitch = clamp(pitch - dy * 0.005, -0.10, 1.45)`。NaN 返回 `BS_ERR_RANGE`。 |
+| `bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32` | 0 | 把注视点沿相机的右、上方向移动。`target += (-right*dx + up*dy) * distance * 0.0015`。`target` 钳制为 x,z [-15, 15]、y [-2, 12]。NaN 返回 `BS_ERR_RANGE`。 |
+| `bs_camera_zoom(mut w: World, delta: f32) -> i32` | 0 | `delta` 为滚轮量。`distance *= exp(clamp(delta, -500, 500) * 0.0012)` 钳制到 [3.0, 40.0]。NaN 返回 `BS_ERR_RANGE`。 |
+| `bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32` | 0 | 自动环绕启用且 `input_hold == 0` 时 `yaw += 0.12 * clamp(dt, -1, 1)`。NaN 返回 `BS_ERR_RANGE`。 |
+| `bs_camera_reset(mut w: World) -> i32` | 0 | 把激活相机恢复到默认值。环绕则为 target (0, 1.6, 0)、yaw 0.65、pitch 0.42、distance 13.5、fov 0.785398、near 0.1、far 120。透视、正交则把 fov/near/far/ortho_h 恢复到 fov 0.785398、near 0.1、far 120、ortho_h 16。自动环绕标志保持不变。 |
+| `bs_camera_set_auto(mut w: World, enabled: u32) -> i32` | 0 | 设置激活环绕相机的自动环绕（非 0 一律为 1）。 |
+| `bs_camera_read(w: World, mut out: [f32]) -> i32` | 0 | 以 12 字返回激活相机的状态（下表）。`out` 不足 12 字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_camera_add(mut w: World, kind: u32, layers: u32) -> i32` | 槽位号 | 添加相机并返回槽位号。`kind > 2` 返回 `BS_ERR_RANGE`。使用最小的空闲槽位，无空位返回 `BS_ERR_CAPACITY`。`layers` 做 `& 0xFFFF`，为 0 则取 `LAYER_ALL`。非环绕相机以默认环绕视点初始化平移、旋转与裁剪面，正交相机把 `ortho_h` 设为 16。不改变激活槽位。 |
+| `bs_camera_remove(mut w: World, idx: i32) -> i32` | 0 | 删除槽位。越界、未使用返回 `BS_ERR_RANGE`，仅剩 1 台时返回 `BS_ERR_STATE`。删除的是激活槽位时，编号最小的使用中槽位变为激活。 |
+| `bs_camera_set_active(mut w: World, idx: i32) -> i32` | 0 | 切换激活槽位。越界、未使用返回 `BS_ERR_RANGE`。 |
+| `bs_camera_active(w: World) -> u32` | 槽位号 | 激活的槽位号。 |
+| `bs_camera_count(w: World) -> u32` | 0-8 | 使用中的相机数。 |
+| `bs_camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32` | 0 | 设置图层掩码。`layers` 做 `& 0xFFFF`，为 0 则取 `LAYER_ALL`。越界、未使用返回 `BS_ERR_RANGE`。 |
+| `bs_camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32` | 0 | 设置透视、正交相机的视点、注视点、视场角、裁剪面、正交高度。环绕相机返回 `BS_ERR_STATE`。越界、未使用返回 `BS_ERR_RANGE`。NaN 返回 `BS_ERR_RANGE`。要求 `near > 0`、`far > near`、`0.01 < fov < 3.14159`、`ortho_h > 0.001`。位置与注视点各分量钳制到 ±1000000。 |
+| `bs_camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32` | 0 | 设置正交相机的高度与裁剪面。非正交返回 `BS_ERR_STATE`。越界、未使用返回 `BS_ERR_RANGE`。NaN 返回 `BS_ERR_RANGE`。要求 `height > 0.001`、`near > 0`、`far > near`。 |
+| `bs_camera_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 以 20 字返回槽位 `idx` 的信息（下表）。`out` 不足 20 字返回 `BS_ERR_BUFFER_TOO_SMALL`。越界、未使用返回 `BS_ERR_RANGE`。 |
+| `bs_raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32` | 命中数 | 按由近到远返回世界空间射线与可见网格三角形的交点（见下）。 |
+| `bs_pick(mut w: World, ndc_x: f32, ndc_y: f32) -> i32` | 实体号或 -1 | 用激活相机的射线执行最多 1 件的 `bs_raycast`，返回第一个实体号（见下）。 |
+
+## bs_camera_read 的输出
+
+| 字 | 内容 |
+| --- | --- |
+| 0..2 | target x, y, z |
+| 3 | yaw |
+| 4 | pitch |
+| 5 | distance |
+| 6 | fovY |
+| 7 | near |
+| 8 | far |
+| 9 | auto（0/1） |
+| 10 | 类型（0 环绕、1 透视、2 正交） |
+| 11 | 激活的槽位号 |
+
+## bs_camera_info 的输出
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | 类型（0 环绕、1 透视、2 正交） |
+| 1 | 使用中标志（1） |
+| 2 | 激活为 1，否则为 0 |
+| 3 | 图层掩码 |
+| 4..6 | 视点（环绕由注视点、角度、距离计算） |
+| 7..9 | 注视点 |
+| 10 | fovY |
+| 11 | near |
+| 12 | far |
+| 13 | 正交高度 `ortho_h` |
+| 14..16 | 前方向量（单位向量，退化时为 (0, 0, -1)） |
+| 17 | 自动环绕标志（0/1） |
+| 18..19 | 保留。0 |
+
+## 环绕相机的约束
+
+环绕操作（`bs_camera_orbit`、`bs_camera_pan`、`bs_camera_zoom`、`bs_camera_tick`、`bs_camera_set_auto`）在激活相机不是环绕（类型 0）时返回 `BS_ERR_STATE`。
+
+环绕相机的约束：`pitch` 为 [-0.10, 1.45]、`distance` 为 [3.0, 40.0]、`target` 的 x,z 为 [-15, 15]、y 为 [-2, 12]、`fovY` 为 0.785398、`near` 0.1、`far` 120.0。环绕相机的视点为 `target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。环绕的前方向量为 `normalize(target - eye)`。透视、正交相机经 `bs_camera_set_transform` 分别持有位置与注视点，前方向量为 `normalize(target - position)`。
+
+## bs_raycast 的规格
+
+- 输入的 NaN 返回 `BS_ERR_RANGE`。把 `(dx, dy, dz)` 归一化，长度平方小于 `1e-12` 时返回 `BS_ERR_RANGE`。
+- `out` 长度不足 2 字返回 `BS_ERR_BUFFER_TOO_SMALL`。最大件数为 `min(max_hits, out.len()/2, 16)`，为 0 时取 1。
+- `mask` 做 `& 0xFFFF`。为 0 时取 `LAYER_ALL`。
+- 对象为激活、可见且持有网格的实体中满足 `(entity_layer & mask) != 0` 者。Group 不在对象内。
+- 求交采用 Möller–Trumbore 法。三角形在网格局部空间判定，射线用实体局部变换的逆变换（祖先最多 64 级）。任一缩放分量绝对值小于 `1e-9` 的实体跳过。`|det| > 1e-12`、`0 <= u <= 1`、`v >= 0`、`u + v <= 1`、`t > 1e-6` 判为相交。`t` 为世界空间距离。
+- `max_dist > 0` 时排除 `t > max_dist`（0 以下不限）。
+- 结果按 `t` 升序，同值按实体编号升序。`out[2i]` 写实体号、`out[2i+1]` 写 `t`。
+
+## bs_pick 的规格
+
+- `ndc_x`、`ndc_y` 为 NaN 时返回 `BS_ERR_RANGE`。数值钳制到 [-1000, 1000]。
+- 由激活相机与 `bs_set_viewport` 设置的视口（默认 800×600）生成射线。宽高比为 `width / height`。
+  - 环绕、透视：原点为视点，方向为 `normalize(forward + right * ndc_x * aspect * tan(fov/2) + up * ndc_y * tan(fov/2))`。
+  - 正交：原点为 `eye + right * ndc_x * half_w + up * ndc_y * half_h`，方向为 `forward`。`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。
+- 射线检测参数为 `max_dist = 0`、`mask = 激活相机的图层掩码`、`max_hits = 1`。
+- 有命中则返回实体号，无命中返回 -1。除 NaN 外不会返回错误。
+
+## 相机修订号
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_camera_revision(w: World) -> u32` | 修订号 | 相机操作（orbit / pan / zoom / tick 等）时递增的编号。ABI 7 时从 `scene_revision` 分离。 |
+
+{/* bs_camera_revision 未收录于 SPEC §6.4.3 的表（见 engine/api.blood、camera.blood，ABI 7 时分离）。阴影缓存以核心计算的哈希判定（帧头部字 87..90，不含相机），因此仅移动相机不会重新执行阴影 pass。 */}
+
+## 相关页面
+
+- [相机](/concepts/camera/) —— 矩阵与视点概念
+- [帧数据包](/reference/abi/frame-packet/) —— view_proj 与相机→RT 绑定
+- [渲染目标与后处理](/reference/abi/instancing-sprites-particles-post/) —— bs_camera_set_target

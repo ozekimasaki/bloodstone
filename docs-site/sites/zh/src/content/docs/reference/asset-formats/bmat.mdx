@@ -1,0 +1,96 @@
+---
+title: .bmat 材质格式
+description: 材质定义 JSON。版本 1-4（保存为 4）、按 kind 的 params、64 字材质规格与物理特性（clearcoat / sheen / iridescence / anisotropy / transmission）。
+source: SPEC.md#13.1
+sidebar:
+  order: 3
+---
+
+`.bmat` 是定义 1 个材质的 JSON 文件。用 `bs_material_import` / `bs_material_export` 输入输出，编辑器的材质编辑操作的也是同一组字段。
+
+## 示例
+
+SPEC §13.1 的示例（v2 的键集）：
+
+```json
+{
+  "format": "bloodstone.material",
+  "version": 2,
+  "name": "brass",
+  "kind": "pbr",
+  "baseColor": [0.72, 0.45, 0.12, 1.0],
+  "metallic": 0.95,
+  "roughness": 0.28,
+  "emissive": [0.0, 0.0, 0.0],
+  "emissiveStrength": 0.0,
+  "params": [0.0, 0.0, 0.0, 0.0],
+  "maps": { "albedo": 0, "metalRough": 0, "normal": 0, "occlusion": 0, "emissive": 0 },
+  "alphaMode": "OPAQUE",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "vertexColors": false,
+  "normalScale": 1.0,
+  "occlusionStrength": 1.0,
+  "uvTransform": [0.0, 0.0, 1.0, 1.0]
+}
+```
+
+{/* 上例是 SPEC §13.1 原文（v2 示例）。现行保存为 version 4，会追加写出 v3 的 uvRotationMatrix 与 v4 的 physical 数组（engine/material.blood）。 */}
+
+## 规则
+
+- `format` 不是 `"bloodstone.material"` 时返回 `BS_ERR_FORMAT`。`version` 接受 1-4，保存恒为 4。
+- 必填：`name`、`kind`。省略时的默认值：`baseColor` [1,1,1,1]、`metallic` 0、`roughness` 0.5、`emissive` [0,0,0]、`emissiveStrength` 0、`params` [0,0,0,0]、`maps` 全 0、`alphaMode` "OPAQUE"、`alphaCutoff` 0.5、`doubleSided` true、`vertexColors` false、`normalScale` 1、`occlusionStrength` 1、`uvTransform` [0,0,1,1]。
+- `kind` 取 `"pbr"`、`"grid"`、`"plasma"`、`"basic"` 之一。其余返回 `BS_ERR_UNSUPPORTED`。
+- `alphaMode` 为 `"OPAQUE"` / `"MASK"` / `"BLEND"`。`maps` 的值是纹理 id（0 = 无）。读取 v1 时以这些默认值补齐。
+- `baseColor` 为 4 元素、`emissive` 为 3 元素、`params` 为 4 元素。长度不符返回 `BS_ERR_FORMAT`。
+- 未知的键忽略。嵌套深度最大 8。
+- 导出时恒输出上述全部键，数值以能在 f32 往返的精度写出。
+
+{/* SPEC §13.1 的「version 接受 1 和 2，保存恒为 2」是 M2 时点的记述。现行 engine/material.blood 受理 1-4，保存为 version 4（MATERIAL_FORMAT_VERSION = 4）。 */}
+
+## 各 kind 的 params
+
+| kind | params[0] | params[1] | params[2] | params[3] |
+| --- | --- | --- | --- | --- |
+| pbr | 未使用 | 未使用 | 未使用 | 未使用 |
+| grid | 单元尺寸 (m) | 线条强度 | 主线强度 | 衰减距离 (m) |
+| plasma | 速度 | 空间尺度 | 边缘指数 | 脉冲深度 |
+| basic | 未使用 | 未使用 | 未使用 | 未使用 |
+
+## 版本历史
+
+| version | 追加内容 | 里程碑 |
+| --- | --- | --- |
+| 1 | 基础字段（name / kind / baseColor / metallic / roughness / emissive / emissiveStrength / params） | M1 及更早 |
+| 2 | `maps` / `alphaMode` / `alphaCutoff` / `doubleSided` / `vertexColors` / `normalScale` / `occlusionStrength` / `uvTransform` | M2（Wave 8） |
+| 3 | 可选的 `uvRotationMatrix`（核心算好的 UV 旋转矩阵 R00,R01,R10,R11，规格字 28..31，默认单位矩阵） | M8（Wave 17） |
+| 4 | `physical` 数组（规格字 32..56 的 25 个元素） | M10a（Wave 22） |
+
+## 64 字材质规格
+
+材质规格为 `MAT_SPEC_WORDS` = 64 字（`f32`）。字 0..31 是 M2 的 32 字规格（flags / maps / alpha / normalScale / occlusionStrength / uvTransform / UV 旋转矩阵），字 32..63 是物理特性。`mat_prepare` 受理 32-64 字，省略时补齐默认值（ior 1.5、specularIntensity 1.0、specularColor 1,1,1）。
+
+字 32..56 的分配（`engine/material.blood`、SPEC §19 Wave 22/23）：
+
+| 字 | 内容 | 字 | 内容 |
+| --- | --- | --- | --- |
+| 32 | clearcoat | 45 | ior |
+| 33 | clearcoatRoughness | 46 | specularIntensity |
+| 34 | sheen | 47..49 | specularColor r, g, b |
+| 35 | sheenRoughness | 50 | dispersion |
+| 36..38 | sheenColor r, g, b | 51 | transmission |
+| 39 | iridescence | 52 | thickness |
+| 40 | iridescenceIOR | 53 | attenuationDistance |
+| 41 | iridescenceThicknessMin | 54..56 | attenuationColor r, g, b |
+| 42 | iridescenceThicknessMax | 57..63 | 保留 |
+| 43 | anisotropy | | |
+| 44 | anisotropyRotation | | |
+
+glTF 导入把 `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` 映射到字 32..56。无扩展的材质也带有物理默认值，因此保持正确的电介质 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`）。
+
+## 相关页面
+
+- [资产格式概览](/reference/asset-formats/) —— JSON 基础
+- [.bscene 场景格式](/reference/asset-formats/bscene/) —— 场景内的材质数组
+- [渲染](/guides/rendering/) —— 物理材质的着色

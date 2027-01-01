@@ -1,0 +1,259 @@
+---
+title: 帧数据包
+description: bs_build_frame 写出的 FRAME 6 数据包。头部 128 字、段表、灯光 24 / 材质 64 / 实例 32 / 阴影 128 字，batch、extras、drawcmd，顶点 64 字节布局。
+source: SPEC.md#6.4.9 / SPEC.md#6.5 / SPEC.md#6.6
+sidebar:
+  order: 7
+---
+
+字（word）一律为 32 位 `f32`。整数也按可精确表示的值存放。现行数据包版本为 **6**（`FRAME_VERSION`）。各段置于固定偏移。最大字数为 `FRAME_MAX_WORDS` = **409600**。
+
+{/* SPEC.ja §6.5 的 version 5、材质 32 字、实例偏移 9088、阴影 24 字、第 41856 字、2 槽是 M9 以前的描述。现行为 FRAME_VERSION = 6、FRAME_MATERIAL_WORDS = 64、FRAME_INSTANCE_OFFSET = 17280、FRAME_SHADOW_OFFSET = 50048、128 字、4 槽（engine/world.blood、frame.blood）。下列表格以现行引擎为准。 */}
+
+## 帧生成
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_frame_max_words() -> u32` | 409600 | 帧数据包的最大字数（以 `f32` 为单位，`FRAME_MAX_WORDS`）。 |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 写入的字数 | 写出 6.5 的数据包。`width`、`height` 为 0 时返回 `BS_ERR_RANGE`。`out` 不足 409600 字返回 `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` 在 WebGL2 为 0、Metal 与 OpenGL 3.3 宿主为 1。返回值为 `17280 + 32 * instance_count`。 |
+
+## 段布局
+
+| 段 | 起始字 | 每条字数 | 最大条数 |
+| --- | --- | --- | --- |
+| 头部 | 0 | 128 | 1 |
+| 灯光 | 128（`FRAME_LIGHT_OFFSET`） | 24 | 32 |
+| 材质 | 896（`FRAME_MATERIAL_OFFSET`） | 64 | 256 |
+| 实例 | 17280（`FRAME_INSTANCE_OFFSET`） | 32 | 1024 |
+| 阴影 | 50048（`FRAME_SHADOW_OFFSET`） | 128 | 4 |
+| batch 描述符 | 50560（`FRAME_BATCH_OFFSET`） | 5 | 64 |
+| per-instance extras | 50896（`FRAME_IEXTRA_OFFSET`） | 1 | 16384 |
+| 精灵 | 67280（`FRAME_SPRITE_OFFSET`） | 10 | 1024 |
+| 点 | 77520（`FRAME_POINT_OFFSET`） | 5 | 4096 |
+| 线 | 98000（`FRAME_LINE_OFFSET`） | 4 | 8192 |
+| batch 矩阵 | 131072（`FRAME_BATCH_MATRIX_OFFSET`、尾部） | 16 | 16384 |
+| 渲染目标 | 130768（`FRAME_RT_OFFSET`） | 8 | 4 |
+| 后处理 | 130800（`FRAME_POST_OFFSET`） | 8 | 8 |
+| 相机→RT | 130864（`FRAME_CAMTARGET_OFFSET`） | 2 | 8 |
+| LightProbe SH9 | 130880（`FRAME_PROBE_OFFSET`） | 28 | 1 |
+| 间接绘制命令 | 393216（`FRAME_DRAWCMD_OFFSET`） | 8 | 64 |
+
+- 每次写入都先以 0 初始化头部 128 字（0..127），再只写下列各字。段内未使用槽位的字不写。
+- 宿主用段表（96..127）的 offset 与 count 读取各段。件数为 0 的段视作不存在。
+
+## 头部（字 0..127）
+
+| 字 | 内容 |
+| --- | --- |
+| 0 | 数据包版本（6） |
+| 1 | instance_count（不透明+透射+半透明合计） |
+| 2 | light_count（按相机图层过滤后的发布数） |
+| 3 | shadow_count（0-4） |
+| 4 | width |
+| 5 | height |
+| 6 | time（着色器动画时刻） |
+| 7 | view_mode（0-3） |
+| 8..10 | camera_pos xyz（激活相机的视点） |
+| 11..13 | ambient_sky r, g, b |
+| 14..16 | ambient_ground r, g, b |
+| 17 | ambient_intensity |
+| 18..20 | fog_color r, g, b（线性） |
+| 21 | fog_density |
+| 22 | fog_near |
+| 23 | fog_far |
+| 24 | 保留。0 |
+| 25 | bg_mode（0 程序化、1 单色、2 环境立方体） |
+| 26..28 | bg_color r, g, b（线性） |
+| 29..31 | 保留。0 |
+| 32..47 | view_proj（16 字、列主序。激活相机的视图投影矩阵） |
+| 48..79 | 保留。0 |
+| 80 | opaque_count（不透明实例数） |
+| 81 | transparent_count（半透明实例数） |
+| 82 | shadow_count（镜像） |
+| 83 | exposure（1） |
+| 84 | env_map：激活环境槽 + 1（0 = 无） |
+| 85 | fog_mode（0-2） |
+| 86 | bg_mode（镜像） |
+| 87..90 | 阴影缓存哈希（FNV-1a 两路各按 16 位存入 4 字。不含相机） |
+| 91 | hdr 标志（存在 RGBA8 以外的渲染目标则为 1） |
+| 92 | transmission_count（transmission 大于 0 的实例数） |
+| 93..95 | 保留。0 |
+| 96..127 | 段表（16 组 offset、count。见下表） |
+
+{/* SPEC.ja §6.5.1 把字 3 写作「shadow_count（0-2）」、字 87..95 为「保留。0」。现为阴影 4 槽，字 87..90 是阴影缓存哈希（M9）、字 91 是 HDR 标志（M7）、字 92 是透射（transmission）实例数（M10b）。engine/frame.blood。 */}
+
+段表：
+
+| 字 | 内容 |
+| --- | --- |
+| 96 / 97 | 灯光：offset 128、count light_count |
+| 98 / 99 | 材质：offset 896、count `mat_count`（≤ 256） |
+| 100 / 101 | 实例：offset 17280、count instance_count |
+| 102 / 103 | 阴影：offset 50048、count shadow_count |
+| 104 / 105 | batch 描述符：offset 50560、count batch 数 |
+| 106 / 107 | batch 矩阵：offset 131072（尾部）、count 实例总数（上限 16384） |
+| 108 / 109 | 精灵：offset 67280、count |
+| 110 / 111 | 点：offset 77520、count（用户 point + 粒子） |
+| 112 / 113 | 线：offset 98000、count 顶点数 |
+| 114 / 115 | 渲染目标：offset 130768、count |
+| 116 / 117 | 后处理：offset 130800、count 段数 |
+| 118 / 119 | 相机→RT：offset 130864、count 8 |
+| 120 / 121 | LightProbe SH9：offset 130880、探针激活时 count 28（未激活为 0。M11） |
+| 122 / 123 | per-instance extras：offset 50896、count batch 实例数（1 字/实例。用于 LOD / 剔除可见 / 图层的打包。现行可见实例写 1.0、未使用为 0） |
+| 124 / 125 | 间接绘制命令：offset 393216、count batch 数（8 字×64。按 batch 填充，未使用槽位为 0） |
+| 126 / 127 | 保留。0 |
+
+{/* SPEC.ja §6.5.1 的段表是实例 offset 9088、阴影 offset 41856，并把 extras（122/123）与 drawcmd（124/125）写作「ABI 17 下为零保留」。现行引擎把 extras 以可见标志 1.0 填充（I34），drawcmd 也按 batch 填充（I35）。offset 50896 / 393216 / 131072 为现行值。 */}
+
+`view_proj` 为 10.1 的矩阵。环绕、透视相机用 `perspective_rh_no`（`clip_zero_to_one == 0`）或 `perspective_rh_zo`（`1`），正交相机用 `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`，`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。宽高比为 `width / height`。
+
+## 灯光（每条 24 字，自第 128 字起）
+
+把激活的灯光按槽位顺序排列，仅写出满足 `(light_layer & 相机图层掩码) != 0` 的最多 32 盏（灯光图层为 0 时按 `LAYER_ALL` 处理）。intensity 为反映脉冲后的当前值。
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0 | kind（0 定向、1 点光源、2 聚光、3 半球） |
+| 1 | shadow flag（获得阴影槽的灯光为 1，其余 0） |
+| 2 | layer（参与匹配的图层掩码） |
+| 3..5 | 点光源、聚光：位置 xyz。定向、半球：0。 |
+| 6..8 | 定向：指向光源的单位方向。聚光：照射方向（单位）。半球：地面色 r, g, b。点光源：0。 |
+| 9..11 | 颜色 r, g, b（半球为天空色） |
+| 12 | intensity（反映脉冲后的当前值） |
+| 13 | range（点光源、聚光。其余 0） |
+| 14 | innerCos（聚光。其余 0） |
+| 15 | outerCos（聚光。其余 0） |
+| 16 | 阴影槽号（0-3）。不投射阴影的灯光为 -1。 |
+| 17..23 | 保留。0 |
+
+## 材质（每条 64 字，自第 896 字起）
+
+按材质编号顺序写 `mat_count`（最大 256）条。内容与 [64 字材质规格](/reference/abi/mesh-and-material/)一致（已归一化）。
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0..14 | kind / base_color / metallic / roughness / emissive / emissiveStrength / params |
+| 15 | flags |
+| 16..20 | 贴图的纹理 id（albedo、metalRough、normal、occlusion、emissive） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform |
+| 28..31 | UV 旋转矩阵 R00, R01, R10, R11 |
+| 32..63 | 物理特性字（clearcoat / sheen / iridescence / anisotropy / ior / specular / dispersion / transmission。参见 [.bmat](/reference/asset-formats/bmat/)） |
+
+{/* SPEC.ja §6.5.3 写作「每条 32 字」，字 28..31 为保留。现为 64 字（M10a）。 */}
+
+## 实例（每条 32 字，自第 17280 字起）
+
+写出激活且 `visible != 0` 且 `has_mesh != 0` 并满足 `(entity_layer & 相机图层掩码) != 0` 的最多 1024 条实体。不含 Group。顺序为：不透明（无 BLEND 标志、transmission 0）按实体升序原序在前，接着透射（transmission 大于 0、无 BLEND）按原序，半透明（有 BLEND 标志）按视线深度 `dot(pos - eye, forward)` 降序（同值按实体编号升序）在后。头部 80/81/92 为各自件数。
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0..15 | model（16 字、列主序）。从根到自己的局部矩阵乘积。 |
+| 16 | material 编号 |
+| 17 | mesh 编号 |
+| 18 | layer（实体图层掩码） |
+| 19 | cast_shadow（0/1） |
+| 20 | shadow_mesh（阴影 pass 使用的网格。LOD 取最高层级） |
+| 21 | skin + 1（无蒙皮为 0） |
+| 22 | entity 编号（形态权重的引用源） |
+| 23 | morph mesh + 1（形态集引用。无形态为 0） |
+| 24..27 | 保留。写 1.0。 |
+| 28..31 | 保留。0 |
+
+{/* SPEC.ja §6.5.4 是偏移 9088、不透明、半透明两个分区。现为偏移 17280，不透明、透射（transmission）、半透明三个分区（M10b）。 */}
+
+## 阴影（每条 128 字，自第 50048 字起）
+
+按发布顺序，为 `cast_shadow` 标志置位、类型为定向（0）、点光源（1）、聚光（2）的灯光分配最多 4 个槽位（`MAX_SHADOWS`）。槽号反映到灯光段的相对字 16 与头部的 shadow_count。定向、聚光使用单一 2048² 面，点光源使用 6 面 1024² 的 2D 数组图集（按 +X,-X,+Y,-Y,+Z,-Z 顺序的 90° 面）。
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0 | 发布灯编号（灯光段内 0 起的索引） |
+| 1 | texel_x（`SHADOW_TEXEL` = 1/2048） |
+| 2 | texel_y（同上） |
+| 3 | normal_bias（0.02 m） |
+| 4 | depth_bias（0.0015，以深度 [0, 1] 为基准） |
+| 5 | 阴影类型（0 单面定向/聚光、1 点光源立方体、2 CSM、3 VSM） |
+| 6 | 面数（1、点光源 6、CSM 4、VSM 1） |
+| 7 | 保留。0 |
+| 8..23 | 面 0 的 shadow_view_proj（16 字、列主序） |
+| 24..103 | 面 1..5 的 shadow_view_proj（5×16 字。仅点光源） |
+| 104..106 | 点光源位置 x, y, z（仅点光源）。CSM 为级联 far 分割 0..2 |
+| 107 | 点光源 range（仅点光源）。CSM 为级联 far 分割 3 |
+| 108..127 | 保留。0 |
+
+{/* SPEC.ja §6.5.5 是「每条 24 字、自第 41856 字」的 2 槽时点描述。现为 128 字、第 50048 字、4 槽，并带有类型字 5/6 与面数组（点光源立方体（M9a）、CSM（M9b）、VSM（M9c））（engine/frame.blood）。 */}
+
+阴影矩阵的生成方式：
+
+- 定向：`d` 为指向光源的单位方向。焦点 (0, 0.5, 0)，光源位置 `focus + d * 30`。注视点为焦点。up 在 `|d.x| < 0.0001` 且 `|d.z| < 0.0001` 时取 (0, 0, 1)，否则 (0, 1, 0)。取 `look_at_rh(light_pos, focus, up)` 与 `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)` 之积。
+- 聚光：位置 `p`、照射方向 `d`（零向量则 (0, -1, 0)）、注视点 `p + d * 10`。up 在 `|d.y| > 0.999` 时取 (0, 0, 1)，否则 (0, 1, 0)。range 小于 0.2 则取 0.2，outer 余弦钳制到 [0.001, 1]，`fov = 2 * acos(outer)`，取 `perspective_rh_zo/no(fov, 1.0, 0.1, range)` 与 `look_at_rh(p, target, up)` 之积。
+- 点光源：位置 `p`，range 钳制到 0.2 以上。对 6 面各自的 `fd` 与 up `fu`（+X:(0,-1,0)、-X:(0,-1,0)、+Y:(0,0,1)、-Y:(0,0,-1)、+Z:(0,-1,0)、-Z:(0,-1,0)），取 `perspective_rh_zo/no(π/2, 1.0, 0.1, range)` 与 `look_at_rh(p, p + fd, fu)` 之积。片元着色器以 `world_pos - p` 的主轴选择面。
+- CSM（`cascades` ≥ 4 的定向光）：把相机 near/far 4 等分，对每个视锥段拟合包围球（中心 `eye + forward * (nc+fc)/2`、半径 = 最远角点距离）。ortho 半尺寸 = 半径，光源位置 `center + d * 2*radius`，far `4*radius`。4 级联的 VP 放入面 0..3，far 分割放入字 104..107。相机移动会改变 VP，因此阴影哈希仅在 CSM 启用时随相机移动失效。
+- VSM（带 `vsm` 标志的定向/聚光）：阴影 pass 把窗口空间深度矩（z、z²）绘入 RG16F 颜色目标，再乘可分离的 9 采样高斯模糊。片元着色器应用 Chebyshev 方差钳制（`p_max = variance / (variance + (z - m1)²)`、漏光抑制 `clamp((p_max - 0.3) / 0.7, 0, 1)`）。
+
+依 `clip_zero_to_one`，为 0 时用 `no`（-1..1）、为 1 时用 `zo`（0..1）。
+
+阴影缓存：核心把阴影 pass 的输入（阴影 VP / texel / 投射者 / batch / 各修订号）以 FNV-1a 做两路哈希，按 16 位存入头部 87..90（不含相机）。宿主在 4 字与上一帧一致时跳过阴影 pass，复用上次深度纹理。
+
+## batch 描述符、extras、间接绘制命令
+
+batch 描述符 5 字（mesh、material、count、matrix_off、cast）。矩阵把 16 字×count 连续放入 batch 矩阵段（offset 131072、尾部）。宿主每个实例化器 1 次 draw（`drawElementsInstanced` / `drawIndexedPrimitives:instanceCount:` / `glDrawElementsInstanced`）。
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0 | mesh 编号 |
+| 1 | material 编号 |
+| 2 | count（剔除后可见实例数） |
+| 3 | matrix_off（batch 矩阵段内的字偏移 / 16） |
+| 4 | cast（投射阴影 0/1） |
+
+per-instance extras（offset 50896、1 字/实例）用于 LOD / 剔除可见 / 图层的打包。现行可见实例写 1.0、未使用槽位写 0。
+
+间接绘制命令（offset 393216、8 字×最多 64 batch）：
+
+| 相对字 | 内容 |
+| --- | --- |
+| 0 | index_count（网格的索引数） |
+| 1 | instance_count（可见实例数） |
+| 2 | first_index（网格的索引偏移） |
+| 3 | base_vertex（网格的顶点偏移） |
+| 4 | matrix_off（batch 矩阵段内的实例偏移） |
+| 5 | mesh 编号 |
+| 6 | material 编号 |
+| 7 | cast（投射阴影 0/1） |
+
+{/* batch 描述符 5 字在 SPEC.ja §6.4.12 也有记载。extras / drawcmd 的字布局与填充见 engine/frame.blood（I34 / I35）。Metal / WebGPU 为原生消费，GL 读取 count 后模拟（emulate）。 */}
+
+## M3 各段的字布局
+
+- 精灵（10 字）：pos xyz、size、rot、color rgba（4 字）、tex。
+- 点（5 字）：pos xyz、size、color（RGBA8 打包 u32 的 f32 位转）。用户 point 之后接续粒子（按寿命比率衰减尺寸与 alpha）。
+- 线（4 字）：pos xyz、color（RGBA8 打包 u32 的 f32 位转）。
+- 渲染目标（8 字）：used、width、height、samples、format、depth、保留 0×2。
+- 后处理（8 字）：kind、mode、params 6 字。
+- 相机→RT（2 字×8 槽）：rt + 1（-1 = 默认帧缓冲写 0）、保留 0。
+- LightProbe SH9（28 字）：active 标志 1.0 + SH9 系数 27 字（仅探针激活时写入）。
+
+## 顶点布局
+
+写入 `bs_mesh_read` 的 `vout` 的 1 顶点为 64 字节，是小端序的 16 个 `f32`。
+
+| 字节 | 内容 |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z（已归一化） |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w 为镜像符号 ±1。由 UV 确定性地生成） |
+| 48..63 | color r, g, b, a（线性。默认 1,1,1,1） |
+
+索引为小端序 `u32`。图元生成的网格始终填充 tangent 与 color。glTF 导入时若有 TANGENT / COLOR_0 则使用其值，没有则生成。
+
+## 相关页面
+
+- [C ABI 概览](/reference/abi/) —— bs_abi_info 的 offset / cap 字
+- [实例化、精灵、粒子与后处理](/reference/abi/instancing-sprites-particles-post/) —— batch 与剔除 API
+- [纹理与环境](/reference/abi/texture-and-environment/) —— LightProbe SH9
+- [渲染](/guides/rendering/) —— 宿主的绘制 pass
