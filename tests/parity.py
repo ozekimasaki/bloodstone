@@ -526,6 +526,11 @@ def make_files():
         raise RuntimeError(f"parity_m11probe.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m15_big_inst_scene.mjs", str(OUT / "parity_m15big.bscene")], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m15big.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -838,6 +843,13 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m11probe.bscene", "parity_m11probegl")
         render_native_gl(OUT / "parity_m11probe.bscene", "parity_m11probegl")
         results.append(compare("parity_m11probegl", "lit"))
+        # M15 batch 16384: full batch pool through header-driven upload (lit only).
+        capture_web(port, "/tests/fixtures/out/parity_m15big.bscene", "parity_m15big")
+        render_native(OUT / "parity_m15big.bscene", "parity_m15big")
+        results.append(compare("parity_m15big", "lit"))
+        capture_web(port, "/tests/fixtures/out/parity_m15big.bscene", "parity_m15biggl")
+        render_native_gl(OUT / "parity_m15big.bscene", "parity_m15biggl")
+        results.append(compare("parity_m15biggl", "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()
