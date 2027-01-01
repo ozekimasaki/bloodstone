@@ -16,6 +16,12 @@ int32_t bsf_mesh_data(int32_t handle, uint32_t i,
                       float *vout, uint32_t vcap,
                       uint32_t *ivout, uint32_t icap,
                       uint32_t *out_nv, uint32_t *out_ni);
+uint32_t bsf_node_count(int32_t handle);
+uint32_t bsf_material_count(int32_t handle);
+uint32_t bsf_texture_count(int32_t handle);
+uint32_t bsf_skin_count(int32_t handle);
+uint32_t bsf_anim_stack_count(int32_t handle);
+uint32_t bsf_anim_prop_count(int32_t handle, uint32_t stack);
 
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: fbx_selfcheck file.fbx [dump.bin]\n"); return 2; }
@@ -57,6 +63,12 @@ int main(int argc, char **argv) {
         free(vout); free(ivout);
     }
     if (dump) fclose(dump);
+    printf("nodes=%u materials=%u textures=%u skins=%u anim_stacks=%u\n",
+           bsf_node_count(h), bsf_material_count(h), bsf_texture_count(h),
+           bsf_skin_count(h), bsf_anim_stack_count(h));
+    for (uint32_t a = 0; a < bsf_anim_stack_count(h); a++) {
+        printf("anim %u: props=%u\n", a, bsf_anim_prop_count(h, a));
+    }
     bsf_close(h);
     free(data);
     return rc;

@@ -1,5 +1,6 @@
 #!/bin/sh
-# FBX decoder: freestanding wasm32 module (Phase L1 geometry).
+# FBX decoder: freestanding wasm32 module (Phase L1 geometry + L2 materials/
+# skins/animation/nodes).
 # ufbx built UFBX_NO_LIBC + UFBX_NO_STDIO: no libc headers; malloc/string hooks
 # in decode_wasm.c, deterministic math in bsf_math.c (shared with native).
 # -ffp-contract=off on BOTH builds guarantees bit-identical double math.
@@ -26,11 +27,28 @@ $CC $WFLAGS \
     -Wl,--export=bsf_mesh_data \
     -Wl,--export=bsf_material_count \
     -Wl,--export=bsf_material_info \
+    -Wl,--export=bsf_material_name \
+    -Wl,--export=bsf_material_texture \
+    -Wl,--export=bsf_texture_count \
+    -Wl,--export=bsf_texture_info \
+    -Wl,--export=bsf_texture_name \
+    -Wl,--export=bsf_texture_content \
     -Wl,--export=bsf_anim_stack_count \
     -Wl,--export=bsf_anim_layer_count \
     -Wl,--export=bsf_anim_info \
+    -Wl,--export=bsf_anim_prop_count \
+    -Wl,--export=bsf_anim_prop_info \
+    -Wl,--export=bsf_anim_curve_count \
+    -Wl,--export=bsf_anim_curve \
     -Wl,--export=bsf_skin_count \
     -Wl,--export=bsf_skin_info \
+    -Wl,--export=bsf_skin_cluster_info \
+    -Wl,--export=bsf_skin_cluster_matrix \
+    -Wl,--export=bsf_node_count \
+    -Wl,--export=bsf_node_info \
+    -Wl,--export=bsf_node_name \
+    -Wl,--export=bsf_mesh_corner_mat \
+    -Wl,--export=bsf_mesh_weights \
     -Wl,--export=bs_alloc \
     -Wl,--export=bs_reset \
     -Wl,--export-memory \
@@ -52,7 +70,7 @@ const mod = new WebAssembly.Module(bytes);
 const imports = WebAssembly.Module.imports(mod);
 if (imports.length !== 0) { console.error("unexpected wasm imports:", JSON.stringify(imports)); process.exit(1); }
 const names = WebAssembly.Module.exports(mod).map((e) => e.name);
-for (const req of ["bsf_open", "bsf_mesh_count", "bsf_mesh_data", "bs_alloc", "bs_reset", "memory"]) {
+for (const req of ["bsf_open", "bsf_mesh_count", "bsf_mesh_data", "bsf_material_info", "bsf_skin_cluster_matrix", "bsf_anim_curve", "bsf_node_info", "bsf_mesh_weights", "bs_alloc", "bs_reset", "memory"]) {
   if (!names.includes(req)) { console.error("missing wasm export:", req); process.exit(1); }
 }
 console.log("fbx wasm exports=" + names.join(","));
