@@ -466,6 +466,37 @@ pub fn World.entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
     BS_OK
 }
 
+pub fn World.entity_set_velocity(mut w: World, idx: i32, x: f32, y: f32, z: f32) -> i32 {
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    if std.f32.is_nan(x) || std.f32.is_nan(y) || std.f32.is_nan(z) { return BS_ERR_RANGE }
+    let slot = idx.to_u32().to_u64()
+    let b = w.ent_body[slot]
+    if b < 0 { return BS_ERR_STATE }
+    let bs = b.to_u32().to_u64()
+    if w.body_active[bs] == 0 || w.body_kind[bs] == 0u8 { return BS_ERR_STATE }
+    w.body_vel[bs] = math.Vec3.new(x, y, z)
+    w.body_sleeping[bs] = 0
+    w.body_sleep_timer[bs] = 0.0
+    BS_OK
+}
+
+pub fn World.entity_read_velocity(w: World, idx: i32, mut out: [f32]) -> i32 {
+    if out.len() < 3u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    let rc = ent_active_ok(w, idx)
+    if rc != BS_OK { return rc }
+    let slot = idx.to_u32().to_u64()
+    let b = w.ent_body[slot]
+    if b < 0 { return BS_ERR_STATE }
+    let bs = b.to_u32().to_u64()
+    if w.body_active[bs] == 0 { return BS_ERR_STATE }
+    let v = w.body_vel[bs]
+    out[0] = v.x
+    out[1] = v.y
+    out[2] = v.z
+    BS_OK
+}
+
 pub fn World.entity_clear_body(mut w: World, idx: i32) -> i32 {
     let rc = ent_active_ok(w, idx)
     if rc != BS_OK { return rc }

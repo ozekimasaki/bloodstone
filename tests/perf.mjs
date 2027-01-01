@@ -718,13 +718,13 @@ console.log(
   `m1 light caps: dir=${m1.dirFill.ok}+err${m1.dirFill.err} point=${m1.pointFill.ok}+err${m1.pointFill.err} spot=${m1.spotFill.ok}+err${m1.spotFill.err} hemi=${m1.hemiFill.ok}+err${m1.hemiFill.err} total=${m1.totalLights} kinds=${JSON.stringify(m1.kindCounts)}`,
 );
 check(
-  "5a. 影 2 スロット: frame v2 のセクション表に 2 シャドウ、別々の VP、描画は 1 キャスター × 2 スロット",
+  "5a. 影 2 スロット: frame v6 のセクション表に 2 シャドウ、別々の VP、描画は 1 キャスター × 2 スロット",
   m1.rcDefault === 0 &&
     m1.baseLights === 1 &&
     m1.trc === 0 &&
     m1.spotIdx >= 0 &&
     m1.lightsAfterAdd === 2 &&
-    m1.version === 4 &&
+    m1.version === 6 &&
     m1.headerShadowCount === 2 &&
     m1.emittedLights === 2 &&
     m1.sectionLightCount === 2 &&

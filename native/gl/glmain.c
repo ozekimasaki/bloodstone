@@ -280,6 +280,13 @@ static int run_offscreen(struct bloodstone_World *world, const CLOptions *opt) {
         bsg_window_destroy(win);
         return 5;
     }
+    if (frame[0] != (float)BSG_FRAME_VERSION) {
+        fprintf(stderr, "Frame packet version mismatch: got %g, expected %d\n", frame[0], BSG_FRAME_VERSION);
+        free(frame);
+        bsg_renderer_destroy(renderer);
+        bsg_window_destroy(win);
+        return 5;
+    }
     bsg_renderer_sync_meshes(renderer, world);
 
     err[0] = 0;
@@ -871,6 +878,10 @@ static int run_windowed(struct bloodstone_World *world, const CLOptions *opt) {
         bs_api.set_viewport(world, (uint32_t)w, (uint32_t)h);
         int32_t words = bs_api.build_frame(world, (uint32_t)w, (uint32_t)h, 1, a.frame, BSG_FRAME_MAX_WORDS);
         if (words < 0) {
+            bsg_sleep_ms(1);
+            continue;
+        }
+        if (a.frame[0] != (float)BSG_FRAME_VERSION) {
             bsg_sleep_ms(1);
             continue;
         }

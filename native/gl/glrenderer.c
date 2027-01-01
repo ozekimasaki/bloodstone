@@ -42,7 +42,7 @@ enum {
     ENV_SLOTS = 2,
     ENV_LEVELS = 7,
     BRDF_SIZE = 64,
-    TEX_UNIT_COUNT = 11,
+    TEX_UNIT_COUNT = 14, // 0..13: shadow11/12・scene_copy13 を含む
 };
 
 #define TEX_STAGE_BYTES (1024 * 1024 * 4)
@@ -82,6 +82,8 @@ typedef struct {
     GLint ambient_sky;
     GLint ambient_ground;
     GLint ambient_intensity;
+    GLint probe_active;
+    GLint probe_sh;
     GLint shadow_count;
     GLint shadow_vp;
     GLint shadow_texel;
@@ -531,6 +533,8 @@ static void collect_main_uniforms(GLuint prog, MainUniforms *m) {
     m->ambient_sky = uloc(prog, "u_ambient_sky");
     m->ambient_ground = uloc(prog, "u_ambient_ground");
     m->ambient_intensity = uloc(prog, "u_ambient_intensity");
+    m->probe_active = uloc(prog, "u_probe_active");
+    m->probe_sh = uloc(prog, "u_probe_sh");
     m->shadow_count = uloc(prog, "u_shadow_count");
     m->shadow_vp = uloc(prog, "u_shadow_vp");
     m->shadow_texel = uloc(prog, "u_shadow_texel");
@@ -1829,6 +1833,23 @@ static void bsg_upload_csm(BsGlRenderer *r, MainUniforms *u, const float *frame)
     glUniform3f(u->csm_cam_fwd, r->cam_fwd[0], r->cam_fwd[1], r->cam_fwd[2]);
 }
 
+static void set_probe_uniforms_gl(MainUniforms *u, const float *frame) {
+    int base = (int)frame[BSG_HDR_PROBE_OFFSET];
+    int on = (int)frame[BSG_HDR_PROBE_COUNT] > 0;
+    glUniform1i(u->probe_active, on ? 1 : 0);
+    float sh[36];
+    memset(sh, 0, sizeof(sh));
+    if (on) {
+        for (int i = 0; i < 9; i++) {
+            const float *c = frame + base + 1 + i * 3;
+            sh[i * 4] = c[0];
+            sh[i * 4 + 1] = c[1];
+            sh[i * 4 + 2] = c[2];
+        }
+    }
+    glUniform4fv(u->probe_sh, 9, sh);
+}
+
 static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float *frame, int width, int height) {
     int light_base = (int)frame[BSG_HDR_SECTION_TABLE + 0];
     int light_count = (int)frame[BSG_HDR_SECTION_TABLE + 1];
@@ -1840,6 +1861,7 @@ static void set_frame_uniforms_gl(BsGlRenderer *r, MainUniforms *u, const float 
     glUniform3f(u->ambient_sky, frame[11], frame[12], frame[13]);
     glUniform3f(u->ambient_ground, frame[14], frame[15], frame[16]);
     glUniform1f(u->ambient_intensity, frame[17]);
+    set_probe_uniforms_gl(u, frame);
     glUniform1i(u->shadow_count, shadow_count);
     float vp[BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES * 16];
     float texel[BSG_FRAME_MAX_SHADOWS * 4];
@@ -2544,6 +2566,7 @@ int bsg_renderer_render(BsGlRenderer *r, const struct bloodstone_World *world, c
     glUniform3f(u->ambient_ground, frame[BSG_HDR_AMBIENT_GROUND], frame[BSG_HDR_AMBIENT_GROUND + 1],
                 frame[BSG_HDR_AMBIENT_GROUND + 2]);
     glUniform1f(u->ambient_intensity, frame[BSG_HDR_AMBIENT_INTENSITY]);
+    set_probe_uniforms_gl(u, frame);
     glUniform1i(u->shadow_count, shadow_count);
     glUniformMatrix4fv(u->shadow_vp, BSG_FRAME_MAX_SHADOWS * BSG_SHADOW_FACES, GL_FALSE, shadow_vp);
     glUniform4fv(u->shadow_texel, BSG_FRAME_MAX_SHADOWS, shadow_texel);

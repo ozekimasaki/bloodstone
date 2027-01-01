@@ -255,6 +255,7 @@ export class Renderer {
     this._shadowVp = new Float32Array(MAX_SHADOWS * SHADOW_FACES * 16);
     this._shadowTexel = new Float32Array(MAX_SHADOWS * 4);
     this._shadowMeta = new Float32Array(MAX_SHADOWS * 4);
+    this._probeSh = new Float32Array(36);
     this._shadowType = new Int32Array(MAX_SHADOWS);
     for (let s = 0; s < MAX_SHADOWS; s++) {
       for (let f = 0; f < SHADOW_FACES; f++) {
@@ -1165,6 +1166,7 @@ export class Renderer {
     gl.uniform3f(u.u_ambient_sky, frame[11], frame[12], frame[13]);
     gl.uniform3f(u.u_ambient_ground, frame[14], frame[15], frame[16]);
     gl.uniform1f(u.u_ambient_intensity, frame[17]);
+    this._setProbe(u, frame);
     gl.uniform1i(u.u_shadow_count, shadowTotal);
     gl.uniformMatrix4fv(u.u_shadow_vp, false, shadowVp);
     gl.uniform4fv(u.u_shadow_texel, shadowTexel);
@@ -1491,7 +1493,7 @@ export class Renderer {
     const descBase = frame[104] | 0;
     const descCount = Math.min(frame[105] | 0, 64);
     const matOff = frame[106] | 0;
-    const matCount = Math.min(frame[107] | 0, 1024);
+    const matCount = Math.min(frame[107] | 0, 16384);
     if (rev === this.instancerRevision && this.batchDescs.length === descCount) return;
     this.instancerRevision = rev;
     this.batchDescs = [];
@@ -1662,9 +1664,28 @@ export class Renderer {
     gl.uniform3f(u.u_csm_cam_fwd, fx, fy, fz);
   }
 
-  _setFrameUniforms(u, frame, width, height) {
+  _setProbe(u, frame) {
+    if (u.u_probe_active == null) return;
     const gl = this.gl;
-    const lightBase = frame[96] | 0;
+    const base = frame[120] | 0;
+    const on = (frame[121] | 0) > 0;
+    gl.uniform1i(u.u_probe_active, on ? 1 : 0);
+    if (u.u_probe_sh == null) return;
+    const psh = this._probeSh;
+    psh.fill(0);
+    if (on) {
+      for (let i = 0; i < 9; i++) {
+        const f = base + 1 + i * 3;
+        psh[i * 4] = frame[f];
+        psh[i * 4 + 1] = frame[f + 1];
+        psh[i * 4 + 2] = frame[f + 2];
+      }
+    }
+    gl.uniform4fv(u.u_probe_sh, psh);
+  }
+
+  _setFrameUniforms(u, frame, width, height) {
+    const gl = this.gl;    const lightBase = frame[96] | 0;
     const lightTotal = Math.min(frame[97] | 0, 32);
     const shadowBase = frame[102] | 0;
     const shadowTotal = Math.min(frame[103] | 0, MAX_SHADOWS);
@@ -1672,6 +1693,7 @@ export class Renderer {
     gl.uniform3f(u.u_ambient_sky, frame[11], frame[12], frame[13]);
     gl.uniform3f(u.u_ambient_ground, frame[14], frame[15], frame[16]);
     gl.uniform1f(u.u_ambient_intensity, frame[17]);
+    this._setProbe(u, frame);
     gl.uniform1i(u.u_shadow_count, shadowTotal);
     const vp = this._shadowVp;
     const texel = this._shadowTexel;

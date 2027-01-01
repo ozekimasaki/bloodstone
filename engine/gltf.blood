@@ -4109,7 +4109,7 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                     return BS_ERR_UNSUPPORTED
                 }
             } else if key_is(mut_path, mut_path_n, "scale") {
-                mut_kind = 0u32
+                mut_kind = 3u32
             } else if key_is(mut_path, mut_path_n, "rotation") {
                 mut_kind = 2u32
                 if g.acc_type[out_acc] != GV_T_VEC4 { return BS_ERR_UNSUPPORTED }
@@ -4146,14 +4146,16 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                 let mut_ve: u64 = mut_k
                 if cubic { mut_ve = mut_k * 3u64 + 1u64 }
                 if mut_kind == 1u32 {
+                    let hb = (w.key_total.to_u64() + mut_k) * 4u64
                     let mut_j: u64 = 0
-                    while mut_j < 4u64 {
+                    while mut_j < 8u64 {
                         let mut_v = 0.0
                         if mut_j < mut_nw {
                             mut_v = gv_read_comp(data, dec, g, out_acc, mut_ve * mut_nw + mut_j, 0u64)
                         }
                         if std.f32.is_nan(mut_v) { return BS_ERR_RANGE }
-                        w.clip_keys[o + 1u64 + mut_j] = mut_v
+                        if mut_j < 4u64 { w.clip_keys[o + 1u64 + mut_j] = mut_v }
+                        else { w.clip_morph_hi[hb + mut_j - 4u64] = mut_v }
                         mut_j += 1u64
                     }
                 } else if mut_kind == 2u32 {
@@ -4174,6 +4176,15 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                     w.clip_keys[o + 2u64] = vy
                     w.clip_keys[o + 3u64] = vz
                     w.clip_keys[o + 4u64] = sc
+                } else if mut_kind == 3u32 {
+                    let sx = gv_read_comp(data, dec, g, out_acc, mut_ve, 0u64)
+                    let sy = gv_read_comp(data, dec, g, out_acc, mut_ve, 1u64)
+                    let sz = gv_read_comp(data, dec, g, out_acc, mut_ve, 2u64)
+                    if std.f32.is_nan(sx) || std.f32.is_nan(sy) || std.f32.is_nan(sz) { return BS_ERR_RANGE }
+                    w.clip_keys[o + 1u64] = sx
+                    w.clip_keys[o + 2u64] = sy
+                    w.clip_keys[o + 3u64] = sz
+                    w.clip_keys[o + 4u64] = 0.0
                 } else {
                     let sx = gv_read_comp(data, dec, g, out_acc, mut_ve, 0u64)
                     let sy = gv_read_comp(data, dec, g, out_acc, mut_ve, 1u64)
@@ -4206,6 +4217,11 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                                 mut_iv = gv_read_comp(data, dec, g, out_acc, ie, mut_j)
                                 mut_ov = gv_read_comp(data, dec, g, out_acc, oe, mut_j)
                             }
+                        } else if mut_kind == 3u32 {
+                            if mut_j < 3u64 {
+                                mut_iv = gv_read_comp(data, dec, g, out_acc, ie, mut_j)
+                                mut_ov = gv_read_comp(data, dec, g, out_acc, oe, mut_j)
+                            }
                         } else {
                             if mut_j == 3u64 {
                                 mut_iv = gv_read_comp(data, dec, g, out_acc, ie, 0u64)
@@ -4215,6 +4231,24 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                         if std.f32.is_nan(mut_iv) || std.f32.is_nan(mut_ov) { return BS_ERR_RANGE }
                         w.clip_tangents[to + mut_j] = mut_iv
                         w.clip_tangents[to + 4u64 + mut_j] = mut_ov
+                        mut_j += 1u64
+                    }
+                }
+                if cubic && mut_kind == 1u32 {
+                    let to = toff + mut_k * 8u64
+                    let ie = mut_k * 3u64
+                    let oe = mut_k * 3u64 + 2u64
+                    let mut_j: u64 = 0
+                    while mut_j < 4u64 {
+                        let mut_iv = 0.0
+                        let mut_ov = 0.0
+                        if mut_j + 4u64 < mut_nw {
+                            mut_iv = gv_read_comp(data, dec, g, out_acc, ie * mut_nw + mut_j + 4u64, 0u64)
+                            mut_ov = gv_read_comp(data, dec, g, out_acc, oe * mut_nw + mut_j + 4u64, 0u64)
+                        }
+                        if std.f32.is_nan(mut_iv) || std.f32.is_nan(mut_ov) { return BS_ERR_RANGE }
+                        w.clip_morph_tan[to + mut_j] = mut_iv
+                        w.clip_morph_tan[to + 4u64 + mut_j] = mut_ov
                         mut_j += 1u64
                     }
                 }

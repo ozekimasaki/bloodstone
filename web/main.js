@@ -15,14 +15,25 @@ function parseMode() {
 }
 
 const MODE = parseMode();
+const BACKEND = params.get('backend') === 'webgpu' ? 'webgpu' : 'webgl2';
+const BACKEND_LABEL = BACKEND === 'webgpu' ? 'WebGPU' : 'WebGL2';
 const VIEW_IDS = { lit: 0, albedo: 1, normal: 2, shadow: 3 };
 const VIEW_COUNT = 4;
 const STATUS_INTERVAL_MS = 200;
 
+// backend=webgpu selects the WebGPU host (web/wgpu.js); default stays WebGL2.
+async function createRenderer(canvas, engine, options) {
+  if (BACKEND === 'webgpu') {
+    const { Renderer: WgpuRenderer } = await import('./wgpu.js');
+    return new WgpuRenderer(canvas, engine, options);
+  }
+  return new Renderer(canvas, engine, options);
+}
+
 const bs = (window.__bloodstone = window.__bloodstone || {});
 bs.ready = false;
 bs.error = null;
-bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: 'WebGL2' };
+bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: 0, bodies: 0, substeps: 0, backend: BACKEND_LABEL };
 bs.state = { paused: false, viewMode: 0, cameraAuto: false, selected: -1 };
 bs.fly = { enabled: false, locked: false, yaw: 0, pitch: 0, pos: [0, 0, 0], camera: -1 };
 
@@ -131,14 +142,14 @@ async function bootPlain() {
   const rcView = engine.setViewMode(view);
   if (rcView !== BS_OK) throw new EngineError(rcView);
 
-  const renderer = new Renderer(canvas, engine, { antialias: false, preserveDrawingBuffer: true });
+  const renderer = await createRenderer(canvas, engine, { antialias: false, preserveDrawingBuffer: true });
   await renderer.init();
   renderer.render(-1);
 
   const st = engine.worldState();
   bs.engine = engine;
   bs.renderer = renderer;
-  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: 'WebGL2' };
+  bs.stats = { fps: 0, frameMsAvg: 0, frameMsP95: 0, frames: 0, framesTotal: 0, cpuMsAvg: 0, cpuMsP95: 0, entities: st[13] | 0, bodies: st[15] | 0, substeps: 0, backend: BACKEND_LABEL };
   bs.state = { paused: true, viewMode: view, cameraAuto: st[10] !== 0, selected: -1 };
   bs.ready = true;
   window.__bloodstoneReady = '1';
@@ -212,7 +223,7 @@ async function bootInteractive() {
   const rcDemo = engine.demoBuild();
   if (rcDemo !== BS_OK) throw new EngineError(rcDemo);
 
-  const renderer = new Renderer(canvas, engine, { antialias: true, preserveDrawingBuffer: false });
+  const renderer = await createRenderer(canvas, engine, { antialias: true, preserveDrawingBuffer: false });
   await renderer.init();
 
   let selection = -1;
@@ -1089,7 +1100,7 @@ async function bootInteractive() {
     bs.stats.entities = st[13] | 0;
     bs.stats.bodies = st[15] | 0;
     bs.stats.substeps = substeps;
-    bs.stats.backend = 'WebGL2';
+    bs.stats.backend = BACKEND_LABEL;
     applyWorldState(st);
     bs.fly.enabled = fly.enabled;
     bs.fly.locked = fly.locked;

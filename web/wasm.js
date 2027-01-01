@@ -43,6 +43,121 @@ export async function loadEngine(url = 'dist/bloodstone.wasm') {
 const NAME_SCRATCH = 128;
 const MAT_JSON_SCRATCH = 4096;
 
+// Build a minimal binary glTF from decoded FBX meshes (engine Vtx layout).
+// One mesh + node per FBX mesh, a single default material. Attributes are
+// de-interleaved from the 64-byte Vtx into POSITION/NORMAL/TEXCOORD_0/TANGENT/
+// COLOR_0 accessors so the engine's glTF importer creates meshes + entities.
+function fbxBuildGlb(meshes) {
+  const FLOAT = 5126, UINT = 5125, ARRAY = 34962, ELEMENT = 34963;
+  const bin = [];
+  let binLen = 0;
+  const bufferViews = [];
+  const accessors = [];
+  const gltfMeshes = [];
+  const nodes = [];
+  const align4 = () => {
+    const pad = (4 - (binLen % 4)) % 4;
+    if (pad) { bin.push(new Uint8Array(pad)); binLen += pad; }
+  };
+  const addView = (bytes, target) => {
+    align4();
+    const off = binLen;
+    bin.push(bytes);
+    binLen += bytes.length;
+    const bv = { buffer: 0, byteOffset: off, byteLength: bytes.length };
+    if (target) bv.target = target;
+    bufferViews.push(bv);
+    return bufferViews.length - 1;
+  };
+  const addAccessor = (bytes, type, count, target, minMax) => {
+    const view = addView(bytes, target);
+    const acc = { bufferView: view, componentType: FLOAT, count, type };
+    if (minMax) { acc.min = minMax.min; acc.max = minMax.max; }
+    accessors.push(acc);
+    return accessors.length - 1;
+  };
+  const u8 = (a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  for (const m of meshes) {
+    const nv = m.nv;
+    const v = new Float32Array(m.vertices.buffer, m.vertices.byteOffset, nv * 16);
+    const pos = new Float32Array(nv * 3);
+    const nrm = new Float32Array(nv * 3);
+    const uv = new Float32Array(nv * 2);
+    const tan = new Float32Array(nv * 4);
+    const col = new Float32Array(nv * 4);
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < nv; i++) {
+      const b = i * 16;
+      pos[i * 3] = v[b]; pos[i * 3 + 1] = v[b + 1]; pos[i * 3 + 2] = v[b + 2];
+      nrm[i * 3] = v[b + 3]; nrm[i * 3 + 1] = v[b + 4]; nrm[i * 3 + 2] = v[b + 5];
+      uv[i * 2] = v[b + 6]; uv[i * 2 + 1] = v[b + 7];
+      tan[i * 4] = v[b + 8]; tan[i * 4 + 1] = v[b + 9]; tan[i * 4 + 2] = v[b + 10]; tan[i * 4 + 3] = v[b + 11];
+      col[i * 4] = v[b + 12]; col[i * 4 + 1] = v[b + 13]; col[i * 4 + 2] = v[b + 14]; col[i * 4 + 3] = v[b + 15];
+      for (let k = 0; k < 3; k++) {
+        const p = pos[i * 3 + k];
+        if (p < min[k]) min[k] = p;
+        if (p > max[k]) max[k] = p;
+      }
+    }
+    const aPos = addAccessor(u8(pos), 'VEC3', nv, ARRAY, { min, max });
+    const aNrm = addAccessor(u8(nrm), 'VEC3', nv, ARRAY);
+    const aUV = addAccessor(u8(uv), 'VEC2', nv, ARRAY);
+    const aTan = addAccessor(u8(tan), 'VEC4', nv, ARRAY);
+    const aCol = addAccessor(u8(col), 'VEC4', nv, ARRAY);
+    const idxView = addView(u8(m.indices), ELEMENT);
+    accessors.push({ bufferView: idxView, componentType: UINT, count: m.ni, type: 'SCALAR' });
+    const aIdx = accessors.length - 1;
+    gltfMeshes.push({
+      primitives: [{
+        attributes: { POSITION: aPos, NORMAL: aNrm, TEXCOORD_0: aUV, TANGENT: aTan, COLOR_0: aCol },
+        indices: aIdx,
+        material: 0,
+        mode: 4,
+      }],
+    });
+    nodes.push({ mesh: gltfMeshes.length - 1 });
+  }
+  align4();
+  const doc = {
+    asset: { version: '2.0', generator: 'Bloodstone fbxImport' },
+    scene: 0,
+    scenes: [{ nodes: nodes.map((_, i) => i) }],
+    nodes,
+    meshes: gltfMeshes,
+    materials: [{
+      name: 'fbx_default',
+      pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 },
+    }],
+    accessors,
+    bufferViews,
+    buffers: [{ byteLength: binLen }],
+  };
+  const jsonBuf = textEncoder.encode(JSON.stringify(doc));
+  const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
+  const jsonChunk = new Uint8Array(jsonBuf.length + jsonPad);
+  jsonChunk.set(jsonBuf);
+  jsonChunk.fill(0x20, jsonBuf.length);
+  const binPad = (4 - (binLen % 4)) % 4;
+  const binChunk = new Uint8Array(binLen + binPad);
+  let bo = 0;
+  for (const c of bin) { binChunk.set(c, bo); bo += c.length; }
+  const total = 12 + 8 + jsonChunk.length + 8 + binChunk.length;
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, total, true);
+  dv.setUint32(12, jsonChunk.length, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  out.set(jsonChunk, 20);
+  const bh = 20 + jsonChunk.length;
+  dv.setUint32(bh, binChunk.length, true);
+  dv.setUint32(bh + 4, 0x004e4942, true);
+  out.set(binChunk, bh + 8);
+  return out;
+}
+
 export class Engine {
   constructor(instance) {
     const ex = instance.exports;
@@ -51,7 +166,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 14) {
+    if (abi !== 17) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -71,6 +186,7 @@ export class Engine {
     this.imgPtr = this._alloc(4 * 1024 * 1024, 16);
     this.imageDecoder = null;
     this.dracoDecoder = null;
+    this.fbxDecoder = null;
     this._frameView = null;
     this._frameViewBuf = null;
     this._stateView = null;
@@ -186,6 +302,15 @@ export class Engine {
       throw new EngineError(rc);
     }
     return this._readF32(this.scratch + this.off.abiInfo, 32);
+  }
+
+  abiInfo64() {
+    const ptr = this._alloc(64 * 4, 16);
+    const rc = this.ex.bs_abi_info(ptr, 64);
+    if (rc !== BS_OK) {
+      throw new EngineError(rc);
+    }
+    return this._readF32(ptr, 64);
   }
 
   worldState() {
@@ -581,6 +706,18 @@ export class Engine {
 
   entityClearBody(idx) {
     return this.ex.bs_entity_clear_body(this.world, idx);
+  }
+
+  entitySetVelocity(idx, x, y, z) {
+    return this.ex.bs_entity_set_velocity(this.world, idx, x, y, z);
+  }
+
+  entityReadVelocity(idx) {
+    const rc = this.ex.bs_entity_read_velocity(this.world, idx, this.scratch + this.off.body, 3);
+    if (rc !== BS_OK) {
+      return null;
+    }
+    return this._readF32(this.scratch + this.off.body, 3);
   }
 
   // ---- ライト ----
@@ -1054,6 +1191,28 @@ export class Engine {
   setDracoDecoder(decoder) {
     this.dracoDecoder = decoder;
   }
+  setFbxDecoder(decoder) {
+    this.fbxDecoder = decoder;
+  }
+
+  // FBX geometry import (Track L1). Decodes meshes host-side via the injected
+  // fbx decoder (ufbx wasm), then feeds the engine through the existing glTF
+  // import ABI. NOTE: the engine does not export bs_mesh_add_raw (only the
+  // internal World.mesh_add_raw), and engine/ is alloc-free/off-limits, so we
+  // bridge decoded geometry through bs_gltf_import -- the same host-decode
+  // pattern used for Draco. Returns the added entity count (>0) or an error.
+  fbxImport(bytes) {
+    if (!this.fbxDecoder) return BS_ERR_UNSUPPORTED;
+    let meshes;
+    try {
+      meshes = this.fbxDecoder.decode(bytes);
+    } catch {
+      return BS_ERR_FORMAT;
+    }
+    if (!meshes.length) return BS_ERR_FORMAT;
+    const glb = fbxBuildGlb(meshes);
+    return this.gltfImport(glb);
+  }
 
   gltfImageInfo(bytes, idx) {
     if (bytes.length > this.sceneMaxBytes) {
@@ -1196,6 +1355,17 @@ export class Engine {
 
   instancerRevision() {
     return this.ex.bs_instancer_revision(this.world) >>> 0;
+  }
+
+  cullSetMode(mode) {
+    return this.ex.bs_cull_set_mode(this.world, mode);
+  }
+
+  cullStats() {
+    const ptr = this._alloc(3 * 4, 16);
+    const rc = this.ex.bs_cull_stats(this.world, ptr, 3);
+    if (rc !== BS_OK) throw new EngineError(rc);
+    return this._readF32(ptr, 3);
   }
 
   lodAdd() {
@@ -1425,6 +1595,15 @@ export class Engine {
   animSetSpeed(player, s) { return this.ex.bs_anim_set_speed(this.world, player, s); }
   animSetLoop(player, loop) { return this.ex.bs_anim_set_loop(this.world, player, loop ? 1 : 0); }
   animCrossfade(player, clipB, weight) { return this.ex.bs_anim_crossfade(this.world, player, clipB, weight); }
+  animClipSetAdditive(clip, flag) { return this.ex.bs_anim_clip_set_additive(this.world, clip, flag); }
+  animBlendSet(player, clips, weights) {
+    const n = Math.min(clips.length, weights.length);
+    const ci = new Int32Array(clips);
+    const wf = new Float32Array(weights);
+    this._putBytes(this.scenePtr, new Uint8Array(ci.buffer, 0, n * 4));
+    this._putBytes(this.scratch + this.off.insRead, new Uint8Array(wf.buffer, 0, n * 4));
+    return this.ex.bs_anim_blend_set(this.world, player, this.scenePtr, n, this.scratch + this.off.insRead, n, n);
+  }
   animUpdate(dt) { return this.ex.bs_anim_update(this.world, dt); }
   animPlayerCount() { return this.ex.bs_anim_player_count(this.world) >>> 0; }
   animRevision() { return this.ex.bs_anim_revision(this.world) >>> 0; }

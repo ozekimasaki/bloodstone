@@ -84,6 +84,41 @@ pub fn bs_abi_info(mut out: [f32]) -> i32 {
     out[29] = FRAME_SECTION_COUNT.to_f32()
     out[30] = SHADOW_SIZE
     out[31] = MAX_TEXTURES.to_f32()
+    if out.len() >= 64u64 {
+        for i in 32..64u64 { out[i] = 0.0 }
+        out[32] = MAX_INSTANCERS.to_f32()
+        out[33] = MAX_BATCH_INSTANCES.to_f32()
+        out[34] = FRAME_BATCH_OFFSET.to_f32()
+        out[35] = FRAME_BATCH_WORDS.to_f32()
+        out[36] = FRAME_BATCH_MATRIX_OFFSET.to_f32()
+        out[37] = MAX_LOD_SETS.to_f32()
+        out[38] = LOD_LEVELS.to_f32()
+        out[39] = MAX_SPRITES.to_f32()
+        out[40] = FRAME_SPRITE_OFFSET.to_f32()
+        out[41] = FRAME_SPRITE_WORDS.to_f32()
+        out[42] = MAX_POINTS.to_f32()
+        out[43] = FRAME_POINT_OFFSET.to_f32()
+        out[44] = FRAME_POINT_WORDS.to_f32()
+        out[45] = MAX_LINE_VERTS.to_f32()
+        out[46] = FRAME_LINE_OFFSET.to_f32()
+        out[47] = FRAME_LINE_WORDS.to_f32()
+        out[48] = MAX_PARTICLES.to_f32()
+        out[49] = MAX_RTS.to_f32()
+        out[50] = FRAME_RT_OFFSET.to_f32()
+        out[51] = FRAME_RT_WORDS.to_f32()
+        out[52] = MAX_POST_STEPS.to_f32()
+        out[53] = FRAME_POST_OFFSET.to_f32()
+        out[54] = FRAME_POST_WORDS.to_f32()
+        out[55] = FRAME_CAMTARGET_OFFSET.to_f32()
+        out[56] = FRAME_PROBE_OFFSET.to_f32()
+        out[57] = FRAME_PROBE_WORDS.to_f32()
+        out[58] = MAX_CLIPS.to_f32()
+        out[59] = MAX_KEYS.to_f32()
+        out[60] = MAX_PLAYERS.to_f32()
+        out[61] = MAX_SKINS.to_f32()
+        out[62] = MAX_JOINTS.to_f32()
+        out[63] = MAX_MORPH_TARGETS.to_f32()
+    }
     BS_OK
 }
 
@@ -400,6 +435,16 @@ pub fn bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32 {
     w.entity_set_body(idx, spec)
 }
 
+@export("bs_entity_set_velocity")
+pub fn bs_entity_set_velocity(mut w: World, idx: i32, x: f32, y: f32, z: f32) -> i32 {
+    w.entity_set_velocity(idx, x, y, z)
+}
+
+@export("bs_entity_read_velocity")
+pub fn bs_entity_read_velocity(w: World, idx: i32, mut out: [f32]) -> i32 {
+    w.entity_read_velocity(idx, mut out)
+}
+
 @export("bs_entity_clear_body")
 pub fn bs_entity_clear_body(mut w: World, idx: i32) -> i32 {
     w.entity_clear_body(idx)
@@ -646,6 +691,26 @@ pub fn bs_instancer_matrix(w: World, idx: i32, i: u32, mut out: [f32]) -> i32 {
 @export("bs_instancer_count")
 pub fn bs_instancer_count(w: World) -> u32 {
     w.instancer_count
+}
+
+@export("bs_cull_set_mode")
+pub fn bs_cull_set_mode(mut w: World, mode: u32) -> i32 {
+    w.cull_set_mode(mode)
+}
+
+@export("bs_anim_clip_set_additive")
+pub fn bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32 {
+    w.anim_clip_set_additive(clip, flag)
+}
+
+@export("bs_anim_blend_set")
+pub fn bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32 {
+    w.anim_blend_set(player, clips, weights, n)
+}
+
+@export("bs_cull_stats")
+pub fn bs_cull_stats(w: World, mut out: [f32]) -> i32 {
+    w.cull_stats(mut out)
 }
 
 @export("bs_instancer_revision")

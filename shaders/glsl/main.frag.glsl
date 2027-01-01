@@ -42,6 +42,8 @@ uniform vec3 u_camera_pos;
 uniform vec3 u_ambient_sky;
 uniform vec3 u_ambient_ground;
 uniform float u_ambient_intensity;
+uniform int u_probe_active;
+uniform vec4 u_probe_sh[9];
 
 uniform int u_shadow_count;
 uniform mat4 u_shadow_vp[24];
@@ -435,6 +437,29 @@ vec3 eval_ambient(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, floa
     return ambient_diff + ambient_spec;
 }
 
+// SH9 基底順 [L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]。項順は shaders.metal と一致させる。
+vec3 sh_irradiance(vec3 n) {
+    vec3 e = u_probe_sh[0].rgb;
+    e += u_probe_sh[1].rgb * n.y;
+    e += u_probe_sh[2].rgb * n.z;
+    e += u_probe_sh[3].rgb * n.x;
+    e += u_probe_sh[4].rgb * (n.x * n.y);
+    e += u_probe_sh[5].rgb * (n.y * n.z);
+    e += u_probe_sh[6].rgb * (n.z * n.z * 3.0 - 1.0);
+    e += u_probe_sh[7].rgb * (n.x * n.z);
+    e += u_probe_sh[8].rgb * (n.x * n.x - n.y * n.y);
+    return max(vec3(0.0), e);
+}
+
+vec3 eval_probe(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, float rough) {
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 hemi = sh_irradiance(N);
+    vec3 f_amb = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    vec3 ambient_diff = (1.0 - f_amb) * (1.0 - metallic) * base_color * hemi;
+    vec3 ambient_spec = f_amb * hemi * (1.0 - rough * 0.7);
+    return ambient_diff + ambient_spec;
+}
+
 vec3 eval_ibl(vec3 N, vec3 V, vec3 f0, vec3 base_color, float metallic, float rough) {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     vec3 irr = textureLod(u_env_map, N, 5.0).rgb;
@@ -638,6 +663,8 @@ void main() {
     vec3 ambient;
     if (u_env_active > 0) {
         ambient = eval_ibl(N, V, f0, base_color, metallic, rough);
+    } else if (u_probe_active > 0) {
+        ambient = eval_probe(N, V, f0, base_color, metallic, rough);
     } else {
         ambient = eval_ambient(N, V, f0, base_color, metallic, rough);
     }

@@ -1,4 +1,4 @@
-// SPEC 17.2 Node ABI テスト（ABI 13 / frame v4）。
+// SPEC 17.2 Node ABI テスト（ABI 16 / frame v5）。
 // dist/bloodstone.wasm を node --test で直接検証する。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ const WASM_BYTES = fs.readFileSync(path.join(ROOT, "dist", "bloodstone.wasm"));
 const GLB_BYTES = fs.readFileSync(path.join(ROOT, "assets", "sample.glb"));
 const MATERIALS_DIR = path.join(ROOT, "materials");
 
-const FRAME_MAX_WORDS = 131072;
+const FRAME_MAX_WORDS = 409600;
 const SCENE_MAX_BYTES = 8388608;
 const LIGHT_OFFSET = 128;
 const LIGHT_WORDS = 24;
@@ -162,24 +162,44 @@ test("1. wasm をインポートなしでインスタンス化できる", async 
     assert.ok(names.includes(required), `missing export ${required}`);
   }
   const instance = await WebAssembly.instantiate(mod, {});
-  assert.equal(instance.exports.bs_abi_version(), 14);
+  assert.equal(instance.exports.bs_abi_version(), 17);
 });
 
 test("2. ABI バージョンとサイズ定数", async () => {
   const { instance } = await WebAssembly.instantiate(WASM_BYTES, {});
   const ex = instance.exports;
-  assert.equal(ex.bs_abi_version(), 14);
-  assert.equal(ex.bs_world_size(), 31653940, "world_size");
+  assert.equal(ex.bs_abi_version(), 17);
+  assert.equal(ex.bs_world_size(), 33466056, "world_size");
   assert.equal(ex.bs_frame_max_words(), FRAME_MAX_WORDS);
   assert.equal(ex.bs_scene_max_bytes(), SCENE_MAX_BYTES);
   const engine = await freshEngine();
   arrayNearly(engine.abiInfo(), [
-    14, 4, 10, 4,
+    17, 6, 12, 4,
     65536, 262144, 128, 256, 1024, 128, 32, 64,
-    8, 4, 8388608, 131072,
+    8, 4, 8388608, 409600,
     128, 128, 24, 32, 896, 64, 256,
     17280, 32, 1024, 50048, 128, 4, 16, 2048, 64,
   ], 0, "abi info");
+});
+
+test("2b. abi_info 64-word 拡張と len-tolerant 互換", async () => {
+  const engine = await freshEngine();
+  const info32 = engine.abiInfo();
+  assert.equal(info32.length, 32, "32-word caller stays compatible");
+  const info = engine.abiInfo64();
+  assert.equal(info.length, 64);
+  arrayNearly(info.subarray(0, 32), info32, 0, "first 32 words unchanged");
+  arrayNearly(info.subarray(32, 64), [
+    64, 16384, 50560, 5, 131072, 256, 4, 1024,
+    67280, 10, 4096, 77520, 5, 8192, 98000, 4,
+    4096, 4, 130768, 8, 8, 130800, 8, 130864,
+    130880, 28, 64, 16384, 64, 32, 256, 128,
+  ], 0, "extended caps/offsets");
+  const ex = engine.ex;
+  const buf = engine._alloc(64 * 4, 16);
+  assert.equal(ex.bs_abi_info(buf, 31), BS_ERR_BUFFER_TOO_SMALL);
+  assert.equal(ex.bs_abi_info(buf, 32), BS_OK);
+  assert.equal(ex.bs_abi_info(buf, 64), BS_OK);
 });
 
 test("3. blood_alloc が別領域を返し、World とバッファが重ならない", async () => {
@@ -250,7 +270,7 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   assert.equal(frame.length, INSTANCE_OFFSET + 34 * INSTANCE_WORDS);
   const full = engine.buildFrameView(800, 600, 0);
   assert.equal(full.length, FRAME_MAX_WORDS);
-  assert.equal(frame[0], 4, "packet version");
+  assert.equal(frame[0], 6, "packet version");
   assert.equal(frame[1], 34, "instance_count");
   assert.equal(frame[2], 2, "light_count");
   assert.equal(frame[3], 1, "shadow_count");
@@ -280,10 +300,14 @@ test("4. demo_build とフレームパケット v2 の内容", async () => {
   for (let i = 91; i < 96; i++) assert.equal(frame[i], 0, `reserved header[${i}]`);
 
   arrayNearly(frame.slice(96, 104), [128, 2, 896, 13, 17280, 34, 50048, 1], 0, "section table");
-  for (let i = 12; i < 16; i++) {
+  for (const i of [12, 15]) {
     assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
     assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
   }
+  assert.equal(frame[122], 50896, "extras offset");
+  assert.equal(frame[123], 0, "extras count (demo has no instancers)");
+  assert.equal(frame[124], 393216, "drawcmd offset");
+  assert.equal(frame[125], 0, "drawcmd count (reserved)");
 
   const dir = Array.from(full.subarray(LIGHT_OFFSET, LIGHT_OFFSET + LIGHT_WORDS));
   assert.equal(dir[0], 0, "directional kind");
@@ -508,7 +532,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   assert.ok(saved.length <= SCENE_MAX_BYTES);
   const parsed = JSON.parse(new TextDecoder().decode(saved));
   assert.equal(parsed.format, "bloodstone.scene");
-  assert.equal(parsed.version, 10);
+  assert.equal(parsed.version, 12);
   assert.equal(parsed.entities.length, 34);
   assert.equal(parsed.meshes.length, 4);
   assert.equal(parsed.materials.length, 13);
@@ -570,7 +594,7 @@ test("7. シーン v2 保存と読み込みの往復", async () => {
   const again = dst.sceneSave();
   assert.ok(again.length > 1024);
   const parsedAgain = JSON.parse(new TextDecoder().decode(again));
-  assert.equal(parsedAgain.version, 10);
+  assert.equal(parsedAgain.version, 12);
   assert.equal(parsedAgain.entities.length, 34);
   assert.equal(parsedAgain.cameras.length, 1);
   assert.equal(parsedAgain.time, parsed.time);
@@ -613,7 +637,7 @@ test("8. 壊れたシーン入力で状態が変わらない", async () => {
     ["empty", new Uint8Array(0), BS_ERR_FORMAT],
     ["truncated", saved.subarray(0, saved.length >> 1), BS_ERR_FORMAT],
     ["not json", enc.encode("not a scene"), BS_ERR_FORMAT],
-    ["wrong version", enc.encode(text.replace('"version":10', '"version":11')), BS_ERR_VERSION],
+    ["wrong version", enc.encode(text.replace('"version":12', '"version":13')), BS_ERR_VERSION],
     ["wrong format", enc.encode(text.replace('"bloodstone.scene"', '"bloodstone.other"')), BS_ERR_FORMAT],
     ["broken tail", enc.encode(text.slice(0, text.length - 7)), BS_ERR_FORMAT],
     ["bad reference", enc.encode(text.replace('"mesh":0', '"mesh":99')), BS_ERR_RANGE],
@@ -1072,10 +1096,14 @@ test("12. リビジョン分離とシャドウ/マテリアルキャッシュ無
   for (let i = 48; i <= 79; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
   for (let i = 87; i <= 90; i++) assert.ok(Number.isFinite(frame[i]) && frame[i] >= 0 && frame[i] < 65536, `shadow hash header[${i}]`);
   for (let i = 91; i <= 95; i++) assert.equal(frame[i], 0, `header[${i}] reserved`);
-  for (let i = 12; i < 16; i++) {
+  for (const i of [12, 15]) {
     assert.equal(frame[96 + i * 2], 0, `section ${i} offset`);
     assert.equal(frame[96 + i * 2 + 1], 0, `section ${i} count`);
   }
+  assert.equal(frame[122], 50896, "extras offset");
+  assert.equal(frame[123], 0, "extras count (demo has no instancers)");
+  assert.equal(frame[124], 393216, "drawcmd offset");
+  assert.equal(frame[125], 0, "drawcmd count (reserved)");
 });
 
 test("13. ABI 2 階層・カメラプール・レイキャスト・ライト/影/レイヤ", async () => {

@@ -1347,6 +1347,14 @@ static bool bs_build_selection_lines(bloodstone_World *world, int selection, flo
     u.u_fog_t = simd_make_float4(frame[BS_HDR_FOG], frame[BS_HDR_FOG_DENSITY], frame[BS_HDR_FOG_NEAR], frame[BS_HDR_FOG_FAR]);
     u.u_fog_color_t = simd_make_float4(frame[BS_HDR_FOG_COLOR], frame[BS_HDR_FOG_COLOR + 1], frame[BS_HDR_FOG_COLOR + 2], 0.0f);
     u.u_env_t = simd_make_float4(frame[BS_HDR_ENV_MAP], 0.0f, 0.0f, 0.0f);
+    if (frame[BS_HDR_PROBE_COUNT] > 0.0f) {
+        const float *pb = frame + (int)frame[BS_HDR_PROBE_OFFSET];
+        u.u_probe_active_t = simd_make_float4(1.0f, 0.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 9; i++) {
+            const float *c = pb + 1 + i * 3;
+            u.u_probe_sh_t[i] = simd_make_float4(c[0], c[1], c[2], 0.0f);
+        }
+    }
 
     id<MTLTexture> envCube = [self envCubeForFrame:frame];
     id<MTLBuffer> matBuf = nil;

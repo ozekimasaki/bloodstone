@@ -1,0 +1,81 @@
+namespace bloodstone
+
+// ---- 決定的 CPU frustum culling（M15 / I34） ----
+// engine 側で実行するため全ホストが同一の compacted frame を消費する（structural parity）。
+// cull_mode 0 = off（既定、出力不変）、1 = CPU frustum。occlusion は parity path に入れない。
+
+// view-proj（列優先、frame out[32..48]）から Gribb-Hartmann 平面 6 枚（24 語、法線正規化）を抽出。
+// near は z >= -w（保守的。clip zo/no 双方で可視インスタンスを誤って落とさない）。
+priv fn cull_extract_planes(vp: [f32], mut planes: [f32; 24]) {
+    for p in 0..6u64 {
+        let a = 0.0
+        let b = 0.0
+        let c = 0.0
+        let d = 0.0
+        if p == 0u64 {
+            a = vp[0] + vp[3]; b = vp[4] + vp[7]; c = vp[8] + vp[11]; d = vp[12] + vp[15]
+        } else if p == 1u64 {
+            a = vp[3] - vp[0]; b = vp[7] - vp[4]; c = vp[11] - vp[8]; d = vp[15] - vp[12]
+        } else if p == 2u64 {
+            a = vp[1] + vp[3]; b = vp[5] + vp[7]; c = vp[9] + vp[11]; d = vp[13] + vp[15]
+        } else if p == 3u64 {
+            a = vp[3] - vp[1]; b = vp[7] - vp[5]; c = vp[11] - vp[9]; d = vp[15] - vp[13]
+        } else if p == 4u64 {
+            a = vp[2] + vp[3]; b = vp[6] + vp[7]; c = vp[10] + vp[11]; d = vp[14] + vp[15]
+        } else {
+            a = vp[3] - vp[2]; b = vp[7] - vp[6]; c = vp[11] - vp[10]; d = vp[15] - vp[14]
+        }
+        let len = std.f32.sqrt(a * a + b * b + c * c)
+        if len > 1.0e-8 { a = a / len; b = b / len; c = c / len; d = d / len }
+        planes[p * 4u64] = a
+        planes[p * 4u64 + 1u64] = b
+        planes[p * 4u64 + 2u64] = c
+        planes[p * 4u64 + 3u64] = d
+    }
+}
+
+// インスタンスの包围球（mesh AABB × 行列、一様スケール仮定の保守的半径）が frustum 内か。
+// pool は ins_matrices、off は行列の語オフセット（16 語）。
+priv fn cull_sphere_visible(w: World, mesh: u32, pool: [f32], off: u64, planes: [f32; 24]) -> bool {
+    let ms = mesh.to_u64()
+    let mn = w.mesh_min[ms]
+    let mx = w.mesh_max[ms]
+    let cx = (mn.x + mx.x) * 0.5
+    let cy = (mn.y + mx.y) * 0.5
+    let cz = (mn.z + mx.z) * 0.5
+    let wx = pool[off] * cx + pool[off + 4u64] * cy + pool[off + 8u64] * cz + pool[off + 12u64]
+    let wy = pool[off + 1u64] * cx + pool[off + 5u64] * cy + pool[off + 9u64] * cz + pool[off + 13u64]
+    let wz = pool[off + 2u64] * cx + pool[off + 6u64] * cy + pool[off + 10u64] * cz + pool[off + 14u64]
+    let hx = (mx.x - mn.x) * 0.5
+    let hy = (mx.y - mn.y) * 0.5
+    let hz = (mx.z - mn.z) * 0.5
+    let sx = std.f32.sqrt(pool[off] * pool[off] + pool[off + 1u64] * pool[off + 1u64] + pool[off + 2u64] * pool[off + 2u64])
+    let sy = std.f32.sqrt(pool[off + 4u64] * pool[off + 4u64] + pool[off + 5u64] * pool[off + 5u64] + pool[off + 6u64] * pool[off + 6u64])
+    let sz = std.f32.sqrt(pool[off + 8u64] * pool[off + 8u64] + pool[off + 9u64] * pool[off + 9u64] + pool[off + 10u64] * pool[off + 10u64])
+    let s = sx
+    if sy > s { s = sy }
+    if sz > s { s = sz }
+    let r = std.f32.sqrt(hx * hx + hy * hy + hz * hz) * s
+    for p in 0..6u64 {
+        let dist = planes[p * 4u64] * wx + planes[p * 4u64 + 1u64] * wy + planes[p * 4u64 + 2u64] * wz + planes[p * 4u64 + 3u64]
+        if dist < -r { return false }
+    }
+    true
+}
+
+pub fn World.cull_set_mode(mut w: World, mode: u32) -> i32 {
+    if mode > 1u32 { return BS_ERR_RANGE }
+    w.cull_mode = mode
+    bump_instancer_revision(mut w)
+    bump_revision(mut w)
+    BS_OK
+}
+
+/// out 3 語: mode, visible（直近フレーム）, culled（直近フレーム）。
+pub fn World.cull_stats(w: World, mut out: [f32]) -> i32 {
+    if out.len() < 3u64 { return BS_ERR_BUFFER_TOO_SMALL }
+    out[0] = w.cull_mode.to_f32()
+    out[1] = w.cull_visible.to_f32()
+    out[2] = w.cull_culled.to_f32()
+    BS_OK
+}

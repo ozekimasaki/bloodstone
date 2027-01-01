@@ -29,8 +29,22 @@ $Src = @(
     "native\gl\glfuncs.c",
     "native\gl\glio.c",
     "native\gl\bsapi_dll.c",
-    "native\gl\platform_win32.c"
+    "native\gl\platform_win32.c",
+    "native\image_decode\gltf_images.c",
+    "native\image_decode\decode.c",
+    "native\basis_decode\zstddeclib.c"
 )
+$CppSrc = @(
+    "native\meshopt_decode\decode.cpp",
+    "native\meshopt_decode\vertexcodec.cpp",
+    "native\meshopt_decode\indexcodec.cpp",
+    "native\meshopt_decode\vertexfilter.cpp",
+    "native\basis_decode\basisu_transcoder.cpp",
+    "native\basis_decode\decode.cpp",
+    "native\draco_decode\decode.cpp",
+    "native\draco_decode\file_utils_stub.cpp"
+)
+$Draco = Get-ChildItem -Recurse -Filter *.cc "native\draco_decode\draco" | ForEach-Object { $_.FullName }
 $OutExe = Join-Path $OutDir "bloodstone-gl.exe"
 
 if (-not $Compiler) {
@@ -39,13 +53,47 @@ if (-not $Compiler) {
     else { throw "clang-cl or cl not found. Run this from a Visual Studio Build Tools developer command prompt." }
 }
 
-Write-Host "== compile ($Compiler)"
-if ($Compiler -eq "clang-cl") {
-    & clang-cl /nologo /O2 /W3 /I native\gl @Src /Fe:$OutExe /link opengl32.lib user32.lib gdi32.lib
-} else {
-    & cl /nologo /O2 /W3 /I native\gl @Src /Fe:$OutExe opengl32.lib user32.lib gdi32.lib
+$ObjDir = Join-Path $OutDir "winobjs"
+if (-not (Test-Path $ObjDir)) { New-Item -ItemType Directory -Path $ObjDir | Out-Null }
+$CommonDefines = "/DBASISD_SUPPORT_KTX2_ZSTD=1"
+$CommonIncludes = "/I native\gl /I native\basis_decode /I native\draco_decode /I native\meshopt_decode"
+$CppFlags = "/std:c++17 /EHsc /D_CRT_SECURE_NO_WARNINGS"
+
+Write-Host "== compile C ($Compiler)"
+$Objs = @()
+foreach ($f in $Src) {
+    $flat = ($f -replace '^.*native\\', '') -replace '\\', '_'
+    $o = Join-Path $ObjDir ((Split-Path $flat -Leaf) -replace '\.c$', '.obj')
+    if ($Compiler -eq "clang-cl") {
+        & clang-cl /nologo /O2 /W3 $CommonDefines $CommonIncludes /c $f /Fo:$o
+    } else {
+        & cl /nologo /O2 /W3 $CommonDefines $CommonIncludes /c $f /Fo:$o
+    }
+    if ($LASTEXITCODE -ne 0) { throw "compile failed: $f" }
+    $Objs += $o
 }
-if ($LASTEXITCODE -ne 0) { throw "compile failed ($LASTEXITCODE)" }
+
+Write-Host "== compile C++ ($Compiler)"
+foreach ($f in ($CppSrc + $Draco)) {
+    $flat = ($f -replace '^.*native\\', '') -replace '\\', '_'
+    $leaf = Split-Path $flat -Leaf
+    $o = Join-Path $ObjDir ($leaf -replace '\.cpp$', '.obj' -replace '\.cc$', '.obj')
+    if ($Compiler -eq "clang-cl") {
+        & clang-cl /nologo /O2 /W3 $CommonDefines $CommonIncludes $CppFlags /c $f /Fo:$o
+    } else {
+        & cl /nologo /O2 /W3 $CommonDefines $CommonIncludes $CppFlags /c $f /Fo:$o
+    }
+    if ($LASTEXITCODE -ne 0) { throw "compile failed: $f" }
+    $Objs += $o
+}
+
+Write-Host "== link"
+if ($Compiler -eq "clang-cl") {
+    & clang-cl /nologo $Objs /Fe:$OutExe /link opengl32.lib user32.lib gdi32.lib
+} else {
+    & link /nologo $Objs /OUT:$OutExe opengl32.lib user32.lib gdi32.lib
+}
+if ($LASTEXITCODE -ne 0) { throw "link failed ($LASTEXITCODE)" }
 
 $Dll = Join-Path $OutDir "bloodstone.dll"
 if (-not (Test-Path $Dll)) { throw "missing $Dll" }

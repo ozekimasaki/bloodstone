@@ -447,6 +447,58 @@ body[data-mode="editor"] .hint {
   display: none;
 }
 
+.scene-slots-menu {
+  min-width: 264px;
+  right: 0;
+  left: auto;
+}
+
+.scene-slot-capture {
+  display: flex;
+  gap: 4px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.scene-slot-capture .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.scene-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+}
+
+.scene-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.scene-slot-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.scene-slot-size {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.scene-slot-empty {
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .menu-item {
   display: flex;
   align-items: center;

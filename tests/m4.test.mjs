@@ -38,6 +38,175 @@ test("m4 clip sampling STEP/LINEAR and mixer crossfade", () => {
   assert.equal(e.animClipAdd(0, 1, ent, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 2), -4);
 });
 
+test("m4 ANIM_SCALE non-uniform scale animation (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m4s"), e.materialFind("default"));
+  e.entitySetTransform(ent, new Float32Array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1]));
+  // kind 3 = ANIM_SCALE, LINEAR; keys (time, sx, sy, sz, unused)
+  const keys = new Float32Array([0, 1, 1, 1, 0, 1, 2, 3, 4, 0]);
+  const clip = e.animClipAdd(3, 1, ent, keys, 2);
+  assert.equal(clip, 0);
+  const pl = e.animPlay(clip, 0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[15] - 1.5) < 1e-4, `scale x=${trs[15]}`);
+  assert.ok(Math.abs(trs[16] - 2.0) < 1e-4, `scale y=${trs[16]}`);
+  assert.ok(Math.abs(trs[17] - 2.5) < 1e-4, `scale z=${trs[17]}`);
+  assert.ok(Math.abs(trs[8]) < 1e-6, `scale-only clip leaves pos x=${trs[8]}`);
+  assert.equal(e.animClipAdd(4, 1, ent, keys, 2), -4);
+});
+
+test("m4 glTF non-uniform scale animation imports as ANIM_SCALE (ABI 17)", () => {
+  // minimal .gltf: one triangle node + a LINEAR scale channel (1,1,1)->(2,3,4)
+  const f = new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, // POSITION (3 verts)
+    0, 1, // animation input times
+    1, 1, 1, 2, 3, 4, // animation output scale VEC3 x2
+  ]);
+  const b64 = Buffer.from(f.buffer).toString("base64");
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, scale: [1, 1, 1] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 1, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1] },
+      { bufferView: 2, componentType: 5126, count: 2, type: "VEC3" },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 8 },
+      { buffer: 0, byteOffset: 44, byteLength: 24 },
+    ],
+    buffers: [{ byteLength: 68, uri: "data:application/octet-stream;base64," + b64 }],
+    animations: [
+      {
+        samplers: [{ input: 1, output: 2, interpolation: "LINEAR" }],
+        channels: [{ sampler: 0, target: { node: 0, path: "scale" } }],
+      },
+    ],
+  };
+  const e = fresh();
+  const rc = e.gltfImport(new TextEncoder().encode(JSON.stringify(gltf)));
+  assert.ok(rc >= 1, `non-uniform scale glTF must import, rc=${rc}`);
+  assert.equal(e.animClipCount(), 1);
+  // glTF import auto-plays looped; sample at t=0.5 -> scale (1.5, 2, 2.5)
+  e.animSetTime(0, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(0);
+  assert.ok(Math.abs(trs[15] - 1.5) < 1e-4, `gltf scale x=${trs[15]}`);
+  assert.ok(Math.abs(trs[16] - 2.0) < 1e-4, `gltf scale y=${trs[16]}`);
+  assert.ok(Math.abs(trs[17] - 2.5) < 1e-4, `gltf scale z=${trs[17]}`);
+});
+
+test("m4 morph-8 clip animates all 8 weights + scene roundtrip (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m8"), e.materialFind("default"));
+  // LINEAR morph (kind 1), 9-word keys: time + 8 weights
+  const keys = new Float32Array([
+    0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 2, 3, 4, 5, 6, 7, 8,
+  ]);
+  const clip = e.animClipAdd(1, 1, ent, keys, 2);
+  assert.ok(clip >= 0, `morph-8 clip add rc=${clip}`);
+  const pl = e.animPlay(clip, 0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const mw = e.entityMorphWeights(ent);
+  for (let j = 0; j < 8; j++) {
+    assert.ok(Math.abs(mw[j] - (j + 1) * 0.5) < 1e-4, `morph w${j}=${mw[j]}`);
+  }
+  // scene save/load preserves the 8-weight morph clip
+  const saved = e.sceneSave();
+  const e2 = fresh();
+  assert.ok(e2.sceneLoad(saved) >= 0);
+  const pl2 = e2.animPlay(clip, 0);
+  e2.animSetTime(pl2, 0.5);
+  e2.animUpdate(0);
+  const mw2 = e2.entityMorphWeights(ent);
+  for (let j = 0; j < 8; j++) {
+    assert.ok(Math.abs(mw2[j] - (j + 1) * 0.5) < 1e-4, `roundtrip morph w${j}=${mw2[j]}`);
+  }
+});
+
+test("m4 additive clip blends as delta over base (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "add"), e.materialFind("default"));
+  // base TRS: pos x 0->10, scale 1; additive TRS: pos x 0->4, scale 1->2 (ref = first key)
+  const base = e.animClipAdd(0, 1, ent, new Float32Array([0, 0, 0, 0, 1, 1, 10, 0, 0, 1]), 2);
+  const add = e.animClipAdd(0, 1, ent, new Float32Array([0, 0, 0, 0, 1, 1, 4, 0, 0, 2]), 2);
+  assert.equal(e.animClipSetAdditive(add, 1), 0);
+  const pl = e.animPlay(base, 0);
+  e.animCrossfade(pl, add, 1.0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const trs = e.entityRead(ent);
+  // base@0.5 = (5,0,0,scale1); additive delta = (2,0,0,0.5); sum = (7,0,0,scale1.5)
+  assert.ok(Math.abs(trs[8] - 7) < 1e-3, `additive pos x=${trs[8]}`);
+  assert.ok(Math.abs(trs[15] - 1.5) < 1e-3, `additive scale=${trs[15]}`);
+});
+
+test("m4 blend stack weights N clips and n=0 restores legacy (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "blend"), e.materialFind("default"));
+  const clipA = e.animClipAdd(0, 1, ent, new Float32Array([0, 0, 0, 0, 1, 1, 10, 0, 0, 1]), 2);
+  const clipB = e.animClipAdd(0, 1, ent, new Float32Array([0, 0, 0, 0, 1, 1, 4, 0, 0, 1]), 2);
+  const pl = e.animPlay(clipA, 0);
+  e.animSetTime(pl, 0.5);
+  assert.equal(e.animBlendSet(pl, new Int32Array([clipA, clipB]), new Float32Array([1, 2])), 0);
+  e.animUpdate(0);
+  let trs = e.entityRead(ent);
+  // A@0.5=5, B@0.5=2 -> (5*1 + 2*2)/3 = 3
+  assert.ok(Math.abs(trs[8] - 3) < 1e-3, `blend stack pos x=${trs[8]}`);
+  // single entry equals its plain sample
+  assert.equal(e.animBlendSet(pl, new Int32Array([clipB]), new Float32Array([7])), 0);
+  e.animUpdate(0);
+  trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 2) < 1e-3, `single-clip blend pos x=${trs[8]}`);
+  // n=0 restores legacy crossfade path (pl_clip = A)
+  assert.equal(e.animBlendSet(pl, new Int32Array(0), new Float32Array(0)), 0);
+  e.animUpdate(0);
+  trs = e.entityRead(ent);
+  assert.ok(Math.abs(trs[8] - 5) < 1e-3, `legacy restore pos x=${trs[8]}`);
+  // validation: n>4 and unknown clip rejected, player unchanged
+  assert.ok(e.animBlendSet(pl, new Int32Array([0, 0, 0, 0, 0]), new Float32Array([1, 1, 1, 1, 1])) < 0);
+  assert.ok(e.animBlendSet(pl, new Int32Array([500]), new Float32Array([1])) < 0);
+  assert.ok(e.animBlendSet(99, new Int32Array([clipA]), new Float32Array([1])) < 0);
+});
+
+test("m4 CUBIC morph-8 samples hi weights via Hermite (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const ent = e.entityAdd(e.meshAddPrimitive(2, 0, 0, "m8c"), e.materialFind("default"));
+  // CUBIC morph 25-word keys: time + in8 + val8 + out8; zero tangents -> smoothstep
+  const k0 = new Array(25).fill(0);
+  const k1 = new Array(25).fill(0);
+  k1[0] = 1;
+  for (let j = 0; j < 8; j++) k1[9 + j] = j + 1;
+  const keys = new Float32Array([...k0, ...k1]);
+  const clip = e.animClipAdd(1, 2, ent, keys, 2);
+  assert.ok(clip >= 0, `cubic morph-8 add rc=${clip}`);
+  const pl = e.animPlay(clip, 0);
+  e.animSetTime(pl, 0.5);
+  e.animUpdate(0);
+  const mw = e.entityMorphWeights(ent);
+  for (let j = 0; j < 8; j++) {
+    assert.ok(Math.abs(mw[j] - (j + 1) * 0.5) < 1e-3, `cubic morph w${j}=${mw[j]}`);
+  }
+});
+
 test("m4 CUBICSPLINE core sampling + scene v8 roundtrip", () => {
   const e = fresh();
   e.sceneClear();
@@ -62,7 +231,7 @@ test("m4 CUBICSPLINE core sampling + scene v8 roundtrip", () => {
   assert.equal(e.animClipAdd(0, 2, ent, new Float32Array(10), 2), -5);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 10);
+  assert.equal(json.version, 12);
   assert.equal(json.clips[0].interp, 2);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
@@ -203,7 +372,7 @@ test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
   e.entitySetMorphWeights(ent, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 10);
+  assert.equal(json.version, 12);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.animClipCount(), 1);

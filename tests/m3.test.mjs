@@ -22,7 +22,8 @@ test("m3 instancer frame batch = 1 draw for 1024 instances", () => {
     assert.equal(e.instancerSetMatrix(ins, i, m), 0);
   }
   e.instancerSetFlags(ins, 0xFFFF, true);
-  assert.equal(e.instancerAdd(mesh, mat, 1), -3);
+  // pool cap is 16384 (S1); 1024 used, so 15361 more overflows -> BS_ERR_CAPACITY
+  assert.equal(e.instancerAdd(mesh, mat, 15361), -3);
   const frame = e.buildFrameView(64, 64, false);
   assert.equal(frame[105], 1);
   assert.equal(frame[107], 1024);
@@ -177,7 +178,7 @@ test("m3 rendertarget HDR format (RGBA16F / D32F) roundtrip + frame words", () =
   assert.equal(frame[rtBase + 5], 1);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 10);
+  assert.equal(json.version, 12);
   assert.equal(json.rendertargets[0].format, 1);
   assert.equal(json.rendertargets[0].depth, 1);
   const e2 = fresh();
@@ -218,7 +219,7 @@ test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines 
   e.particleEmit(5, [0, 2, 0], 0.5, 1, 2, 0.1, [1, 1, 0, 1]);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 10);
+  assert.equal(json.version, 12);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.instancerCount(), 1);
@@ -232,4 +233,42 @@ test("m3 bscene v4 roundtrip keeps instancers / lods / sprites / points / lines 
   assert.equal(m3[12], 1.5);
   const l = e2.lodRead(0);
   assert.equal(l.dists[1], 30);
+});
+
+test("m15 CPU frustum cull compacts off-screen instances deterministically (ABI 17)", () => {
+  const e = fresh();
+  e.sceneClear();
+  e.sceneDefault();
+  const mesh = e.meshAddPrimitive(1, 0, 0, "cull");
+  const ins = e.instancerAdd(mesh, e.materialFind("default"), 4);
+  const at = (x) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]);
+  e.instancerSetMatrix(ins, 0, at(0));
+  e.instancerSetMatrix(ins, 1, at(2));
+  e.instancerSetMatrix(ins, 2, at(1000));
+  e.instancerSetMatrix(ins, 3, at(-1000));
+  // cull off: all 4 instances emitted
+  e.cullSetMode(0);
+  let f = e.buildFrameView(64, 64, false);
+  assert.equal(f[107], 4);
+  let st = e.cullStats();
+  assert.equal(st[1], 4, "visible off");
+  assert.equal(st[2], 0, "culled off");
+  // cull on: the two far instances are culled, near ones kept
+  e.cullSetMode(1);
+  f = e.buildFrameView(64, 64, false);
+  st = e.cullStats();
+  assert.ok(st[2] >= 2, `culled=${st[2]}`);
+  assert.equal(st[1] + st[2], 4);
+  assert.equal(f[107], st[1], "frame matrix count == visible");
+  assert.equal(f[123], st[1], "extras count == visible");
+  // drawcmd populated (I35): box indexCount 36, instanceCount == visible, baseInstance 0
+  assert.equal(f[125], 1, "drawcmd count");
+  assert.equal(f[393216], 36, "drawcmd indexCount");
+  assert.equal(f[393217], st[1], "drawcmd instanceCount");
+  assert.equal(f[393220], 0, "drawcmd baseInstance");
+  // determinism: repeated build is byte-identical over the compacted matrices
+  const f2 = e.buildFrameView(64, 64, false);
+  const n = st[1] * 16;
+  assert.deepEqual(Array.from(f.subarray(131072, 131072 + n)), Array.from(f2.subarray(131072, 131072 + n)));
+  assert.equal(e.cullSetMode(2), -4);
 });

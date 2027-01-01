@@ -5,9 +5,9 @@
 #include <stdint.h>
 #include <simd/simd.h>
 
-// フレームパケット v2 のオフセット（docs/SPEC.md 6.5）
+// フレームパケット v5 のオフセット（docs/SPEC.md 6.5）
 enum {
-    BS_FRAME_VERSION = 2,
+    BS_FRAME_VERSION = 6,
     BS_FRAME_HDR_WORDS = 128,
     BS_FRAME_LIGHT_OFFSET = 128,
     BS_FRAME_LIGHT_STRIDE = 24,
@@ -22,7 +22,7 @@ enum {
     BS_FRAME_SHADOW_STRIDE = 128,
     BS_FRAME_MAX_SHADOWS = 4,
     BS_FRAME_SECTION_COUNT = 16,
-    BS_FRAME_MAX_WORDS = 131072,
+    BS_FRAME_MAX_WORDS = 409600,
     BS_SHADOW_SIZE = 2048,
     BS_POINT_SHADOW_SIZE = 1024,
     BS_SHADOW_FACES = 6,
@@ -74,6 +74,8 @@ enum {
     BS_HDR_POST_COUNT = 117,
     BS_HDR_CAMTARGET_OFFSET = 118,
     BS_HDR_CAMTARGET_COUNT = 119,
+    BS_HDR_PROBE_OFFSET = 120,
+    BS_HDR_PROBE_COUNT = 121,
 };
 
 enum {
@@ -92,8 +94,10 @@ enum {
     BS_FRAME_POST_WORDS = 8,
     BS_FRAME_CAMTARGET_OFFSET = 130864,
     BS_FRAME_CAMTARGET_WORDS = 2,
+    BS_FRAME_PROBE_OFFSET = 130880,
+    BS_FRAME_PROBE_WORDS = 28,
     BS_MAX_BATCHES = 64,
-    BS_MAX_BATCH_INSTANCES = 1024,
+    BS_MAX_BATCH_INSTANCES = 16384,
     BS_MAX_SPRITES = 1024,
     BS_MAX_POINTS = 4096,
     BS_MAX_LINE_VERTS = 8192,
@@ -299,6 +303,8 @@ typedef struct {
     simd_float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
     simd_float4 u_fog_color_t;            // xyz: fog 色（リニア）
     simd_float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
+    simd_float4 u_probe_sh_t[9];         // xyz: SH9 係数（irradiance ドメイン）
+    simd_float4 u_probe_active_t;        // x: probe アクティブ
 } MainFrameUniforms;
 
 typedef struct {
@@ -320,7 +326,7 @@ typedef struct {
 } BlurUniforms;
 _Static_assert(sizeof(BlurUniforms) == 32, "BlurUniforms size mismatch");
 
-_Static_assert(sizeof(MainFrameUniforms) == 3008, "MainFrameUniforms size mismatch");
+_Static_assert(sizeof(MainFrameUniforms) == 3168, "MainFrameUniforms size mismatch");
 _Static_assert(sizeof(MainInstanceUniforms) == 64, "MainInstanceUniforms size mismatch");
 _Static_assert(sizeof(SpriteUniforms) == 144, "SpriteUniforms size mismatch");
 _Static_assert(sizeof(PointUniforms) == 96, "PointUniforms size mismatch");

@@ -361,7 +361,7 @@ pub fn World.build_frame(mut w: World, width: u32, height: u32, clip_zero_to_one
         let ei = t_ent[mut_k].to_u64()
         mut_iw = frame_emit_entity(mut w, mut out, mut_iw, ei, eye)
     }
-    frame_write_m3(w, mut out, cam_layers)
+    frame_write_m3(mut w, mut out, cam_layers)
     frame_write_shadow_hash(w, mut out)
     (FRAME_INSTANCE_OFFSET + 32u64 * mut_ic).to_i32()
 }
@@ -448,31 +448,70 @@ priv fn frame_write_shadow_hash(w: World, mut out: [f32]) {
 
 
 /// M3 のセクション（バッチ / スプライト / ポイント / ライン / RT / ポスト / カメラバインド）を書く。
-priv fn frame_write_m3(w: World, mut out: [f32], cam_layers: u32) {
-    // バッチ記述子 + 行列プール
+priv fn frame_write_m3(mut w: World, mut out: [f32], cam_layers: u32) {
+    // バッチ記述子 + 行列プール（cull_mode 1 で決定的 frustum cull + compaction）
+    let mut_planes: [f32; 24] = [0.0; 24]
+    if w.cull_mode == 1u32 { cull_extract_planes(out[32u64..48u64], mut mut_planes) }
     let mut_bn: u64 = 0
     let mut_mn: u64 = 0
+    let mut_vis: u64 = 0
+    let mut_cull: u64 = 0
     for i in 0..MAX_INSTANCERS {
         if w.ins_used[i] == 0u8 || w.ins_count[i] == 0u32 { continue }
         if (w.ins_layer[i] & cam_layers) == 0u32 { continue }
+        let src = w.ins_mat_off[i].to_u64()
+        let dst_base = FRAME_BATCH_MATRIX_OFFSET + mut_mn * 16u64
+        let mut_vc: u64 = 0
+        for k in 0..w.ins_count[i].to_u64() {
+            let soff = (src + k) * 16u64
+            if w.cull_mode == 1u32 && !cull_sphere_visible(w, w.ins_mesh[i], w.ins_matrices, soff, mut_planes) {
+                mut_cull += 1
+                continue
+            }
+            let dst = dst_base + mut_vc * 16u64
+            for j in 0..16u64 { out[dst + j] = w.ins_matrices[soff + j] }
+            mut_vc += 1
+        }
+        if mut_vc == 0u64 { continue }
         let db = FRAME_BATCH_OFFSET + mut_bn * FRAME_BATCH_WORDS
         out[db] = w.ins_mesh[i].to_f32()
         out[db + 1] = w.ins_mat[i].to_f32()
-        out[db + 2] = w.ins_count[i].to_f32()
+        out[db + 2] = mut_vc.to_f32()
         out[db + 3] = mut_mn.to_f32()
         out[db + 4] = w.ins_cast[i].to_f32()
-        let src = w.ins_mat_off[i].to_u64()
-        let dst = FRAME_BATCH_MATRIX_OFFSET + mut_mn * 16u64
-        for k in 0..w.ins_count[i].to_u64() {
-            for j in 0..16u64 { out[dst + k * 16u64 + j] = w.ins_matrices[(src + k) * 16u64 + j] }
-        }
-        mut_mn += w.ins_count[i].to_u64()
+        // indirect draw command（I35: Metal/WebGPU は native 消費、GL は count を読み emulate）
+        let cb = FRAME_DRAWCMD_OFFSET + mut_bn * FRAME_DRAWCMD_WORDS
+        let mi = w.ins_mesh[i].to_u64()
+        out[cb] = w.mesh_i_count[mi].to_f32()
+        out[cb + 1u64] = mut_vc.to_f32()
+        out[cb + 2u64] = w.mesh_i_off[mi].to_f32()
+        out[cb + 3u64] = w.mesh_v_off[mi].to_f32()
+        out[cb + 4u64] = mut_mn.to_f32()
+        out[cb + 5u64] = w.ins_mesh[i].to_f32()
+        out[cb + 6u64] = w.ins_mat[i].to_f32()
+        out[cb + 7u64] = w.ins_cast[i].to_f32()
+        mut_mn += mut_vc
+        mut_vis += mut_vc
         mut_bn += 1
     }
+    w.cull_visible = mut_vis.to_u32()
+    w.cull_culled = mut_cull.to_u32()
     out[104] = FRAME_BATCH_OFFSET.to_f32()
     out[105] = mut_bn.to_f32()
     out[106] = FRAME_BATCH_MATRIX_OFFSET.to_f32()
     out[107] = mut_mn.to_f32()
+    // per-instance extras（LOD / cull-visible / layer。S1 ではゼロ予約、I34 で充填）
+    for i in 0..MAX_BATCH_INSTANCES { out[FRAME_IEXTRA_OFFSET + i] = 0.0 }
+    for i in 0..mut_mn { out[FRAME_IEXTRA_OFFSET + i] = 1.0 }
+    out[122] = FRAME_IEXTRA_OFFSET.to_f32()
+    out[123] = mut_mn.to_f32()
+    // indirect draw command（I35 で充填。未使用スロットはゼロ）
+    for i in mut_bn..FRAME_MAX_DRAWCMDS {
+        let db = FRAME_DRAWCMD_OFFSET + i * FRAME_DRAWCMD_WORDS
+        for j in 0..FRAME_DRAWCMD_WORDS { out[db + j] = 0.0 }
+    }
+    out[124] = FRAME_DRAWCMD_OFFSET.to_f32()
+    out[125] = mut_bn.to_f32()
     // スプライト
     let mut_sn: u64 = 0
     for i in 0..MAX_SPRITES {
@@ -564,6 +603,14 @@ priv fn frame_write_m3(w: World, mut out: [f32], cam_layers: u32) {
     }
     out[118] = FRAME_CAMTARGET_OFFSET.to_f32()
     out[119] = MAX_CAMERAS.to_f32()
+    // LightProbe SH9（active 時のみ。120/121 はゼロ済み）
+    if w.probe_active != 0u32 {
+        let pb = FRAME_PROBE_OFFSET
+        out[pb] = 1.0
+        for i in 0..27u64 { out[pb + 1u64 + i] = w.probe_sh[i] }
+        out[120] = pb.to_f32()
+        out[121] = FRAME_PROBE_WORDS.to_f32()
+    }
 }
 
 priv fn frame_write_inst(mut out: [f32], at: u64, model: math.Mat4, mate: f32, mesh: f32, layer: f32, cast: f32) {

@@ -112,8 +112,10 @@ struct MainFrameUniforms {
     float4 u_fog_t;                  // x: fog モード, y: 密度, z: near, w: far
     float4 u_fog_color_t;            // xyz: fog 色（リニア）
     float4 u_env_t;                  // x: env アクティブ（0 なし / 1 / 2）
+    float4 u_probe_sh_t[9];          // xyz: SH9 係数（irradiance ドメイン、項順は main.frag.glsl と一致）
+    float4 u_probe_active_t;         // x: probe アクティブ
 };
-static_assert(sizeof(MainFrameUniforms) == 3008, "MainFrameUniforms size mismatch");
+static_assert(sizeof(MainFrameUniforms) == 3168, "MainFrameUniforms size mismatch");
 
 struct MainInstanceUniforms {
     float4 u_base_color_t;
@@ -696,6 +698,29 @@ static inline float3 eval_ambient(constant MainFrameUniforms &U, float3 N, float
     return ambient_diff + ambient_spec;
 }
 
+// SH9 基底順 [L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]。項順は main.frag.glsl と一致させる。
+static inline float3 sh_irradiance(constant MainFrameUniforms &U, float3 n) {
+    float3 e = U.u_probe_sh_t[0].xyz;
+    e += U.u_probe_sh_t[1].xyz * n.y;
+    e += U.u_probe_sh_t[2].xyz * n.z;
+    e += U.u_probe_sh_t[3].xyz * n.x;
+    e += U.u_probe_sh_t[4].xyz * (n.x * n.y);
+    e += U.u_probe_sh_t[5].xyz * (n.y * n.z);
+    e += U.u_probe_sh_t[6].xyz * (n.z * n.z * 3.0 - 1.0);
+    e += U.u_probe_sh_t[7].xyz * (n.x * n.z);
+    e += U.u_probe_sh_t[8].xyz * (n.x * n.x - n.y * n.y);
+    return max(float3(0.0), e);
+}
+
+static inline float3 eval_probe(constant MainFrameUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough) {
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float3 hemi = sh_irradiance(U, N);
+    float3 f_amb = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    float3 ambient_diff = (float3(1.0) - f_amb) * (1.0 - metallic) * base_color * hemi;
+    float3 ambient_spec = f_amb * hemi * (1.0 - rough * 0.7);
+    return ambient_diff + ambient_spec;
+}
+
 static inline float3 eval_ibl(constant MainFrameUniforms &U, float3 N, float3 V, float3 f0, float3 base_color, float metallic, float rough,
                               texturecube<float> u_env_map, texture2d<float> u_brdf_lut) {
     constexpr sampler env_sampler(coord::normalized, filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -942,6 +967,8 @@ fragment float4 main_fragment(MainFragmentIn in [[stage_in]],
     float3 ambient;
     if (int(U.u_env_t.x) > 0) {
         ambient = eval_ibl(U, N, V, f0, base_color, metallic, rough, u_env_map, u_brdf_lut);
+    } else if (int(U.u_probe_active_t.x) > 0) {
+        ambient = eval_probe(U, N, V, f0, base_color, metallic, rough);
     } else {
         ambient = eval_ambient(U, N, V, f0, base_color, metallic, rough);
     }

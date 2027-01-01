@@ -521,6 +521,11 @@ def make_files():
         raise RuntimeError(f"parity_m11dof.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m11_probe_scene.mjs"], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m11probe.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -826,6 +831,13 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m11dof.bscene", "parity_m11dofgl")
         render_native_gl(OUT / "parity_m11dof.bscene", "parity_m11dofgl")
         results.append(compare("parity_m11dofgl", "lit"))
+        # M11 LightProbe: SH9 ambient, lit only.
+        capture_web(port, "/tests/fixtures/out/parity_m11probe.bscene", "parity_m11probe")
+        render_native(OUT / "parity_m11probe.bscene", "parity_m11probe")
+        results.append(compare("parity_m11probe", "lit"))
+        capture_web(port, "/tests/fixtures/out/parity_m11probe.bscene", "parity_m11probegl")
+        render_native_gl(OUT / "parity_m11probe.bscene", "parity_m11probegl")
+        results.append(compare("parity_m11probegl", "lit"))
     finally:
         if server_proc is not None:
             server_proc.terminate()

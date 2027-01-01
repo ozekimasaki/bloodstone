@@ -642,7 +642,352 @@ priv fn wake_pair_scan(mut w: World, mut queue: [u16], mut qlen: [u64], mut queu
 
 // ---- サブステップ ----
 
+// ---- ブロードフェーズ（一様ハッシュグリッド）----
+// 候補ペアを (i,j) 昇順に列挙し、総当たりと同一順序で collide_pair を呼ぶ。
+// 判定式は総当たり版と同一の float 演算のまま維持するため、プリリジェクトはループ側で再計算する。
+
+pub const BROAD_CELL: f32 = 16.0
+pub const BROAD_SMALL: f32 = 8.0
+
+priv fn broad_hash(cx: i32, cy: i32, cz: i32) -> u64 {
+    let hx = cx.to_u32().to_u64() * 73856093u64
+    let hy = cy.to_u32().to_u64() * 19349663u64
+    let hz = cz.to_u32().to_u64() * 83492791u64
+    (hx ^ hy ^ hz) & 255u64
+}
+
+priv fn broad_cell(v: f32) -> i32 {
+    std.f32.floor(v / BROAD_CELL).to_i32()
+}
+
+priv fn broad_push(mut w: World, i: u64, j: u64) {
+    let mut_a = i
+    let mut_b = j
+    if mut_b < mut_a {
+        mut_a = j
+        mut_b = i
+    }
+    let key = mut_a * 128u64 + mut_b
+    let wi = key >> 6u64
+    let mask = 1u64 << (key & 63u64)
+    if (w.broad_mark[wi] & mask) != 0u64 { return }
+    w.broad_mark[wi] = w.broad_mark[wi] | mask
+    w.broad_keys[w.broad_count.to_u64()] = key.to_u16()
+    w.broad_count += 1u32
+}
+
+// 候補を (i,j) 昇順に整列（u16 2 パス LSD 基数ソート。安定で決定論的）。
+priv fn broad_sort(mut w: World) {
+    let n = w.broad_count.to_u64()
+    for pass in 0..2u64 {
+        let sh = (pass * 8u64).to_u32()
+        for c in 0..256u64 { w.broad_hist[c] = 0u16 }
+        for t in 0..n {
+            let slot = (w.broad_keys[t].to_u32() >> sh) & 255u32
+            w.broad_hist[slot.to_u64()] = w.broad_hist[slot.to_u64()] + 1u16
+        }
+        let mut_acc: u16 = 0u16
+        for c in 0..256u64 {
+            let cnt = w.broad_hist[c]
+            w.broad_hist[c] = mut_acc
+            mut_acc += cnt
+        }
+        for t in 0..n {
+            let slot = (w.broad_keys[t].to_u32() >> sh) & 255u32
+            let pos = w.broad_hist[slot.to_u64()].to_u64()
+            w.broad_keys2[pos] = w.broad_keys[t]
+            w.broad_hist[slot.to_u64()] = w.broad_hist[slot.to_u64()] + 1u16
+        }
+        for t in 0..n { w.broad_keys[t] = w.broad_keys2[t] }
+    }
+}
+
+priv fn broad_span(w: World, i: u64) -> f32 {
+    if w.body_shape[i] == 1u8 { math.Vec3.length(w.body_half[i]) } else { w.body_radius[i] }
+}
+
+// 候補生成。broad_keys[0..broad_count] に昇順で格納し、件数を返す。
+priv fn broad_candidates(mut w: World) -> u64 {
+    let n = w.body_count.to_u64()
+    if n <= 32u64 { return 0u64 }
+    for c in 0..256u64 { w.broad_head[c] = 0u16 }
+    for c in 0..256u64 { w.broad_hcnt[c] = 0u16 }
+    for b in 0..256u64 { w.broad_mark[b] = 0u64 }
+    w.broad_count = 0u32
+    let mut_bigs: [u8; 128] = [0u8; 128]
+    for i in 0..n {
+        if w.body_active[i] == 0 { continue }
+        let is_plane = w.body_shape[i] == 2u8
+        let small = !is_plane && (broad_span(w, i) <= BROAD_SMALL)
+        if small { continue }
+        mut_bigs[i] = 1u8
+        for j in 0..n {
+            if j == i || w.body_active[j] == 0 { continue }
+            broad_push(mut w, i, j)
+        }
+    }
+    // 小域ボディをグリッドへ（r ≤ cell/2 なので 1 ボディ ≤ 2×2×2 セル、エントリ ≤ 1024）
+    let mut_entries: u64 = 0u64
+    let mut_maxchain: u64 = 0u64
+    for i in 0..n {
+        if w.body_active[i] == 0 || mut_bigs[i] != 0u8 { continue }
+        let p = w.body_pos[i]
+        let r = broad_span(w, i)
+        let x0 = broad_cell(p.x - r)
+        let x1 = broad_cell(p.x + r) + 1i32
+        let y0 = broad_cell(p.y - r)
+        let y1 = broad_cell(p.y + r) + 1i32
+        let z0 = broad_cell(p.z - r)
+        let z1 = broad_cell(p.z + r) + 1i32
+        let mut_cx = x0
+        while mut_cx < x1 {
+            let mut_cy = y0
+            while mut_cy < y1 {
+                let mut_cz = z0
+                while mut_cz < z1 {
+                    let h = broad_hash(mut_cx, mut_cy, mut_cz)
+                    w.broad_ebody[mut_entries] = (i + 1u64).to_u16()
+                    w.broad_enext[mut_entries] = w.broad_head[h]
+                    w.broad_head[h] = (mut_entries + 1u64).to_u16()
+                    let cnt = w.broad_hcnt[h] + 1u16
+                    w.broad_hcnt[h] = cnt
+                    if cnt.to_u64() > mut_maxchain { mut_maxchain = cnt.to_u64() }
+                    mut_entries += 1u64
+                    mut_cz += 1i32
+                }
+                mut_cy += 1i32
+            }
+            mut_cx += 1i32
+        }
+    }
+    // 1 セル密集など退化時は総当たりへ（候補 0 = フォールバック合図）
+    if mut_maxchain * 3u64 >= n { return 0u64 }
+    // 小域 × グリッド候補
+    for i in 0..n {
+        if w.body_active[i] == 0 || mut_bigs[i] != 0u8 { continue }
+        let p = w.body_pos[i]
+        let r = broad_span(w, i)
+        let x0 = broad_cell(p.x - r)
+        let x1 = broad_cell(p.x + r) + 1i32
+        let y0 = broad_cell(p.y - r)
+        let y1 = broad_cell(p.y + r) + 1i32
+        let z0 = broad_cell(p.z - r)
+        let z1 = broad_cell(p.z + r) + 1i32
+        let ki = w.body_kind[i]
+        let mut_cx = x0
+        while mut_cx < x1 {
+            let mut_cy = y0
+            while mut_cy < y1 {
+                let mut_cz = z0
+                while mut_cz < z1 {
+                    let mut_node = w.broad_head[broad_hash(mut_cx, mut_cy, mut_cz)]
+                    while mut_node != 0u16 {
+                        let e = mut_node.to_u64() - 1u64
+                        let j = w.broad_ebody[e].to_u64() - 1u64
+                        mut_node = w.broad_enext[e]
+                        if j != i {
+                            let kj = w.body_kind[j]
+                            let skip_ss = ki == 0u8 && kj == 0u8
+                            let skip_kk = ki == 2u8 && kj == 2u8
+                            if !skip_ss && !skip_kk {
+                                broad_push(mut w, i, j)
+                            }
+                        }
+                    }
+                    mut_cz += 1i32
+                }
+                mut_cy += 1i32
+            }
+            mut_cx += 1i32
+        }
+    }
+    broad_sort(mut w)
+    w.broad_count.to_u64()
+}
+
+// ---- CCD (トンネリング防止) ----
+// 位置積分・位置補正後の末尾に走り、1 サブステップで 0.01 以上動いた動体/キネマティックだけを
+// 総当たりで検査する。箱の姿勢は終点姿勢で固定した近似。巻き戻しは動体(kind==1)のみで、
+// キネマティック/静的側は終点姿勢のまま残る（境界数 mm の保存則のずれは離散接触が吸収）。
+
+pub const CCD_MIN_DISP_SQ: f32 = 0.0001
+
+priv fn ccd_lerp(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 {
+    a.add(b.sub(a).scale(t))
+}
+
+priv fn ccd_minhalf(h: math.Vec3) -> f32 {
+    let mut_m = h.x
+    if h.y < mut_m { mut_m = h.y }
+    if h.z < mut_m { mut_m = h.z }
+    mut_m
+}
+
+// 相対スイープ変位が接触帯（厚さ 2*size_sum）より大きいときのみ CCD を発火させる。
+// 遅い当たりは離散ソルバが確実に捕捉するので、通常 Contact のビット列は不変。
+priv fn ccd_fast_enough(w: World, i: u64, j: u64, size_sum: f32) -> bool {
+    let v = w.body_pos[i].sub(w.body_pos[j]).sub(w.body_prev_pos[i].sub(w.body_prev_pos[j]))
+    v.length_sq() > 4.0 * size_sum * size_sum
+}
+
+priv fn ccd_rewind(mut w: World, i: u64, j: u64, s: f32) {
+    if w.body_kind[i] == 1u8 {
+        let p0 = w.body_prev_pos[i]
+        w.body_pos[i] = ccd_lerp(p0, w.body_pos[i], s)
+        w.body_sleeping[i] = 0
+        w.body_sleep_timer[i] = 0.0
+    }
+    if w.body_kind[j] == 1u8 {
+        let q0 = w.body_prev_pos[j]
+        w.body_pos[j] = ccd_lerp(q0, w.body_pos[j], s)
+        w.body_sleeping[j] = 0
+        w.body_sleep_timer[j] = 0.0
+    }
+}
+
+priv fn ccd_sphere_sphere(mut w: World, i: u64, j: u64) {
+    let rr = w.body_radius[i] + w.body_radius[j]
+    if !ccd_fast_enough(w, i, j, rr) { return }
+    let a = w.body_prev_pos[i].sub(w.body_prev_pos[j])
+    let e = w.body_pos[i].sub(w.body_pos[j])
+    let a2 = a.length_sq()
+    if a2 <= rr * rr { return }
+    let v = e.sub(a)
+    let A = v.length_sq()
+    let B = 2.0 * math.Vec3.dot(a, v)
+    if B >= 0.0 { return }
+    let C = a2 - rr * rr
+    let disc = B * B - 4.0 * A * C
+    if disc <= 0.0 { return }
+    let t = (-B - std.f32.sqrt(disc)) / (2.0 * A)
+    if t >= 0.0 && t < 1.0 { ccd_rewind(mut w, i, j, t) }
+}
+
+priv fn ccd_plane_other(mut w: World, p: u64, o: u64) {
+    let n = math.Quat.mul_vec3(w.body_rot[p], math.Vec3.Y)
+    let mut_R = w.body_radius[o]
+    if w.body_shape[o] == 1u8 {
+        let nl = math.Quat.mul_vec3(math.Quat.conjugate(w.body_rot[o]), n)
+        let h = w.body_half[o]
+        mut_R = h.x * std.f32.abs(nl.x) + h.y * std.f32.abs(nl.y) + h.z * std.f32.abs(nl.z)
+    }
+    let d0 = math.Vec3.dot(n, w.body_prev_pos[o].sub(w.body_prev_pos[p]))
+    let d1 = math.Vec3.dot(n, w.body_pos[o].sub(w.body_pos[p]))
+    if d0 < mut_R { return }
+    if d1 > 0.0 { return }
+    let t = (d0 - mut_R * 0.5) / (d0 - d1)
+    if t >= 0.0 && t < 1.0 { ccd_rewind(mut w, o, p, t) }
+}
+
+priv fn ccd_slab(oc: f32, dc: f32, ec: f32, mut lh: [f32]) -> u64 {
+    if std.f32.abs(dc) < 1e-9 {
+        if oc < -ec || oc > ec { return 1 }
+        return 0
+    }
+    let mut_t0 = (-ec - oc) / dc
+    let mut_t1 = (ec - oc) / dc
+    if mut_t0 > mut_t1 {
+        let s = mut_t0
+        mut_t0 = mut_t1
+        mut_t1 = s
+    }
+    if mut_t0 > lh[0] { lh[0] = mut_t0 }
+    if mut_t1 < lh[1] { lh[1] = mut_t1 }
+    if lh[0] > lh[1] { 1 } else { 0 }
+}
+
+priv fn ccd_sphere_box(mut w: World, sp: u64, bp: u64) {
+    let r = w.body_radius[sp]
+    let bpos = w.body_pos[bp]
+    let bhalf = w.body_half[bp]
+    if !ccd_fast_enough(w, sp, bp, r + ccd_minhalf(bhalf)) { return }
+    let brot = w.body_rot[bp]
+    let a0 = w.body_prev_pos[sp]
+    let a1 = w.body_pos[sp]
+    if sphere_box_hit(a0, r, bpos, brot, bhalf).hit != 0 { return }
+    let qr = math.Quat.conjugate(brot)
+    let o = math.Quat.mul_vec3(qr, a0.sub(bpos))
+    let d = math.Quat.mul_vec3(qr, a1.sub(a0))
+    let e = bhalf.add(math.Vec3.new(r, r, r))
+    let mut_lh: [f32; 2] = [0.0, 1.0]
+    if ccd_slab(o.x, d.x, e.x, mut mut_lh) != 0 { return }
+    if ccd_slab(o.y, d.y, e.y, mut mut_lh) != 0 { return }
+    if ccd_slab(o.z, d.z, e.z, mut mut_lh) != 0 { return }
+    let t = mut_lh[0]
+    if t > 0.0 && t < 1.0 { ccd_rewind(mut w, sp, bp, t) }
+}
+
+priv fn ccd_box_box(mut w: World, i: u64, j: u64) {
+    let hi_ = w.body_half[i]
+    let hj = w.body_half[j]
+    if !ccd_fast_enough(w, i, j, ccd_minhalf(hi_) + ccd_minhalf(hj)) { return }
+    let qi = w.body_rot[i]
+    let qj = w.body_rot[j]
+    let m0 = box_box_manifold(w.body_prev_pos[i], qi, hi_, w.body_prev_pos[j], qj, hj)
+    if m0.count != 0 { return }
+    let R = math.Vec3.length(hi_) + math.Vec3.length(hj)
+    let a = w.body_prev_pos[i].sub(w.body_prev_pos[j])
+    let e = w.body_pos[i].sub(w.body_pos[j])
+    let a2 = a.length_sq()
+    if a2 <= R * R { return }
+    let v = e.sub(a)
+    let A = v.length_sq()
+    if A < 1e-12 { return }
+    let B = 2.0 * math.Vec3.dot(a, v)
+    if B >= 0.0 { return }
+    let C = a2 - R * R
+    let disc = B * B - 4.0 * A * C
+    if disc <= 0.0 { return }
+    let rt = std.f32.sqrt(disc)
+    let mut_t0 = (-B - rt) / (2.0 * A)
+    let mut_t1 = (-B + rt) / (2.0 * A)
+    if mut_t0 >= 1.0 || mut_t1 <= 0.0 { return }
+    if mut_t1 > 1.0 { mut_t1 = 1.0 }
+    let mut_k = 0u64
+    while mut_k < 4u64 {
+        let mut_s = mut_t0 + (mut_t1 - mut_t0) * (mut_k.to_f32() / 4.0)
+        if mut_s >= 1.0 { break }
+        let mi = box_box_manifold(ccd_lerp(w.body_prev_pos[i], w.body_pos[i], mut_s), qi, hi_,
+                                   ccd_lerp(w.body_prev_pos[j], w.body_pos[j], mut_s), qj, hj)
+        if mi.count != 0 {
+            ccd_rewind(mut w, i, j, mut_s)
+            return
+        }
+        mut_k += 1u64
+    }
+}
+
+priv fn ccd_sweep(mut w: World) {
+    let n = w.body_count.to_u64()
+    for i in 0..n {
+        if w.body_active[i] == 0 || w.body_kind[i] == 0u8 { continue }
+        let di = w.body_pos[i].sub(w.body_prev_pos[i])
+        if di.length_sq() < CCD_MIN_DISP_SQ { continue }
+        let sa = w.body_shape[i]
+        for j in 0..n {
+            if j == i || w.body_active[j] == 0 { continue }
+            if w.body_kind[i] == 2u8 && w.body_kind[j] == 2u8 { continue }
+            let sb = w.body_shape[j]
+            if sa == 2u8 && sb == 2u8 { continue }
+            if sa == 0u8 && sb == 0u8 {
+                ccd_sphere_sphere(mut w, i, j)
+            } else if sa == 2u8 {
+                ccd_plane_other(mut w, i, j)
+            } else if sb == 2u8 {
+                ccd_plane_other(mut w, j, i)
+            } else if sa == 0u8 && sb == 1u8 {
+                ccd_sphere_box(mut w, i, j)
+            } else if sa == 1u8 && sb == 0u8 {
+                ccd_sphere_box(mut w, j, i)
+            } else if sa == 1u8 && sb == 1u8 {
+                ccd_box_box(mut w, i, j)
+            }
+        }
+    }
+}
+
 pub fn World.physics_substep(mut w: World) {
+
     let h = FIXED_STEP
     // 直前の有効値スナップショット
     for b in 0..w.body_count.to_u64() {
@@ -679,17 +1024,37 @@ pub fn World.physics_substep(mut w: World) {
         }
     }
     w.ct_n = 0
-    for i in 0..w.body_count.to_u64() {
-        if w.body_active[i] == 0 { continue }
-        let ki = w.body_kind[i]
-        let pi = w.body_pos[i]
-        let ri = mut_br[i]
-        for j in (i + 1)..w.body_count.to_u64() {
-            if w.body_active[j] == 0 { continue }
+    let mut_cand = broad_candidates(mut w)
+    if mut_cand == 0u64 {
+        // 総当たり（小規模 / グリッド退化時。挙動は従来と同一）
+        for i in 0..w.body_count.to_u64() {
+            if w.body_active[i] == 0 { continue }
+            let ki = w.body_kind[i]
+            let pi = w.body_pos[i]
+            let ri = mut_br[i]
+            for j in (i + 1)..w.body_count.to_u64() {
+                if w.body_active[j] == 0 { continue }
+                let kj = w.body_kind[j]
+                if ki == 0u8 && kj == 0u8 { continue }
+                if ki == 2u8 && kj == 2u8 { continue }
+                let rsum = ri + mut_br[j]
+                let d = pi.sub(w.body_pos[j])
+                if math.Vec3.length_sq(d) > rsum * rsum { continue }
+                collide_pair(mut w, i, j)
+            }
+        }
+    } else {
+        for t in 0..mut_cand {
+            let key = w.broad_keys[t].to_u64()
+            let i = key >> 7u32.to_u64()
+            let j = key & 127u32.to_u64()
+            if w.body_active[i] == 0 || w.body_active[j] == 0 { continue }
+            let ki = w.body_kind[i]
             let kj = w.body_kind[j]
             if ki == 0u8 && kj == 0u8 { continue }
             if ki == 2u8 && kj == 2u8 { continue }
-            let rsum = ri + mut_br[j]
+            let pi = w.body_pos[i]
+            let rsum = mut_br[i] + mut_br[j]
             let d = pi.sub(w.body_pos[j])
             if math.Vec3.length_sq(d) > rsum * rsum { continue }
             collide_pair(mut w, i, j)
@@ -825,6 +1190,8 @@ pub fn World.physics_substep(mut w: World) {
             }
         }
     }
+    // 7b. CCD
+    ccd_sweep(mut w)
     // 非有限値の復旧
     for b in 0..w.body_count.to_u64() {
         if w.body_active[b] == 0 { continue }

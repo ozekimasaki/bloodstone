@@ -1266,7 +1266,7 @@ pub fn scene_count_arrays(src: [u8], mut counts: [u32; 10]) -> i32 {
     BS_OK
 }
 
-/// トップレベルの version を読む（1〜7 のみ有効）。
+/// トップレベルの version を読む（1〜12 のみ有効）。
 priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
     let mut_i = json_skip_ws(src, 0)
     if mut_i >= src.len() || src[mut_i] != 123u8 { return BS_ERR_FORMAT }
@@ -1305,6 +1305,10 @@ priv fn scene_read_version(src: [u8], mut out: [u32]) -> i32 {
                     out[0] = 9u32
                 } else if mut_t1[0] == 10.0 {
                     out[0] = 10u32
+                } else if mut_t1[0] == 11.0 {
+                    out[0] = 11u32
+                } else if mut_t1[0] == 12.0 {
+                    out[0] = 12u32
                 } else {
                     return BS_ERR_VERSION
                 }
@@ -1490,6 +1494,8 @@ pub fn scene_validate_full(src: [u8], counts: [u32; 10]) -> i32 {
                 } else if mut_t1[0] == 8.0 {
                 } else if mut_t1[0] == 9.0 {
                 } else if mut_t1[0] == 10.0 {
+                } else if mut_t1[0] == 11.0 {
+                } else if mut_t1[0] == 12.0 {
                 } else { return BS_ERR_VERSION }
             } else if key_is(mut_kb, kr.val, "time") {
                 if seen_dup(mut mut_seen, 4u32) { return BS_ERR_FORMAT }
@@ -2101,6 +2107,10 @@ pub fn scene_apply(mut w: World, src: [u8], counts: [u32; 10]) -> i32 {
                     let r = scene_parse_post(mut w, src, vp)
                     if r < 0 { return r.to_i32() }
                     mut_nx = r.to_u64()
+                } else if key_is(mut_kb, kr.val, "lightprobe") {
+                    let r = scene_parse_lightprobe(mut w, src, vp)
+                    if r < 0 { return r.to_i32() }
+                    mut_nx = r.to_u64()
                 } else if key_is(mut_kb, kr.val, "clips") {
                     let r = scene_parse_clips(mut w, src, vp)
                     if r < 0 { return r.to_i32() }
@@ -2617,7 +2627,7 @@ pub fn World.scene_save(w: World, mut out: [u8]) -> i32 {
             mut_saved += 1u64
         }
     }
-    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":10")
+    wr_put(mut wr, mut out, "{\"format\":\"bloodstone.scene\",\"version\":12")
     wr_put(mut wr, mut out, ",\"time\":")
     wr_f32(mut wr, mut out, w.time)
     wr_put(mut wr, mut out, ",\"gravity\":[")
@@ -3312,6 +3322,14 @@ priv fn scene_write_m3(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
         wr_put(mut wr, mut out, "]}")
     }
     wr_put(mut wr, mut out, "]")
+    wr_put(mut wr, mut out, ",\"lightprobe\":{\"active\":")
+    wr_u64(mut wr, mut out, w.probe_active.to_u64())
+    wr_put(mut wr, mut out, ",\"sh\":[")
+    for i in 0..27u64 {
+        if i > 0u64 { wr_put(mut wr, mut out, ",") }
+        wr_f32(mut wr, mut out, w.probe_sh[i])
+    }
+    wr_put(mut wr, mut out, "]}")
 }
 
 
@@ -3423,17 +3441,30 @@ priv fn scene_parse_instancers(mut w: World, src: [u8], p: u64) -> i64 {
         if idx < 0 { return idx.to_i64() }
         let _ = w.instancer_set_flags(idx, mut_layer, mut_cast)
         if mut_matp != JSON_ERR {
-            let mut_buf: [u8; 65536] = [0u8; 65536]
-            let need = mut_count.to_u64() * 64u64
-            if need > 65536u64 { return BS_ERR_CAPACITY.to_i64() }
-            let end = m3_b64_bytes(src, mut_matp, mut mut_buf, need)
-            if end == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            // base64 行列を 256 文字（=192 バイト=3 行列）チャンクでデコード（スタック安全・16384 対応）
+            if mut_matp >= src.len() || src[mut_matp] != 34u8 { return BS_ERR_FORMAT.to_i64() }
+            let strend = json_skip_string(src, mut_matp)
+            if strend == JSON_ERR || strend < mut_matp + 2u64 { return BS_ERR_FORMAT.to_i64() }
+            let s1 = strend - 1u64
+            let mut_buf: [u8; 192] = [0u8; 192]
             let mut_m: [f32; 16] = [0.0; 16]
-            for k in 0..mut_count.to_u64() {
-                for j in 0..16u64 { mut_m[j] = m3_le_f32(mut_buf, k * 64u64 + j * 4u64) }
-                let rc = w.instancer_set_matrix(idx, k.to_u32(), mut_m)
-                if rc < 0 { return rc.to_i64() }
+            let mut_pos = mut_matp + 1u64
+            let mut_k: u64 = 0
+            while mut_pos < s1 {
+                let mut_ce = mut_pos + 256u64
+                if mut_ce > s1 { mut_ce = s1 }
+                let n = b64_decode(src[mut_pos..mut_ce], mut mut_buf)
+                if n < 0 { return BS_ERR_FORMAT.to_i64() }
+                let nmat = n.to_u64() / 64u64
+                for mi in 0..nmat {
+                    for j in 0..16u64 { mut_m[j] = m3_le_f32(mut_buf, mi * 64u64 + j * 4u64) }
+                    let rc = w.instancer_set_matrix(idx, mut_k.to_u32(), mut_m)
+                    if rc < 0 { return rc.to_i64() }
+                    mut_k += 1u64
+                }
+                mut_pos = mut_ce
             }
+            if mut_k != mut_count.to_u64() { return BS_ERR_FORMAT.to_i64() }
         }
         let q3 = json_skip_ws(src, mut_q)
         if q3 >= src.len() { return BS_ERR_FORMAT.to_i64() }
@@ -3964,6 +3995,43 @@ priv fn scene_parse_post(mut w: World, src: [u8], p: u64) -> i64 {
 }
 
 
+priv fn scene_parse_lightprobe(mut w: World, src: [u8], p: u64) -> i64 {
+    let mut_q = m3_obj_begin(src, p)
+    if mut_q == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+    let mut_kb: [u8; 128] = [0u8; 128]
+    let mut_active: i32 = 0
+    let mut_sh: [f32; 27] = [0.0; 27]
+    if src[mut_q] == 125u8 { return (mut_q + 1u64).to_i64() }
+    loop {
+        let kr = json_read_key(src, mut_q, mut mut_kb)
+        if kr.pos == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        let vp = json_skip_ws(src, kr.pos)
+        let mut_nx = 0u64
+        let mut_ti: [i32; 1] = [0]
+        if key_is(mut_kb, kr.val, "active") {
+            mut_nx = json_int_at(src, vp, mut mut_ti)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+            mut_active = mut_ti[0]
+        } else if key_is(mut_kb, kr.val, "sh") {
+            mut_nx = json_read_f32_array(src, vp, mut mut_sh, 27)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        } else {
+            mut_nx = json_skip_value(src, vp, 1, 8)
+            if mut_nx == JSON_ERR { return BS_ERR_FORMAT.to_i64() }
+        }
+        let mut_nq: [u64; 1] = [0u64]
+        let st = m3_after_value(src, mut_nx, mut mut_nq)
+        if st < 0 { return st }
+        mut_q = mut_nq[0]
+        if st == 1i64 { break }
+    }
+    if mut_active != 0 {
+        let rc = w.lightprobe_set(mut_sh)
+        if rc < 0 { return rc.to_i64() }
+    }
+    mut_q.to_i64()
+}
+
 priv fn scene_write_m4(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
     wr_put(mut wr, mut out, ",\"clips\":[")
     let mut_cfirst = true
@@ -3980,6 +4048,7 @@ priv fn scene_write_m4(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
         let cubic = w.clip_interp[i] == INTERP_CUBIC.to_u8()
         let mut_stride: u64 = 5u64
         if cubic { mut_stride = 13u64 }
+        if w.clip_kind[i] == ANIM_MORPH.to_u8() { mut_stride = 9u64; if cubic { mut_stride = 25u64 } }
         let nb = w.clip_key_count[i].to_u64() * mut_stride * 4u64
         let b64_len = ((nb + 2u64) / 3u64) * 4u64
         if wr.overflow == 0 && wr.pos + b64_len + 200u64 <= mut_cap {
@@ -3989,8 +4058,22 @@ priv fn scene_write_m4(w: World, mut wr: Wr, mut out: [u8], mut_cap: u64) {
             let toff = w.clip_tan_off[i].to_u64() * 8u64
             for k in 0..w.clip_key_count[i].to_u64() {
                 let vb = off + k * 5u64
+                let hb = w.clip_key_off[i].to_u64() * 4u64 + k * 4u64
                 b64e_f32(mut mut_enc, mut wr, mut out, w.clip_keys[vb])
-                if cubic {
+                if w.clip_kind[i] == ANIM_MORPH.to_u8() {
+                    if cubic {
+                        let tb = toff + k * 8u64
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_tangents[tb + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_morph_tan[tb + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_keys[vb + 1u64 + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_morph_hi[hb + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_tangents[tb + 4u64 + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_morph_tan[tb + 4u64 + j]) }
+                    } else {
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_keys[vb + 1u64 + j]) }
+                        for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_morph_hi[hb + j]) }
+                    }
+                } else if cubic {
                     let tb = toff + k * 8u64
                     for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_tangents[tb + j]) }
                     for j in 0..4u64 { b64e_f32(mut mut_enc, mut wr, mut out, w.clip_keys[vb + 1u64 + j]) }
@@ -4106,6 +4189,7 @@ priv fn scene_parse_clips(mut w: World, src: [u8], p: u64) -> i64 {
         let mut_kbytes: u64 = 20u64
         let mut_stride: u64 = 5u64
         if cubic { mut_kbytes = 52u64; mut_stride = 13u64 }
+        if mut_kind == 1u32 { mut_kbytes = 36u64; mut_stride = 9u64; if cubic { mut_kbytes = 100u64; mut_stride = 25u64 } }
         let sv = b64_json_scan(src, mut_kp, 3u8, 0u64)
         if sv.err != 0 { return sv.err.to_i64() }
         if sv.nbytes < 0 || (sv.nbytes.to_u64() % mut_kbytes) != 0u64 { return BS_ERR_FORMAT.to_i64() }

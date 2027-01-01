@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 10 &&
+    savedJson.version === 11 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
@@ -1609,6 +1609,55 @@ check(
 await page.screenshot({ path: `${OUT}/e2e-23-ux.png` });
 const errs23 = (await state()).errors;
 check("23e. UX 操作後もコンソールエラー 0", errs23.length === 0, errs23);
+
+// ---- 24. M12c: 名前付きシーン枠（マルチシーン編集） ----
+
+await page.goto(`${BASE}/web/?mode=editor`);
+await waitReady();
+await page.waitForSelector(".entity-row");
+await page.evaluate(() => localStorage.removeItem("bloodstone.sceneSlots.v1"));
+const s24a = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  eng.sceneClear();
+  eng.sceneDefault();
+  const mesh = eng.meshAddPrimitive(2, 0, 0, "s24");
+  const mat = eng.materialAdd(new Float32Array(64), "s24m");
+  eng.entityAdd(mesh, mat);
+  return { entities: eng.entityCount(), hasBtn: !!document.getElementById("btn-scenes") };
+});
+check("24a. シーン枠 UI が表示される", s24a.hasBtn && s24a.entities >= 2, s24a);
+await page.click("#btn-scenes");
+await page.waitForSelector("#scene-slots-menu:not([hidden])");
+await page.fill("#scene-slot-name", "alpha");
+await page.click("#scene-slot-capture");
+await waitTime(150);
+const s24b = await page.evaluate(() => {
+  const eng = window.__bloodstone.engine;
+  const mesh = eng.meshAddPrimitive(1, 0, 0, "s24b");
+  const mat = eng.materialAdd(new Float32Array(64), "s24m2");
+  eng.entityAdd(mesh, mat);
+  eng.entityAdd(mesh, mat);
+  const stored = Object.keys(JSON.parse(localStorage.getItem("bloodstone.sceneSlots.v1") || "{}"));
+  return { entities: eng.entityCount(), stored, rowShown: !!document.querySelector('[data-load-slot="alpha"]') };
+});
+check("24b. Capture が localStorage に保存され一覧に出る", s24b.stored.includes("alpha") && s24b.rowShown && s24b.entities > s24a.entities, s24b);
+await page.click('[data-load-slot="alpha"]');
+await waitTime(200);
+const s24c = await page.evaluate(() => ({
+  entities: window.__bloodstone.engine.entityCount(),
+  menuClosed: document.getElementById("scene-slots-menu").hidden,
+}));
+check("24c. Load でCapture 時のシーンに戻る", s24c.entities === s24a.entities && s24c.menuClosed, s24c);
+await page.click("#btn-scenes");
+await page.waitForSelector("#scene-slots-menu:not([hidden])");
+await page.click('[data-del-slot="alpha"]');
+const s24d = await page.evaluate(() => ({
+  stored: Object.keys(JSON.parse(localStorage.getItem("bloodstone.sceneSlots.v1") || "{}")),
+}));
+check("24d. Del で枠が削除される", !s24d.stored.includes("alpha"), s24d);
+await page.screenshot({ path: `${OUT}/e2e-24-slots.png` });
+const errs24 = (await state()).errors;
+check("24e. シーン枠操作後もコンソールエラー 0", errs24.length === 0, errs24);
 
 console.log(`e2e: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

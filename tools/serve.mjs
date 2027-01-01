@@ -16,6 +16,7 @@ const MIME = {
   '.bscene': 'application/json; charset=utf-8',
   '.glsl': 'text/plain; charset=utf-8',
   '.metal': 'text/plain; charset=utf-8',
+  '.wgsl': 'text/wgsl; charset=utf-8',
   '.wasm': 'application/wasm',
   '.glb': 'model/gltf-binary',
   '.png': 'image/png',

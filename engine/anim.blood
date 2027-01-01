@@ -16,14 +16,15 @@ priv fn player_slot_ok(w: World, idx: i32) -> i32 {
 
 /// keys は昇順。STEP/LINEAR は (time, v0..v3) × count（5 語/key）。
 /// CUBIC は (time, in0..in3, val0..val3, out0..out3) × count（13 語/key）。
-/// kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3、2 = 回転 quat。
+/// kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3、2 = 回転 quat、3 = 非一様スケール scale3。
 pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32 {
-    if kind > ANIM_ROT || interp > INTERP_CUBIC { return BS_ERR_RANGE }
+    if kind > ANIM_SCALE || interp > INTERP_CUBIC { return BS_ERR_RANGE }
     if target < 0 || target.to_u32().to_u64() >= MAX_ENTITIES { return BS_ERR_RANGE }
     if count == 0u32 || count.to_u64() > MAX_KEYS { return BS_ERR_RANGE }
     let cubic = interp == INTERP_CUBIC
     let mut_stride: u64 = 5u64
     if cubic { mut_stride = 13u64 }
+    if kind == ANIM_MORPH { mut_stride = 9u64; if cubic { mut_stride = 25u64 } }
     if keys.len() < count.to_u64() * mut_stride { return BS_ERR_BUFFER_TOO_SMALL }
     if w.key_total.to_u64() + count.to_u64() > MAX_KEYS { return BS_ERR_CAPACITY }
     if cubic && w.clip_tan_total.to_u64() + count.to_u64() > MAX_KEYS { return BS_ERR_CAPACITY }
@@ -49,7 +50,33 @@ pub fn World.anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, ke
     w.clip_key_off[s] = w.key_total
     w.clip_key_count[s] = count
     w.clip_tan_off[s] = w.clip_tan_total
-    if cubic {
+    if kind == ANIM_MORPH {
+        if cubic {
+            for k in 0..count.to_u64() {
+                let kb = k * 25u64
+                let vb = (w.key_total.to_u64() + k) * 5u64
+                w.clip_keys[vb] = keys[kb]
+                for j in 0..4u64 { w.clip_keys[vb + 1u64 + j] = keys[kb + 9u64 + j] }
+                let hb = (w.key_total.to_u64() + k) * 4u64
+                for j in 0..4u64 { w.clip_morph_hi[hb + j] = keys[kb + 13u64 + j] }
+                let tb = (w.clip_tan_total.to_u64() + k) * 8u64
+                for j in 0..4u64 { w.clip_tangents[tb + j] = keys[kb + 1u64 + j] }
+                for j in 0..4u64 { w.clip_tangents[tb + 4u64 + j] = keys[kb + 17u64 + j] }
+                for j in 0..4u64 { w.clip_morph_tan[tb + j] = keys[kb + 5u64 + j] }
+                for j in 0..4u64 { w.clip_morph_tan[tb + 4u64 + j] = keys[kb + 21u64 + j] }
+            }
+            w.clip_tan_total += count
+        } else {
+            for k in 0..count.to_u64() {
+                let kb = k * 9u64
+                let vb = (w.key_total.to_u64() + k) * 5u64
+                w.clip_keys[vb] = keys[kb]
+                for j in 0..4u64 { w.clip_keys[vb + 1u64 + j] = keys[kb + 1u64 + j] }
+                let hb = (w.key_total.to_u64() + k) * 4u64
+                for j in 0..4u64 { w.clip_morph_hi[hb + j] = keys[kb + 5u64 + j] }
+            }
+        }
+    } else if cubic {
         for k in 0..count.to_u64() {
             let kb = k * 13u64
             let vb = (w.key_total.to_u64() + k) * 5u64
@@ -205,6 +232,66 @@ pub fn World.anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32)
     BS_OK
 }
 
+/// クリップを加算（additive）レイヤとしてマークする。crossfade 時に基准（first key）からの
+/// delta を base pose に加算する（TRS/SCALE は成分加算、ROT は quat delta の slerp）。
+pub fn World.anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32 {
+    let rc = clip_slot_ok(w, clip)
+    if rc != BS_OK { return rc }
+    let s = clip.to_u32().to_u64()
+    if flag != 0u32 { w.cl_additive[s] = 1 } else { w.cl_additive[s] = 0 }
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+/// N-clip blend stack（最大4・player の pl_clip と同 kind 前提）。n=0 で legacy crossfade に戻る。
+/// 重み付き成分ブレンド（ROT は加重 nlerp＋normalize）。clips/weights は n 要素以上。
+pub fn World.anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32 {
+    let rc = player_slot_ok(w, player)
+    if rc != BS_OK { return rc }
+    if n > 4u32 { return BS_ERR_RANGE }
+    if clips.len() < n.to_u64() || weights.len() < n.to_u64() { return BS_ERR_BUFFER_TOO_SMALL }
+    let s = player.to_u32().to_u64()
+    for k in 0..n.to_u64() {
+        let c = clips[k]
+        if c < 0 || c.to_u32().to_u64() >= MAX_CLIPS { return BS_ERR_RANGE }
+        if w.clip_used[c.to_u32().to_u64()] == 0u8 { return BS_ERR_RANGE }
+        if std.f32.is_nan(weights[k]) { return BS_ERR_RANGE }
+        w.pl_blend_clip[s * 4u64 + k] = c
+        w.pl_blend_w[s * 4u64 + k] = weights[k]
+    }
+    w.pl_blend_n[s] = n.to_u8()
+    bump_anim_revision(mut w)
+    BS_OK
+}
+
+priv fn quat_slerp(ax: f32, ay: f32, az: f32, aw: f32, bx: f32, by: f32, bz: f32, bw: f32, t: f32, mut out: [f32; 4]) {
+    let d: f32 = ax * bx + ay * by + az * bz + aw * bw
+    let s: f32 = 1.0
+    if d < 0.0 {
+        s = -1.0
+        d = -d
+    }
+    if d > 0.9995 {
+        out[0] = ax * (1.0 - t) + s * bx * t
+        out[1] = ay * (1.0 - t) + s * by * t
+        out[2] = az * (1.0 - t) + s * bz * t
+        out[3] = aw * (1.0 - t) + s * bw * t
+    } else {
+        let theta = std.f32.acos(clampf(d, -1.0, 1.0))
+        let sin_t = std.f32.sin(theta)
+        let w0 = std.f32.sin((1.0 - t) * theta) / sin_t
+        let w1 = s * std.f32.sin(t * theta) / sin_t
+        out[0] = ax * w0 + bx * w1
+        out[1] = ay * w0 + by * w1
+        out[2] = az * w0 + bz * w1
+        out[3] = aw * w0 + bw * w1
+    }
+    let l: f32 = 0.0
+    for j in 0..4u64 { l += out[j] * out[j] }
+    l = std.f32.sqrt(l)
+    if l > 1.0e-8 { for j in 0..4u64 { out[j] = out[j] / l } }
+}
+
 /// out 8 語: used, clip, clip_b, weight, time, speed, loop, playing
 pub fn World.anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32 {
     if out.len() < 8u64 { return BS_ERR_BUFFER_TOO_SMALL }
@@ -344,6 +431,81 @@ priv fn clip_sample_rot(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
     if mut_l > 1.0e-8 { for j in 0..4u64 { out[j] = out[j] / mut_l } }
 }
 
+priv fn cubic_sample_morph_hi(w: World, clip: u64, lo: u64, t: f32, mut out: [f32; 4]) {
+    let off = w.clip_key_off[clip].to_u64() * 5u64
+    let base = off + lo * 5u64
+    let t0 = w.clip_keys[base]
+    let t1 = w.clip_keys[base + 5u64]
+    let dt = t1 - t0
+    let mut_a = 0.0
+    if dt > 0.0 { mut_a = clampf((t - t0) / dt, 0.0, 1.0) }
+    let a2 = mut_a * mut_a
+    let a3 = a2 * mut_a
+    let h00 = 2.0 * a3 - 3.0 * a2 + 1.0
+    let h10 = a3 - 2.0 * a2 + mut_a
+    let h01 = -2.0 * a3 + 3.0 * a2
+    let h11 = a3 - a2
+    let hoff = w.clip_key_off[clip].to_u64() * 4u64
+    let hb0 = hoff + lo * 4u64
+    let hb1 = hoff + (lo + 1u64) * 4u64
+    let toff = w.clip_tan_off[clip].to_u64() * 8u64
+    let b0 = toff + lo * 8u64
+    let b1 = toff + (lo + 1u64) * 8u64
+    for j in 0..4u64 {
+        let v0 = w.clip_morph_hi[hb0 + j]
+        let v1 = w.clip_morph_hi[hb1 + j]
+        let m0 = w.clip_morph_tan[b0 + 4u64 + j]
+        let m1 = w.clip_morph_tan[b1 + j]
+        out[j] = h00 * v0 + h10 * dt * m0 + h01 * v1 + h11 * dt * m1
+    }
+}
+
+/// モーフ重み 0..7 をサンプル（lo4 = clip_keys、hi4 = clip_morph_hi）。
+priv fn clip_sample_morph(w: World, clip: u64, t: f32, mut out: [f32; 8]) {
+    let off = w.clip_key_off[clip].to_u64() * 5u64
+    let hoff = w.clip_key_off[clip].to_u64() * 4u64
+    let n = w.clip_key_count[clip].to_u64()
+    if n == 0u64 {
+        for j in 0..8u64 { out[j] = 0.0 }
+        return
+    }
+    let mut_lo: u64 = 0
+    let mut_hi: u64 = n - 1u64
+    while mut_lo < mut_hi {
+        let mid = (mut_lo + mut_hi + 1u64) / 2u64
+        if w.clip_keys[off + mid * 5u64] <= t { mut_lo = mid } else { mut_hi = mid - 1u64 }
+    }
+    let base = off + mut_lo * 5u64
+    let hbase = hoff + mut_lo * 4u64
+    if w.clip_interp[clip] == INTERP_CUBIC.to_u8() {
+        if mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
+            for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
+            for j in 0..4u64 { out[4u64 + j] = w.clip_morph_hi[hbase + j] }
+        } else {
+            let mut_lo4: [f32; 4] = [0.0; 4]
+            cubic_sample(w, clip, base, mut_lo, t, mut mut_lo4)
+            for j in 0..4u64 { out[j] = mut_lo4[j] }
+            let mut_hi4: [f32; 4] = [0.0; 4]
+            cubic_sample_morph_hi(w, clip, mut_lo, t, mut mut_hi4)
+            for j in 0..4u64 { out[4u64 + j] = mut_hi4[j] }
+        }
+        return
+    }
+    if w.clip_interp[clip] == INTERP_STEP.to_u8() || mut_lo + 1u64 >= n || t <= w.clip_keys[base] {
+        for j in 0..4u64 { out[j] = w.clip_keys[base + 1u64 + j] }
+        for j in 0..4u64 { out[4u64 + j] = w.clip_morph_hi[hbase + j] }
+        return
+    }
+    let t0 = w.clip_keys[base]
+    let t1 = w.clip_keys[base + 5u64]
+    let mut_a = 0.0
+    if t1 > t0 { mut_a = clampf((t - t0) / (t1 - t0), 0.0, 1.0) }
+    for j in 0..4u64 {
+        out[j] = w.clip_keys[base + 1u64 + j] * (1.0 - mut_a) + w.clip_keys[base + 6u64 + j] * mut_a
+        out[4u64 + j] = w.clip_morph_hi[hbase + j] * (1.0 - mut_a) + w.clip_morph_hi[hbase + 4u64 + j] * mut_a
+    }
+}
+
 priv fn clip_duration(w: World, clip: u64) -> f32 {
     let n = w.clip_key_count[clip].to_u64()
     if n == 0u64 { return 0.0 }
@@ -379,22 +541,101 @@ pub fn World.anim_update(mut w: World, dt: f32) {
             if w.body_kind[bu] != 2u8 || w.clip_kind[cu] == ANIM_MORPH.to_u8() { continue }
             mut_kine = w.ent_body[tu].to_i64()
         }
+        if w.clip_kind[cu] == ANIM_MORPH.to_u8() {
+            let mut_m8: [f32; 8] = [0.0; 8]
+            clip_sample_morph(w, cu, mut_t, mut mut_m8)
+            if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
+                let cbu = w.pl_clip_b[i].to_u32().to_u64()
+                let mut_mb: [f32; 8] = [0.0; 8]
+                if w.clip_kind[cbu] == ANIM_MORPH.to_u8() {
+                    clip_sample_morph(w, cbu, mut_t, mut mut_mb)
+                } else {
+                    let mut_mb4: [f32; 4] = [0.0; 4]
+                    clip_sample(w, cbu, mut_t, mut mut_mb4)
+                    for j in 0..4u64 { mut_mb[j] = mut_mb4[j] }
+                }
+                let wgt = w.pl_weight[i]
+                if w.cl_additive[cbu] != 0u8 {
+                    let mut_mref: [f32; 8] = [0.0; 8]
+                    if w.clip_kind[cbu] == ANIM_MORPH.to_u8() {
+                        clip_sample_morph(w, cbu, 0.0, mut mut_mref)
+                    } else {
+                        let mut_mr4: [f32; 4] = [0.0; 4]
+                        clip_sample(w, cbu, 0.0, mut mut_mr4)
+                        for j in 0..4u64 { mut_mref[j] = mut_mr4[j] }
+                    }
+                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] + (mut_mb[j] - mut_mref[j]) * wgt }
+                } else {
+                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] * (1.0 - wgt) + mut_mb[j] * wgt }
+                }
+            }
+            let mut_mchanged = false
+            for j in 0..8u64 {
+                let ow = w.ent_morph_weights[tu * 8u64 + j]
+                w.ent_morph_weights[tu * 8u64 + j] = mut_m8[j]
+                if ow != mut_m8[j] { mut_mchanged = true }
+            }
+            if mut_mchanged { mut_any = true }
+            continue
+        }
         let is_rot = w.clip_kind[cu] == ANIM_ROT.to_u8()
         let mut_va: [f32; 4] = [0.0; 4]
-        if is_rot { clip_sample_rot(w, cu, mut_t, mut mut_va) } else { clip_sample(w, cu, mut_t, mut mut_va) }
-        if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
-            let cb = w.pl_clip_b[i].to_u32().to_u64()
-            let mut_vb: [f32; 4] = [0.0; 4]
-            let cbu = cb.to_u32().to_u64()
-            if w.clip_kind[cbu] == ANIM_ROT.to_u8() { clip_sample_rot(w, cbu, mut_t, mut mut_vb) } else { clip_sample(w, cbu, mut_t, mut mut_vb) }
-            let wgt = w.pl_weight[i]
-            for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - wgt) + mut_vb[j] * wgt }
+        if w.pl_blend_n[i] > 0u8 {
+            let mut_acc: [f32; 4] = [0.0; 4]
+            let mut_wsum: f32 = 0.0
+            let n = w.pl_blend_n[i].to_u64()
+            for k in 0..n {
+                let bc = w.pl_blend_clip[i * 4u64 + k]
+                if bc < 0 { continue }
+                let bcu = bc.to_u32().to_u64()
+                let bw = w.pl_blend_w[i * 4u64 + k]
+                let mut_v: [f32; 4] = [0.0; 4]
+                if is_rot { clip_sample_rot(w, bcu, mut_t, mut mut_v) } else { clip_sample(w, bcu, mut_t, mut mut_v) }
+                for j in 0..4u64 { mut_acc[j] = mut_acc[j] + mut_v[j] * bw }
+                mut_wsum = mut_wsum + bw
+            }
+            if mut_wsum > 1.0e-8 { for j in 0..4u64 { mut_va[j] = mut_acc[j] / mut_wsum } }
             if is_rot {
                 let mut_l2 = 0.0
                 for j in 0..4u64 { mut_l2 += mut_va[j] * mut_va[j] }
                 mut_l2 = std.f32.sqrt(mut_l2)
                 if mut_l2 > 1.0e-8 { for j in 0..4u64 { mut_va[j] = mut_va[j] / mut_l2 } }
             }
+        } else {
+        if is_rot { clip_sample_rot(w, cu, mut_t, mut mut_va) } else { clip_sample(w, cu, mut_t, mut mut_va) }
+        if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
+            let cb = w.pl_clip_b[i].to_u32().to_u64()
+            let mut_vb: [f32; 4] = [0.0; 4]
+            let cbu = cb.to_u32().to_u64()
+            let rot_b = w.clip_kind[cbu] == ANIM_ROT.to_u8()
+            if rot_b { clip_sample_rot(w, cbu, mut_t, mut mut_vb) } else { clip_sample(w, cbu, mut_t, mut mut_vb) }
+            let wgt = w.pl_weight[i]
+            if w.cl_additive[cbu] != 0u8 {
+                let mut_ref: [f32; 4] = [0.0; 4]
+                if rot_b { clip_sample_rot(w, cbu, 0.0, mut mut_ref) } else { clip_sample(w, cbu, 0.0, mut mut_ref) }
+                if is_rot {
+                    let qv = math.Quat.from_xyzw(mut_vb[0], mut_vb[1], mut_vb[2], mut_vb[3])
+                    let qr = math.Quat.from_xyzw(mut_ref[0], mut_ref[1], mut_ref[2], mut_ref[3])
+                    let dq = math.Quat.mul(qv, math.Quat.conjugate(qr))
+                    let mut_sd: [f32; 4] = [0.0; 4]
+                    quat_slerp(0.0, 0.0, 0.0, 1.0, dq.x, dq.y, dq.z, dq.w, wgt, mut mut_sd)
+                    let qa = math.Quat.from_xyzw(mut_va[0], mut_va[1], mut_va[2], mut_va[3])
+                    let qs = math.Quat.from_xyzw(mut_sd[0], mut_sd[1], mut_sd[2], mut_sd[3])
+                    let rq = math.Quat.mul(qa, qs).normalize_or_identity()
+                    mut_va[0] = rq.x; mut_va[1] = rq.y; mut_va[2] = rq.z; mut_va[3] = rq.w
+                } else {
+                    for j in 0..4u64 { mut_va[j] = mut_va[j] + (mut_vb[j] - mut_ref[j]) * wgt }
+                }
+            } else {
+                for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - wgt) + mut_vb[j] * wgt }
+                if is_rot {
+                    let mut_l2 = 0.0
+                    for j in 0..4u64 { mut_l2 += mut_va[j] * mut_va[j] }
+                    mut_l2 = std.f32.sqrt(mut_l2)
+                    if mut_l2 > 1.0e-8 { for j in 0..4u64 { mut_va[j] = mut_va[j] / mut_l2 } }
+                }
+            }
+        }
         }
         let mut_changed = false
         if is_rot {
@@ -411,12 +652,11 @@ pub fn World.anim_update(mut w: World, dt: f32) {
             let np = w.ent_pos[tu]
             let ns = w.ent_scale[tu]
             if op.x != np.x || op.y != np.y || op.z != np.z || os.x != ns.x { mut_changed = true }
-        } else {
-            for j in 0..4u64 {
-                let ow = w.ent_morph_weights[tu * 8u64 + j]
-                w.ent_morph_weights[tu * 8u64 + j] = mut_va[j]
-                if ow != mut_va[j] { mut_changed = true }
-            }
+        } else if w.clip_kind[cu] == ANIM_SCALE.to_u8() {
+            let os = w.ent_scale[tu]
+            w.ent_scale[tu] = math.Vec3.new(mut_va[0], mut_va[1], mut_va[2])
+            let ns = w.ent_scale[tu]
+            if os.x != ns.x || os.y != ns.y || os.z != ns.z { mut_changed = true }
         }
         if mut_kine >= 0 {
             let bu = mut_kine.to_u32().to_u64()

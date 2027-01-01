@@ -1,7 +1,7 @@
 # Bloodstone 技術仕様書
 
 対応する製品要件: `docs/PRD.md`
-対象バージョン: Bloodstone 0.1.0、ABI バージョン 8、フレームパケットバージョン 2、シーン形式バージョン 6、マテリアル形式バージョン 2
+対象バージョン: Bloodstone 0.1.0、ABI バージョン 17、フレームパケットバージョン 6、シーン形式バージョン 12、マテリアル形式バージョン 4
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）
 ポータブル OpenGL 3.3 ホストの検証環境: Ubuntu 24.04（clang 18、Mesa llvmpipe の Xvfb 上）。Windows（Win32/WGL）はソースとビルドスクリプトのみで、実行検証は未実施。
 
@@ -277,10 +277,10 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 対象 | 値 | 取得方法 |
 | --- | --- | --- |
-| ABI | 8 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する。 |
-| フレームパケット | 2 | ヘッダ語 0 |
-| シーン形式 | 6 | JSON の `version`。読み込みは 1〜6 を受け付ける。 |
-| マテリアル形式 | 2 | JSON の `version`。読み込みは 1 と 2 を受け付ける。 |
+| ABI | 17 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する（32 語。64 語拡張ブロックは batch/instancer/sprite/point/line/RT/post/anim の容量とオフセットを追加）。 |
+| フレームパケット | 6 | ヘッダ語 0 |
+| シーン形式 | 12 | JSON の `version`。読み込みは 1〜12 を受け付ける。 |
+| マテリアル形式 | 4 | JSON の `version`。読み込みは 1・2・3・4 を受け付ける。 |
 
 ## 5. 固定容量と World
 
@@ -298,10 +298,10 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `MAX_LIGHTS` | 32 | ライトスロット数（指向性 4、点 8、スポット 8、半球 2 の合計は最大 22 灯）。 |
 | `MAX_NAME_BYTES` | 64 | エンティティ、メッシュ、マテリアル名の UTF-8 バイト長上限。 |
 | `MAX_CAMERAS` | 8 | カメラプールのスロット数。 |
-| `MAX_SHADOWS` | 2 | 影スロット数（影を落とす指向性・スポットから最大 2 灯）。 |
+| `MAX_SHADOWS` | 4 | 影スロット数（影を落とす指向性・点光源・スポットから最大 4 灯。点光源は 6-face cube アトラス）。 |
 | `MAX_SCENE_BYTES` | 8388608 | `.bscene` の保存バッファと読み込み入力の上限（8 MiB）。 |
 | `MAX_INSTANCERS` | 64 | インスタンサ数。 |
-| `MAX_BATCH_INSTANCES` | 1024 | インスタンサ行列プールの総インスタンス数。 |
+| `MAX_BATCH_INSTANCES` | 16384 | インスタンサ行列プールの総インスタンス数（ABI 17、旧 1024）。 |
 | `MAX_LOD_SETS` | 256 | LOD セット数。 |
 | `LOD_LEVELS` | 4 | LOD セットあたりのレベル数。 |
 | `MAX_SPRITES` | 1024 | スプライト（ビルボード）数。 |
@@ -337,7 +337,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF メッシュ / ノード / プリミティブ / テクスチャ表上限。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 25.7MiB（31096352 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision を追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 31.9MiB（33466056 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プール・morph-8 hi-weight / hi-tangent アリーナ・CPU cull mode/stats・additive クリップフラグ列・N-clip blend stack 列（pl_blend_n/clip/w）を追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。
@@ -415,7 +415,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
 | `bs_abi_version() -> u32` | 6 | ABI バージョン（M5）。 |
-| `bs_abi_info(mut out: [f32]) -> i32` | 0 | 32 語の ABI 情報を書く（下の表）。out 長 32 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_abi_info(mut out: [f32]) -> i32` | 0 | ABI 情報を書く（下の表）。len-tolerant: out 長 ≥ 32 で先頭 32 語、≥ 64 で拡張ブロック（語 32–63）も書く。32 未満は `BS_ERR_BUFFER_TOO_SMALL`。旧 32 語 caller はそのまま動く。 |
 | `bs_world_size() -> u32` | バイト数 | `World` のサイズ。 |
 | `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
 | `bs_scene_clear(mut w: World) -> i32` | 0 | シーン内容を空にし、カメラプールを既定の周回カメラ 1 台、既定環境光、既定シミュレーション値（時刻 0、一時停止、重力 (0,-9.81,0)、タイムスケール 1、反発スケール 1）へ戻し、表示モードを 0 にする。`mesh_revision` と `material_revision` も増える。 |
@@ -427,7 +427,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `bs_set_viewport(mut w: World, width: u32, height: u32) -> i32` | 0 | `bs_pick` のレイ生成に使うビューポート（既定 800×600）を設定する。`width` か `height` が 0 なら `BS_ERR_RANGE`。 |
 | `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | 40 語の状態を書く。out 長 40 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 
-`bs_abi_info` の 32 語:
+`bs_abi_info` の先頭 32 語:
 
 | 語 | 内容 | 語 | 内容 |
 | --- | --- | --- | --- |
@@ -446,7 +446,28 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
 | 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
 | 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
-| 15 | `FRAME_MAX_WORDS` | 31 | 予約（0） |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+拡張ブロック（語 32–63、out 長 ≥ 64 のときのみ書く）。ホストはハードコードでなくここから cap/offset を読む:
+
+| 語 | 内容 | 語 | 内容 |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
 
 `bs_world_state` の出力:
 
@@ -753,7 +774,7 @@ flags のビット:
 | 15 | outerCos（スポット。それ以外 0） |
 | 16..23 | 予約。0 |
 
-種別ごとの上限は指向性 4、点光源 8、スポット 8、半球 2（合計最大 22 灯、スロットは 32）。フレームパケットへの出力はカメラのレイヤーマスクとライトのレイヤーマスクの論理積が 0 でないライトに限る（6.5.2）。影を落とせるのは指向性とスポットだけで、発行順に最大 `MAX_SHADOWS`（2）灯。パルスは点光源にだけ適用され、`pulse_apply` が `time` から強度を計算する。
+種別ごとの上限は指向性 4、点光源 8、スポット 8、半球 2（合計最大 22 灯、スロットは 32）。フレームパケットへの出力はカメラのレイヤーマスクとライトのレイヤーマスクの論理積が 0 でないライトに限る（6.5.2）。影を落とせるのは指向性・点光源・スポットで、発行順に最大 `MAX_SHADOWS`（4）灯。パルスは点光源にだけ適用され、`pulse_apply` が `time` から強度を計算する。
 
 #### 6.4.8 シーン入出力と glTF
 
@@ -779,8 +800,8 @@ flags のビット:
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_frame_max_words() -> u32` | 131072 | フレームパケットの最大語数（`f32` 単位、`FRAME_MAX_WORDS`）。 |
-| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 6.5 のパケットを書く。`width` と `height` が 0 なら `BS_ERR_RANGE`。`out` が 131072 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` は WebGL2 で 0、Metal と OpenGL 3.3 ホストで 1。戻り値は `9088 + 32 * instance_count`。 |
+| `bs_frame_max_words() -> u32` | 409600 | フレームパケットの最大語数（`f32` 単位、`FRAME_MAX_WORDS`）。 |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 6.5 のパケットを書く。`width` と `height` が 0 なら `BS_ERR_RANGE`。`out` が 409600 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` は WebGL2 で 0、Metal と OpenGL 3.3 ホストで 1。戻り値は `17280 + 32 * instance_count`。 |
 
 #### 6.4.10 テクスチャ
 
@@ -821,6 +842,8 @@ flags のビット:
 | `bs_instancer_read(w, idx, out[8])` | 0 | used, mesh, material, count, capacity, matrix_off, layer, cast。 |
 | `bs_instancer_matrix(w, idx, i, out[16])` | 0 | i 番目の行列。 |
 | `bs_instancer_count / bs_instancer_revision` | 数 | 件数 / 改訂番号（影キャッシュと GPU 同期キー）。 |
+| `bs_cull_set_mode(mut w, mode: u32)` | 0 | CPU frustum culling（ABI 17）: 0 = off（既定、出力不変）、1 = 決定的 Gribb-Hartmann frustum cull＋バッチインスタンスの compaction（mesh AABB × 行列の保守的包围球テスト）。mode > 1 は `BS_ERR_RANGE`。culling は engine 側で実行するため全ホストが同一の compacted frame を消費する（structural parity）。extras セクションが可視インスタンスをマークする。 |
+| `bs_cull_stats(w, mut out: [f32])` | 0 | 3 語: mode、直近 `build_frame` の可視件数、cull 件数。 |
 | `bs_lod_add() -> i32` | 番号 | LOD セットを追加。 |
 | `bs_lod_set_level(set, level, mesh, dist)` | 0 | レベルのメッシュと距離閾値。 |
 | `bs_lod_read / remove / count` | - | 読取 / 削除 / 件数。 |
@@ -873,13 +896,13 @@ flags のビット:
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | クリップ番号 | keys は (time, v0..v3) × count の昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..3。interp 0 = STEP、1 = LINEAR。CUBICSPLINE は未対応（`BS_ERR_UNSUPPORTED` は glTF 経路）。NaN・非昇順は `BS_ERR_RANGE`、容量超過は `BS_ERR_CAPACITY`。 |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | クリップ番号 | keys は昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..7（8 ウェイト、ABI 17）、2 = 回転 quat、3 = 非一様スケール（scale3、ABI 17）。interp 0 = STEP、1 = LINEAR、2 = CUBICSPLINE（Hermite、M8）。key layout: TRS / ROT / scale = (time, v0..v3) × count 5 語/key（CUBIC 13 語/key = time, in0..3, val0..3, out0..3）、morph = (time, v0..v7) × count 9 語/key（CUBIC 25 語/key = time, in0..7, val0..7, out0..7）。NaN・非昇順は `BS_ERR_RANGE`、容量超過は `BS_ERR_CAPACITY`。 |
 | `bs_anim_clip_remove / info / keys / count` | — | 削除は参照プレイヤーも停止する。info は 6 語（used, kind, interp, target, key_count, key_off）。 |
 | `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | プレイヤー番号 | 再生開始。loop_on != 0 でループ。 |
 | `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | ミキサー操作。set_time は 0 以上。 |
 | `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | 2 クリップの重みブレンド（weight は 0..1 にクランプ）。 |
 | `bs_anim_player_info / count` | — | info は 8 語（used, clip, clip_b, weight, time, speed, loop, playing）。 |
-| `bs_anim_update(mut w, dt: f32)` | — | ホストが毎フレーム呼ぶ。プレイヤー時刻を進め、ターゲットのローカル TRS またはモーフ重み 0..3 へサンプリングする。剛体付きエンティティは対象外（§20）。`build_frame` はサンプリング済みのローカル値からワールド行列を計算する。 |
+| `bs_anim_update(mut w, dt: f32)` | — | ホストが毎フレーム呼ぶ。プレイヤー時刻を進め、ターゲットのローカル TRS・非一様スケール・モーフ重み 0..7 へサンプリングする。剛体付きエンティティは対象外（§2）。`build_frame` はサンプリング済みのローカル値からワールド行列を計算する。 |
 | `bs_anim_revision(w) -> u32` | 改訂番号 | クリップ / プレイヤー / サンプリング変更で増える。影キャッシュキーに含める。 |
 
 #### 6.4.17 スキニング（M4）
@@ -933,7 +956,7 @@ flags のビット:
 
 ### 6.5 フレームパケット
 
-ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。パケットバージョンは 2。セクションは固定オフセットに置く。
+ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。パケットバージョンは 5。セクションは固定オフセットに置く。
 
 | セクション | 開始語 | 1 件の語数 | 最大件数 | 内容 |
 | --- | --- | --- | --- | --- |
@@ -943,7 +966,7 @@ flags のビット:
 | インスタンス | 9088（`FRAME_INSTANCE_OFFSET`） | 32 | 1024 | 6.5.4 |
 | 影 | 41856（`FRAME_SHADOW_OFFSET`） | 24 | 2 | 6.5.5 |
 
-- 最大語数は `FRAME_MAX_WORDS` = 131072。
+- 最大語数は `FRAME_MAX_WORDS` = 409600。
 - 書き込みのたびにヘッダ 128 語（0..127）を 0 で初期化し、以下に挙げる語だけを書く。セクション内の未使用スロットの語は書かない。
 - ホストはセクションテーブル（96..127）の offset と count を使って各セクションを読む。件数 0 のセクションは存在しないものとして扱う。
 
@@ -951,7 +974,7 @@ flags のビット:
 
 | 語 | 内容 |
 | --- | --- |
-| 0 | パケットバージョン（2） |
+| 0 | パケットバージョン（5） |
 | 1 | instance_count |
 | 2 | light_count（カメラのレイヤーで絞った後の発行数） |
 | 3 | shadow_count（0〜2） |
@@ -991,15 +1014,18 @@ flags のビット:
 | 98 / 99 | マテリアル: offset 896、count `mat_count`（≤ 256） |
 | 100 / 101 | インスタンス: offset 9088、count instance_count |
 | 102 / 103 | 影: offset 41856、count shadow_count |
-| 104 / 105 | バッチ記述子: offset 41904、count instancer 数 |
-| 106 / 107 | バッチ行列: offset 42240、count 総インスタンス数 |
-| 108 / 109 | スプライト: offset 58624、count |
-| 110 / 111 | ポイント: offset 68864、count（ユーザ point + パーティクル） |
-| 112 / 113 | ライン: offset 89344、count 頂点数 |
-| 114 / 115 | レンダーターゲット: offset 122112、count |
-| 116 / 117 | ポスト: offset 122144、count 段数 |
-| 118 / 119 | カメラ→RT: offset 122208、count 8 |
-| 120..127 | 予約。0 |
+| 104 / 105 | バッチ記述子: offset 50560、count instancer 数 |
+| 106 / 107 | バッチ行列: offset 131072（tail）、count 総インスタンス数（上限 16384） |
+| 108 / 109 | スプライト: offset 67280、count |
+| 110 / 111 | ポイント: offset 77520、count（ユーザ point + パーティクル） |
+| 112 / 113 | ライン: offset 98000、count 頂点数 |
+| 114 / 115 | レンダーターゲット: offset 130768、count |
+| 116 / 117 | ポスト: offset 130800、count 段数 |
+| 118 / 119 | カメラ→RT: offset 130864、count 8 |
+| 120 / 121 | LightProbe SH9: offset 130880、probe active 時 count 28（inactive 時 0。M11） |
+| 122 / 123 | per-instance extras: offset 50896、count バッチインスタンス数（LOD/cull-visible/layer をパック。ABI 17 ではゼロ予約、culling pass が充填） |
+| 124 / 125 | indirect draw command: offset 393216、count（8 語×64。ABI 17 ではゼロ予約、indirect 描画接続まで count 0） |
+| 126 / 127 | 予約。0 |
 
 `view_proj` は 10.1 の行列。周回・透視カメラは `perspective_rh_no`（`clip_zero_to_one == 0`）または `perspective_rh_zo`（`1`）、正射カメラは `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`、`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。アスペクト比は `width / height`。
 
@@ -1019,7 +1045,7 @@ flags のビット:
 | 13 | range（点光源・スポット。それ以外 0） |
 | 14 | innerCos（スポット。それ以外 0） |
 | 15 | outerCos（スポット。それ以外 0） |
-| 16 | 影スロット番号（0 または 1）。影を落とさないライトは -1。 |
+| 16 | 影スロット番号（0〜3）。影を落とさないライトは -1。 |
 | 17..23 | 予約。0 |
 
 #### 6.5.3 マテリアル（各 32 語、896 語目から）
@@ -1057,7 +1083,7 @@ flags のビット:
 
 #### 6.5.5 影（各 24 語、41856 語目から）
 
-発行順に、`cast_shadow` フラグが立ち、種別が指向性（0）かスポット（2）のライトへ最大 2 スロット（`MAX_SHADOWS`）割り当てる。スロット番号はライトセクションの相対語 16 とヘッダの shadow_count に反映される。
+発行順に、`cast_shadow` フラグが立ち、種別が指向性（0）・点光源（1）・スポット（2）のライトへ最大 4 スロット（`MAX_SHADOWS`）割り当てる。スロット番号はライトセクションの相対語 16 とヘッダの shadow_count に反映される。
 
 | 相対語 | 内容 |
 | --- | --- |
@@ -2278,7 +2304,7 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 
 - 影キャッシュハッシュ: コアが FNV-1a 2 系統で影入力をハッシュしヘッダ 87..90 へ書く（カメラ除外）。3 ホストは 4 語比較のみ（旧 revision + VP + キャスター比較は削除）。
 - ワールド行列キャッシュ: `matrix_revision` + スロット毎キャッシュで親子チェーン乗算をメモ化（root→leaf 順は維持、ビット一致）。
-- 物理: 包围球プリリジェクト（保守的）、ソルバ接線基底を prepass でキャッシュ。
+- 物理: バウンディング球のプリリジェクト（保守的）、ソルバ接線基底を prepass でキャッシュ。
 - `anim_update` はサンプリング結果が変化したときだけ revision を bump。Web パレットは revision ゲート + texSubImage2D。
 - `camera_revision` 新設（カメラ操作を scene_revision から分離）。`bs_camera_revision` / `bs_matrix_revision` 追加（export 193）。
 - wasm 境界: morph weights ゼロコピー view、model 行列 tmp 再利用。stats 集計は 5Hz。
@@ -2291,25 +2317,124 @@ macOS（Apple GL、CGL）での実行結果: オフスクリーン部分が成�
 - ポインターロック + WASD フライ（透視カメラ）、orbit / pan / zoom 維持。
 - `.bscene` v6（テクスチャサンプラー）、README 3 言語の Three.js 対比表、SPEC 確定。
 
+### Wave 16: M7 HDR レンダターゲット（ABI 9 / SCENE 7）
+
+- コア: `bs_rendertarget_add_fmt`（カラー RGBA8 / RGBA16F / RGBA32F、デプス D24S8 / D32F、サンプル 1/2/4）。`World` に `rt_format` / `rt_depth` 列を追加。フレームの RT セクション語 4/5 にフォーマット/デプスを記録し、ヘッダ語 91 が HDR フラグ。`.bscene` v7 で RT フォーマット/デプスを往復（1〜7 を受理）。
+- ホスト: WebGL2 / Metal / OpenGL 3.3 でカメラ→RT 描画を実装。アクティブカメラはバインドされた RT に描画し、MSAA はリsolve（WebGL2 blit、Metal マルチサンプルリsolve、GL blit）。ポストチェーンはリsolve 済み RT を消費し、ポスト非活性時は RT をデフォルトターゲットへ提示（RGBA8 blit、float はトーンマップ）。Metal はフォーマット別に RT パイプラインバリアントを作成、GL は `glRenderbufferStorageMultisample` / `glBlitFramebuffer` と RT 関数ポインタを読み込む。
+- `tests/m3.test.mjs` に HDR RT 往復 + フレーム語検証。`parity_m7rt` / `parity_m7rtgl`（RGBA16F + MSAA4 + ポスト トーンマップ、lit モード）は厳格閾値内。
+
+### Wave 17: M8 KHR_texture_transform 回転（MATERIAL 3）
+
+- マテリアル仕様語 28..31 にコア計算済みの UV 回転行列（R00,R01,R10,R11、既定は単位行列）を格納。glTF の `KHR_texture_transform.rotation` はコアで行列へ変換（ホスト側三角関数なし）。`.bmat` v3 は省略可能な `uvRotationMatrix` を追加。
+- UV 変換は GLSL main/shadow と MSL main/shadow で `uv = R * (uv * scale) + offset`（1:1）。Metal の `ShadowVertexUniforms` に `u_uv_rotation`（208 バイト）。GL は main/shadow/batch プログラムで `u_uv_rotation` uniform を読み込む。
+- `parity_m8rot` / `parity_m8rotgl`（回転市松テクスチャ、4 モード全種）はホスト間で MAE 0.000。
+
+### Wave 18: M8 CUBICSPLINE アニメーション（ABI 10 / SCENE 8）
+
+- `INTERP_CUBIC = 2`。クリップ値は 1 キー 5 語のストアを維持し、出入りタンジェントは別アリーナ `clip_tangents`（1 キー 8 語、`clip_tan_off` / `clip_tan_total`）。`anim_clip_add` は 13 語/キーの立方キーを受理し、glTF の CUBICSPLINE チャネル（出力アクセサ 3 組）は Hermite トラック（平行移動 / 回転 / スケール / ウェイト）として輸入。
+- サンプリングは立方 Hermite（`cubic_sample`）。回転トラックは成分別 Hermite 後に正規化。`.bscene` v8 は 13 語/キーで往復。
+- `tests/m4.test.mjs` に解析的 Hermite サンプリング + v8 往復、`tests/m4_gltf.test.mjs` に CUBICSPLINE 輸入。決定論的（純 f32、ホスト RNG なし）。
+
+### Wave 19: M8 アニメーション駆動キネマティックボディ（ABI 11）
+
+- `body_anim_driven` フラグ。`anim_update` はキネマティックボディ付きエンティティ（TRS / 回転クリップ）をスキップせず、サンプリング姿勢を `body_pos` / `body_rot` へ同期し、dt あくたり姿勢差分から `body_vel` / `body_omega` を導出して接触応答に使い、フラグを立てる。物理側はフラグ付きボディのキネマティック回転積分をスキップ（姿勢は外部駆動）。接触ソルバは導出速度を使う。静的/動的ボディは従来どおり除外。
+- `tests/m4.test.mjs` にアニメーション駆動 + 決定論的再生。
+
+### Wave 20: M8b KTX2 / Basis Universal 圧縮
+
+- basis_universal v1_50_0 トランスコーダとデコード専用 zstd をベンダー化（`native/basis_decode/`、`native/zstd/`）。meshopt と同じ分割で、 freel-standing wasm32 モジュール（スタブ libc/STL: algorithm/limits/type_traits/iterator/utility/memory/string/new/atomic、バンプアロケータ + libc + math）+ ネイティブオブジェクト。`bsk_transcode_rgba8` / `bsk_level_count` をエクスポートし、ETC1S/UASTC（Zstd 超圧縮含む）を RGBA8 へトランスコード。
+- エンジン: `KHR_texture_basisu` テクスチャ拡張を解析（`source` → KTX2 image）、画像 mime 2（`image/ktx2`）。ホストが KTX2 → RGBA8 トランスコード後に `texture_create`/`texture_upload`（web は `basis_decode.js`、ネイティブは `gltf_images.c`）。デコーダがない場合 KTX2 輸入は `BS_ERR_UNSUPPORTED`。
+- wasm トランスコーダ出力はネイティブとバイト一致。`tests/ktx2_decode.test.mjs`（7 件）、`tests/m8_ktx2.test.mjs`（3 件）、`parity_m8ktx2` / `parity_m8ktx2gl`（4 モード全種、MAE 0.000）。
+
+### Wave 21: M9 高度なシャドウ（ABI 12 / FRAME 3）
+
+- シャドウレコードを 128 語へ拡張、`MAX_SHADOWS` 4。タイプ 0 は単一フェース（方向/スポット 2048²）、タイプ 1 はポイントキューブ（6 フェース 1024² 2D-array アトラス、主軸フェース選択）、タイプ 2 は CSM（カメラ視錐台にフィットする 4 キャスケード、境界 10% ブレンド）、タイプ 3 は VSM（RG16F モーメント z/z² + 9 タップ分離ガウシアンブラー + 光漏れ低減付き Chebyshev 分散クランプ）。
+- ホストはフェース別に 2D-array のデプス/カラーをバインド（WebGL2 `framebufferTextureLayer`、Metal アタッチメントスライス、GL `glFramebufferTextureLayer`）。GLSL/MSL のシャドウサンプリングは 1:1（MSL y フリップ）。ライト仕様語 16 に CSM フラグ、語 17 に VSM フラグ（シャドウ値 2）。`.bscene` は `cascades` / `vsm` を往復。
+- `parity_m9point` / `parity_m9csm` / `parity_m9vsm`（+ `gl` 版）は厳格閾値内（Web↔Metal MAE 0.000、VSM 0.006）。
+
+### Wave 22: M10a 物理マテリアル基盤（ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10）
+
+- マテリアル仕様を 32→64 語へ拡張（`MAT_SPEC_WORDS` 64、`mat_spec [f32;16384]`）。Instance と後続フレームセクションが (+8192 語) シフト。語 32..63 は clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission 用。`mat_prepare` は 32〜64 語を受理し、省略時は既定値（ior 1.5、specularIntensity 1.0、specularColor 1,1,1）。`.bmat` v4 は `physical` 配列（語 32..56）を追加、輸入は v1〜4 対応。
+- 実装シェーディング（GLSL↔MSL 1:1）: clearcoat GGX ロブ（語 32/33）、ior/specularIntensity からの誘電体 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`、語 45/46）に specularColor（語 47..49）で色付き、sheen ロブ（語 34/35/36..38）は Charlie 微細面分布 + Neubert 可視性（エネルギー保存近似）、異方性 GGX（語 43/44）は anisotropyRotation で回転した接空間（D_GGX_Anisotropic + Smith 相関異方性可視性）、薄膜 iridescence（語 39/40/42）は波長 650/550/450 nm の Airy 二界面干渉反射でスペキュラ Fresnel に色を乗せる。dispersion/transmission は M10b（Wave 23）。
+- ホストは物理 uniform をアップロード（WebGL2 main/batch、GL main/batch）または 64 語マテリアルテーブルを読取る（Metal）。`web/wasm.js` は ABI 13 ゲートと 64 語マテリアル API、ネイティブはフレームヘッダがシフト。
+- glTF 輸入は `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` を語 32..56 へ対応付け（`gv_mat_phys_obj`）。`GvMat.spec` は 64 語で物理既定値を持つため、拡張なしマテリアルも正しい F0 を保つ。`tests/m10_gltf.test.mjs` が対応付けと既定値を検証。
+- `parity_m10phys` / `parity_m10physgl`（clearcoat + ior/specular の球、4 モード全種）は MAE 0.000（Web↔Metal）。`tests/abi.test.mjs` / `m2` / `perf` を ABI 13 / FRAME 4 / MATERIAL 4 / 64 語仕様に更新。
+
+### Wave 23: M10b transmission + dispersion（FRAME 4、ヘッダ語 92）
+
+- フレームがインスタンスを 不透明（transmission 0、BLEND なし）→ 屈折（transmission > 0、BLEND なし、原順序）→ 透明（BLEND、デプスソート）へ分割。ヘッダ語 92 は transmissive_count、`frame_emit_entity` ヘルパがインスタンスを書く。後方互換（既存シーンは transmissive_count 0）。
+- 屈折シェーディング（GLSL↔MSL 1:1）: カメラ基準のビュー空間法線 → スクリーン空間屈折オフセットでシーンカラーコピーをサンプリング。dispersion（語 50）は RGB 3 サンプルのチャネル別オフセットを拡大、Beer-Lambert 減衰 `exp(-(1-attenuationColor)/attenuationDistance · thickness)`（語 52/53/54..56）、transmission（語 51）で PBR カラーと混合。
+- ホストは transmissive_count > 0 のときシーンをリニアなオフスクリーンターゲットへ描画し、不透明カラーをシーンカラーテクスチャへコピー（WebGL2 は unit 13 へ blit、Metal は texture 9 へ blit + エンコーダ分割 + StoreAndMultisampleResolve、GL は unit 13 へ blit）、屈折パスをそれをサンプルして描画、続いて透明、最後にトーンマップ提示（aces + gamma + dither）。シーンサイズは `u_resolution` / `u_viewport_t` で伝達。
+- `parity_m10trans` / `parity_m10transgl`（色パネル上のガラス / 分散 / 減衰ボックス、lit）は閾値内（Web↔Metal MAE 0.97、Web↔GL 0.001）。シーンは `tools/make_m10_trans_scene.mjs` が生成。
+
+### Wave 24: M11 AgX / Neutral トーンマップ（ポストモード 4/5）
+
+- ポストのトーンマップにモード 4（AgX）とモード 5（Khronos PBR Neutral）を追加、GLSL↔MSL 1:1。AgX は inset/outset 行列 + log2 エンコード + シグモイド対比近似、Neutral は start compression / 脱飽和ピークレマップ。`TONEMAP_AGX` / `TONEMAP_NEUTRAL` 定数、`post_add` はモード ≤ 5 を受理。
+- `parity_m11agx` / `parity_m11neutral`（+ `gl`、lit）は明るい発光 + 金属球で閾値内（Web↔Metal MAE 0.62/0.64、Web↔GL 0.000）。シーンは `tools/make_m11_tonemap_scene.mjs` が生成。
+
+### Wave 25: M11 SSAO（ポスト op 4）
+
+- ポスト op 4 = スクリーン空間アンビエントオクルージョン: サンプル可能なデプステクスチャからビューデプスを復元（`u_p1.z` でクリップモード対応）、12 サンプルの黄金角スパイラル半球テスト + 範囲チェック + 距離フェード、カラーへ乗算。`POST_SSAO` 定数、`post_add` は kind ≤ 4 を受理。
+- ポストのデプスアタッチメントを renderbuffer からテクスチャへ変更（WebGL2 / GL）してサンプル可能に。Metal は `_sceneDepth` を保持（`MTLStoreActionStore`）しポスト/提示パスの texture 1 にバインド。ポストシェーダに `u_depth` サンプラを追加。
+- `parity_m11ssao` / `parity_m11ssaogl`（接触遮蔽、lit）は閾値内（Web↔Metal MAE 0.94、Web↔GL 2.21）。クリップモード差の SSAO ノイズを防ぐためデプス精度比（near/far）は締めて維持。`tools/make_m11_ssao_scene.mjs`。
+
+### Wave 26: M11 被写界深度（ポスト op 5）
+
+- ポスト op 5 = 被写界深度: クリップモード対応のビューデプス → 混同円 `clamp(|z-focus|·aperture, 0, maxCoC)`、12 サンプルのポアソンディスク収集ブラー（対称カーネル、向きの依存なし）。パラメータ `u_p0=(focus, aperture, maxCoC, 0)`、`u_p1=(near, far, clipzo, 0)`。`POST_DOF` 定数、`post_add` は kind ≤ 5 を受理。SSAO のデプステクスチャバインドを再利用。
+- `parity_m11dof` / `parity_m11dofgl`（中段にフォーカス、lit）は閾値内（Web↔Metal MAE 0.99、Web↔GL 1.17）。クリップモード境界のエッジ発散を抑えるためブラー強度は控えめ。`tools/make_m11_dof_scene.mjs`。
+
+### Wave 27: M11 LightProbe SH9 アンビエント（ABI 14 / FRAME 5 / SCENE 11）
+
+- エンジン API `bs_lightprobe_set/read/clear/active`（ABI 14）。`World.probe_sh[27]` + `probe_active`。保存は係数_major_ `sh[i*3+c]`（i = 0..8、c = RGB）、基底順 `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`、照射輝度ドメインで A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 を事前ベーク（UE4/Frostbite 慣習）。非有限値は `BS_ERR_RANGE`。
+- フレームパケット v5: プロブ活性時は固定オフセット 130880 に 28 語（語 0 = active、語 1..27 = 係数）を書いてヘッダセクション対 120/121 で公開。非活性なら対は 0 のまま、hemi パスは v4 とビット一致。
+- シェーダ: GLSL に `u_probe_active` / `u_probe_sh[9]`、MSL の `MainFrameUniforms` は 3008 → 3168 バイト（`u_probe_sh_t[9]` + `u_probe_active_t`）。アンビエント選択の優先順位は `env (IBL) > probe (SH9) > hemi`。プロブは hemi アンビエントを置換し `ambient_intensity` は無視（係数は絶対値）。9 項の累計は両シェーダソースで文言一致、評価済み照射輝度はチャネル別 `max(0, e)` クランプ。
+- `.bscene` v11: 最上位 `"lightprobe":{"active":0|1,"sh":[27]}` を常に書く。v ≤ 10 はキーがなくプロブオフで読込み。`scene_clear` はプロブをリセット。
+- `parity_m11probe` / `parity_m11probegl`（球/ボックス/地面に上向きの帯、lit）は閾値内（Web↔Metal MAE 0.91 p99 1、Web↔GL MAE 0.33 p99 0）。シーンは `tools/make_m11_probe_scene.mjs` が生成。
+
+### Wave 28: M12a 物理ブロードフェーズ（空間ハッシュ、ABI 変更なし）
+
+- `engine/physics.blood` に一様グリッドの空間ハッシュ・ブロードフェーズ（`broad_hash/broad_cell/broad_push/broad_sort/broad_span/broad_candidates`）。ボディ AABB のセルを 256 バケットへハッシュし、ペアキーを `broad_keys` へ昇順に基数ソート、バケット別ビットセット（`broad_mark`）で重複除去するため、候補列は旧 O(n²) ペア列の部分集合。ナローフェーズは無変更。
+- World は `broad_keys/broad_keys2/broad_hist/broad_head/broad_hcnt[256]/broad_mark` を追加（+512 バイト）、`bs_world_size()` = 31694392。
+- 総当たりとのビット一致: `tools/check_broad_equivalence.mjs` はブロードフェーズ導入前のエンジン（`BS_REF_ENGINE` で読込み）へ 4 シード × 480 歩を再生し、スナップショットのバイト一致を検証。既存の物理テスト（§18 の各種スイート含む）は無変更で全通過。
+
+### Wave 29: M12b OBB 連続衝突（CCD）+ 速度 API（ABI 15）
+
+- `entity_set_velocity` / `entity_read_velocity`（`bs_entity_set_velocity` / `bs_entity_read_velocity`、ABI 15、エクスポート 208 個）: NaN/Inf は `BS_ERR_RANGE`、ボディなし/静的ボディは `BS_ERR_STATE`。設定でボディはウェイクアップ。
+- 位置補正の後のスイープ通過（サブステップ段 7b）: ボディ 変位² ≥ `CCD_MIN_DISP_SQ` とペア別 `ccd_fast_enough`（相対スイープ変位² > 4·size_sum²、size_sum = r+r、r+minhalf、minha+minhb）でゲート。球-球は正確な二次方程式、球-ボックスはボックスローカル座標（逆回転）で正確なスラブスイープ、ボックス-ボックスは保守的バウンディング球ウィンドウ + `box_box_manifold` による 4 点 lerp プローブ、平面は開始分離/終了侵入で自己ゲート。巻き戻しは動ボディのみ接触時刻へ lerp し、ボックス回転は終端姿勢のまま、キネマティックは巻き戻さない。
+- 低速シーンはビット一致を維持（CCD 組み込み後も等価性ハーネスが 4 シード通過）: ゲートは高速閾値未満では発火しない。
+- テスト `tests/m12_ccd.test.mjs`: 速度の往復/エラーコード、v=−160 の球が薄いボックスを抜けない、v=−300 の球が平面を貫通しない、低速落下は従来どおり板上で静止。参考 HEAD は高速 2 ケースともトンネリングする。ABI は 14 → 15（`web/wasm.js` ゲート、`tests/abi.test.mjs`）。
+
+### Wave 30: M12c エディタの名前付きシーン枠（コア変更なし）
+
+- `web/editor.js` のトップバー ファイル操作にシーン枠マネージャ（`#btn-scenes`）: 現シーンを名前付き枠（最大 8、自動名前 `scene-N`）へキャプチャ、読込み、削除。枠は `localStorage`（`bloodstone.sceneSlots.v1`、`.bscene` バイトの base64）に永続化し、クォータ超過は通知して既存枠を保つ。
+- 読込みは undo 1 エントリ（`scene-slot-load`）を記録し、シーン一覧とインスペクタを更新。e2e セクション 24（`tools/e2e.mjs`）はキャプチャ → 読込み → 削除をコンソールエラーゼロで検証。
+
+### Wave 31: M12d プラットフォーム検証 — Linux/X11 実走、Wayland、Windows（エンジン変更なし）
+
+- `native/gl/platform_wayland.c`: EGL-on-Wayland ホスト（`EGL_PLATFORM_WAYLAND_KHR`、`wl_egl_window`、libdecor のトップレベル（configure/close）、xkbcommon キーボード、ポインタはボタン + v120 ホイール蓄積）。`visible=0` は `EGL_PLATFORM_SURFACELESS_MESA` + pbuffer/surfaceless コンテキストへフォールバック。`native/gl/build.sh` は `BSG_PLATFORM=wayland` で選択（リンクは `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`）。
+- Debian trixie コンテナ（`bs-verify`）で検証: Weston headless + llvmpipe 上で Wayland ホストの実走（ウィンドウ付き 300 フレームの perf 行を確認）、既存 X11 経路は Xvfb 上で `verify-gl: ok`（オフスクリーン 4 ビュー + ウィンドウ付き 300 フレーム計測行）。
+- `tools/build_windows_cross.sh`: Docker で `dist/bloodstone-gl-win.exe`（PE32+ コンソール、mingw-w64、静的リンク）と `dist/bloodstone.dll`（PE32+ DLL、`blood build --target windows-x64 --emit cdylib`、xwin で splat した MSVC/SDK ライブラリを `LIB=...;...` でリンク）を生成。実機 Windows での実行は未検証のまま。
+- `native/gl/build_windows.ps1` はホストリンクに必要な全依存（gltf_images.c、decode.c、meshopt、basis + zstd、draco）をコンパイルするよう修正。
+- mingw の `-Warray-bounds` で実バグを発見・修正: `glrenderer.c` の `TEX_UNIT_COUNT` が 11 で unit 13（`scene_copy_tex`）のバインドが範囲外だったため 14 へ（mac・Linux の GL ホストを再ビルドして再検証）。
+
 ## 20. 既知の制約と将来拡張
 
-- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 8 時点で 31096352 バイト）。
-- テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2、インスタンシング / LOD / スプライト / パーティクル / ポストは M3、アニメーション / スキニング / モーフは M4、glTF 完全版 / OBJ / STL / PLY / フライ操作は M5 で実装済み。glTF の rotation / CUBICSPLINE チャンネル、`KHR_texture_transform` の rotation、Draco / meshopt / KTX2 / Basis は未対応（M6+）。アニメーションは剛体付きエンティティを対象外とする（運動学的扱いは M6+）。glTF バイナリ作業領域は 768KiB 固定。
-- 影は最大 2 スロット（指向性とスポット）。ポイントライトに影はなく、半球ライトは影を落とさない。カスケードシャドウマップは扱わない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。
+- 容量は固定で、超過はエラーになる（§5.1 の表）。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 15 時点で 31694392 バイト）。
+- テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックスは M2、インスタンシング / LOD / スプライト / パーティクル / ポストは M3、アニメーション / スキニング / モーフは M4、glTF 完全版 / OBJ / STL / PLY / フライ操作は M5、EXT_meshopt_compression と glTF rotation チャンネルは M6、HDR レンダターゲットとホスト描画は M7、`KHR_texture_transform` rotation、CUBICSPLINE、アニメ駆動キネマティックボディ、KTX2/Basis は M8、Draco メッシュ圧縮（ホストデコーダ + エンジンのアクセサ再マップ）は M8a、ポイントキューブ / カスケード / バリアンスシャドウは M9、clearcoat + ior/specularIntensity Fresnel を含む 64 語の物理マテリアル仕様は M10a で実装済み。アニメーションは剛体付きエンティティ（静的/動的）を対象外とする。glTF バイナリ作業領域は 768KiB 固定。
+- 影は最大 4 スロット（`MAX_SHADOWS`）。指向性/スポットは単一 2048² フェース、ポイントライトは 6 フェース 1024² キューブアトラス（M9a）、指向性はカスケードシャドウマップ（4 キャスケード、M9b）かバリアンスシャドウマップ（RG16F モーメント + 分離ブラー + Chebyshev クランプ、M9c）を選べる。半球ライトは影を落とさない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。CSM キャスケードはカメラ視錐台にフィットし、カメラ移動で再描画する。
 - レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
 - 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
 - カメラ操作（orbit / pan / zoom / tick）は `camera_revision` を増やす（ABI 7 で `scene_revision` から分離）。影キャッシュはコア計算ハッシュ（ヘッダ 87..90、カメラ除外）で判定するため、カメラのみ移動では影を再描画しない。静止したシーンとカメラでは影パスは省略される。
-- エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ、ワールド軸）でトランスフォームを編集する。ギズモ操作は undo 栈に 1 エントリとして記録される。
+- エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ、ワールド軸）でトランスフォームを編集する。ギズモ操作は undo スタックに 1 エントリとして記録される。
 - アンドゥ / リドゥ: シーン快照スタック（上限 128、同一操作は 1 秒窓でコアレス）。Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y とツールバーボタン。
 - 回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX、適用順表記）を選択可能。内部は quaternion、次数切替は表示角を維持して再解釈する。ジンバルロック時は自由度 1 を 0 に固定して復元（roundtrip 検証済み）。
 - マテリアルのアルベドマップがある場合、サンプラー UI（Wrap S/T、Mag、Min）から `bs_texture_set_sampler` を編集できる。
 - ファイル読み込み上限はコアと同じ 8MiB（埋め込み画像は 4MiB）。
-- オイラー角は XYZ 順のみ。
-- 物理は単一スレッドで、128 ボディの全ペア走査を行う。ブロードフェーズの空間分割は、この容量で性能不足が出た場合の拡張とする。
+- 物理は単一スレッド。ブロードフェーズはボディ AABB セルの空間ハッシュグリッド（M12a、Wave 28）で、ナローフェーズに保守的バウンディング球の事前除外を残し、旧総当たりと同じ結果をビット一致で再現する。
 - エンティティ名は 64 バイト（UTF-8）まで。シーン読み込みと glTF 取り込みでは切り詰める。
-- Windows のネイティブホスト（Win32/WGL）はソースとビルドスクリプトのみで、Windows 実機でのビルド・実行は未検証。
-- Linux の OpenGL ホストはオフスクリーンも含めて X11 が必要。Wayland ネイティブや EGL のサーフェスレス描画は未対応で、XWayland または Xvfb を使う。
+- Windows のネイティブホスト（Win32/WGL）は Docker でクロスビルド検証済み（`tools/build_windows_cross.sh`: mingw-w64 のホスト exe + `blood --target windows-x64 --emit cdylib` の DLL を xwin splat の MSVC/SDK ライブラリでリンク）。実機 Windows での実行は未検証のまま。
+- Linux の OpenGL ホストは X11（既定）と Wayland（`BSG_PLATFORM=wayland`、Wave 31）に対応。Wayland ビルドのオフスクリーン（`--offscreen`）は EGL surfaceless を使い、X11 ビルドは Xvfb 内でオフスクリーン描画する。Wayland は Weston headless + llvmpipe で実走検証済み。
 - macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
 - OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が §11.9 の閾値を超える場合がある（§11.10）。lit / albedo / normal は一致する。
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
-- 実施済み: M4 アニメーション / スキニング / モーフ、M5 glTF 完全版 / OBJ / STL / PLY / フライ操作。将来の拡張（M6+）: CUBICSPLINE / glTF rotation チャンネル / texture transform rotation / キネマティックボディ、Draco / meshopt / KTX2 / Basis（ホスト C+wasm デコーダ分割）、トランスフォームギズモ、アンドゥ・リドゥ、オイラー次数選択、サンプラー編集 UI、EGL サーフェスレス、空間分割ブロードフェーズ。M7 送り: HDR 浮動小数点 RT、ポイントライト影 / カスケードシャドウ、複数シーン、OBB 連続衝突、Wayland ネイティブ。
+- その後の実装: M9 ポイントキューブ / カスケード / バリアンスシャドウ、M10a/b 物理マテリアル + transmission / dispersion、M11 AgX / Neutral トーンマップ・SSAO・DOF・LightProbe、M12a 空間分割ブロードフェーズ、M12b OBB 連続衝突 + 速度 API、M12c エディタのシーン枠、M12d Wayland ネイティブ + EGL surfaceless + Windows クロスビルド検証。将来拡張: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。

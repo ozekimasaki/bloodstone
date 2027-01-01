@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 14
-pub const FRAME_VERSION: u32 = 4
-pub const SCENE_FORMAT_VERSION: u32 = 10
+pub const ABI_VERSION: u32 = 17
+pub const FRAME_VERSION: u32 = 6
+pub const SCENE_FORMAT_VERSION: u32 = 12
 pub const MATERIAL_FORMAT_VERSION: u32 = 4
 
 pub const BS_OK: i32 = 0
@@ -71,10 +71,10 @@ pub const FRAME_MAX_INSTANCES: u64 = 1024
 pub const FRAME_SHADOW_OFFSET: u64 = 50048
 pub const FRAME_SHADOW_WORDS: u64 = 128
 pub const FRAME_MAX_SHADOWS: u64 = 4
-pub const FRAME_MAX_WORDS: u64 = 131072
+pub const FRAME_MAX_WORDS: u64 = 409600
 pub const FRAME_SECTION_COUNT: u64 = 16
 pub const MAX_INSTANCERS: u64 = 64
-pub const MAX_BATCH_INSTANCES: u64 = 1024
+pub const MAX_BATCH_INSTANCES: u64 = 16384
 pub const MAX_LOD_SETS: u64 = 256
 pub const LOD_LEVELS: u64 = 4
 pub const MAX_SPRITES: u64 = 1024
@@ -100,12 +100,18 @@ pub const MAX_MORPH_VERTS: u64 = 65536
 pub const ANIM_TRS: u32 = 0
 pub const ANIM_MORPH: u32 = 1
 pub const ANIM_ROT: u32 = 2
+pub const ANIM_SCALE: u32 = 3
 pub const INTERP_STEP: u32 = 0
 pub const INTERP_LINEAR: u32 = 1
 pub const INTERP_CUBIC: u32 = 2
 pub const FRAME_BATCH_OFFSET: u64 = 50560
 pub const FRAME_BATCH_WORDS: u64 = 5
-pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 50896
+pub const FRAME_BATCH_MATRIX_OFFSET: u64 = 131072
+pub const FRAME_IEXTRA_OFFSET: u64 = 50896
+pub const FRAME_IEXTRA_WORDS: u64 = 1
+pub const FRAME_DRAWCMD_OFFSET: u64 = 393216
+pub const FRAME_DRAWCMD_WORDS: u64 = 8
+pub const FRAME_MAX_DRAWCMDS: u64 = 64
 pub const FRAME_SPRITE_OFFSET: u64 = 67280
 pub const FRAME_SPRITE_WORDS: u64 = 10
 pub const FRAME_POINT_OFFSET: u64 = 77520
@@ -118,6 +124,8 @@ pub const FRAME_POST_OFFSET: u64 = 130800
 pub const FRAME_POST_WORDS: u64 = 8
 pub const FRAME_CAMTARGET_OFFSET: u64 = 130864
 pub const FRAME_CAMTARGET_WORDS: u64 = 2
+pub const FRAME_PROBE_OFFSET: u64 = 130880
+pub const FRAME_PROBE_WORDS: u64 = 28
 pub const POST_TONEMAP: u32 = 0
 pub const POST_BLOOM: u32 = 1
 pub const POST_FXAA: u32 = 2
@@ -273,6 +281,16 @@ pub struct World {
     body_inv_mass: [f32; 128] = [0.0; 128]
     body_inv_inertia: [math.Vec3; 128] = [math.Vec3 {}; 128]
     body_count: u32 = 0u32
+    // ブロードフェーズ・スクラッチ（物理内部。候補は (i,j) ソートで総当たりと同一順序）
+    broad_head: [u16; 256] = [0u16; 256]
+    broad_hcnt: [u16; 256] = [0u16; 256]
+    broad_ebody: [u16; 1024] = [0u16; 1024]
+    broad_enext: [u16; 1024] = [0u16; 1024]
+    broad_mark: [u64; 256] = [0u64; 256]
+    broad_keys: [u16; 8192] = [0u16; 8192]
+    broad_keys2: [u16; 8192] = [0u16; 8192]
+    broad_hist: [u16; 256] = [0u16; 256]
+    broad_count: u32 = 0u32
     // 接触スクラッチ
     ct_a: [u16; 2048] = [0u16; 2048]
     ct_b: [u16; 2048] = [0u16; 2048]
@@ -354,8 +372,11 @@ pub struct World {
     ins_mat_off: [u32; 64] = [0u32; 64]
     ins_layer: [u32; 64] = [0u32; 64]
     ins_cast: [u8; 64] = [0u8; 64]
-    ins_matrices: [f32; 16384] = [0.0; 16384]
+    ins_matrices: [f32; 262144] = [0.0; 262144]
     ins_pool_used: u32 = 0u32
+    cull_mode: u32 = 0u32
+    cull_visible: u32 = 0u32
+    cull_culled: u32 = 0u32
     instancer_count: u32 = 0u32
     // LOD セット（4 レベル × 256）とエンティティ参照
     lod_used: [u8; 256] = [0u8; 256]
@@ -421,6 +442,7 @@ pub struct World {
     clip_used: [u8; 64] = [0u8; 64]
     clip_kind: [u8; 64] = [0u8; 64]
     clip_interp: [u8; 64] = [0u8; 64]
+    cl_additive: [u8; 64] = [0u8; 64]
     clip_target: [i32; 64] = [0i32; 64]
     clip_key_off: [u32; 64] = [0u32; 64]
     clip_key_count: [u32; 64] = [0u32; 64]
@@ -430,10 +452,15 @@ pub struct World {
     clip_tan_off: [u32; 64] = [0u32; 64]
     clip_tangents: [f32; 131072] = [0.0; 131072]
     clip_tan_total: u32 = 0u32
+    clip_morph_hi: [f32; 65536] = [0.0; 65536]
+    clip_morph_tan: [f32; 131072] = [0.0; 131072]
     pl_used: [u8; 64] = [0u8; 64]
     pl_clip: [i32; 64] = [0i32; 64]
     pl_clip_b: [i32; 64] = [0i32; 64]
     pl_weight: [f32; 64] = [0.0; 64]
+    pl_blend_n: [u8; 64] = [0u8; 64]
+    pl_blend_clip: [i32; 256] = [0i32; 256]
+    pl_blend_w: [f32; 256] = [0.0; 256]
     pl_time: [f32; 64] = [0.0; 64]
     pl_speed: [f32; 64] = [0.0; 64]
     pl_loop: [u8; 64] = [0u8; 64]
@@ -535,6 +562,7 @@ pub fn World.m4_defaults(mut w: World) {
         w.clip_used[i] = 0
         w.clip_kind[i] = 0
         w.clip_interp[i] = 0
+        w.cl_additive[i] = 0
         w.clip_target[i] = -1
         w.clip_key_off[i] = 0
         w.clip_key_count[i] = 0
@@ -543,13 +571,17 @@ pub fn World.m4_defaults(mut w: World) {
         w.pl_clip[i] = -1
         w.pl_clip_b[i] = -1
         w.pl_weight[i] = 0.0
+        w.pl_blend_n[i] = 0
         w.pl_time[i] = 0.0
         w.pl_speed[i] = 1.0
         w.pl_loop[i] = 1
         w.pl_playing[i] = 0
     }
+    for i in 0..256u64 { w.pl_blend_clip[i] = 0; w.pl_blend_w[i] = 0.0 }
     for i in 0..81920u64 { w.clip_keys[i] = 0.0 }
     for i in 0..131072u64 { w.clip_tangents[i] = 0.0 }
+    for i in 0..65536u64 { w.clip_morph_hi[i] = 0.0 }
+    for i in 0..131072u64 { w.clip_morph_tan[i] = 0.0 }
     w.clip_count = 0
     w.key_total = 0
     w.clip_tan_total = 0
@@ -602,8 +634,11 @@ pub fn World.m3_defaults(mut w: World) {
         w.ins_layer[i] = LAYER_ALL
         w.ins_cast[i] = 0
     }
-    for i in 0..16384u64 { w.ins_matrices[i] = 0.0 }
+    for i in 0..262144u64 { w.ins_matrices[i] = 0.0 }
     w.ins_pool_used = 0
+    w.cull_mode = 0
+    w.cull_visible = 0
+    w.cull_culled = 0
     w.instancer_count = 0
     for i in 0..256u64 { w.lod_used[i] = 0; w.lod_levels[i] = 0 }
     for i in 0..1024u64 {
@@ -731,6 +766,8 @@ pub fn World.env_defaults(mut w: World) {
     w.fog_density = 0.02
     w.fog_near = 5.0
     w.fog_far = 40.0
+    for i in 0..27u64 { w.probe_sh[i] = 0.0 }
+    w.probe_active = 0u32
     w.env_revision += 1
 }
 

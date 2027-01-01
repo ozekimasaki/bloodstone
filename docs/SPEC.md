@@ -1,7 +1,7 @@
 # Bloodstone Technical Specification
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 13, frame packet version 4, scene format version 10, material format version 4
+Target version: Bloodstone 0.1.0, ABI version 17, frame packet version 6, scene format version 12, material format version 4
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -279,10 +279,10 @@ This policy lets wasm and staticlib use the same state representation and remove
 
 | Item | Value | How to obtain |
 | --- | --- | --- |
-| ABI | 11 | `bs_abi_version()`. Capacities and strides via `bs_abi_info`. |
-| Frame packet | 2 | Header word 0 |
-| Scene format | 8 | JSON `version`. Loading accepts 1-8. |
-| Material format | 3 | JSON `version`. Loading accepts 1, 2, and 3. |
+| ABI | 17 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
+| Frame packet | 6 | Header word 0 |
+| Scene format | 12 | JSON `version`. Loading accepts 1-12. |
+| Material format | 4 | JSON `version`. Loading accepts 1, 2, 3, and 4. |
 
 ## 5. Fixed Capacities and World
 
@@ -303,7 +303,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `MAX_SHADOWS` | 4 | Number of shadow slots (up to 4 shadow-casting directional/point/spot lights; point uses a 6-face cube atlas). |
 | `MAX_SCENE_BYTES` | 8388608 | Limit for the `.bscene` save buffer and load input (8 MiB). |
 | `MAX_INSTANCERS` | 64 | Number of instancers. |
-| `MAX_BATCH_INSTANCES` | 1024 | Total instances in the instancer matrix pool. |
+| `MAX_BATCH_INSTANCES` | 16384 | Total instances in the instancer matrix pool (ABI 17; was 1024). |
 | `MAX_LOD_SETS` | 256 | Number of LOD sets. |
 | `LOD_LEVELS` | 4 | Levels per LOD set. |
 | `MAX_SPRITES` | 1024 | Number of sprites (billboards). |
@@ -339,7 +339,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF mesh / node / primitive / texture table limits. |
 
 - Capacities are written as numeric literals for the fixed array lengths inside `World`. The capacity constants and array lengths in `engine/world.blood` must match. The frame packet offset constants (`FRAME_*`) are defined in the same file.
-- The approximate size of `World` is about 30.2 MiB (31,621,060 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, and the kinematic animation-driven flag at ABI 11). The exact value is returned by `bs_world_size()`.
+- The approximate size of `World` is about 31.9 MiB (33,466,056 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17). The exact value is returned by `bs_world_size()`.
 - The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
 - On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
 - The internal field layout of `World` follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read `World` values through the generated header.
@@ -418,7 +418,7 @@ The following shows Blood-side signatures. In JS each slice argument expands int
 | Function | Return | Meaning |
 | --- | --- | --- |
 | `bs_abi_version() -> u32` | 8 | ABI version. |
-| `bs_abi_info(mut out: [f32]) -> i32` | 0 | Writes 32 words of ABI info (table below). out length below 32 is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_abi_info(mut out: [f32]) -> i32` | 0 | Writes ABI info (tables below). Len-tolerant: out length ≥ 32 writes the first 32 words; ≥ 64 also writes the extended block (words 32–63). Below 32 is `BS_ERR_BUFFER_TOO_SMALL`. Old 32-word callers keep working. |
 | `bs_world_size() -> u32` | byte count | Size of `World`. |
 | `bs_world_init(mut w: World) -> i32` | 0 | Zeroes all regions, sets a default camera (one orbit camera), default ambient light, default simulation values, viewport 800×600, and revision numbers 0. The scene is empty. |
 | `bs_scene_clear(mut w: World) -> i32` | 0 | Empties scene contents, resets the camera pool to one default orbit camera, default ambient light, default simulation values (time 0, paused, gravity (0,-9.81,0), time scale 1, restitution scale 1), and display mode 0. `mesh_revision` and `material_revision` also increase. |
@@ -430,7 +430,7 @@ The following shows Blood-side signatures. In JS each slice argument expands int
 | `bs_set_viewport(mut w: World, width: u32, height: u32) -> i32` | 0 | Sets the viewport (default 800×600) used for `bs_pick` ray generation. `width` or `height` of 0 is `BS_ERR_RANGE`. |
 | `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | Writes 40 words of state. out length below 40 is `BS_ERR_BUFFER_TOO_SMALL`. |
 
-The 32 words of `bs_abi_info`:
+The first 32 words of `bs_abi_info`:
 
 | Word | Content | Word | Content |
 | --- | --- | --- | --- |
@@ -449,7 +449,28 @@ The 32 words of `bs_abi_info`:
 | 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
 | 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
 | 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
-| 15 | `FRAME_MAX_WORDS` | 31 | Reserved (0) |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+The extended block (words 32–63, written only when out length ≥ 64). Hosts read caps/offsets from here instead of hardcoding them:
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
 
 Output of `bs_world_state`:
 
@@ -801,8 +822,8 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 
 | Function | Return | Meaning |
 | --- | --- | --- |
-| `bs_frame_max_words() -> u32` | 131072 | Maximum frame-packet words (`f32` units, `FRAME_MAX_WORDS`). |
-| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | words written | Writes the packet of 6.5. `width` or `height` of 0 is `BS_ERR_RANGE`. `out` below 131072 words is `BS_ERR_BUFFER_TOO_SMALL`. `clip_zero_to_one` is 0 for WebGL2 and 1 for Metal and OpenGL 3.3 hosts. The return value is `17280 + 32 * instance_count`. |
+| `bs_frame_max_words() -> u32` | 409600 | Maximum frame-packet words (`f32` units, `FRAME_MAX_WORDS`). |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | words written | Writes the packet of 6.5. `width` or `height` of 0 is `BS_ERR_RANGE`. `out` below 409600 words is `BS_ERR_BUFFER_TOO_SMALL`. `clip_zero_to_one` is 0 for WebGL2 and 1 for Metal and OpenGL 3.3 hosts. The return value is `17280 + 32 * instance_count`. |
 
 #### 6.4.10 Texture
 
@@ -843,6 +864,8 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 | `bs_instancer_read(w, idx, out[8])` | 0 | used, mesh, material, count, capacity, matrix_off, layer, cast. |
 | `bs_instancer_matrix(w, idx, i, out[16])` | 0 | The i-th matrix. |
 | `bs_instancer_count / bs_instancer_revision` | number | Count / revision (shadow-cache and GPU-sync key). |
+| `bs_cull_set_mode(mut w, mode: u32)` | 0 | CPU frustum culling (ABI 17): 0 = off (default, output unchanged), 1 = deterministic Gribb-Hartmann frustum cull + compaction of batch instances (conservative bounding-sphere test from mesh AABB × matrix). mode > 1 is `BS_ERR_RANGE`. Culling runs engine-side, so all hosts consume the identical compacted frame (structural parity); the extras section marks visible instances. |
+| `bs_cull_stats(w, mut out: [f32])` | 0 | 3 words: mode, visible count, culled count from the last `build_frame`. |
 | `bs_lod_add() -> i32` | number | Adds a LOD set. |
 | `bs_lod_set_level(set, level, mesh, dist)` | 0 | The level's mesh and distance threshold. |
 | `bs_lod_read / remove / count` | - | Read / remove / count. |
@@ -896,13 +919,13 @@ On success `bs_scene_load` initializes `World` with the same contents as `bs_sce
 
 | Function | Return | Meaning |
 | --- | --- | --- |
-| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | clip number | kind 0 = TRS (pos3 + uniform scale), 1 = morph weights 0..3, 2 = quaternion rotation track. interp 0 = STEP, 1 = LINEAR (keys = (time, v0..v3) × count, 5 words/key), 2 = CUBICSPLINE (keys = (time, in0..in3, val0..val3, out0..out3) × count, 13 words/key; Hermite interpolation, M8). NaN / non-ascending is `BS_ERR_RANGE`; capacity overflow is `BS_ERR_CAPACITY`. |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | clip number | kind 0 = TRS (pos3 + uniform scale), 1 = morph weights 0..7 (8 weights, ABI 17), 2 = quaternion rotation track, 3 = non-uniform scale (scale3, ABI 17). interp 0 = STEP, 1 = LINEAR, 2 = CUBICSPLINE (Hermite, M8). Key layout: TRS / ROT / scale = (time, v0..v3) × count, 5 words/key (CUBIC 13 words/key = time, in0..3, val0..3, out0..3); morph = (time, v0..v7) × count, 9 words/key (CUBIC 25 words/key = time, in0..7, val0..7, out0..7). NaN / non-ascending is `BS_ERR_RANGE`; capacity overflow is `BS_ERR_CAPACITY`. |
 | `bs_anim_clip_remove / info / keys / count` | — | Removal also stops referencing players. info is 6 words (used, kind, interp, target, key_count, key_off). |
 | `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | player number | Starts playback. loop_on != 0 loops. |
 | `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | Mixer operations. set_time is 0 or greater. |
 | `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | Weighted blend of two clips (weight clamped to 0..1). |
 | `bs_anim_player_info / count` | — | info is 8 words (used, clip, clip_b, weight, time, speed, loop, playing). |
-| `bs_anim_update(mut w, dt: f32)` | — | Called by the host each frame. Advances player time and samples into the target's local TRS or morph weights 0..3. Entities with static/dynamic rigid bodies are excluded; kinematic bodies are animation-driven (pose synced to the body, velocity derived from the pose delta for contact response, M8). `build_frame` computes world matrices from the sampled local values. |
+| `bs_anim_update(mut w, dt: f32)` | — | Called by the host each frame. Advances player time and samples into the target's local TRS, non-uniform scale, or morph weights 0..7. Entities with static/dynamic rigid bodies are excluded; kinematic bodies are animation-driven (pose synced to the body, velocity derived from the pose delta for contact response, M8). `build_frame` computes world matrices from the sampled local values. |
 | `bs_anim_revision(w) -> u32` | revision | Increases on clip / player / sampling changes. Included in the shadow-cache key. |
 
 #### 6.4.17 Skinning (M4)
@@ -956,7 +979,7 @@ Parsers live in `engine/loaders.blood` (§17.2.4). Overflow of fixed limits guar
 
 ### 6.5 Frame Packet
 
-All words are 32-bit `f32`. Integers are stored as exactly representable values. Packet version is 4. Sections are placed at fixed offsets.
+All words are 32-bit `f32`. Integers are stored as exactly representable values. Packet version is 5. Sections are placed at fixed offsets.
 
 | Section | Start word | Words per item | Max items | Content |
 | --- | --- | --- | --- | --- |
@@ -966,7 +989,7 @@ All words are 32-bit `f32`. Integers are stored as exactly representable values.
 | Instance | 17280 (`FRAME_INSTANCE_OFFSET`) | 32 | 1024 | 6.5.4 |
 | Shadow | 50048 (`FRAME_SHADOW_OFFSET`) | 128 | 4 | 6.5.5 |
 
-- Maximum words is `FRAME_MAX_WORDS` = 131072.
+- Maximum words is `FRAME_MAX_WORDS` = 409600.
 - On each write the 128 header words (0..127) are zero-initialized and only the words listed below are written. Words for unused slots within a section are not written.
 - The host reads each section using the offset and count from the section table (96..127). A section with count 0 is treated as absent.
 
@@ -974,7 +997,7 @@ All words are 32-bit `f32`. Integers are stored as exactly representable values.
 
 | Word | Content |
 | --- | --- |
-| 0 | packet version (2) |
+| 0 | packet version (5) |
 | 1 | instance_count |
 | 2 | light_count (emitted count after filtering by camera layer) |
 | 3 | shadow_count (0-2) |
@@ -1018,14 +1041,17 @@ Section table:
 | 100 / 101 | Instance: offset 17280, count instance_count |
 | 102 / 103 | Shadow: offset 50048, count shadow_count |
 | 104 / 105 | Batch descriptor: offset 50560, count instancer count |
-| 106 / 107 | Batch matrix: offset 50896, count total instances |
+| 106 / 107 | Batch matrix: offset 131072 (tail), count total instances (cap 16384) |
 | 108 / 109 | Sprite: offset 67280, count |
 | 110 / 111 | Point: offset 77520, count (user points + particles) |
 | 112 / 113 | Line: offset 98000, count vertex count |
 | 114 / 115 | Render target: offset 130768, count |
 | 116 / 117 | Post: offset 130800, count steps |
 | 118 / 119 | Camera→RT: offset 130864, count 8 |
-| 120..127 | Reserved. 0 |
+| 120 / 121 | LightProbe SH9: offset 130880, count 28 when a probe is active (0 when inactive; M11) |
+| 122 / 123 | Per-instance extras: offset 50896, count batch instances (packed LOD/cull-visible/layer; zero-reserved at ABI 17, populated by the culling pass) |
+| 124 / 125 | Indirect draw commands: offset 393216, count (8 words × 64; zero-reserved at ABI 17, count 0 until indirect drawing is wired) |
+| 126 / 127 | Reserved. 0 |
 
 `view_proj` is the matrix of 10.1. Orbit/perspective cameras use `perspective_rh_no` (`clip_zero_to_one == 0`) or `perspective_rh_zo` (`1`); orthographic cameras use `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`, `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`. Aspect ratio is `width / height`.
 
@@ -2396,9 +2422,43 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Post op 5 = depth of field: clip-mode-aware view depth → circle of confusion `clamp(|z-focus|·aperture, 0, maxCoC)`, 12-sample Poisson-disk gather blur (symmetric kernel, orientation-independent). Params `u_p0=(focus, aperture, maxCoC, 0)`, `u_p1=(near, far, clipzo, 0)`. `POST_DOF` constant; `post_add` accepts kind ≤ 5. Reuses the SSAO depth-texture binding.
 - `parity_m11dof` / `parity_m11dofgl` (focus on middle row, lit) match within tolerance (Web↔Metal MAE 0.99, Web↔GL 1.17). Blur strength kept moderate to limit cross-clip-mode edge divergence. `tools/make_m11_dof_scene.mjs`.
 
+### Wave 27: M11 LightProbe SH9 ambient (ABI 14 / FRAME 5 / SCENE 11)
+
+- Engine API `bs_lightprobe_set/read/clear/active` (ABI 14). `World.probe_sh[27]` + `probe_active`. Storage is coefficient-major `sh[i*3+c]` (i = 0..8, c = RGB), basis order `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`, irradiance domain with A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 pre-baked (UE4/Frostbite convention). Non-finite input is `BS_ERR_RANGE`.
+- Frame packet v5: when a probe is active, 28 words are written at fixed offset 130880 (word 0 = active, words 1..27 = coefficients) and published through header section pair 120/121. Inactive leaves the pair 0 and the hemi path bit-identical to v4.
+- Shaders: GLSL gains `u_probe_active` / `u_probe_sh[9]`; MSL `MainFrameUniforms` grows 3008 → 3168 bytes (`u_probe_sh_t[9]` + `u_probe_active_t`). Ambient selection precedence `env (IBL) > probe (SH9) > hemi`; the probe replaces the hemi ambient and ignores `ambient_intensity` (coefficients are absolute). The 9-term accumulation is textually identical in both shader sources; evaluated irradiance is clamped per-channel with `max(0, e)`.
+- `.bscene` v11: top-level `"lightprobe":{"active":0|1,"sh":[27]}` written always; v ≤ 10 files lack the key and load with the probe off. `scene_clear` resets the probe.
+- `parity_m11probe` / `parity_m11probegl` (cool top-lit SH band over spheres/box/ground, lit) match within tolerance (Web↔Metal MAE 0.91 p99 1, Web↔GL MAE 0.33 p99 0). `tools/make_m11_probe_scene.mjs` generates the scene.
+
+### Wave 28: M12a physics broadphase (spatial hash, no ABI change)
+
+- Uniform-grid spatial hash broadphase in `engine/physics.blood`: `broad_hash/broad_cell/broad_push/broad_sort/broad_span/broad_candidates`. Body AABB cells are hashed into 256 buckets, pair keys are radix-sorted into `broad_keys` ascending, and a per-bucket bitset (`broad_mark`) removes duplicates, so the candidate stream is a subset of the old O(n²) pair stream. The narrow phase is untouched.
+- World grows `broad_keys/broad_keys2/broad_hist/broad_head/broad_hcnt[256]/broad_mark` (+512 bytes); `bs_world_size()` = 31694392.
+- Bit-identical to brute force: `tools/check_broad_equivalence.mjs` replays 4 seeds × 480 steps against the pre-broadphase engine (loaded via `BS_REF_ENGINE`) and asserts byte-equal snapshots. All existing physics tests (including the §18 physics suites) pass unchanged.
+
+### Wave 29: M12b OBB continuous collision (CCD) + velocity API (ABI 15)
+
+- `entity_set_velocity` / `entity_read_velocity` (`bs_entity_set_velocity` / `bs_entity_read_velocity`, ABI 15; 208 exports): NaN/Inf input `BS_ERR_RANGE`, bodyless or static body `BS_ERR_STATE`; setting velocity wakes the body.
+- Swept-collision pass after position correction (substep stage 7b): gate on body displacement² ≥ `CCD_MIN_DISP_SQ` and per-pair `ccd_fast_enough` (relative sweep displacement² > 4·size_sum²; size_sum = r+r, r+minhalf, minha+minhb). Sphere-sphere solves the exact quadratic; sphere-box sweeps the exact slab in the box-local frame (conjugate rotation); box-box uses a conservative bounding-sphere window plus 4 lerp probes through `box_box_manifold`; planes self-gate on start-separated/end-penetrating. Rewind lerps only dynamic bodies to the contact time; box rotations stay at the end pose; kinematics are not rewound.
+- Slow scenes remain bit-identical (the equivalence harness passes 4 seeds with CCD compiled in): the gate never fires below the fast-moving threshold.
+- Tests `tests/m12_ccd.test.mjs`: velocity roundtrip/error codes, v=−160 sphere vs thin box no tunnel, v=−300 sphere vs plane no penetration, slow fall still rests. Reference HEAD tunnels both fast cases; ABI bumped 14 → 15 (`web/wasm.js` gate, `tests/abi.test.mjs`).
+
+### Wave 30: M12c named scene slots in the editor (no core change)
+
+- `web/editor.js` scene-slot manager in the topbar file actions (`#btn-scenes`): capture the current scene into a named slot (≤ 8, auto-name `scene-N`), load and delete slots. Slots persist in `localStorage` (`bloodstone.sceneSlots.v1`, base64 of the `.bscene` bytes); quota failure notifies and leaves existing slots intact.
+- Load records one undo entry (`scene-slot-load`) and refreshes the scene list and inspector. e2e section 24 (`tools/e2e.mjs`) covers capture → reload → delete with zero console errors.
+
+### Wave 31: M12d platform verification — Linux/X11 runtime, Wayland, Windows (no engine change)
+
+- `native/gl/platform_wayland.c`: EGL-on-Wayland host (`EGL_PLATFORM_WAYLAND_KHR`, `wl_egl_window`, libdecor toplevel with configure/close, xkbcommon keyboard, pointer button/axis with v120 wheel accumulation). `visible=0` falls back to `EGL_PLATFORM_SURFACELESS_MESA` with a pbuffer/surfaceless context. `native/gl/build.sh` selects it via `BSG_PLATFORM=wayland` (links `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`).
+- Verified in a Debian trixie container (`bs-verify`): built host under Weston headless with llvmpipe (windowed frame loop runs), plus the existing X11 path under Xvfb (`verify-gl: ok`, offscreen 4 views + windowed 300-frame perf line).
+- `tools/build_windows_cross.sh`: Docker cross-build producing `dist/bloodstone-gl-win.exe` (PE32+ console, mingw-w64, static) and `dist/bloodstone.dll` (PE32+ DLL, `blood build --target windows-x64 --emit cdylib` linked with xwin-splat MSVC/SDK libs via `LIB=...;...`). Real-hardware execution remains unverified by design.
+- `native/gl/build_windows.ps1` fixed to compile the full dependency set (gltf_images.c, decode.c, meshopt, basis + zstd, draco) that the host link requires.
+- Real bug found via mingw `-Warray-bounds`: `glrenderer.c` `TEX_UNIT_COUNT` was 11 while unit 13 (`scene_copy_tex`) is bound; raised to 14 (mac and Linux GL hosts rebuilt and re-verified).
+
 ## 20. Known Constraints and Future Work
 
-- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31653828 bytes as of ABI 13).
+- Capacities are fixed; overflow is an error (table in §5.1). To increase capacity, update the array lengths in `world.blood` and the capacity table together and raise the ABI version. The size of `World` is obtained via `bs_world_size()` (31694392 bytes as of ABI 15).
 - Textures / PBR maps / transparency / IBL / fog / skybox were implemented at M2; instancing / LOD / sprites / particles / post at M3; animation / skinning / morphs at M4; full glTF / OBJ / STL / PLY / fly at M5; EXT_meshopt_compression and the glTF rotation channel during M6; HDR render targets with host drawing at M7; `KHR_texture_transform` rotation, CUBICSPLINE animation, animation-driven kinematic bodies, and KTX2/Basis compression at M8; Draco mesh compression (host decoder + engine accessor remap) at M8a; point-cube / cascaded / variance shadows at M9; the 64-word physical material spec with clearcoat + ior/specularIntensity Fresnel at M10a. Animation excludes entities with static/dynamic rigid bodies. The glTF binary scratch area is fixed at 768KiB.
 - Shadows use up to 4 slots (`MAX_SHADOWS`). Directional/spot use a single 2048² face; point lights use a 6-face 1024² cube atlas (M9a); directional lights may use cascaded shadow maps (4 cascades, M9b) or variance shadow maps (RG16F moments + separable blur + Chebyshev clamp, M9c). Hemisphere lights cast none. The shadow VP is determined by a fixed target and range independent of the camera (directional ±18 / 1..70; spot by cone and range); CSM cascades fit the camera frustum and re-render on camera move.
 - Raycast uses triangle intersection only, with no AABB broadphase or BVH. Hit count is up to 16 (`bs_raycast`); `bs_pick` returns only the nearest 1.
@@ -2409,11 +2469,11 @@ Results on macOS (Apple GL, CGL): the offscreen portion succeeds; parity with We
 - Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX, named by application order). Internally quaternion; switching order reinterprets while preserving the displayed angles. At gimbal lock, one degree of freedom is fixed to 0 for restoration (roundtrip verified).
 - When a material has an albedo map, the sampler UI (Wrap S/T, Mag, Min) edits `bs_texture_set_sampler`.
 - The file-load limit is the same 8MiB as the core (embedded images 4MiB).
-- Physics is single-threaded and scans all pairs of 128 bodies, with a conservative bounding-sphere pre-reject. Spatial-partition broadphase is an extension if performance becomes insufficient at this capacity.
+- Physics is single-threaded; the broadphase is a spatial hash grid over body AABB cells (M12a, Wave 28) with a conservative bounding-sphere pre-reject in the narrow phase, and it reproduces the old brute-force results bit-identically.
 - Entity names are up to 64 bytes (UTF-8). Scene load and glTF import truncate.
-- The Windows native host (Win32/WGL) provides source and build scripts only; real-hardware Windows build/execution is unverified.
-- The Linux OpenGL host requires X11 even for offscreen. Wayland native and EGL surfaceless rendering are unsupported; use XWayland or Xvfb.
+- The Windows native host (Win32/WGL) is cross-build-verified in Docker (`tools/build_windows_cross.sh`: mingw-w64 host exe + `blood --target windows-x64 --emit cdylib` DLL linked against xwin-splat MSVC/SDK libs). Running on real Windows hardware remains unverified.
+- The Linux OpenGL host supports X11 (default) and Wayland (`BSG_PLATFORM=wayland`, Wave 31). Offscreen (`--offscreen`) uses EGL surfaceless on the Wayland build; the X11 build runs offscreen inside Xvfb. Wayland was runtime-verified under Weston headless with llvmpipe.
 - The macOS OpenGL host is offscreen-only. For a window use the Metal version `bloodstone-view`.
 - The OpenGL host's shadow display tends to differ from Metal / WebGL2 by a 1-texel width at shadow boundaries, and p99 may exceed the §11.9 threshold (§11.10). lit / albedo / normal match.
 - Building on Linux requires Clang 16 or later (a Blood requirement). clang 14 on Ubuntu 22.04 cannot build.
-- Implemented: M4 animation / skinning / morphs; M5 full glTF / OBJ / STL / PLY / fly; M6 EXT_meshopt_compression / glTF rotation channel / transform gizmo / undo-redo / Euler-order selection / sampler editing UI / audit optimizations; M7 HDR render targets with host drawing; M8 `KHR_texture_transform` rotation / CUBICSPLINE / animation-driven kinematic bodies / KTX2-Basis transcoder; M8a Draco mesh compression (host C+wasm decoder, engine accessor remap, 3-host parity). Future work: EGL surfaceless, spatial-partition broadphase. Deferred to M9+: point-light shadows / cascaded shadows, physical-material extensions, advanced post, multiple scenes, OBB continuous collision, Wayland native.
+- Implemented: M4 animation / skinning / morphs; M5 full glTF / OBJ / STL / PLY / fly; M6 EXT_meshopt_compression / glTF rotation channel / transform gizmo / undo-redo / Euler-order selection / sampler editing UI / audit optimizations; M7 HDR render targets with host drawing; M8 `KHR_texture_transform` rotation / CUBICSPLINE / animation-driven kinematic bodies / KTX2-Basis transcoder; M8a Draco mesh compression (host C+wasm decoder, engine accessor remap, 3-host parity). Implemented later: M9 point-cube / cascaded / variance shadows; M10a/b physical materials + transmission / dispersion; M11 AgX / Neutral tonemap, SSAO, DOF, LightProbe; M12a spatial-partition broadphase, M12b OBB continuous collision + velocity API, M12c editor scene slots, M12d Wayland native + EGL surfaceless + Windows cross-build verification. Future work: BVH / broadphase for raycast, multi-threaded physics.

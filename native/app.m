@@ -785,6 +785,9 @@ static void bs_frame_stats(const double *samples, int n, double *outAvg, double 
     if (words < 0) {
         return;
     }
+    if (_frame[0] != (float)BS_FRAME_VERSION) {
+        return;
+    }
     [_renderer syncMeshesWithWorld:_world];
     [_renderer syncTexturesWithWorld:_world];
     [_renderer syncEnvironmentWithWorld:_world];

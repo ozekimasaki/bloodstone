@@ -1809,6 +1809,185 @@ export function initEditor(app) {
 
   // ---- ファイル操作 ----
 
+  const SCENE_SLOTS_KEY = 'bloodstone.sceneSlots.v1';
+  const SCENE_SLOTS_MAX = 8;
+
+  function slotsRead() {
+    try {
+      const raw = localStorage.getItem(SCENE_SLOTS_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function slotsWrite(slots) {
+    try {
+      localStorage.setItem(SCENE_SLOTS_KEY, JSON.stringify(slots));
+      return true;
+    } catch (err) {
+      app.notify('Storage is full. The slot was not saved.');
+      return false;
+    }
+  }
+
+  function b64FromBytes(bytes) {
+    let s = '';
+    const CH = 0x8000;
+    for (let i = 0; i < bytes.length; i += CH) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    }
+    return btoa(s);
+  }
+
+  function bytesFromB64(b64) {
+    const s = atob(b64);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i += 1) out[i] = s.charCodeAt(i);
+    return out;
+  }
+
+  function closeSlotsMenu() {
+    const menu = document.getElementById('scene-slots-menu');
+    const btn = document.getElementById('btn-scenes');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderSceneSlots() {
+    const list = document.getElementById('scene-slot-list');
+    if (!list) return;
+    list.textContent = '';
+    const slots = slotsRead();
+    const names = Object.keys(slots);
+    if (names.length === 0) {
+      list.append(elem('div', { class: 'scene-slot-empty', text: 'No slots yet.' }));
+      return;
+    }
+    for (const name of names) {
+      let size = 0;
+      try {
+        size = atob(slots[name]).length;
+      } catch (err) {
+        size = -1;
+      }
+      const loadBtn = button({
+        label: 'Load',
+        title: `Load "${name}"`,
+        onClick: () => {
+          const raw = slotsRead()[name];
+          if (!raw) {
+            app.notify('The slot no longer exists.');
+            renderSceneSlots();
+            return;
+          }
+          flushNow();
+          pushUndo('scene-slot-load');
+          const count = engine.sceneLoad(bytesFromB64(raw));
+          if (count < 0) throw new EngineError(count);
+          app.setSelection(-1, 'load');
+          buildSceneList();
+          buildInspector();
+          closeSlotsMenu();
+          app.notify(`Loaded scene slot "${name}" (${count} items).`);
+        },
+      });
+      const delBtn = button({
+        label: 'Del',
+        title: `Delete "${name}"`,
+        danger: true,
+        onClick: () => {
+          const slotsNow = slotsRead();
+          delete slotsNow[name];
+          slotsWrite(slotsNow);
+          renderSceneSlots();
+          app.notify(`Deleted scene slot "${name}".`);
+        },
+      });
+      loadBtn.setAttribute('data-load-slot', name);
+      delBtn.setAttribute('data-del-slot', name);
+      list.append(elem(
+        'div',
+        { class: 'scene-slot-row', dataset: { name } },
+        elem('span', { class: 'scene-slot-name', title: name, text: name }),
+        elem('span', { class: 'scene-slot-size', text: size >= 0 ? `${size} B` : 'bad' }),
+        loadBtn,
+        delBtn,
+      ));
+    }
+  }
+
+  function attachSceneSlots(actionsEl) {
+    const wrap = elem('div', { class: 'add-menu' });
+    const btn = elem('button', {
+      type: 'button',
+      class: 'btn',
+      id: 'btn-scenes',
+      title: 'Named scene slots (kept in this browser)',
+      'aria-haspopup': 'true',
+      'aria-expanded': 'false',
+    }, elem('span', { text: 'Scenes' }));
+    const menu = elem('div', {
+      class: 'add-menu-list scene-slots-menu',
+      id: 'scene-slots-menu',
+      role: 'menu',
+      'aria-label': 'Scene slots',
+      hidden: true,
+    });
+    const nameInput = elem('input', {
+      type: 'text',
+      id: 'scene-slot-name',
+      class: 'input',
+      placeholder: 'slot name',
+      maxlength: '48',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'aria-label': 'Scene slot name',
+    });
+    const captureBtn = button({
+      id: 'scene-slot-capture',
+      label: 'Capture',
+      title: 'Store the current scene in a named slot',
+      onClick: () => {
+        flushNow();
+        const slots = slotsRead();
+        let name = (nameInput.value || '').trim();
+        if (!name) {
+          let n = 1;
+          while (slots[`scene-${n}`]) n += 1;
+          name = `scene-${n}`;
+        }
+        if (!slots[name] && Object.keys(slots).length >= SCENE_SLOTS_MAX) {
+          app.notify(`Scene slots are full (${SCENE_SLOTS_MAX}). Delete one first.`);
+          return;
+        }
+        const bytes = engine.sceneSave();
+        slots[name] = b64FromBytes(bytes);
+        if (slotsWrite(slots)) {
+          nameInput.value = '';
+          renderSceneSlots();
+          app.notify(`Captured scene slot "${name}".`);
+        }
+      },
+    });
+    const row0 = elem('div', { class: 'scene-slot-capture' }, nameInput, captureBtn);
+    const listEl = elem('div', { id: 'scene-slot-list', class: 'scene-slot-list' });
+    menu.append(row0, listEl);
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const open = !menu.hidden;
+      menu.hidden = open;
+      btn.setAttribute('aria-expanded', String(!open));
+      if (!open) renderSceneSlots();
+    });
+    menu.addEventListener('click', (ev) => ev.stopPropagation());
+    wrap.append(btn, menu);
+    actionsEl.prepend(wrap);
+    document.addEventListener('click', () => closeSlotsMenu());
+    renderSceneSlots();
+  }
+
   function attachTopbar() {
     const newBtn = document.getElementById('btn-new');
     const loadBtn = document.getElementById('btn-load');
@@ -1846,6 +2025,8 @@ export function initEditor(app) {
         app.notify('Saved scene (scene.bscene).');
       }));
     }
+    const fileActions = document.querySelector('.file-actions');
+    if (fileActions) attachSceneSlots(fileActions);
   }
 
   // ---- 公開ハンドル ----
