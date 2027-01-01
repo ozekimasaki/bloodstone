@@ -122,7 +122,17 @@ async function bootPlain() {
   if (sceneUrl) {
     const res = await fetch(sceneUrl);
     if (!res.ok) throw new Error(`Failed to load scene (HTTP ${res.status}).`);
-    const rc = engine.sceneLoad(new Uint8Array(await res.arrayBuffer()));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // .usd/.usda/.usdc route through the JS USD reader (L3); everything else
+    // stays on the native bscene path.
+    let rc;
+    if (/\.usda?c?$/.test(new URL(sceneUrl, window.location.href).pathname)) {
+      const { createUsdDecoder } = await import('./usd_decode.js');
+      engine.setUsdDecoder(createUsdDecoder());
+      rc = engine.usdImport(bytes);
+    } else {
+      rc = engine.sceneLoad(bytes);
+    }
     if (rc < 0) throw new EngineError(rc);
   } else if (!gltfUrl) {
     const rc = engine.demoBuild();
