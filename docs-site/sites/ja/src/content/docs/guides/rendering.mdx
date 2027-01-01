@@ -6,7 +6,7 @@ sidebar:
   order: 4
 ---
 
-3 つのホスト（WebGL2 / Metal / OpenGL 3.3）は同じフレームパケット、同じシーン形式、同じライティング式を使います（[アーキテクチャ](/concepts/architecture/) 参照）。Blood コアは GPU API を呼ばず、描画用のフレームパケット（version 6）を生成し、ホストがそれを解釈して描画します。
+4 つのホスト（WebGL2 / WebGPU / Metal / OpenGL 3.3）は同じフレームパケット、同じシーン形式、同じライティング式を使います（[アーキテクチャ](/concepts/architecture/) 参照）。Blood コアは GPU API を呼ばず、描画用のフレームパケット（version 6）を生成し、ホストがそれを解釈して描画します。
 
 {/* SPEC §11.1 / §11.2 の「影スロット最大 2」は M9 以前の記述。現行は MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4（engine/world.blood）。影レコードは 128 語へ拡張済み（SPEC §19 Wave 21）。§11.1 の影キャッシュキー（revision + VP + キャスター比較）は Wave 12 でコア計算ハッシュ（ヘッダ 87..90）に置き換わった。§11.11 の行列プール 1024 は ABI 17 で MAX_BATCH_INSTANCES = 16384。§11.14 の「ホスト側 RT 描画は未実装（M6）」は M7（Wave 16）で実装済み。 */}
 

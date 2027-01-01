@@ -1,6 +1,6 @@
 ---
 title: 架构
-description: Blood 共享核心与三个宿主（WebGL2 / Metal / OpenGL 3.3）的整体构成，以及仓库的文件结构。
+description: Blood 共享核心与四个宿主（WebGL2 / WebGPU / Metal / OpenGL 3.3）的整体构成，以及仓库的文件结构。
 source: SPEC.md#1 / SPEC.md#2
 sidebar:
   order: 1
@@ -8,7 +8,7 @@ sidebar:
 
 ## 整体构成
 
-Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它的三系宿主构成。
+Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它的四系宿主构成。
 
 ```
                    ┌──────────────────────────────┐
@@ -26,7 +26,7 @@ Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它�
       ┌───────┴────────┐            ┌─────────────────┴───────────────┐
       │ web/           │            │ native/ (macOS) │ native/gl/     │
       │ ES Modules     │            │ Objective-C     │ 便携式 C        │
-      │ WebGL2 宿主    │            │ AppKit + Metal  │ OpenGL 3.3 宿主 │
+      │ WebGL2/WebGPU  │            │ AppKit + Metal  │ OpenGL 3.3 宿主 │
       │ 展示场景 +     │            │ 查看器 + HUD    │ X11/GLX, Win32/WGL│
       │ 编辑器         │            │ 离屏            │ CGL, HUD, CLI   │
       └────────────────┘            └─────────────────┴─────────────────┘
@@ -34,6 +34,7 @@ Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它�
 
 - Blood 核心不调用 GPU API。它产出物理状态、场景状态与用于绘制的帧数据包。
 - 宿主为 `World` 分配内存与输入输出缓冲，调用 ABI 函数，解释帧数据包并绘制到 GPU。
+- `web/wgpu.js` 是浏览器 WebGPU 宿主，用 `?backend=webgpu` 选择（默认仍为 WebGL2）。它消费同一帧数据包 v6，并把 GLSL 管线映射到 WGSL（`shaders/wgsl/`）：阴影槽（单面 / 点光源立方 / CSM / VSM）、后处理链（AgX / Neutral 色调映射、bloom、FXAA、vignette、SSAO、DOF）、蒙皮 / morph、batch、sprite / point / line 与 transmission。parity 场景实测与 WebGL2 宿主 MAE ≤ 2.64/255、控制台错误 0；字节级离屏门禁仍为 WebGL2 / Metal / OpenGL 3.3 三宿主。
 - Web 与原生使用相同的帧数据包、相同的场景格式、相同的光照公式。
 - `native/gl/` 是以 OpenGL 3.3 core 绘制同一帧数据包的便携式宿主。Linux 使用 X11/GLX（窗口与离屏），Windows 使用 Win32/WGL（运行时加载 `bloodstone.dll`），macOS 使用 CGL（仅离屏，用于与 Metal 版对比）。
 

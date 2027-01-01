@@ -55,7 +55,7 @@ SPEC §20 as described (updated to current values):
 
 | Milestone | Content | Status |
 | --- | --- | --- |
-| M13 | WebGPU backend (a fourth host; the current hosts are WebGL2 / Metal / OpenGL 3.3) | Planned |
+| M13 | WebGPU backend (`web/wgpu.js`, the fourth host; the byte-level gate stays WebGL2 / Metal / OpenGL 3.3) | Implemented (W36); full-scene parity gate in progress |
 | M14 | Animation depth: state machine / transition management (additive blend and the N-clip blend stack already landed at ABI 17) | Planned |
 | M15 | Large-scale instancing: 16k instances + CPU cull + indirect draw | Partially implemented (below) |
 | M16 | FBX (ufbx) / USD (LightUSD) loaders | Planned |
@@ -70,7 +70,7 @@ Other future extensions (SPEC §20): a BVH / broadphase for raycast, and multi-t
 
 | Feature | Bloodstone today | Three.js | Plan |
 | --- | --- | --- | --- |
-| WebGPU backend | Not supported (WebGL2 / Metal / OpenGL 3.3, three hosts) | Supported (WebGPURenderer) | M13 |
+| WebGPU backend | Supported (`?backend=webgpu`, W36; parity measured against WebGL2) | Supported (WebGPURenderer) | M13 |
 | Animation depth | Mixer implemented (M4: STEP / LINEAR / crossfade; M8: CUBICSPLINE / slerp / animation-driven kinematic bodies; ABI 17: additive blend and a 4-clip blend stack). State machine / transition management not yet | AnimationMixer + addons | M14 |
 | Loader breadth | glTF 2.0 (incl. Draco / meshopt / KTX2 / Basis) / OBJ+MTL / STL / PLY implemented. FBX / USD not supported | FBXLoader / USDZLoader etc. | M16 |
 | Instancing scale | 16384 instances = 1 draw (ABI 17, formerly 1024) + CPU frustum cull. Indirect consumption is partial | InstancedMesh / BatchedMesh | M15 |

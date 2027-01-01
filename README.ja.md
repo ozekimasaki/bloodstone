@@ -4,7 +4,7 @@
 
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
-[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux（X11・Wayland）・Windows OpenGL 3.3 の 3 つのバックエンド。
+[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / WebGPU / macOS Metal / Linux（X11・Wayland）・Windows OpenGL 3.3 の 4 つのバックエンド。
 ハッシュグリッドのブロードフェーズと連続衝突検出（CCD）を備えた剛体物理、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、シーンタブ付きのエディタ UI、ネイティブビューアを含む。
 
 - コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、212 個の `bs_*` C ABI で公開する（ABI バージョン 17、フレームパケット version 6、シーン形式 version 12、マテリアル形式 version 4）。
@@ -12,6 +12,7 @@
 - M1 基盤: Group ノード付きの親子階層、16 ビットのレイヤー、8 台のカメラプール（orbit / perspective / orthographic）、レイヤー付きの 4 種類のライトと 2 枚の影マップ、レイヤーマスク付きの三角形メッシュレイキャスト、v1 も読める `.bscene` v2、glTF のノード階層。
 - M2 描画: PNG / JPEG テクスチャ（決定的ミップと sRGB）、albedo / metalRough / normal / occlusion / emissive マップ、頂点カラー、UV transform、MASK / BLEND（遠→近ソート）、アンリット Basic、環境キューブ 2 スロットの GGX スプリットサム IBL と CPU BRDF LUT、単色 / 手続き / キューブのスカイボックス、線形 / exp2 フォグ。3 ホストで同一。
 - WebGL2 と Metal は同じフレームパケットを描画し、物理ショーケースシーンと M1 シーン（階層・スポットライト・半球ライト・影 2 スロット）の両方で、4 表示モードの画素単位の一致（MAE 0.000/255）を確認している。
+- ブラウザの WebGPU ホスト（`web/wgpu.js`）は同じフレームパケットを描画し、`?backend=webgpu` で選ぶ（既定は WebGL2 のまま）。パリティシーンでは WebGL2 に対して MAE ≤ 2.64/255・コンソールエラー 0 を実測。バイト単位のオフスクリーンゲートは引き続き WebGL2 / Metal / OpenGL 3.3 の 3 ホスト。
 - Linux（X11/GLX と Wayland/libdecor）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux は X11（Xvfb）と Wayland（Weston headless）の両方で動作検証済み。Windows は Docker の mingw + xwin クロスビルド（`tools/build_windows_cross.sh`）で PE32+ の EXE / DLL 生成まで検証し、実機での実行は未確認。
 
 ## スクリーンショット

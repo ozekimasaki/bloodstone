@@ -26,6 +26,8 @@ The display mode is switched via URL query.
 | `?mode=editor` | Editor: scene list, inspector, add / delete, file import / export. |
 | `?mode=plain&w=800&h=600&steps=180&view=lit` | Render-only mode for verification, no UI. `scene=<URL>` loads a `.bscene`; `gltf=<URL>` loads a `.glb`. Signals completion via `__bloodstoneReady` / `__bloodstoneError`. |
 
+Add `backend=webgpu` to render with the WebGPU host (`web/wgpu.js`). The default stays WebGL2; the switch works in showcase, editor, and plain modes.
+
 ### Verification render mode (plain) in detail
 
 - No UI. The canvas is `w`×`h` in CSS pixels with devicePixelRatio fixed at 1.

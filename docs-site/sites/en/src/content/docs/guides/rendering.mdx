@@ -6,7 +6,7 @@ sidebar:
   order: 4
 ---
 
-The three hosts (WebGL2 / Metal / OpenGL 3.3) use the same frame packet, the same scene format, and the same lighting equations (see [Architecture](/concepts/architecture/)). The Blood core does not call GPU APIs; it produces the frame packet (version 6) used for drawing, and the hosts interpret it and draw.
+The four hosts (WebGL2 / WebGPU / Metal / OpenGL 3.3) use the same frame packet, the same scene format, and the same lighting equations (see [Architecture](/concepts/architecture/)). The Blood core does not call GPU APIs; it produces the frame packet (version 6) used for drawing, and the hosts interpret it and draw.
 
 {/* SPEC §11.1 / §11.2 "up to 2 shadow slots" predates M9. Current: MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4 (engine/world.blood); shadow records were extended to 128 words. The §11.1 shadow-cache key (revision + VP + caster comparison) was replaced by the core-computed hash (header words 87..90). The §11.11 matrix pool of 1024 is MAX_BATCH_INSTANCES = 16384 at ABI 17. Host-side RT drawing (§11.14) shipped at M7. */}
 

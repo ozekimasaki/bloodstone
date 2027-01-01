@@ -4,7 +4,7 @@
 
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
-使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux（X11 和 Wayland）和 Windows 的 OpenGL 3.3。
+使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和四个渲染后端：浏览器内的 WebGL2 与 WebGPU、macOS Metal、以及适用于 Linux（X11 和 Wayland）和 Windows 的 OpenGL 3.3。
 支持带哈希网格宽相和连续碰撞检测（CCD）的刚体物理、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、带场景槽位的编辑器 UI 和原生查看器。
 
 - 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 212 个 `bs_*` C ABI 函数对外提供（ABI 版本 17、帧数据包 version 6、场景格式 version 12、材质格式 version 4）。
@@ -12,6 +12,7 @@
 - M1 基础：带 Group 节点的父子层级、16 位图层、8 台相机池（orbit / perspective / orthographic）、带图层的 4 种灯光与 2 张阴影贴图、带图层掩码的三角形网格射线检测、仍可读取 v1 的 `.bscene` v2、glTF 节点层级。
 - M2 渲染：PNG / JPEG 纹理（确定性 mipmap 与 sRGB）、albedo / metalRough / normal / occlusion / emissive 贴图、顶点色、UV 变换、MASK / BLEND（远→近排序）、无光照 Basic、双环境立方体槽的 GGX split-sum IBL 与 CPU BRDF LUT、单色 / 程序化 / 立方体天空盒、线性 / exp2 雾。三个后端一致。
 - WebGL2 与 Metal 渲染相同的帧数据包，在物理展示场景和 M1 场景（层级、聚光灯、半球光、2 个阴影槽）的 4 种显示模式下均逐像素一致（MAE 0.000/255）。
+- 浏览器 WebGPU 宿主（`web/wgpu.js`）绘制相同的帧数据包，加 `?backend=webgpu` 选用（默认仍为 WebGL2）。parity 场景实测与 WebGL2 宿主 MAE ≤ 2.64/255、控制台错误 0；字节级离屏门禁仍为 WebGL2 / Metal / OpenGL 3.3 三宿主。
 - 为 Linux（X11/GLX 和 Wayland/libdecor）和 Windows（Win32/WGL）提供了仅依赖操作系统标准窗口功能的 OpenGL 3.3 原生宿主（`native/gl/`），使用相同的帧数据包、HUD 和 CLI。Linux 已在 X11（Xvfb）和 Wayland（Weston headless）上完成运行验证；Windows 通过 Docker 的 mingw + xwin 交叉构建（`tools/build_windows_cross.sh`）验证了 PE32+ EXE / DLL 的生成，尚未在实机上运行。
 
 ## 截图

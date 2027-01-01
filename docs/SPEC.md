@@ -34,6 +34,7 @@ Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa 
 - The Blood core does not call GPU APIs. It produces physics state, scene state, and the frame packet used for drawing.
 - The host allocates memory for `World` and I/O buffers, calls ABI functions, interprets the frame packet, and draws to the GPU.
 - Web and native use the same frame packet, the same scene format, and the same lighting equations.
+- `web/wgpu.js` is the browser WebGPU host, selected with `?backend=webgpu` (the default stays WebGL2). It consumes the same frame packet v6 and mirrors the GLSL pipeline in WGSL (`shaders/wgsl/`): shadow slots (single-face / point cube / CSM / VSM), the post chain (AgX / Neutral tonemap, bloom, FXAA, vignette, SSAO, DOF), skinning / morphs, batches, sprites / points / lines, and transmission. Parity scenes measure MAE <= 2.64/255 against the WebGL2 host with zero console errors; the byte-identical offscreen gate remains WebGL2 / Metal / OpenGL 3.3.
 - `native/gl/` is a portable host that draws the same frame packet with OpenGL 3.3 core. Linux uses X11/GLX (window and offscreen), Windows uses Win32/WGL (loading `bloodstone.dll` at runtime), and macOS uses CGL (offscreen only, for comparison with the Metal version).
 
 ## 2. Repository Layout

@@ -6,7 +6,7 @@ sidebar:
   order: 4
 ---
 
-三个宿主（WebGL2 / Metal / OpenGL 3.3）使用相同的帧数据包、相同的场景格式、相同的光照公式（参见[架构](/concepts/architecture/)）。Blood 核心不调用 GPU API，只生成用于绘制的帧数据包（version 6），由宿主解释并绘制。
+四个宿主（WebGL2 / WebGPU / Metal / OpenGL 3.3）使用相同的帧数据包、相同的场景格式、相同的光照公式（参见[架构](/concepts/architecture/)）。Blood 核心不调用 GPU API，只生成用于绘制的帧数据包（version 6），由宿主解释并绘制。
 
 {/* SPEC §11.1 / §11.2 的「阴影槽最多 2」是 M9 以前的描述。现为 MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4（engine/world.blood）。阴影记录已扩为 128 字（SPEC §19 Wave 21）。§11.1 的阴影缓存键（修订号 + VP + 投射者比较）在 Wave 12 被替换为核心计算哈希（头部 87..90）。§11.11 的矩阵池 1024 在 ABI 17 变为 MAX_BATCH_INSTANCES = 16384。§11.14 的「宿主侧 RT 绘制未实现（M6）」已在 M7（Wave 16）实现。 */}
 

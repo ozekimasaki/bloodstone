@@ -26,6 +26,8 @@ URL クエリで表示モードを切り替えます。
 | `?mode=editor` | エディタ。シーン一覧、インスペクタ、追加・削除、ファイル入出力。 |
 | `?mode=plain&w=800&h=600&steps=180&view=lit` | 検証用の描画専用モード。UI なし。`scene=<URL>` で `.bscene`、`gltf=<URL>` で `.glb` を指定できる。`__bloodstoneReady` / `__bloodstoneError` で完了を通知する。 |
 
+`backend=webgpu` を付けると WebGPU ホスト（`web/wgpu.js`）で描画します。既定は WebGL2 で、ショーケース / エディタ / plain のいずれでも切り替えできます。
+
 ### 検証用描画モード（plain）の詳細
 
 - UI なし。キャンバスは CSS ピクセルで `w`×`h`、devicePixelRatio は 1 固定。

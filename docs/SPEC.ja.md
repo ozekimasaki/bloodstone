@@ -34,6 +34,7 @@
 - Blood コアは GPU API を呼ばない。物理状態、シーン状態、描画用のフレームパケットを生成する。
 - ホストは `World` 用メモリと入出力バッファを確保し、ABI 関数を呼び、フレームパケットを解釈して GPU に描画する。
 - Web とネイティブは同じフレームパケット、同じシーン形式、同じライティング式を使う。
+- `web/wgpu.js` はブラウザの WebGPU ホストで、`?backend=webgpu` で選ぶ（既定は WebGL2 のまま）。同じフレームパケット v6 を消費し、GLSL パイプラインを WGSL（`shaders/wgsl/`）に写す: 影スロット（単面 / ポイントキューブ / CSM / VSM）、ポスト連鎖（AgX / Neutral トーンマップ、ブロム、FXAA、ビネット、SSAO、DOF）、スキニング / モーフ、バッチ、スプライト / ポイント / ライン、transmission。パリティシーンでは WebGL2 に対して MAE ≤ 2.64/255・コンソールエラー 0 を実測。バイト単位のオフスクリーンゲートは引き続き WebGL2 / Metal / OpenGL 3.3 の 3 ホスト。
 - `native/gl/` は同じフレームパケットを OpenGL 3.3 core で描画するポータブルホスト。Linux は X11/GLX（ウィンドウとオフスクリーン）、Windows は Win32/WGL（`bloodstone.dll` を実行時ロード）、macOS は CGL（オフスクリーンのみ、Metal 版との比較用）。
 
 ## 2. リポジトリ構成

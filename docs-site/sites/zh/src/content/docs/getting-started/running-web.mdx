@@ -26,6 +26,8 @@ node tools/serve.mjs --port 4173
 | `?mode=editor` | 编辑器。场景列表、检查器、添加与删除、文件输入输出。 |
 | `?mode=plain&w=800&h=600&steps=180&view=lit` | 验证用的纯绘制模式。无 UI。可用 `scene=<URL>` 指定 `.bscene`、`gltf=<URL>` 指定 `.glb`。通过 `__bloodstoneReady` / `__bloodstoneError` 通知完成。 |
 
+加上 `backend=webgpu` 即用 WebGPU 宿主（`web/wgpu.js`）绘制。默认仍为 WebGL2；showcase / editor / plain 均可切换。
+
 ### 验证用绘制模式（plain）的细节
 
 - 无 UI。画布按 CSS 像素为 `w`×`h`，devicePixelRatio 固定为 1。

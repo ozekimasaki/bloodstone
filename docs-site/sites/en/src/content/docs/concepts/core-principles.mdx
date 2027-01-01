@@ -43,7 +43,7 @@ Physics and frame generation are deterministic (SPEC §9.7).
 - With the same number of fixed steps, the same initial state follows the same floating-point operation sequence.
 - Tests build the same scene twice within one process and confirm that all body state agrees bit-for-bit after the same number of steps.
 
-This determinism makes pixel-level parity verification of the same scene possible across the three hosts: WebGL2, Metal, and OpenGL 3.3.
+This determinism makes pixel-level parity verification of the same scene possible across the three hosts: WebGL2, Metal, and OpenGL 3.3. The WebGPU host is verified against WebGL2 at pixel level (MAE threshold) rather than byte-identical output.
 
 ## Related pages
 

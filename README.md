@@ -4,7 +4,7 @@
 
 ![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
-A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
+A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and four rendering backends: WebGL2 and WebGPU in the browser, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
 It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI with saved scene slots, and native viewers.
 
 - The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 212 `bs_*` C ABI functions (ABI version 17, frame packet version 6, scene format version 12, material format version 4).
@@ -12,6 +12,7 @@ It includes rigid-body physics with a hash-grid broadphase and swept continuous 
 - M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
 - M2 rendering: PNG/JPEG textures with deterministic mipmaps and sRGB handling, albedo/metalRough/normal/occlusion/emissive maps, vertex colors, UV transforms, MASK/BLEND alpha modes with far-to-near sorting, an unlit Basic material, two environment cube slots with GGX split-sum IBL and a CPU BRDF LUT, solid/procedural/cube skyboxes, and linear/exp2 fog — identical across all three hosts.
 - WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255) for the physics showcase scene, the M1 scene (hierarchy, spot light, hemisphere light, two shadow slots), and the M2 scene (textures, blend, mask, IBL, fog, skybox). The OpenGL 3.3 host matches within the filtered-texture tolerance (MAE 0.138/255 on the M2 lit view).
+- A browser WebGPU host (`web/wgpu.js`) draws the same frame packet; add `?backend=webgpu` to select it (the default stays WebGL2). Parity scenes measure MAE <= 2.64/255 against the WebGL2 host with zero console errors; the byte-identical offscreen gate remains WebGL2 / Metal / OpenGL 3.3.
 - A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX and Wayland/libdecor) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux is verified on both X11 (Xvfb) and Wayland (Weston headless); Windows artifacts are build-verified via a Docker mingw + xwin cross-build (`tools/build_windows_cross.sh`) but not run on real hardware.
 
 ## Screenshots
