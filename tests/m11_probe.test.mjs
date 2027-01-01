@@ -56,7 +56,7 @@ test("lightprobe survives .bscene save / load roundtrip", () => {
   assert.equal(e.lightprobeSet(sh), BS_OK);
   const saved = new Uint8Array(e.sceneSave());
   const text = new TextDecoder().decode(saved);
-  assert.ok(text.includes('"version":12'), "scene v12");
+  assert.ok(text.includes('"version":13'), "scene v13");
   assert.ok(text.includes('"lightprobe"'), "lightprobe key");
   const e2 = fresh();
   assert.ok(e2.sceneLoad(saved) >= 0);

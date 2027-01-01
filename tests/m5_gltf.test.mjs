@@ -235,7 +235,7 @@ test("m5 bscene v7 roundtrip keeps texture sampler metadata", () => {
   assert.equal(e.ex.bs_texture_set_sampler(e.world, tid, 1, 2, 0, 0), 0);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 12);
+  assert.equal(json.version, 13);
   const t = json.textures.find((x) => x.id === tid);
   assert.deepEqual(t.sampler, [1, 2, 0, 0]);
   const e2 = fresh();

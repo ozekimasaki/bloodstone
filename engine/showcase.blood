@@ -43,6 +43,7 @@ pub fn World.scene_clear(mut w: World) -> i32 {
     w.sim_defaults()
     w.m3_defaults()
     w.m4_defaults()
+    w.sm_defaults()
     w.paused = 1
     w.view_mode = 0
     bump_matrix_revision(mut w)

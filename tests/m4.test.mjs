@@ -231,7 +231,7 @@ test("m4 CUBICSPLINE core sampling + scene v8 roundtrip", () => {
   assert.equal(e.animClipAdd(0, 2, ent, new Float32Array(10), 2), -5);
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 12);
+  assert.equal(json.version, 13);
   assert.equal(json.clips[0].interp, 2);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
@@ -372,7 +372,7 @@ test("m4 bscene v5 roundtrip keeps clips / players / skins / morphs", () => {
   e.entitySetMorphWeights(ent, new Float32Array([0.75, 0, 0, 0, 0, 0, 0, 0]));
   const saved = e.sceneSave();
   const json = JSON.parse(new TextDecoder().decode(saved));
-  assert.equal(json.version, 12);
+  assert.equal(json.version, 13);
   const e2 = fresh();
   assert.ok(e2.sceneLoad(new Uint8Array(saved)) > 0);
   assert.equal(e2.animClipCount(), 1);

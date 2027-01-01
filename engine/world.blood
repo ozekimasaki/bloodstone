@@ -1,8 +1,8 @@
 namespace bloodstone
 
-pub const ABI_VERSION: u32 = 17
+pub const ABI_VERSION: u32 = 18
 pub const FRAME_VERSION: u32 = 6
-pub const SCENE_FORMAT_VERSION: u32 = 12
+pub const SCENE_FORMAT_VERSION: u32 = 13
 pub const MATERIAL_FORMAT_VERSION: u32 = 4
 
 pub const BS_OK: i32 = 0
@@ -97,6 +97,13 @@ pub const MAX_JOINTS_PER_SKIN: u64 = 64
 pub const MAX_MORPH_TARGETS: u64 = 128
 pub const MAX_MORPH_PER_MESH: u64 = 8
 pub const MAX_MORPH_VERTS: u64 = 65536
+pub const SM_MAX: u64 = 8
+pub const SM_STATES: u64 = 8
+pub const SM_TRANSITIONS: u64 = 16
+pub const SM_PARAMS: u64 = 8
+pub const TREE_MAX: u64 = 8
+pub const TREE_STOPS: u64 = 4
+pub const MASK_MAX: u64 = 64
 pub const ANIM_TRS: u32 = 0
 pub const ANIM_MORPH: u32 = 1
 pub const ANIM_ROT: u32 = 2
@@ -502,6 +509,38 @@ pub struct World {
     gltf_dec_used_n: u32 = 0u32
     mat_cache: [math.Mat4; 1024] = [math.Mat4 {}; 1024]
     mat_cache_rev: [u32; 1024] = [0u32; 1024]
+    // ステートマシン / ブレンドツリー / マスク（A35）
+    sm_used: [u8; 8] = [0u8; 8]
+    sm_state_n: [u8; 8] = [0u8; 8]
+    sm_trans_n: [u8; 8] = [0u8; 8]
+    sm_state_clip: [i32; 64] = [0i32; 64]
+    sm_state_kind: [u8; 64] = [0u8; 64]
+    sm_state_loop: [u8; 64] = [0u8; 64]
+    sm_param: [f32; 64] = [0.0; 64]
+    sm_trans_from: [u8; 128] = [0u8; 128]
+    sm_trans_to: [u8; 128] = [0u8; 128]
+    sm_trans_ckind: [u8; 128] = [0u8; 128]
+    sm_trans_cparam: [u8; 128] = [0u8; 128]
+    sm_trans_cval: [f32; 128] = [0.0; 128]
+    sm_trans_bdur: [f32; 128] = [0.0; 128]
+    sm_count: u32 = 0u32
+    tree_used: [u8; 8] = [0u8; 8]
+    tree_stop_n: [u8; 8] = [0u8; 8]
+    tree_clip: [i32; 32] = [0i32; 32]
+    tree_pos: [f32; 32] = [0.0; 32]
+    tree_val: [f32; 8] = [0.0; 8]
+    tree_count: u32 = 0u32
+    pl_sm: [i32; 64] = [0i32; 64]
+    pl_sm_state: [u8; 64] = [0u8; 64]
+    pl_sm_time: [f32; 64] = [0.0; 64]
+    pl_sm_next: [u8; 64] = [0u8; 64]
+    pl_sm_blend_t: [f32; 64] = [0.0; 64]
+    pl_sm_blend_dur: [f32; 64] = [0.0; 64]
+    pl_sm_src_kind: [u8; 64] = [0u8; 64]
+    pl_sm_src_ref: [i32; 64] = [0i32; 64]
+    pl_sm_src_time: [f32; 64] = [0.0; 64]
+    cl_mask_n: [u8; 64] = [0u8; 64]
+    cl_mask_joint: [i16; 4096] = [0i16; 4096]
 }
 
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 {
@@ -619,6 +658,50 @@ pub fn World.m4_defaults(mut w: World) {
     w.anim_revision += 1
     w.skin_revision += 1
     w.morph_revision += 1
+}
+
+/// A35 のプール（ステートマシン / ツリー / マスク / プレイヤー SM 実行時）を既定へ。
+pub fn World.sm_defaults(mut w: World) {
+    for i in 0..8u64 {
+        w.sm_used[i] = 0
+        w.sm_state_n[i] = 0
+        w.sm_trans_n[i] = 0
+        w.tree_used[i] = 0
+        w.tree_stop_n[i] = 0
+        w.tree_val[i] = 0.0
+    }
+    for i in 0..64u64 {
+        w.sm_state_clip[i] = -1
+        w.sm_state_kind[i] = 0
+        w.sm_state_loop[i] = 0
+        w.sm_param[i] = 0.0
+        w.pl_sm[i] = 0
+        w.pl_sm_state[i] = 0
+        w.pl_sm_time[i] = 0.0
+        w.pl_sm_next[i] = 255
+        w.pl_sm_blend_t[i] = 0.0
+        w.pl_sm_blend_dur[i] = 0.0
+        w.pl_sm_src_kind[i] = 255
+        w.pl_sm_src_ref[i] = -1
+        w.pl_sm_src_time[i] = 0.0
+        w.cl_mask_n[i] = 0
+    }
+    for i in 0..128u64 {
+        w.sm_trans_from[i] = 0
+        w.sm_trans_to[i] = 0
+        w.sm_trans_ckind[i] = 0
+        w.sm_trans_cparam[i] = 0
+        w.sm_trans_cval[i] = 0.0
+        w.sm_trans_bdur[i] = 0.0
+    }
+    for i in 0..32u64 {
+        w.tree_clip[i] = -1
+        w.tree_pos[i] = 0.0
+    }
+    for i in 0..4096u64 { w.cl_mask_joint[i] = 0 }
+    w.sm_count = 0
+    w.tree_count = 0
+    w.anim_revision += 1
 }
 
 /// M3 のプール（インスタンサ / LOD / スプライト / ポイント / ライン / パーティクル / RT / ポスト）を既定へ。
@@ -941,4 +1024,5 @@ pub fn World.zero_and_default(mut w: World) {
     w.sim_defaults()
     w.m3_defaults()
     w.m4_defaults()
+    w.sm_defaults()
 }

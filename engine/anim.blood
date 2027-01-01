@@ -333,7 +333,7 @@ priv fn cubic_sample(w: World, clip: u64, base: u64, lo: u64, t: f32, mut out: [
     }
 }
 
-priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
+pub fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
     let off = w.clip_key_off[clip].to_u64() * 5u64
     let n = w.clip_key_count[clip].to_u64()
     if n == 0u64 {
@@ -368,7 +368,7 @@ priv fn clip_sample(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
     }
 }
 
-priv fn clip_sample_rot(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
+pub fn clip_sample_rot(w: World, clip: u64, t: f32, mut out: [f32; 4]) {
     let off = w.clip_key_off[clip].to_u64() * 5u64
     let n = w.clip_key_count[clip].to_u64()
     if n == 0u64 {
@@ -461,7 +461,7 @@ priv fn cubic_sample_morph_hi(w: World, clip: u64, lo: u64, t: f32, mut out: [f3
 }
 
 /// モーフ重み 0..7 をサンプル（lo4 = clip_keys、hi4 = clip_morph_hi）。
-priv fn clip_sample_morph(w: World, clip: u64, t: f32, mut out: [f32; 8]) {
+pub fn clip_sample_morph(w: World, clip: u64, t: f32, mut out: [f32; 8]) {
     let off = w.clip_key_off[clip].to_u64() * 5u64
     let hoff = w.clip_key_off[clip].to_u64() * 4u64
     let n = w.clip_key_count[clip].to_u64()
@@ -506,7 +506,7 @@ priv fn clip_sample_morph(w: World, clip: u64, t: f32, mut out: [f32; 8]) {
     }
 }
 
-priv fn clip_duration(w: World, clip: u64) -> f32 {
+pub fn clip_duration(w: World, clip: u64) -> f32 {
     let n = w.clip_key_count[clip].to_u64()
     if n == 0u64 { return 0.0 }
     w.clip_keys[w.clip_key_off[clip].to_u64() * 5u64 + (n - 1u64) * 5u64]
@@ -518,6 +518,10 @@ pub fn World.anim_update(mut w: World, dt: f32) {
     let mut_any = false
     for i in 0..MAX_PLAYERS {
         if w.pl_used[i] == 0u8 || w.pl_playing[i] == 0u8 { continue }
+        if w.pl_sm[i] != 0 {
+            if w.anim_sm_step(i, dt) { mut_any = true }
+            continue
+        }
         let clip = w.pl_clip[i]
         if clip < 0 { continue }
         let cu = clip.to_u32().to_u64()
@@ -541,10 +545,21 @@ pub fn World.anim_update(mut w: World, dt: f32) {
             if w.body_kind[bu] != 2u8 || w.clip_kind[cu] == ANIM_MORPH.to_u8() { continue }
             mut_kine = w.ent_body[tu].to_i64()
         }
+        // マスク（A35）: 該当クリップが 1 件も無い限り legacy と同一分岐を通る
+        let mut_ok_a = true
+        if w.cl_mask_n[cu] != 0u8 { mut_ok_a = w.anim_mask_allows(cu) }
+        let mut_ok_b = true
+        if w.pl_clip_b[i] >= 0 {
+            let cbu0 = w.pl_clip_b[i].to_u32().to_u64()
+            if w.cl_mask_n[cbu0] != 0u8 { mut_ok_b = w.anim_mask_allows(cbu0) }
+        }
+        let mut_bact = w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 && mut_ok_b
+        if !mut_ok_a && !mut_bact { continue }
         if w.clip_kind[cu] == ANIM_MORPH.to_u8() {
             let mut_m8: [f32; 8] = [0.0; 8]
             clip_sample_morph(w, cu, mut_t, mut mut_m8)
-            if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
+            if !mut_ok_a { for j in 0..8u64 { mut_m8[j] = 0.0 } }
+            if mut_bact {
                 let cbu = w.pl_clip_b[i].to_u32().to_u64()
                 let mut_mb: [f32; 8] = [0.0; 8]
                 if w.clip_kind[cbu] == ANIM_MORPH.to_u8() {
@@ -554,7 +569,8 @@ pub fn World.anim_update(mut w: World, dt: f32) {
                     clip_sample(w, cbu, mut_t, mut mut_mb4)
                     for j in 0..4u64 { mut_mb[j] = mut_mb4[j] }
                 }
-                let wgt = w.pl_weight[i]
+                let mut_wgt: f32 = w.pl_weight[i]
+                if !mut_ok_a { mut_wgt = 1.0 }
                 if w.cl_additive[cbu] != 0u8 {
                     let mut_mref: [f32; 8] = [0.0; 8]
                     if w.clip_kind[cbu] == ANIM_MORPH.to_u8() {
@@ -564,9 +580,9 @@ pub fn World.anim_update(mut w: World, dt: f32) {
                         clip_sample(w, cbu, 0.0, mut mut_mr4)
                         for j in 0..4u64 { mut_mref[j] = mut_mr4[j] }
                     }
-                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] + (mut_mb[j] - mut_mref[j]) * wgt }
+                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] + (mut_mb[j] - mut_mref[j]) * mut_wgt }
                 } else {
-                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] * (1.0 - wgt) + mut_mb[j] * wgt }
+                    for j in 0..8u64 { mut_m8[j] = mut_m8[j] * (1.0 - mut_wgt) + mut_mb[j] * mut_wgt }
                 }
             }
             let mut_mchanged = false
@@ -583,17 +599,20 @@ pub fn World.anim_update(mut w: World, dt: f32) {
         if w.pl_blend_n[i] > 0u8 {
             let mut_acc: [f32; 4] = [0.0; 4]
             let mut_wsum: f32 = 0.0
+            let mut_masked_out = false
             let n = w.pl_blend_n[i].to_u64()
             for k in 0..n {
                 let bc = w.pl_blend_clip[i * 4u64 + k]
                 if bc < 0 { continue }
                 let bcu = bc.to_u32().to_u64()
+                if w.cl_mask_n[bcu] != 0u8 && !w.anim_mask_allows(bcu) { mut_masked_out = true; continue }
                 let bw = w.pl_blend_w[i * 4u64 + k]
                 let mut_v: [f32; 4] = [0.0; 4]
                 if is_rot { clip_sample_rot(w, bcu, mut_t, mut mut_v) } else { clip_sample(w, bcu, mut_t, mut mut_v) }
                 for j in 0..4u64 { mut_acc[j] = mut_acc[j] + mut_v[j] * bw }
                 mut_wsum = mut_wsum + bw
             }
+            if mut_masked_out && mut_wsum <= 1.0e-8 { continue }
             if mut_wsum > 1.0e-8 { for j in 0..4u64 { mut_va[j] = mut_acc[j] / mut_wsum } }
             if is_rot {
                 let mut_l2 = 0.0
@@ -603,13 +622,15 @@ pub fn World.anim_update(mut w: World, dt: f32) {
             }
         } else {
         if is_rot { clip_sample_rot(w, cu, mut_t, mut mut_va) } else { clip_sample(w, cu, mut_t, mut mut_va) }
-        if w.pl_clip_b[i] >= 0 && w.pl_weight[i] > 0.0 {
+        if !mut_ok_a { for j in 0..4u64 { mut_va[j] = 0.0 } }
+        if mut_bact {
             let cb = w.pl_clip_b[i].to_u32().to_u64()
             let mut_vb: [f32; 4] = [0.0; 4]
             let cbu = cb.to_u32().to_u64()
             let rot_b = w.clip_kind[cbu] == ANIM_ROT.to_u8()
             if rot_b { clip_sample_rot(w, cbu, mut_t, mut mut_vb) } else { clip_sample(w, cbu, mut_t, mut mut_vb) }
-            let wgt = w.pl_weight[i]
+            let mut_wgt: f32 = w.pl_weight[i]
+            if !mut_ok_a { mut_wgt = 1.0 }
             if w.cl_additive[cbu] != 0u8 {
                 let mut_ref: [f32; 4] = [0.0; 4]
                 if rot_b { clip_sample_rot(w, cbu, 0.0, mut mut_ref) } else { clip_sample(w, cbu, 0.0, mut mut_ref) }
@@ -618,16 +639,16 @@ pub fn World.anim_update(mut w: World, dt: f32) {
                     let qr = math.Quat.from_xyzw(mut_ref[0], mut_ref[1], mut_ref[2], mut_ref[3])
                     let dq = math.Quat.mul(qv, math.Quat.conjugate(qr))
                     let mut_sd: [f32; 4] = [0.0; 4]
-                    quat_slerp(0.0, 0.0, 0.0, 1.0, dq.x, dq.y, dq.z, dq.w, wgt, mut mut_sd)
+                    quat_slerp(0.0, 0.0, 0.0, 1.0, dq.x, dq.y, dq.z, dq.w, mut_wgt, mut mut_sd)
                     let qa = math.Quat.from_xyzw(mut_va[0], mut_va[1], mut_va[2], mut_va[3])
                     let qs = math.Quat.from_xyzw(mut_sd[0], mut_sd[1], mut_sd[2], mut_sd[3])
                     let rq = math.Quat.mul(qa, qs).normalize_or_identity()
                     mut_va[0] = rq.x; mut_va[1] = rq.y; mut_va[2] = rq.z; mut_va[3] = rq.w
                 } else {
-                    for j in 0..4u64 { mut_va[j] = mut_va[j] + (mut_vb[j] - mut_ref[j]) * wgt }
+                    for j in 0..4u64 { mut_va[j] = mut_va[j] + (mut_vb[j] - mut_ref[j]) * mut_wgt }
                 }
             } else {
-                for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - wgt) + mut_vb[j] * wgt }
+                for j in 0..4u64 { mut_va[j] = mut_va[j] * (1.0 - mut_wgt) + mut_vb[j] * mut_wgt }
                 if is_rot {
                     let mut_l2 = 0.0
                     for j in 0..4u64 { mut_l2 += mut_va[j] * mut_va[j] }

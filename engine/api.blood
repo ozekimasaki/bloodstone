@@ -1004,6 +1004,128 @@ pub fn bs_anim_revision(w: World) -> u32 {
     w.anim_revision
 }
 
+// ---- ステートマシン / ブレンドツリー / マスク（A35） ----
+
+@export("bs_anim_sm_create")
+pub fn bs_anim_sm_create(mut w: World) -> i32 {
+    w.anim_sm_create()
+}
+
+@export("bs_anim_sm_free")
+pub fn bs_anim_sm_free(mut w: World, sm: i32) -> i32 {
+    w.anim_sm_free(sm)
+}
+
+@export("bs_anim_sm_state_add")
+pub fn bs_anim_sm_state_add(mut w: World, sm: i32, kind: i32, ref_id: i32, loop_on: i32) -> i32 {
+    w.anim_sm_state_add(sm, kind, ref_id, loop_on)
+}
+
+@export("bs_anim_sm_transition_add")
+pub fn bs_anim_sm_transition_add(mut w: World, sm: i32, from: i32, to: i32, ckind: i32, cparam: i32, cth: f32, bdur: f32) -> i32 {
+    w.anim_sm_transition_add(sm, from, to, ckind, cparam, cth, bdur)
+}
+
+@export("bs_anim_sm_param_set")
+pub fn bs_anim_sm_param_set(mut w: World, sm: i32, idx: i32, v: f32) -> i32 {
+    w.anim_sm_param_set(sm, idx, v)
+}
+
+@export("bs_anim_sm_param_get")
+pub fn bs_anim_sm_param_get(w: World, sm: i32, idx: i32) -> f32 {
+    w.anim_sm_param_get(sm, idx)
+}
+
+@export("bs_anim_sm_play")
+pub fn bs_anim_sm_play(mut w: World, player: i32, sm: i32, entry_state: i32) -> i32 {
+    w.anim_sm_play(player, sm, entry_state)
+}
+
+@export("bs_anim_sm_stop")
+pub fn bs_anim_sm_stop(mut w: World, player: i32) -> i32 {
+    w.anim_sm_stop(player)
+}
+
+@export("bs_anim_sm_state")
+pub fn bs_anim_sm_state(w: World, player: i32) -> i32 {
+    w.anim_sm_state(player)
+}
+
+@export("bs_anim_sm_time")
+pub fn bs_anim_sm_time(w: World, player: i32) -> f32 {
+    w.anim_sm_time(player)
+}
+
+@export("bs_anim_sm_info")
+pub fn bs_anim_sm_info(w: World, sm: i32, mut out: [f32]) -> i32 {
+    w.anim_sm_info(sm, mut out)
+}
+
+@export("bs_anim_sm_state_info")
+pub fn bs_anim_sm_state_info(w: World, sm: i32, st: i32, mut out: [f32]) -> i32 {
+    w.anim_sm_state_info(sm, st, mut out)
+}
+
+@export("bs_anim_sm_trans_info")
+pub fn bs_anim_sm_trans_info(w: World, sm: i32, tk: i32, mut out: [f32]) -> i32 {
+    w.anim_sm_trans_info(sm, tk, mut out)
+}
+
+@export("bs_anim_sm_player_info")
+pub fn bs_anim_sm_player_info(w: World, player: i32, mut out: [f32]) -> i32 {
+    w.anim_sm_player_info(player, mut out)
+}
+
+@export("bs_anim_tree_create")
+pub fn bs_anim_tree_create(mut w: World) -> i32 {
+    w.anim_tree_create()
+}
+
+@export("bs_anim_tree_free")
+pub fn bs_anim_tree_free(mut w: World, tree: i32) -> i32 {
+    w.anim_tree_free(tree)
+}
+
+@export("bs_anim_tree_stop_add")
+pub fn bs_anim_tree_stop_add(mut w: World, tree: i32, clip: i32, pos: f32) -> i32 {
+    w.anim_tree_stop_add(tree, clip, pos)
+}
+
+@export("bs_anim_tree_set")
+pub fn bs_anim_tree_set(mut w: World, tree: i32, v: f32) -> i32 {
+    w.anim_tree_set(tree, v)
+}
+
+@export("bs_anim_tree_get")
+pub fn bs_anim_tree_get(w: World, tree: i32) -> f32 {
+    w.anim_tree_get(tree)
+}
+
+@export("bs_anim_tree_info")
+pub fn bs_anim_tree_info(w: World, tree: i32, mut out: [f32]) -> i32 {
+    w.anim_tree_info(tree, mut out)
+}
+
+@export("bs_anim_tree_stop_info")
+pub fn bs_anim_tree_stop_info(w: World, tree: i32, k: i32, mut out: [f32]) -> i32 {
+    w.anim_tree_stop_info(tree, k, mut out)
+}
+
+@export("bs_anim_clip_set_mask")
+pub fn bs_anim_clip_set_mask(mut w: World, clip: i32, joints: [i32], n: u32) -> i32 {
+    w.anim_clip_set_mask(clip, joints, n)
+}
+
+@export("bs_anim_clip_mask_n")
+pub fn bs_anim_clip_mask_n(w: World, clip: i32) -> i32 {
+    w.anim_clip_mask_n(clip)
+}
+
+@export("bs_anim_clip_mask_read")
+pub fn bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32 {
+    w.anim_clip_mask_read(clip, mut out)
+}
+
 @export("bs_skin_add")
 pub fn bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32 {
     w.skin_add(mesh, joint_count)

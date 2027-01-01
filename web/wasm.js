@@ -166,7 +166,7 @@ export class Engine {
       ex.__wasm_call_ctors();
     }
     const abi = ex.bs_abi_version();
-    if (abi !== 17) {
+    if (abi !== 18) {
       throw new Error(`Unsupported ABI version (${abi}).`);
     }
     this.worldSize = ex.bs_world_size();
@@ -219,6 +219,8 @@ export class Engine {
       pRead: 6104,
       rtInfo: 6144,
       postRead: 6176,
+      smRead: 6208,
+      maskRead: 6248,
     };
   }
 
@@ -1613,6 +1615,84 @@ export class Engine {
     if (rc !== BS_OK) return null;
     const f = this._readF32(this.scratch + this.off.insRead, 8);
     return { used: f[0] !== 0, clip: f[1], clipB: f[2], weight: f[3], time: f[4], speed: f[5], loop: f[6] !== 0, playing: f[7] !== 0 };
+  }
+
+  // ---- A35: ステートマシン / ブレンドツリー / マスク ----
+
+  animSmCreate() { return this.ex.bs_anim_sm_create(this.world); }
+  animSmFree(sm) { return this.ex.bs_anim_sm_free(this.world, sm); }
+  animSmStateAdd(sm, kind, ref, loop) { return this.ex.bs_anim_sm_state_add(this.world, sm, kind, ref, loop ? 1 : 0); }
+  animSmTransAdd(sm, from, to, ckind, cparam, cth, bdur) {
+    return this.ex.bs_anim_sm_transition_add(this.world, sm, from, to, ckind, cparam, cth, bdur);
+  }
+  animSmParamSet(sm, idx, v) { return this.ex.bs_anim_sm_param_set(this.world, sm, idx, v); }
+  animSmParamGet(sm, idx) { return this.ex.bs_anim_sm_param_get(this.world, sm, idx); }
+  animSmPlay(player, sm, entry) { return this.ex.bs_anim_sm_play(this.world, player, sm, entry); }
+  animSmStop(player) { return this.ex.bs_anim_sm_stop(this.world, player); }
+  animSmState(player) { return this.ex.bs_anim_sm_state(this.world, player); }
+  animSmTime(player) { return this.ex.bs_anim_sm_time(this.world, player); }
+
+  animSmInfo(sm) {
+    const rc = this.ex.bs_anim_sm_info(this.world, sm, this.scratch + this.off.smRead, 2);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 2);
+    return { stateN: f[0], transN: f[1] };
+  }
+
+  animSmStateInfo(sm, st) {
+    const rc = this.ex.bs_anim_sm_state_info(this.world, sm, st, this.scratch + this.off.smRead, 3);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 3);
+    return { kind: f[0], ref: f[1], loop: f[2] !== 0 };
+  }
+
+  animSmTransInfo(sm, k) {
+    const rc = this.ex.bs_anim_sm_trans_info(this.world, sm, k, this.scratch + this.off.smRead, 6);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 6);
+    return { from: f[0], to: f[1], ckind: f[2], cparam: f[3], cval: f[4], bdur: f[5] };
+  }
+
+  animSmPlayerInfo(player) {
+    const rc = this.ex.bs_anim_sm_player_info(this.world, player, this.scratch + this.off.smRead, 9);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 9);
+    return { sm: f[0], state: f[1], time: f[2], next: f[3], blendT: f[4], blendDur: f[5], srcKind: f[6], srcRef: f[7], srcTime: f[8] };
+  }
+
+  animTreeCreate() { return this.ex.bs_anim_tree_create(this.world); }
+  animTreeFree(t) { return this.ex.bs_anim_tree_free(this.world, t); }
+  animTreeStopAdd(t, clip, pos) { return this.ex.bs_anim_tree_stop_add(this.world, t, clip, pos); }
+  animTreeSet(t, v) { return this.ex.bs_anim_tree_set(this.world, t, v); }
+  animTreeGet(t) { return this.ex.bs_anim_tree_get(this.world, t); }
+
+  animTreeInfo(t) {
+    const rc = this.ex.bs_anim_tree_info(this.world, t, this.scratch + this.off.smRead, 2);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 2);
+    return { stopN: f[0], val: f[1] };
+  }
+
+  animTreeStopInfo(t, k) {
+    const rc = this.ex.bs_anim_tree_stop_info(this.world, t, k, this.scratch + this.off.smRead, 2);
+    if (rc !== BS_OK) return null;
+    const f = this._readF32(this.scratch + this.off.smRead, 2);
+    return { clip: f[0], pos: f[1] };
+  }
+
+  animClipSetMask(clip, joints) {
+    const arr = new Int32Array(joints);
+    this._putBytes(this.scenePtr, new Uint8Array(arr.buffer, 0, arr.length * 4));
+    return this.ex.bs_anim_clip_set_mask(this.world, clip, this.scenePtr, arr.length, arr.length);
+  }
+  animClipMaskN(clip) { return this.ex.bs_anim_clip_mask_n(this.world, clip); }
+
+  animClipMaskRead(clip) {
+    const n = this.ex.bs_anim_clip_mask_n(this.world, clip);
+    if (n < 0) return null;
+    const rc = this.ex.bs_anim_clip_mask_read(this.world, clip, this.scratch + this.off.maskRead, n);
+    if (rc !== n) return null;
+    return new Int32Array(this.ex.memory.buffer, this.scratch + this.off.maskRead, n).slice();
   }
 
   skinAdd(mesh, jointCount) { return this.ex.bs_skin_add(this.world, mesh, jointCount); }
