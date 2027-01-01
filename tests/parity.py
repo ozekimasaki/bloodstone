@@ -992,17 +992,17 @@ def main():
         for px in ("parity_m14sm", "parity_m14blend"):
             capture_web(port, f"/tests/fixtures/out/{px}.bscene", px)
             render_native(OUT / f"{px}.bscene", px)
-            results.append(compare(px, "lit"))
+            results.extend(compare(px, mode) for mode in MODES)
             capture_web(port, f"/tests/fixtures/out/{px}.bscene", px + "gl")
             render_native_gl(OUT / f"{px}.bscene", px + "gl")
-            results.append(compare(px + "gl", "lit"))
+            results.extend(compare(px + "gl", mode) for mode in MODES)
         # W37: WebGPU host vs WebGL2, pixel-level (MAE gate, not byte-identical).
         wgpu_all = ("parity", "parity_m1", "parity_m2", "parity_m3", "parity_m4", "parity_m3fx",
                     "parity_m5gltf", "parity_m5", "parity_m6meshopt", "parity_m8ktx2", "parity_m8draco",
-                    "parity_m9point", "parity_m9csm", "parity_m9vsm", "parity_m8rot", "parity_m10phys")
-        wgpu_lit = ("parity_m7rt", "parity_m10trans", "parity_m11agx", "parity_m11neutral",
-                    "parity_m11ssao", "parity_m11dof", "parity_m11probe", "parity_m15big",
+                    "parity_m9point", "parity_m9csm", "parity_m9vsm", "parity_m8rot", "parity_m10phys",
                     "parity_m14sm", "parity_m14blend")
+        wgpu_lit = ("parity_m7rt", "parity_m10trans", "parity_m11agx", "parity_m11neutral",
+                    "parity_m11ssao", "parity_m11dof", "parity_m11probe", "parity_m15big")
         wgpu_sprite = {"parity_m3fx": (WGPU_MAE_LIMIT, WGPU_SPRITE_P99_LIMIT, WGPU_SPRITE_LARGE_LIMIT)}
         for prefix in wgpu_all:
             capture_webgpu(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)
