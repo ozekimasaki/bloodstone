@@ -8,7 +8,7 @@ sidebar:
 
 The editor is a Web-only scene-editing UI implemented by `web/editor.js`. Switch to it from the showcase view with the `Editor` button. All on-screen text (buttons, labels, notifications, errors, `aria-label`, `title`) is English, and the HTML uses `<html lang="en">`.
 
-{/* SPEC §14.5 "save version 6 / load versions 1-6" describes M5. Current: SCENE 12 (save version 12, load 1-12, engine/scene.blood). The gizmo / undo / redo / six Euler orders / sampler UI are described in §19 Wave 13 and §20 rather than §14 itself (M6-UX, no core change). Named scene slots are §19 Wave 30 (M12c). */}
+{/* SPEC §14.5 "save version 6 / load versions 1-6" describes M5. Current: SCENE 13 (save version 13, load 1-13, engine/scene.blood). The gizmo / undo / redo / six Euler orders / sampler UI are described in §19 Wave 13 and §20 rather than §14 itself (M6-UX, no core change). Named scene slots are §19 Wave 30 (M12c). */}
 
 ## Screen layout
 
@@ -69,8 +69,8 @@ The following can be edited for the selected entity. Section order is Name, Tran
 
 - At startup, `bs_demo_build` is called first, then the `.bmat` files listed in `materials/index.json` are registered via `bs_material_import`. Matching names are overwritten with the same values as the built-ins. The `index.json` format is `{"materials": ["name", ...]}`, each name corresponding to `materials/<name>.bmat`.
 - New scene calls `bs_scene_default`, clears the selection, and refreshes the panels.
-- Save downloads the result of `bs_scene_save` as `scene.bscene`. The save format is version 12, including the camera pool, light kinds, hierarchy (`parent`), layers, textures (including samplers), environment / fog / background, clips / players / skins / morphs, and LightProbe. When the result would be at or above `MAX_SCENE_BYTES` (8 MiB), `bs_scene_save` returns `BS_ERR_CAPACITY` and an error is notified.
-- Load reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes / textures / environment, and refreshes the list and inspector. Versions 1-12 are read by the same parser.
+- Save downloads the result of `bs_scene_save` as `scene.bscene`. The save format is version 13, including the camera pool, light kinds, hierarchy (`parent`), layers, textures (including samplers), environment / fog / background, clips / players / skins / morphs, and LightProbe. When the result would be at or above `MAX_SCENE_BYTES` (8 MiB), `bs_scene_save` returns `BS_ERR_CAPACITY` and an error is notified.
+- Load reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes / textures / environment, and refreshes the list and inspector. Versions 1-13 are read by the same parser.
 - Material export downloads the result of `bs_material_export` as `<name>.bmat`. Import reads a `.bmat`, calls `bs_material_import`, refreshes the dropdown, and applies it to the selected entity.
 - File loading rejects files over 8 MiB (`size > 8 * 1024 * 1024`) in the UI (matching the core `MAX_SCENE_BYTES`). The embedded-glTF image decode buffer is capped at 4 MiB. Files at or below 8 MiB are accepted and then validated; invalid content produces an error notification. Error notifications do not auto-dismiss; success notifications disappear after about 4 seconds.
 - All failures (capacity, format, load errors, WebGL errors) appear in the top-center notification area in English with a close button. Notifications use `role="status"`; errors use `role="alert"`.

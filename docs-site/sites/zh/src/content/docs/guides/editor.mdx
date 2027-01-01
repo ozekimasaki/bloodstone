@@ -8,7 +8,7 @@ sidebar:
 
 编辑器是由 `web/editor.js` 实现的 Web 专用场景编辑 UI。从展示场景视图经 `Editor` 按钮切换。界面显示的一切文案（按钮、标签、通知、错误、`aria-label`、`title`）均为英文，HTML 使用 `<html lang="en">`。
 
-{/* SPEC §14.5 的「保存格式 version 6 / 加载 version 1-6」是 M5 时点的描述。现为 SCENE 12（保存 version 12、加载 1-12，engine/scene.blood）。操纵器 / undo / redo / 欧拉 6 种顺序 / 采样器 UI 在 §14 正文而非 §19 Wave 13、§20 中有记载（M6-UX，核心无改动）。命名场景槽为 §19 Wave 30（M12c）。 */}
+{/* SPEC §14.5 的「保存格式 version 6 / 加载 version 1-6」是 M5 时点的描述。现为 SCENE 13（保存 version 13、加载 1-13，engine/scene.blood）。操纵器 / undo / redo / 欧拉 6 种顺序 / 采样器 UI 在 §14 正文而非 §19 Wave 13、§20 中有记载（M6-UX，核心无改动）。命名场景槽为 §19 Wave 30（M12c）。 */}
 
 ## 画面构成
 
@@ -69,8 +69,8 @@ sidebar:
 
 - 启动时先调用 `bs_demo_build`，随后用 `bs_material_import` 登记 `materials/index.json` 列出的 `.bmat`。名称相同的被覆盖，取值与内嵌定义一致。`index.json` 的格式为 `{"materials": ["名称", ...]}`，各名称对应 `materials/<名称>.bmat`。
 - 新建场景调用 `bs_scene_default`，取消选择并更新面板。
-- 保存把 `bs_scene_save` 的结果下载为 `scene.bscene`。保存格式为 version 12，包含相机池、灯光类型、层级（`parent`）、图层、纹理（含采样器）、环境、雾、背景、剪辑 / 播放器 / 蒙皮 / 形态、LightProbe。保存结果达到 `MAX_SCENE_BYTES`（8MiB）以上时 `bs_scene_save` 返回 `BS_ERR_CAPACITY`，并通知错误。
-- 加载读取 `.bscene`，调用 `bs_scene_load`，重新同步网格、纹理、环境并更新列表与检查器。version 1-12 的 `.bscene` 用同一解析器读取。
+- 保存把 `bs_scene_save` 的结果下载为 `scene.bscene`。保存格式为 version 13，包含相机池、灯光类型、层级（`parent`）、图层、纹理（含采样器）、环境、雾、背景、剪辑 / 播放器 / 蒙皮 / 形态、LightProbe。保存结果达到 `MAX_SCENE_BYTES`（8MiB）以上时 `bs_scene_save` 返回 `BS_ERR_CAPACITY`，并通知错误。
+- 加载读取 `.bscene`，调用 `bs_scene_load`，重新同步网格、纹理、环境并更新列表与检查器。version 1-13 的 `.bscene` 用同一解析器读取。
 - 材质导出把 `bs_material_export` 的结果下载为 `<name>.bmat`。导入读取 `.bmat`，调用 `bs_material_import`，更新下拉并应用到选中实体。
 - 文件读取在 UI 侧拒绝超过 8MiB 的文件（`size > 8 * 1024 * 1024`，与核心 `MAX_SCENE_BYTES` 相同）。glTF 嵌入图像的解码缓冲上限 4MiB。8MiB 以下先接受再校验内容，非法时给出错误通知。错误通知不自动消失。成功通知约 4 秒后消失。
 - 所有失败（容量、格式、读取错误、WebGL 错误）都在顶部中央的通知区域以英文显示，并附关闭按钮。通知为 `role="status"`、错误为 `role="alert"`。

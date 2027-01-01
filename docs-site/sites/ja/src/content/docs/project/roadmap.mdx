@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-現在のエンジンは ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
+現在のエンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです（その後も W36 の WebGPU ホスト、W37 のパリティゲート、A35 のアニメ状態機械が実装済み）。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
 
 ## 実装済みマイルストーン
 
@@ -25,12 +25,13 @@ sidebar:
 | M11 | AgX / Neutral トーンマップ、SSAO、DOF、LightProbe SH9 アンビエント | ABI 14 / FRAME 5 / SCENE 11 |
 | M12 | 空間ハッシュ・ブロードフェーズ（M12a）、スイープ CCD + 速度 API（M12b）、エディタのシーン枠（M12c）、Wayland / Windows クロスビルド検証（M12d） | ABI 15 |
 | M12 以降 | 16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`） | ABI 17 / FRAME 6 / SCENE 12 |
+| M13 以降 | WebGPU 第四ホスト（W36）、WebGPU ↔ WebGL2 全シーンパリティゲート（W37）、アニメ状態機械 / 1D ブレンドツリー / クリップマスク（A35） | ABI 18 / SCENE 13 |
 
 ## 既知の制約
 
 SPEC §20 の記述（現行値で更新）:
 
-- 容量は固定で、超過はエラーになる。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 17 時点で 33466056 バイト）。
+- 容量は固定で、超過はエラーになる。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 18 時点で 33478552 バイト）。
 - 影は最大 4 スロット（`MAX_SHADOWS`）。指向性/スポットは単一 2048² フェース、ポイントライトは 6 フェース 1024² キューブアトラス（M9a）、指向性はカスケードシャドウマップ（4 キャスケード、M9b）かバリアンスシャドウマップ（RG16F モーメント + 分離ブラー + Chebyshev クランプ、M9c）を選べる。半球ライトは影を落とさない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。CSM キャスケードはカメラ視錐台にフィットし、カメラ移動で再描画する。
 - レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
 - 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
@@ -49,14 +50,14 @@ SPEC §20 の記述（現行値で更新）:
 - Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
 - アニメーションは剛体付きエンティティ（静的/動的）を対象外とする（キネマティックボディはアニメーション駆動に対応、Wave 19）。glTF バイナリ作業領域は 768KiB 固定。
 
-{/* SPEC §20 の World サイズ「31694392 バイト（ABI 15）」は旧値。現行は 33466056 バイト（ABI 17、engine/world.blood / tests/abi.test.mjs）。SPEC §20 の「インスタンシング 1024」系の記述と README の Three.js 対比表「1024 = 1 ドロー」は ABI 17 で MAX_BATCH_INSTANCES = 16384 に更新済み。 */}
+{/* SPEC §20 の World サイズ「31694392 バイト（ABI 15）」は旧値。現行は 33478552 バイト（ABI 18、engine/world.blood / tests/abi.test.mjs）。SPEC §20 の「インスタンシング 1024」系の記述と README の Three.js 対比表「1024 = 1 ドロー」は ABI 17 で MAX_BATCH_INSTANCES = 16384 に更新済み。 */}
 
 ## 今後の計画（M13〜M16）
 
 | マイルストーン | 内容 | 状態 |
 | --- | --- | --- |
-| M13 | WebGPU バックエンド（4 番目のホスト `web/wgpu.js`。バイト単位のゲートは WebGL2 / Metal / OpenGL 3.3 のまま） | 実装済み（W36）。全シーンのパリティゲート化は進行中 |
-| M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 計画中 |
+| M13 | WebGPU バックエンド（4 番目のホスト `web/wgpu.js`。バイト単位のゲートは WebGL2 / Metal / OpenGL 3.3 のまま） | 実装済み（W36）。全シーンパリティゲート（W37）も実装済み |
+| M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 一部実装済み（A35: 状態機械 / 1D ブレンドツリー / クリップマスク、ABI 18。レイヤー合成は未着手） |
 | M15 | 大規模インスタンシング: 16k インスタンス + CPU cull + indirect draw | 一部実装済み（下記） |
 | M16 | FBX（ufbx）/ USD（LightUSD）ローダー | 計画中 |
 
@@ -71,7 +72,7 @@ M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_
 | 機能 | Bloodstone の現状 | Three.js | 計画 |
 | --- | --- | --- | --- |
 | WebGPU バックエンド | 対応（`?backend=webgpu`・W36。WebGL2 に対して画素単位で実測） | 対応（WebGPURenderer） | M13 |
-| アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）。加算ブレンド / ブレンドスタック / ステートマシンは未対応 | AnimationMixer + アドオン | M14 |
+| アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）、加算ブレンド / ブレンドスタックは ABI 17、ステートマシン / 1D ブレンドツリー / クリップマスクは A35（ABI 18）で実装済み。レイヤー合成は未対応 | AnimationMixer + アドオン | M14（残: レイヤー合成） |
 | ローダーの breadth | glTF 2.0（Draco / meshopt / KTX2 / Basis 含む）/ OBJ+MTL / STL / PLY は実装済み。FBX / USD は未対応 | FBXLoader / USDZLoader 等 | M16 |
 | インスタンシング規模 | 16384 インスタンス = 1 ドロー（ABI 17、旧 1024）+ CPU frustum cull。indirect 消費は一部 | InstancedMesh / BatchedMesh | M15 |
 | エコシステム / ドキュメント | 整備中（このドキュメントサイトを含む） | 成熟 | 継続 |
@@ -82,6 +83,6 @@ M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_
 
 ## 関連ページ
 
-- [変更履歴](/project/changelog/) — 実装ウェーブ（Wave 0〜31）
+- [変更履歴](/project/changelog/) — 実装ウェーブ（Wave 0〜31 と M12 以降、新着順）
 - [製品要件定義書](/project/prd/) — 要件と受け入れ条件
 - [パフォーマンス目標と計測](/reference/performance/) — 性能目標

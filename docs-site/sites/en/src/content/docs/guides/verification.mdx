@@ -8,7 +8,7 @@ sidebar:
 
 Bloodstone verification is run end-to-end by `tools/verify.sh`, which exits non-zero on the first failure. The individual commands and each gate are summarized below.
 
-{/* SPEC §17.2 bs_abi_version() == 8 / bs_frame_max_words() == 131072 describes M1. Current: ABI 17 / FRAME_MAX_WORDS 409600. The §17.6 Node test list is also stale; the current tools/verify.sh includes m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe and more. The README "all 10 items" table records the 2026-12-30 run (after M1); the current verify.sh has 11 steps including verify-gl as 11/11. */}
+{/* SPEC §17.2 bs_abi_version() == 8 / bs_frame_max_words() == 131072 describes M1. Current: ABI 18 / FRAME_MAX_WORDS 409600. The §17.6 Node test list is also stale; the current tools/verify.sh includes m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe and more. The README "all 10 items" table records the 2026-12-30 run (after M1); the current verify.sh has 11 steps including verify-gl as 11/11. */}
 
 ## Full run (tools/verify.sh)
 
@@ -62,7 +62,7 @@ node tests/perf.mjs                   # performance tests (ego-browser)
 ## Node ABI tests (tests/abi.test.mjs)
 
 1. Load `dist/bloodstone.wasm` and instantiate it with no imports.
-2. Check `bs_abi_version()` (currently 17), the 32 words of `bs_abi_info` (versions, capacities, frame section table), `bs_world_size()`, and `bs_frame_max_words()` (currently 409600).
+2. Check `bs_abi_version()` (currently 18), the 32 words of `bs_abi_info` (versions, capacities, frame section table), `bs_world_size()`, and `bs_frame_max_words()` (currently 409600).
 3. Allocate the World and each buffer in separate regions with `blood_alloc(size, 16)`.
 4. Run `bs_world_init`, `bs_demo_build`, `bs_world_state`, `bs_build_frame(w, 800, 600, 0, out)` and verify the frame header, section table, lights, material table, and instance matrices / material values.
 5. Run 180 steps of `bs_physics_step_once` twice and confirm bit-identical entity readouts.

@@ -8,7 +8,7 @@ sidebar:
 
 Bloodstone の検証は `tools/verify.sh` が一括実行し、最初の失敗で非ゼロ終了します。個別コマンドと各ゲートの内容を以下にまとめます。
 
-{/* SPEC §17.2 の bs_abi_version() == 8 / bs_frame_max_words() == 131072 は M1 時点の記述。現行は ABI 17 / FRAME_MAX_WORDS 409600。§17.6 の Node テスト列挙も古く、現行 tools/verify.sh は m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe などを含む。README の「全 10 項目」表は 2026-12-30（M1 後）の記録で、現行 verify.sh は verify-gl を 11/11 として含む 11 ステップ。 */}
+{/* SPEC §17.2 の bs_abi_version() == 8 / bs_frame_max_words() == 131072 は M1 時点の記述。現行は ABI 18 / FRAME_MAX_WORDS 409600。§17.6 の Node テスト列挙も古く、現行 tools/verify.sh は m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe などを含む。README の「全 10 項目」表は 2026-12-30（M1 後）の記録で、現行 verify.sh は verify-gl を 11/11 として含む 11 ステップ。 */}
 
 ## 一括実行（tools/verify.sh）
 
@@ -62,7 +62,7 @@ node tests/perf.mjs                   # 性能計測（ego-browser）
 ## Node ABI テスト（tests/abi.test.mjs）
 
 1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
-2. `bs_abi_version()`（現行 17）、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words()`（現行 409600）を確認する。
+2. `bs_abi_version()`（現行 18）、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words()`（現行 409600）を確認する。
 3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
 4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレームのヘッダ、セクション表、ライト、マテリアル表、インスタンスの行列とマテリアル値を検証する。
 5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。

@@ -3,7 +3,7 @@
 > 正典となるドキュメントは https://ozekimasaki.github.io/bloodstone/ja/（このファイルは移行元兼アーカイブです）。
 
 対応する製品要件: `docs/PRD.md`
-対象バージョン: Bloodstone 0.1.0、ABI バージョン 17、フレームパケットバージョン 6、シーン形式バージョン 12、マテリアル形式バージョン 4
+対象バージョン: Bloodstone 0.1.0、ABI バージョン 18、フレームパケットバージョン 6、シーン形式バージョン 13、マテリアル形式バージョン 4
 基準ツールチェーン: Blood 0.0.22（`math` v0.0.22）、Node.js 26.13、Apple clang 21、macOS 27.2（Apple Silicon）
 ポータブル OpenGL 3.3 ホストの検証環境: Ubuntu 24.04（clang 18、Mesa llvmpipe の Xvfb 上）。Windows（Win32/WGL）はソースとビルドスクリプトのみで、実行検証は未実施。
 
@@ -280,9 +280,9 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 
 | 対象 | 値 | 取得方法 |
 | --- | --- | --- |
-| ABI | 17 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する（32 語。64 語拡張ブロックは batch/instancer/sprite/point/line/RT/post/anim の容量とオフセットを追加）。 |
+| ABI | 18 | `bs_abi_version()`。容量・ストライドは `bs_abi_info` で取得する（32 語。64 語拡張ブロックは batch/instancer/sprite/point/line/RT/post/anim の容量とオフセットを追加）。 |
 | フレームパケット | 6 | ヘッダ語 0 |
-| シーン形式 | 12 | JSON の `version`。読み込みは 1〜12 を受け付ける。 |
+| シーン形式 | 13 | JSON の `version`。読み込みは 1〜13 を受け付ける。 |
 | マテリアル形式 | 4 | JSON の `version`。読み込みは 1・2・3・4 を受け付ける。 |
 
 ## 5. 固定容量と World
@@ -340,7 +340,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF メッシュ / ノード / プリミティブ / テクスチャ表上限。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 31.9MiB（33466056 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プール・morph-8 hi-weight / hi-tangent アリーナ・CPU cull mode/stats・additive クリップフラグ列・N-clip blend stack 列（pl_blend_n/clip/w）を追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 31.9MiB（33478552 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プール・morph-8 hi-weight / hi-tangent アリーナ・CPU cull mode/stats・additive クリップフラグ列・N-clip blend stack 列（pl_blend_n/clip/w）、ABI 18 でステートマシン / ブレンドツリー / クリップマスク列（sm_ / tree_ / cl_mask_ / pl_sm_）を追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。

@@ -3,7 +3,7 @@
 > Canonical documentation: https://ozekimasaki.github.io/bloodstone/en/ (this file is the migration source and archive).
 
 Corresponding product requirements: `docs/PRD.md`
-Target version: Bloodstone 0.1.0, ABI version 17, frame packet version 6, scene format version 12, material format version 4
+Target version: Bloodstone 0.1.0, ABI version 18, frame packet version 6, scene format version 13, material format version 4
 Baseline toolchain: Blood 0.0.22 (`math` v0.0.22), Node.js 26.13, Apple clang 21, macOS 27.2 (Apple Silicon)
 Portable OpenGL 3.3 host verification environment: Ubuntu 24.04 (clang 18, Mesa llvmpipe on Xvfb). Windows (Win32/WGL) provides source and build scripts only; execution verification has not been performed.
 
@@ -282,9 +282,9 @@ This policy lets wasm and staticlib use the same state representation and remove
 
 | Item | Value | How to obtain |
 | --- | --- | --- |
-| ABI | 17 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
+| ABI | 18 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
 | Frame packet | 6 | Header word 0 |
-| Scene format | 12 | JSON `version`. Loading accepts 1-12. |
+| Scene format | 13 | JSON `version`. Loading accepts 1-13. |
 | Material format | 4 | JSON `version`. Loading accepts 1, 2, 3, and 4. |
 
 ## 5. Fixed Capacities and World
@@ -342,7 +342,7 @@ This policy lets wasm and staticlib use the same state representation and remove
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF mesh / node / primitive / texture table limits. |
 
 - Capacities are written as numeric literals for the fixed array lengths inside `World`. The capacity constants and array lengths in `engine/world.blood` must match. The frame packet offset constants (`FRAME_*`) are defined in the same file.
-- The approximate size of `World` is about 31.9 MiB (33,466,056 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17). The exact value is returned by `bs_world_size()`.
+- The approximate size of `World` is about 31.9 MiB (33,478,552 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17, the state machine / blend tree / per-clip joint mask columns (sm_ / tree_ / cl_mask_ / pl_sm_) at ABI 18). The exact value is returned by `bs_world_size()`.
 - The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
 - On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
 - The internal field layout of `World` follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read `World` values through the generated header.

@@ -8,7 +8,7 @@ sidebar:
 
 エディタは `web/editor.js` が実装する Web 専用のシーン編集 UI です。ショーケース表示から `Editor` ボタンで切り替えます。画面に表示する文言（ボタン、ラベル、通知、エラー、`aria-label`、`title`）はすべて英語で、HTML は `<html lang="en">` とします。
 
-{/* SPEC §14.5 の「保存形式 version 6 / 読み込み version 1〜6」は M5 時点の記述。現行は SCENE 12（保存 version 12、読み込み 1〜12、engine/scene.blood）。ギズモ / undo / redo / オイラー 6 次数 / サンプラー UI は §14 本体ではなく §19 Wave 13・§20 に記述がある（M6-UX、コア変更なし）。名前付きシーン枠は §19 Wave 30（M12c）。 */}
+{/* SPEC §14.5 の「保存形式 version 6 / 読み込み version 1〜6」は M5 時点の記述。現行は SCENE 13（保存 version 13、読み込み 1〜13、engine/scene.blood）。ギズモ / undo / redo / オイラー 6 次数 / サンプラー UI は §14 本体ではなく §19 Wave 13・§20 に記述がある（M6-UX、コア変更なし）。名前付きシーン枠は §19 Wave 30（M12c）。 */}
 
 ## 画面構成
 
@@ -69,8 +69,8 @@ sidebar:
 
 - 起動時にまず `bs_demo_build` を呼び、その後 `materials/index.json` に列挙された `.bmat` を `bs_material_import` で登録する。名前が一致するものは上書きされ、組み込み値と同じ値になる。`index.json` の形式は `{"materials": ["名前", ...]}` とし、各名前は `materials/<名前>.bmat` に対応する。
 - 新規シーンは `bs_scene_default` を呼び、選択を解除し、パネルを更新する。
-- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 12 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ（サンプラー含む）、環境・フォグ・背景、クリップ / プレイヤー / スキン / モーフ、LightProbe を含む。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
-- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1〜12 の `.bscene` は同じパーサーで読み込む。
+- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 13 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ（サンプラー含む）、環境・フォグ・背景、クリップ / プレイヤー / スキン / モーフ、LightProbe を含む。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
+- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1〜13 の `.bscene` は同じパーサーで読み込む。
 - マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
 - ファイル読み込みは 8MiB を超えるファイル（`size > 8 * 1024 * 1024`）を UI 側で拒否する（コア `MAX_SCENE_BYTES` と同じ）。glTF 埋め込み画像の復号バッファは 4MiB 上限。8MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
 - すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタンを付ける。通知は `role="status"`、エラーは `role="alert"`。

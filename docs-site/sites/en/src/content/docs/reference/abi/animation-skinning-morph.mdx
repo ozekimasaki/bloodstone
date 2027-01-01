@@ -1,12 +1,12 @@
 ---
 title: Animation, Skinning, Morph
-description: Clip kinds (TRS / morph-8 / rotation / non-uniform scale), key layouts of 5, 9, 13 and 25 words, the mixer with additive blend and blend stack, skin palettes, and morph targets with entity weights.
+description: Clip kinds (TRS / morph-8 / rotation / non-uniform scale), key layouts of 5, 9, 13 and 25 words, the mixer with additive blend and blend stack, the ABI 18 state machine / blend tree / per-clip masks, skin palettes, and morph targets with entity weights.
 source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
 sidebar:
   order: 10
 ---
 
-Animation clips and the mixer (M4), skinning (M4), and morph targets (M4). Clip kinds 1 (morph 8 weights) and 3 (non-uniform scale) are current as of ABI 17.
+Animation clips and the mixer (M4), skinning (M4), and morph targets (M4). Clip kinds 1 (morph 8 weights) and 3 (non-uniform scale) are current as of ABI 17; state machines, blend trees and per-clip masks are current as of ABI 18 (A35).
 
 ## Animation clips and mixer (M4)
 
@@ -59,6 +59,85 @@ bs_anim_revision(w: World) -> u32
 ```
 
 Capacities: 64 clips (`MAX_CLIPS`), 16384 keys in total (`MAX_KEYS`), 64 players (`MAX_PLAYERS`).
+
+## State machine, blend tree, masks (A35)
+
+Animation state machines, 1D blend trees and per-clip joint masks arrived at ABI 18 (A35). A machine is attached to an existing player (`bs_anim_sm_play`), which initializes that player's legacy crossfade / blend-stack state and drives it exclusively. Implementation in `engine/anim_sm.blood`.
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_sm_create(mut w) -> i32` | machine number | Takes a free slot, zeroed. Full pool is `BS_ERR_CAPACITY`. |
+| `bs_anim_sm_free(mut w, sm) -> i32` | 0 | Frees the machine and detaches referencing players (the players survive). Invalid slot is `BS_ERR_RANGE`. |
+| `bs_anim_sm_state_add(mut w, sm, kind, ref_id, loop_on) -> i32` | state number | kind 0 = clip (ref = clip id), 1 = tree (ref = tree id). Bad ref is `BS_ERR_RANGE`; the 9th state is `BS_ERR_CAPACITY`. |
+| `bs_anim_sm_transition_add(mut w, sm, from, to, ckind, cparam, cth, bdur) -> i32` | transition number | ckind 0 = TIME (elapsed ≥ cth), 1 = PARAM ≥ cth, 2 = PARAM less than cth (cparam 0..7). NaN cth or bdur, negative bdur, out-of-range from/to are `BS_ERR_RANGE`; the 17th transition is `BS_ERR_CAPACITY`. |
+| `bs_anim_sm_param_set / bs_anim_sm_param_get` | 0 / f32 | 8 machine parameters. NaN or out-of-range on set is `BS_ERR_RANGE`; a bad get returns -1.0. |
+| `bs_anim_sm_play(mut w, player, sm, entry_state) -> i32` | 0 | Attaches to an existing player starting at entry_state; clears legacy fade / blend stack. |
+| `bs_anim_sm_stop(mut w, player) -> i32` | 0 | Detaches from the machine (the player stays). |
+| `bs_anim_sm_state / bs_anim_sm_time` | state id / elapsed | -1 / -1.0 when not attached. |
+| `bs_anim_sm_info(w, sm, out) -> i32` | 0 | out 2 words (state_n, trans_n). |
+| `bs_anim_sm_state_info(w, sm, st, out) -> i32` | 0 | out 3 words (kind, ref, loop). |
+| `bs_anim_sm_trans_info(w, sm, tk, out) -> i32` | 0 | out 6 words (from, to, ckind, cparam, cval, bdur). |
+| `bs_anim_sm_player_info(w, player, out) -> i32` | 0 | out 9 words (sm (-1 when detached), state, time, next, blend_t, blend_dur, src_kind, src_ref, src_time). |
+
+Blend tree (`bs_anim_tree_*`):
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_tree_create(mut w) -> i32` | tree number | Full pool is `BS_ERR_CAPACITY`. |
+| `bs_anim_tree_free(mut w, tree) -> i32` | 0 | Stop clip references are revalidated at evaluation time. |
+| `bs_anim_tree_stop_add(mut w, tree, clip, pos) -> i32` | post-insert index | Stops are kept sorted by ascending pos. Duplicate pos within 1e-6 or a missing clip is `BS_ERR_RANGE`; the 5th stop is `BS_ERR_CAPACITY`. |
+| `bs_anim_tree_set / bs_anim_tree_get` | 0 / f32 | Drive value (not range-checked, intended 0..1). NaN set is `BS_ERR_RANGE`; a bad get returns -1.0. |
+| `bs_anim_tree_info(w, tree, out) -> i32` | 0 | out 2 words (stop_n, val). |
+| `bs_anim_tree_stop_info(w, tree, k, out) -> i32` | 0 | out 2 words (clip, pos). |
+
+Per-clip joint masks (`bs_anim_clip_*_mask`):
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_clip_set_mask(mut w, clip, joints, n) -> i32` | 0 | Whitelist of joint indices the clip may write. n = 0 clears it. Joint indices are checked against 0..256; more than 64 entries or an out-of-range index is `BS_ERR_RANGE`; a shorter-than-n array is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_anim_clip_mask_n(w, clip) -> i32` | count | 0 when unset. Invalid clip is `BS_ERR_RANGE`. |
+| `bs_anim_clip_mask_read(w, clip, out) -> i32` | items read | `BS_ERR_BUFFER_TOO_SMALL` when out is shorter than n. |
+
+Evaluation and design behavior (`bs_anim_update` routes SM-attached players through the machine):
+
+- Transitions are scanned in registration (index) order only while not blending; the first hit fires. When several transitions out of a state are true at once, the one registered earlier wins.
+- Firing snapshots the source clip / tree and time into src, and the fire frame has u = 0, so the source pose is still fully in effect that frame; blend_t advances only after the pose is produced. During a blend the frozen src (held at src_time) is weighted 1 - u and the destination u. A bdur of 0 or less switches instantly.
+- The tree interpolates only the two stops bracketing the drive value; outside the first or last stop the edge pair is used at 100 % / 0 % (edge clamp).
+- Contributions are grouped per target entity and clip kind, combined as sum(w*s) / sum(w), and rotations are renormalized after the blend (nlerp). A group whose weight total is near zero is not written.
+- State machines and the legacy crossfade / blend stack are mutually exclusive: `bs_anim_sm_play` clears the legacy state and `bs_anim_update` never runs the legacy path for an attached player.
+- A mask allows writing when any listed joint belongs to the clip's target entity; n = 0 (unset) always allows. On the legacy path a masked-out clip is skipped and the remaining contributions are renormalized by their own weight sum; on the machine path a masked-out contribution simply drops out of the blend.
+- Kinematic bodies recover body_vel / body_omega from the pose delta against the pre-write transform (zero velocity when dt is tiny).
+
+Full signatures (`engine/api.blood`; the SPEC tables abbreviate):
+
+```text
+bs_anim_sm_create(mut w: World) -> i32
+bs_anim_sm_free(mut w: World, sm: i32) -> i32
+bs_anim_sm_state_add(mut w: World, sm: i32, kind: i32, ref_id: i32, loop_on: i32) -> i32
+bs_anim_sm_transition_add(mut w: World, sm: i32, from: i32, to: i32, ckind: i32, cparam: i32, cth: f32, bdur: f32) -> i32
+bs_anim_sm_param_set(mut w: World, sm: i32, idx: i32, v: f32) -> i32
+bs_anim_sm_param_get(w: World, sm: i32, idx: i32) -> f32
+bs_anim_sm_play(mut w: World, player: i32, sm: i32, entry_state: i32) -> i32
+bs_anim_sm_stop(mut w: World, player: i32) -> i32
+bs_anim_sm_state(w: World, player: i32) -> i32
+bs_anim_sm_time(w: World, player: i32) -> f32
+bs_anim_sm_info(w: World, sm: i32, mut out: [f32]) -> i32
+bs_anim_sm_state_info(w: World, sm: i32, st: i32, mut out: [f32]) -> i32
+bs_anim_sm_trans_info(w: World, sm: i32, tk: i32, mut out: [f32]) -> i32
+bs_anim_sm_player_info(w: World, player: i32, mut out: [f32]) -> i32
+bs_anim_tree_create(mut w: World) -> i32
+bs_anim_tree_free(mut w: World, tree: i32) -> i32
+bs_anim_tree_stop_add(mut w: World, tree: i32, clip: i32, pos: f32) -> i32
+bs_anim_tree_set(mut w: World, tree: i32, v: f32) -> i32
+bs_anim_tree_get(w: World, tree: i32) -> f32
+bs_anim_tree_info(w: World, tree: i32, mut out: [f32]) -> i32
+bs_anim_tree_stop_info(w: World, tree: i32, k: i32, mut out: [f32]) -> i32
+bs_anim_clip_set_mask(mut w: World, clip: i32, joints: [i32], n: u32) -> i32
+bs_anim_clip_mask_n(w: World, clip: i32) -> i32
+bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
+```
+
+Capacities: 8 machines (`SM_MAX`), 8 states (`SM_STATES`), 16 transitions (`SM_TRANSITIONS`), 8 parameters (`SM_PARAMS`), 8 trees (`TREE_MAX`), 4 stops (`TREE_STOPS`), 64 mask joints (`MASK_MAX`).
 
 ## Skinning (M4)
 

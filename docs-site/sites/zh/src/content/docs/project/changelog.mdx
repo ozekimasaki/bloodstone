@@ -8,7 +8,26 @@ sidebar:
 
 把 SPEC §19 的实现波次（Wave 0-31、共 32 波）按**新到旧**顺序按里程碑汇总。记录各波的标题、版本差异、完成条件摘要。
 
-{/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12）。这些未收录在 SPEC §19 的波次记述中。 */}
+{/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12、W36 的 WebGPU 第四宿主与文档反映、A35 的状态机 / 混合树 / 逐剪辑遮罩（SCENE 13）。这些未收录在 SPEC §19 的波次记述中。 */}
+
+## M12 之后 — WebGPU 宿主与动画状态机（2027-01-02）
+
+### A35: 动画状态机 / 一维混合树 / 逐剪辑遮罩（ABI 17 → 18、SCENE 12 → 13、导出 212 → 236，2027-01-02）
+
+- 新增 `engine/anim_sm.blood`（约 717 行）：状态机 8 台（状态 8 / 迁移 16 / 参数 8）、一维混合树 8 棵（stop 4）、逐剪辑关节遮罩 64。World 增加 sm_ / tree_ / cl_mask_ / pl_sm_ 列，`bs_world_size` 由 33466056 变为 33478552 字节。24 个新导出同步发布到 WebAssembly 宿主（`web/wasm.js`）。
+- 迁移仅在非混合期按登记顺序首个命中触发。触发瞬间把来源剪辑 / 树与时刻冻结进 src 快照，触发帧 u = 0 仍完全输出原姿态，生成姿态后才推进 blend_t（bdur 为 0 或负则瞬时切换）。同一状态多条迁移同时成立时先登记者胜出。
+- 混合树 stop 按 pos 升序插入（差小于 1e-6 视为重复，返回 `BS_ERR_RANGE`）；值超出范围时端点相邻两 stop 以 100 % / 0 % 取用。贡献按实体 × 种类分组做 sum(w・s) / sum(w) 加权合成，旋转 nlerp 归一化；权重和接近 0 的分组不写入。
+- 状态机与旧式交叉淡化 / 混合栈互斥（`bs_anim_sm_play` 清除旧式状态，`bs_anim_update` 对挂接播放器分流）。被遮罩排除的剪辑在旧式路径用剩余权重重归一化，在状态机路径直接退出合成。运动学刚体用写入前后姿态差恢复 body_vel / body_omega。
+- SCENE 13 往返 `trees` / `smachines` / `smplay` 与 `clips[].mask`，读取支持 1-13。`tests/m14_sm.test.mjs` 覆盖迁移优先级、冻结姿态、插入顺序、遮罩重归一化、状态机与旧式互斥、nlerp 以及 `BS_ERR_CAPACITY` / `BS_ERR_RANGE` 边界。
+
+### Wave 37: WebGPU ↔ WebGL2 全场景一致性门（无引擎改动，2027-01-02）
+
+- 新增对全部 24 个场景持续比较 WebGPU 与 WebGL2 宿主的一致性门。两端经同一 CDP 截图路径捕获以消除色彩管理差异，阈值 MAE ≤ 4 / p99 ≤ 64 / 大差异像素低于 2 %。仅 `m3fx` 因 ANGLE 的 gl_PointSize 实现相关取整而有书面放宽容差（p99 ≤ 160 / 大差异 3 %，MAE 不变）。三种语言的验证指南已同步。
+
+### Wave 36: WebGPU 第四宿主完整实现与文档反映（引擎 ABI 不变，2027-01-02）
+
+- `web/` 的 WebGPU 宿主落地：阴影 4 槽、全部 post 6 操作、skin + morph、batch 矩阵、sprite / point / line、transmission。相对 WebGL2 的一致性 MAE ≤ 2.64/255（lit / albedo / normal / shadow / m4 / agx / neutral / trans / demo 为 0.000），console 错误 0，showcase / editor / plain 三模式冒烟确认与 WebGL2 相同的按需行为。
+- README ×3 / SPEC ×2 / docs-site ×3 把 WebGPU 记为第四宿主（`?backend=webgpu` 选择）。
 
 ## M12 — 物理扩展与平台验证
 

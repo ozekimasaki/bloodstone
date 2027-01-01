@@ -6,9 +6,9 @@ sidebar:
   order: 3
 ---
 
-This page is a faithful reproduction of `docs/PRD.md` (the canonical English document). The version numbers in the text (ABI 8 / frame version 2 / scene version 6 / material version 2, 2 shadow slots, frame maximum 131072 words) are the **baseline at the time of writing**. Current values (ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4, 4 shadow slots, FRAME_MAX_WORDS 409600) are in the [Changelog](/project/changelog/) and the [C ABI Overview](/reference/abi/). Several "out of scope" items (the gizmo, undo/redo, Wayland among them) were implemented later; see the [Roadmap](/project/roadmap/).
+This page is a faithful reproduction of `docs/PRD.md` (the canonical English document). The version numbers in the text (ABI 8 / frame version 2 / scene version 6 / material version 2, 2 shadow slots, frame maximum 131072 words) are the **baseline at the time of writing**. Current values (ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4, 4 shadow slots, FRAME_MAX_WORDS 409600) are in the [Changelog](/project/changelog/) and the [C ABI Overview](/reference/abi/). Several "out of scope" items (the gizmo, undo/redo, Wayland among them) were implemented later; see the [Roadmap](/project/roadmap/).
 
-{/* PRD §1's "the ABI version is 8" is the M6-time plan value; the current ABI_VERSION is 17. §6.3's "up to 2 shadow slots" was extended to 4 at M9 (CSM / VSM / point cube). §6.7's scene version 6 and §8.1's 131072 words are old values (currently SCENE 12 / 409600 words). Of §10's out-of-scope items, the gizmo / undo-redo (Wave 13), Wayland / EGL surfaceless (Wave 31), and multi-scene management (Wave 30 scene slots) are implemented. */}
+{/* PRD §1's "the ABI version is 8" is the M6-time plan value; the current ABI_VERSION is 18. §6.3's "up to 2 shadow slots" was extended to 4 at M9 (CSM / VSM / point cube). §6.7's scene version 6 and §8.1's 131072 words are old values (currently SCENE 13 / 409600 words). Of §10's out-of-scope items, the gizmo / undo-redo (Wave 13), Wayland / EGL surfaceless (Wave 31), and multi-scene management (Wave 30 scene slots) are implemented. */}
 
 ## 1. Overview
 
@@ -154,7 +154,7 @@ For Linux / Windows, an OpenGL 3.3 native viewer with the same controls and HUD 
 | Must | The save format is version 6 and versions 1-6 can be loaded. Saving writes to a host-provided buffer, and insufficient capacity is returned as an error code (limit 8MiB). |
 | Must | Loading replaces the existing scene and preserves the original scene on failure. Out-of-range references, cycles, bodies with a parent, and capacity overflow are rejected at load time. |
 
-{/* §6.7's version 6 / 1-6 are M5-time values. Current save is 12 / load is 1-12 (SCENE_FORMAT_VERSION = 12), adding textures, animation, instancing, HDR RT, physical materials, the light probe, batch instances, and morph targets along the way. */}
+{/* §6.7's version 6 / 1-6 are M5-time values. Current save is 13 / load is 1-13 (SCENE_FORMAT_VERSION = 13), adding textures, animation, instancing, HDR RT, physical materials, the light probe, batch instances, and morph targets along the way. */}
 
 ### 6.8 Editor
 

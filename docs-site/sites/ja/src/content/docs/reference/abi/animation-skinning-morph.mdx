@@ -1,12 +1,12 @@
 ---
 title: アニメーション・スキニング・モーフ
-description: クリップ種別（TRS / モーフ 8 / 回転 / 非一様スケール）とキーレイアウト（5/9/13/25 語）、ミキサーと加算ブレンド、スキンパレット、モーフターゲットとエンティティ重み。
+description: クリップ種別（TRS / モーフ 8 / 回転 / 非一様スケール）とキーレイアウト（5/9/13/25 語）、ミキサーと加算ブレンド、ABI 18 のステートマシン / ブレンドツリー / クリップマスク、スキンパレット、モーフターゲットとエンティティ重み。
 source: SPEC.ja.md#6.4.16 / SPEC.ja.md#6.4.17 / SPEC.ja.md#6.4.18
 sidebar:
   order: 10
 ---
 
-アニメーションクリップとミキサー（M4）、スキニング（M4）、モーフターゲット（M4）をまとめます。クリップ種別 1（モーフ 8 ウェイト）と 3（非一様スケール）は ABI 17 の現行仕様です。
+アニメーションクリップとミキサー（M4）、スキニング（M4）、モーフターゲット（M4）をまとめます。クリップ種別 1（モーフ 8 ウェイト）と 3（非一様スケール）は ABI 17 の現行仕様、ステートマシン / ブレンドツリー / クリップマスク（A35）は ABI 18 の現行仕様です。
 
 ## アニメーションクリップとミキサー（M4）
 
@@ -59,6 +59,85 @@ bs_anim_revision(w: World) -> u32
 ```
 
 容量: クリップ 64（`MAX_CLIPS`）、キー合計 16384（`MAX_KEYS`）、プレイヤー 64（`MAX_PLAYERS`）。
+
+## ステートマシン / ブレンドツリー / クリップマスク（A35）
+
+ABI 18（A35）で追加されたアニメーションステートマシン、1 次元ブレンドツリー、クリップ単位の関節マスク。マシンは既存プレイヤーに接続する（`bs_anim_sm_play`）と、そのプレイヤーの従来クロスフェード / ブレンドスタックは初期化され、ステートマシンが専用に駆動する。実装は `engine/anim_sm.blood`。
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_sm_create(mut w) -> i32` | マシン番号 | 空きスロットを取り初期化。満杯は `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_free(mut w, sm) -> i32` | 0 | マシンを解き、参照するプレイヤーを切り離す（プレイヤー自体は消さない）。不正スロットは `BS_ERR_RANGE`。 |
+| `bs_anim_sm_state_add(mut w, sm, kind, ref_id, loop_on) -> i32` | 状態番号 | kind 0 = クリップ（ref = クリップ id）、1 = ツリー（ref = ツリー id）。ref 不正は `BS_ERR_RANGE`、9 件目は `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_transition_add(mut w, sm, from, to, ckind, cparam, cth, bdur) -> i32` | 遷移番号 | ckind 0 = TIME（経過 ≥ cth）、1 = PARAM ≥ cth、2 = PARAM が cth 未満（cparam は 0..7）。cth / bdur が NaN、bdur が負、from / to が範囲外は `BS_ERR_RANGE`、17 件目は `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_param_set / bs_anim_sm_param_get` | 0 / f32 | マシン引数 8。set の NaN・idx 範囲外は `BS_ERR_RANGE`、get の不正は -1.0。 |
+| `bs_anim_sm_play(mut w, player, sm, entry_state) -> i32` | 0 | 既存プレイヤーへ接続し entry_state から開始。従来フェード / ブレンドスタックをクリア。 |
+| `bs_anim_sm_stop(mut w, player) -> i32` | 0 | マシンから切り離す（プレイヤーは残る）。 |
+| `bs_anim_sm_state / bs_anim_sm_time` | 状態 id / 経過 | 未接続は -1 / -1.0。 |
+| `bs_anim_sm_info(w, sm, out) -> i32` | 0 | out 2 語（state_n, trans_n）。 |
+| `bs_anim_sm_state_info(w, sm, st, out) -> i32` | 0 | out 3 語（kind, ref, loop）。 |
+| `bs_anim_sm_trans_info(w, sm, tk, out) -> i32` | 0 | out 6 語（from, to, ckind, cparam, cval, bdur）。 |
+| `bs_anim_sm_player_info(w, player, out) -> i32` | 0 | out 9 語（sm（未接続 -1）, state, time, next, blend_t, blend_dur, src_kind, src_ref, src_time）。 |
+
+ブレンドツリー（`bs_anim_tree_*`）:
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_tree_create(mut w) -> i32` | ツリー番号 | 満杯は `BS_ERR_CAPACITY`。 |
+| `bs_anim_tree_free(mut w, tree) -> i32` | 0 | stop のクリップ参照は評価時に有効性を再検証する。 |
+| `bs_anim_tree_stop_add(mut w, tree, clip, pos) -> i32` | 挿入後 index | pos 昇順で挿入。1e-6 未満の重複 pos・存在しない clip は `BS_ERR_RANGE`、5 件目は `BS_ERR_CAPACITY`。 |
+| `bs_anim_tree_set / bs_anim_tree_get` | 0 / f32 | 駆動値（値域は検証しないが 0..1 想定）。set の NaN・不正スロットは `BS_ERR_RANGE` / get は -1.0。 |
+| `bs_anim_tree_info(w, tree, out) -> i32` | 0 | out 2 語（stop_n, val）。 |
+| `bs_anim_tree_stop_info(w, tree, k, out) -> i32` | 0 | out 2 語（clip, pos）。 |
+
+クリップ単位の関節マスク（`bs_anim_clip_*_mask` 系）:
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_set_mask(mut w, clip, joints, n) -> i32` | 0 | クリップが書き込める関節 index のホワイトリスト。n=0 で解除。joint は 0..256、64 超過や範囲外は `BS_ERR_RANGE`、配列が n 語未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_clip_mask_n(w, clip) -> i32` | 件数 | 未設定は 0。不正クリップは `BS_ERR_RANGE`。 |
+| `bs_anim_clip_mask_read(w, clip, out) -> i32` | 読み出し件数 | out が n 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+評価と設計動作（`bs_anim_update` が SM 接続プレイヤーでステートマシン経路へ分岐）:
+
+- 遷移は非ブレンド時に登録順（index 昇順）を先頭から走査し、最初のヒットで発火する。同一状態から複数の遷移が同時に成立しても、先に登録した方が勝つ。
+- 発火時に元のクリップ / ツリーと時刻を src スナップショットへ凍結し、発火フレームは u = 0 で完全に元ポーズ。ポーズ生成後に blend_t を進めるので、切り替え中は src（凍結時刻）を 1 - u、dst を u で重ねる。bdur が 0 以下の遷移は即時切替。
+- ツリーは駆動値に対して前後 2 stop だけ補間する。値が最小 / 最大 stop の外では端の 2 stop を 100 % / 0 % で使う（エッジクランプ）。
+- 寄与はターゲット実体 × クリップ種別でグループ化し sum(w・s) / sum(w) で加重合成。回転は合成後に正規化する（nlerp）。重み合計がほぼ 0 のグループは書き込まない。
+- ステートマシンと従来クロスフェード / ブレンドスタックは排他。`bs_anim_sm_play` がレガシー側の状態を消し、`bs_anim_update` は接続プレイヤーをレガシー経路へ通さない。
+- マスクの意味は「リスト内の関節のいずれがクリップのターゲット実体に属していれば書き込みを許可」。n=0（未設定）は常に許可。従来経路ではマスクで除外されたクリップをスキップし、残り寄与の重みだけで再正規化する。ステートマシン経路では除外された寄与が合成から消える。
+- 運動学剛体は書き込み前のポーズとの差分から body_vel / body_omega を復元する（dt が極小なら速度 0）。
+
+完全シグネチャ（`engine/api.blood`。SPEC の表は省略形）:
+
+```text
+bs_anim_sm_create(mut w: World) -> i32
+bs_anim_sm_free(mut w: World, sm: i32) -> i32
+bs_anim_sm_state_add(mut w: World, sm: i32, kind: i32, ref_id: i32, loop_on: i32) -> i32
+bs_anim_sm_transition_add(mut w: World, sm: i32, from: i32, to: i32, ckind: i32, cparam: i32, cth: f32, bdur: f32) -> i32
+bs_anim_sm_param_set(mut w: World, sm: i32, idx: i32, v: f32) -> i32
+bs_anim_sm_param_get(w: World, sm: i32, idx: i32) -> f32
+bs_anim_sm_play(mut w: World, player: i32, sm: i32, entry_state: i32) -> i32
+bs_anim_sm_stop(mut w: World, player: i32) -> i32
+bs_anim_sm_state(w: World, player: i32) -> i32
+bs_anim_sm_time(w: World, player: i32) -> f32
+bs_anim_sm_info(w: World, sm: i32, mut out: [f32]) -> i32
+bs_anim_sm_state_info(w: World, sm: i32, st: i32, mut out: [f32]) -> i32
+bs_anim_sm_trans_info(w: World, sm: i32, tk: i32, mut out: [f32]) -> i32
+bs_anim_sm_player_info(w: World, player: i32, mut out: [f32]) -> i32
+bs_anim_tree_create(mut w: World) -> i32
+bs_anim_tree_free(mut w: World, tree: i32) -> i32
+bs_anim_tree_stop_add(mut w: World, tree: i32, clip: i32, pos: f32) -> i32
+bs_anim_tree_set(mut w: World, tree: i32, v: f32) -> i32
+bs_anim_tree_get(w: World, tree: i32) -> f32
+bs_anim_tree_info(w: World, tree: i32, mut out: [f32]) -> i32
+bs_anim_tree_stop_info(w: World, tree: i32, k: i32, mut out: [f32]) -> i32
+bs_anim_clip_set_mask(mut w: World, clip: i32, joints: [i32], n: u32) -> i32
+bs_anim_clip_mask_n(w: World, clip: i32) -> i32
+bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
+```
+
+容量: マシン 8（`SM_MAX`）、状態 8（`SM_STATES`）、遷移 16（`SM_TRANSITIONS`）、引数 8（`SM_PARAMS`）、ツリー 8（`TREE_MAX`）、stop 4（`TREE_STOPS`）、マスク 64 関節（`MASK_MAX`）。
 
 ## スキニング（M4）
 

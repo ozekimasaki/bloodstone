@@ -1,6 +1,6 @@
 ---
 title: .bscene シーン形式
-description: シーン全体の自己完結 JSON。保存 version 12、読み込み 1〜12。カメラプール、ライト、メッシュ（base64 64 バイト頂点 + u32 インデックス）、エンティティ階層、ボディ、テクスチャ、環境、アニメーション。
+description: シーン全体の自己完結 JSON。保存 version 13、読み込み 1〜13。カメラプール、ライト、メッシュ（base64 64 バイト頂点 + u32 インデックス）、エンティティ階層、ボディ、テクスチャ、環境、アニメーション。
 source: SPEC.ja.md#13.2
 sidebar:
   order: 4
@@ -197,9 +197,9 @@ sidebar:
 
 ## バージョン
 
-`format` は `"bloodstone.scene"`。`version` は 1〜12 を受け付け、保存は常に 12。format の不一致は `BS_ERR_FORMAT`、1〜12 以外のバージョンは `BS_ERR_VERSION`。
+`format` は `"bloodstone.scene"`。`version` は 1〜13 を受け付け、保存は常に 13。format の不一致は `BS_ERR_FORMAT`、1〜13 以外のバージョンは `BS_ERR_VERSION`。
 
-{/* SPEC §13.2 の「version は 1〜6（および未記載）を受け付け、保存は常に 6」「1〜5 以外のバージョンは BS_ERR_VERSION」は M5 時点の記述。現行 engine/scene.blood は 1〜12 を受理し、保存は version 12（SCENE_FORMAT_VERSION = 12）。また現行の scene_read_version は version キーの未記載を BS_ERR_FORMAT とする（SPEC の「および未記載」は現行挙動と異なる）。 */}
+{/* SPEC §13.2 の「version は 1〜6（および未記載）を受け付け、保存は常に 6」「1〜5 以外のバージョンは BS_ERR_VERSION」は M5 時点の記述。現行 engine/scene.blood は 1〜13 を受理し、保存は version 13（SCENE_FORMAT_VERSION = 13）。また現行の scene_read_version は version キーの未記載を BS_ERR_FORMAT とする（SPEC の「および未記載」は現行挙動と異なる）。 */}
 
 | version | 追加内容 | マイルストーン |
 | --- | --- | --- |
@@ -215,6 +215,7 @@ sidebar:
 | 10 | 物理マテリアル基盤（64 語仕様）との整合 | M10a（Wave 22） |
 | 11 | 最上位 `lightprobe`（`{"active":0\|1,"sh":[27]}` を常に書く。v ≤ 10 はキーがなくプロブオフで読込み） | M11（Wave 27） |
 | 12 | morph-8 hi-weight / hi-tangent アリーナの往復（モーフクリップの高精度デルタ） | ABI 17 |
+| 13 | `trees` / `smachines` / `smplay` の往復と `clips[].mask`（ステートマシン / ブレンドツリー / マスクの実行時状態） | ABI 18（A35） |
 
 v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。
 
@@ -262,6 +263,30 @@ v1 と v2 の違いはカメラの書き方だけで、どちらのフィール�
 - `group` が真、または `mesh` と `material` の両方がない場合は Group エンティティ（メッシュなし、`castShadow` は強制的に偽）。`mesh` と `material` の片方だけがある場合は `BS_ERR_FORMAT`。
 - `parent` は保存順のインデックス（-1 はルート）。全エンティティを作成した後に親を設定するため前方参照も読み込める。自分自身・循環・64 段を超える連鎖は `BS_ERR_STATE`、範囲外は `BS_ERR_RANGE`。親を持つエンティティが `body` を持つと `BS_ERR_STATE`。
 - `body` は 16 語のボディ指定と同じフィールドを持つ（`kind`、`shape`、`radius`、`halfExtents`、`mass`、`restitution`、`friction`、`linearDamping`、`angularDamping`、`angularVelocity`）。
+
+## アニメーションの状態マシンとマスク（v13）
+
+`clips` / `players` に加えて、A35（ABI 18）でトップレベル配列が 3 つとクリップのキーが 1 つ増えた。保存時は該当リソースがゼロでも配列を常に書く（空配列）。読み込み時はキーの欠落をリソースなしとして扱う。
+
+- `clips[].mask`: このクリップが書き込める関節 index のリスト（1〜64 件、各要素は 0..255 の範囲検証）。未設定（0 件）はキーごと省略される。
+- `trees[]`: `{"val": f32, "stops": [{"clip": i, "pos": f32}]}`。stops は pos 昇順で挿入されるため、往復後も index 順 = pos 順が保たれる。
+- `smachines[]`: `{"states": [{"kind": 0|1, "ref": i, "loop": bool}], "transitions": [{"from": i, "to": i, "ckind": 0|1|2, "cparam": 0..7, "cval": f32, "bdur": f32}], "params": [8 f32]}`。states / transitions は配列順に追加するので、読み込み後も index 最小（先登録）優先の順序が復元される。
+- `smplay[]`: `{"player": i, "sm": i, "state": i, "time": f32, "next": i, "blendT": f32, "blendDur": f32, "srcKind": i, "srcRef": i, "srcTime": f32}`。`bs_anim_sm_play` で接続してからブレンド実行時フィールドを書き戻す。`next` / `srcKind` の 255 と `srcRef` の -1 は「無し」のセンチネル値で、保存時もそのままの値になる。
+- パース中の容量超過は add 系呼び出し経由で `BS_ERR_CAPACITY`（-3）、不正な kind / ref / ckind / cparam / player 参照は `BS_ERR_RANGE`（-4）、JSON 構文は `BS_ERR_FORMAT`。
+
+断片例（`clips` の `keys` は base64 の符号列）:
+
+```json
+{
+  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13]}],
+  "trees": [{"val": 0.4, "stops": [{"clip": 3, "pos": 0.0}, {"clip": 4, "pos": 1.0}]}],
+  "smachines": [{"states": [{"kind": 0, "ref": 3, "loop": true}, {"kind": 1, "ref": 0, "loop": false}],
+                 "transitions": [{"from": 0, "to": 1, "ckind": 0, "cparam": 0, "cval": 2.0, "bdur": 0.25}],
+                 "params": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}],
+  "smplay": [{"player": 0, "sm": 0, "state": 0, "time": 0.0, "next": 255, "blendT": 0.0,
+              "blendDur": 0.0, "srcKind": 255, "srcRef": -1, "srcTime": 0.0}]
+}
+```
 
 ## 保存と読み込みの規則
 

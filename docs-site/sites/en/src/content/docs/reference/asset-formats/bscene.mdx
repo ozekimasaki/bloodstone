@@ -1,6 +1,6 @@
 ---
 title: .bscene Scene Format
-description: Self-contained whole-scene JSON. Save version 12, load 1-12. Camera pool, lights, meshes (base64 64-byte vertices + u32 indices), entity hierarchy, bodies, textures, environment, animation.
+description: Self-contained whole-scene JSON. Save version 13, load 1-13. Camera pool, lights, meshes (base64 64-byte vertices + u32 indices), entity hierarchy, bodies, textures, environment, animation.
 source: SPEC.md#13.2
 sidebar:
   order: 4
@@ -197,9 +197,9 @@ Top-level example (the SPEC §13.2 original v3 sample; v1 / v2 files also load):
 
 ## Versions
 
-`format` must be `"bloodstone.scene"`. `version` accepts 1-12; saving always writes 12. A format mismatch gives `BS_ERR_FORMAT`, and a version outside 1-12 gives `BS_ERR_VERSION`.
+`format` must be `"bloodstone.scene"`. `version` accepts 1-13; saving always writes 13. A format mismatch gives `BS_ERR_FORMAT`, and a version outside 1-13 gives `BS_ERR_VERSION`.
 
-{/* SPEC §13.2's "version accepts 1-6 (and absent) and saving always writes 6" and "versions outside 1-5 give BS_ERR_VERSION" are M5-time text. The current engine/scene.blood accepts 1-12 and saves version 12 (SCENE_FORMAT_VERSION = 12). Also, the current scene_read_version treats a missing version key as BS_ERR_FORMAT (SPEC's "and absent" no longer matches behavior). */}
+{/* SPEC §13.2's "version accepts 1-6 (and absent) and saving always writes 6" and "versions outside 1-5 give BS_ERR_VERSION" are M5-time text. The current engine/scene.blood accepts 1-13 and saves version 13 (SCENE_FORMAT_VERSION = 13). Also, the current scene_read_version treats a missing version key as BS_ERR_FORMAT (SPEC's "and absent" no longer matches behavior). */}
 
 | version | Added | Milestone |
 | --- | --- | --- |
@@ -215,6 +215,7 @@ Top-level example (the SPEC §13.2 original v3 sample; v1 / v2 files also load):
 | 10 | alignment with the physical material foundation (64-word spec) | M10a (Wave 22) |
 | 11 | top-level `lightprobe` object (an active flag 0 or 1 plus 27 SH coefficients; always written. v ≤ 10 files have no key and load with the probe off) | M11 (Wave 27) |
 | 12 | morph-8 hi-weight / hi-tangent arena round-trip (high-precision deltas for morph clips) | ABI 17 |
+| 13 | `trees` / `smachines` / `smplay` round-trip and `clips[].mask` (state machine / blend tree / mask runtime) | ABI 18 (A35) |
 
 The only v1 → v2 difference is how cameras are written; both fields are read by the same parser.
 
@@ -262,6 +263,30 @@ The only v1 → v2 difference is how cameras are written; both fields are read b
 - When `group` is true, or neither `mesh` nor `material` is present, the entity is a Group (no mesh, `castShadow` forced false). Exactly one of `mesh` / `material` gives `BS_ERR_FORMAT`.
 - `parent` is an index in save order (-1 is root). Parents are set after all entities are created, so forward references load. Self-parenting, cycles, and chains deeper than 64 give `BS_ERR_STATE`; out of range is `BS_ERR_RANGE`. An entity with a parent that also has a `body` gives `BS_ERR_STATE`.
 - `body` has the same fields as the 16-word body spec (`kind`, `shape`, `radius`, `halfExtents`, `mass`, `restitution`, `friction`, `linearDamping`, `angularDamping`, `angularVelocity`).
+
+## Animation state machines and masks (v13)
+
+Alongside `clips` / `players`, A35 (ABI 18) adds three top-level arrays and one clip key. Saving always writes the arrays, even when no such resource exists (empty arrays); a load simply treats a missing key as "none".
+
+- `clips[].mask`: the joint indices this clip may write (1 to 64 entries, each validated in 0..255). When unset (0 entries) the key is omitted entirely.
+- `trees[]`: `{"val": f32, "stops": [{"clip": i, "pos": f32}]}`. Stops are inserted in ascending pos, so the index order equals the pos order after a round-trip.
+- `smachines[]`: `{"states": [{"kind": 0|1, "ref": i, "loop": bool}], "transitions": [{"from": i, "to": i, "ckind": 0|1|2, "cparam": 0..7, "cval": f32, "bdur": f32}], "params": [8 f32]}`. States and transitions are added in array order, so the lowest-index (first-registered) transition priority is restored on load.
+- `smplay[]`: `{"player": i, "sm": i, "state": i, "time": f32, "next": i, "blendT": f32, "blendDur": f32, "srcKind": i, "srcRef": i, "srcTime": f32}`. The entry attaches the player with `bs_anim_sm_play` and then writes back the blend-runtime fields. The 255 values of `next` / `srcKind` and the -1 of `srcRef` are "none" sentinels that persist verbatim in the file.
+- During parsing, pool exhaustion surfaces as `BS_ERR_CAPACITY` (-3) from the add calls, a bad kind / ref / ckind / cparam / player reference as `BS_ERR_RANGE` (-4), and malformed JSON as `BS_ERR_FORMAT`.
+
+Fragment example (the `keys` of a clip is a base64 string of signed words):
+
+```json
+{
+  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13]}],
+  "trees": [{"val": 0.4, "stops": [{"clip": 3, "pos": 0.0}, {"clip": 4, "pos": 1.0}]}],
+  "smachines": [{"states": [{"kind": 0, "ref": 3, "loop": true}, {"kind": 1, "ref": 0, "loop": false}],
+                 "transitions": [{"from": 0, "to": 1, "ckind": 0, "cparam": 0, "cval": 2.0, "bdur": 0.25}],
+                 "params": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}],
+  "smplay": [{"player": 0, "sm": 0, "state": 0, "time": 0.0, "next": 255, "blendT": 0.0,
+              "blendDur": 0.0, "srcKind": 255, "srcRef": -1, "srcTime": 0.0}]
+}
+```
 
 ## Save and load rules
 

@@ -16,12 +16,12 @@ sidebar:
 - 階層: `bs_entity_set_parent` は自分自身・循環・祖先連鎖 64 段超・アクティブなボディを持つ子への設定を `BS_ERR_STATE`、非アクティブまたは範囲外の親を `BS_ERR_RANGE` で拒否する。`bs_entity_set_body` は親を持つエンティティに `BS_ERR_STATE`、必要な長さ（16 語）未満の入力に `BS_ERR_BUFFER_TOO_SMALL` を返す。
 - ライト: 種類ごとの上限（方向 4、点 8、スポット 8、半球 2、合計 22）を超える追加は `BS_ERR_CAPACITY`、`range <= 0` や範囲外の cone 角は `BS_ERR_RANGE`。`bs_light_set` は対象スロット自身を上限計算から除く。
 - スライスの長さが仕様より短い場合は `BS_ERR_BUFFER_TOO_SMALL`。`bs_raycast` は出力が 2 語（1 ヒット分）未満で `BS_ERR_BUFFER_TOO_SMALL`。
-- `bs_scene_load` と `bs_gltf_import` は失敗時に元のシーンを保つ。`bs_scene_load` は 2 パス検証、`bs_gltf_import` は追加分の巻き戻しで保証する。`bs_scene_load` の入力サイズ上限は `MAX_SCENE_BYTES`（8MiB）で、超過は `BS_ERR_CAPACITY`。`bs_scene_save` は出力バッファが 8MiB 以上なら `BS_ERR_CAPACITY`。`bs_scene_load` は version 1〜12 を受け付け、その他は `BS_ERR_VERSION`、`format` 不一致は `BS_ERR_FORMAT`。
+- `bs_scene_load` と `bs_gltf_import` は失敗時に元のシーンを保つ。`bs_scene_load` は 2 パス検証、`bs_gltf_import` は追加分の巻き戻しで保証する。`bs_scene_load` の入力サイズ上限は `MAX_SCENE_BYTES`（8MiB）で、超過は `BS_ERR_CAPACITY`。`bs_scene_save` は出力バッファが 8MiB 以上なら `BS_ERR_CAPACITY`。`bs_scene_load` は version 1〜13 を受け付け、その他は `BS_ERR_VERSION`、`format` 不一致は `BS_ERR_FORMAT`。
 - 物理計算の結果が非有限になった場合、そのボディの速度を 0 にし、位置と姿勢を直前の有効値へ戻してスリープさせる。NaN を `World` に残さない。
 - フレーム生成時、`width` や `height` が 0 なら `BS_ERR_RANGE`。out が `bs_frame_max_words()`（409600 語）より短ければ `BS_ERR_BUFFER_TOO_SMALL`。フレームパケットは version 6。
 - ホストは Blood 呼び出しのトラップを捕まえ、現在の操作を中止して通知を出す。状態が不明な場合は `bs_demo_build` または `bs_scene_load` で復帰する。
 
-{/* SPEC §16 の「bs_scene_load は version 1・2・省略のいずれも受け付け」は M1 以前の記述。現行 engine/scene.blood は 1〜12 を受理し、version キーの省略は BS_ERR_FORMAT。「131072 語」「version 2」は M1 以前のフレーム値。現行は FRAME_MAX_WORDS = 409600、FRAME_VERSION = 6（engine/world.blood）。 */}
+{/* SPEC §16 の「bs_scene_load は version 1・2・省略のいずれも受け付け」は M1 以前の記述。現行 engine/scene.blood は 1〜13 を受理し、version キーの省略は BS_ERR_FORMAT。「131072 語」「version 2」は M1 以前のフレーム値。現行は FRAME_MAX_WORDS = 409600、FRAME_VERSION = 6（engine/world.blood）。 */}
 
 ## UI メッセージ
 

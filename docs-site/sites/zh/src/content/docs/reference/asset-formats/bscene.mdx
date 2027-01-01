@@ -1,6 +1,6 @@
 ---
 title: .bscene 场景格式
-description: 场景整体的自包含 JSON。保存 version 12、读取 1-12。相机池、灯光、网格（base64 的 64 字节顶点 + u32 索引）、实体层级、刚体、纹理、环境、动画。
+description: 场景整体的自包含 JSON。保存 version 13、读取 1-13。相机池、灯光、网格（base64 的 64 字节顶点 + u32 索引）、实体层级、刚体、纹理、环境、动画。
 source: SPEC.md#13.2
 sidebar:
   order: 4
@@ -197,9 +197,9 @@ sidebar:
 
 ## 版本
 
-`format` 为 `"bloodstone.scene"`。`version` 接受 1-12，保存恒为 12。format 不一致返回 `BS_ERR_FORMAT`，版本不在 1-12 内返回 `BS_ERR_VERSION`。
+`format` 为 `"bloodstone.scene"`。`version` 接受 1-13，保存恒为 13。format 不一致返回 `BS_ERR_FORMAT`，版本不在 1-13 内返回 `BS_ERR_VERSION`。
 
-{/* SPEC §13.2 的「version 接受 1-6（以及未记载），保存恒为 6」「1-5 以外的版本返回 BS_ERR_VERSION」是 M5 时点的记述。现行 engine/scene.blood 受理 1-12，保存为 version 12（SCENE_FORMAT_VERSION = 12）。另外现行 scene_read_version 把 version 键未记载判为 BS_ERR_FORMAT（SPEC 的「以及未记载」与现行行为不同）。 */}
+{/* SPEC §13.2 的「version 接受 1-6（以及未记载），保存恒为 6」「1-5 以外的版本返回 BS_ERR_VERSION」是 M5 时点的记述。现行 engine/scene.blood 受理 1-13，保存为 version 13（SCENE_FORMAT_VERSION = 13）。另外现行 scene_read_version 把 version 键未记载判为 BS_ERR_FORMAT（SPEC 的「以及未记载」与现行行为不同）。 */}
 
 | version | 追加内容 | 里程碑 |
 | --- | --- | --- |
@@ -215,6 +215,7 @@ sidebar:
 | 10 | 与物理材质基础（64 字规格）的一致性 | M10a（Wave 22） |
 | 11 | 顶层 `lightprobe`（恒写 `{"active":0\|1,"sh":[27]}`。v ≤ 10 无该键、按探针关闭读取） | M11（Wave 27） |
 | 12 | morph-8 hi-weight / hi-tangent 区的往返（形态剪辑的高精度增量） | ABI 17 |
+| 13 | `trees` / `smachines` / `smplay` 的往返与 `clips[].mask`（状态机 / 混合树 / 遮罩的运行时状态） | ABI 18（A35） |
 
 v1 与 v2 的差异仅在相机的写法，两种字段都由同一个解析器读取。
 
@@ -262,6 +263,30 @@ v1 与 v2 的差异仅在相机的写法，两种字段都由同一个解析器�
 - `group` 为真，或 `mesh` 与 `material` 皆无时为 Group 实体（无网格，`castShadow` 强制为假）。只有 `mesh` 与 `material` 之一时返回 `BS_ERR_FORMAT`。
 - `parent` 是保存顺序的索引（-1 为根）。因为是在创建完全部实体之后再设置父节点，所以前向引用也能读取。自身、循环、超过 64 层的链返回 `BS_ERR_STATE`，越界返回 `BS_ERR_RANGE`。有父节点的实体带 `body` 时返回 `BS_ERR_STATE`。
 - `body` 拥有与 16 字刚体规格相同的字段（`kind`、`shape`、`radius`、`halfExtents`、`mass`、`restitution`、`friction`、`linearDamping`、`angularDamping`、`angularVelocity`）。
+
+## 动画状态机与遮罩（v13）
+
+在 `clips` / `players` 之外，A35（ABI 18）新增三个顶层数组和一个剪辑键。保存时即使没有对应资源也始终写出数组（空数组）；读取时缺失的键按"无资源"处理。
+
+- `clips[].mask`：该剪辑允许写入的关节索引列表（1 至 64 个，每个按 0..255 校验）。未设置（0 个）时整个键省略。
+- `trees[]`：`{"val": f32, "stops": [{"clip": i, "pos": f32}]}`。stop 按 pos 升序插入，往返后索引顺序即 pos 顺序。
+- `smachines[]`：`{"states": [{"kind": 0|1, "ref": i, "loop": bool}], "transitions": [{"from": i, "to": i, "ckind": 0|1|2, "cparam": 0..7, "cval": f32, "bdur": f32}], "params": [8 f32]}`。states / transitions 按数组顺序添加，读取后仍恢复"索引最小（先登记）优先"的迁移顺序。
+- `smplay[]`：`{"player": i, "sm": i, "state": i, "time": f32, "next": i, "blendT": f32, "blendDur": f32, "srcKind": i, "srcRef": i, "srcTime": f32}`。先用 `bs_anim_sm_play` 挂接播放器，再写回混合运行时字段。`next` / `srcKind` 的 255 与 `srcRef` 的 -1 是"无"哨兵值，保存时原样写入。
+- 解析期间池耗尽由 add 调用返回 `BS_ERR_CAPACITY`（-3），非法 kind / ref / ckind / cparam / player 引用返回 `BS_ERR_RANGE`（-4），JSON 语法错误返回 `BS_ERR_FORMAT`。
+
+片段示例（剪辑的 `keys` 是 base64 编码的符号数组串）:
+
+```json
+{
+  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13]}],
+  "trees": [{"val": 0.4, "stops": [{"clip": 3, "pos": 0.0}, {"clip": 4, "pos": 1.0}]}],
+  "smachines": [{"states": [{"kind": 0, "ref": 3, "loop": true}, {"kind": 1, "ref": 0, "loop": false}],
+                 "transitions": [{"from": 0, "to": 1, "ckind": 0, "cparam": 0, "cval": 2.0, "bdur": 0.25}],
+                 "params": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}],
+  "smplay": [{"player": 0, "sm": 0, "state": 0, "time": 0.0, "next": 255, "blendT": 0.0,
+              "blendDur": 0.0, "srcKind": 255, "srcRef": -1, "srcTime": 0.0}]
+}
+```
 
 ## 保存与读取规则
 

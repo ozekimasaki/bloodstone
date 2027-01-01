@@ -8,7 +8,26 @@ sidebar:
 
 The implementation waves of SPEC §19 (Wave 0 through 31, 32 waves in total) in **newest-first** order, grouped by milestone. Each wave records a summary of its title, version deltas, and completion criteria.
 
-{/* SPEC §19 lists Wave 15, 14, 13, 12, 11 right after Wave 10 in reverse order (a file-order quirk of the source). This page reorders them numerically (newest first). The current engine is ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 and includes changes after Wave 31 (the 16384-instance batch matrix pool, the morph-8 hi-weight / hi-tangent arenas, ANIM_SCALE scale tracks, CPU frustum cull, the FRAME 6 per-instance extras / drawcmd sections, and SCENE 12). These are not yet described as waves in SPEC §19. */}
+{/* SPEC §19 lists Wave 15, 14, 13, 12, 11 right after Wave 10 in reverse order (a file-order quirk of the source). This page reorders them numerically (newest first). The current engine is ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 and includes changes after Wave 31 (the 16384-instance batch matrix pool, the morph-8 hi-weight / hi-tangent arenas, ANIM_SCALE scale tracks, CPU frustum cull, the FRAME 6 per-instance extras / drawcmd sections, SCENE 12, the W36 WebGPU fourth host and its docs update, and the A35 state machine / blend tree / clip masks with SCENE 13). These are not yet described as waves in SPEC §19. */}
+
+## After M12 — WebGPU host and animation state machines (2027-01-02)
+
+### A35: Animation state machines / 1D blend trees / clip masks (ABI 17 → 18, SCENE 12 → 13, exports 212 → 236, 2027-01-02)
+
+- New `engine/anim_sm.blood` (~717 lines): 8 state machines (8 states / 16 transitions / 8 parameters), 8 one-dimensional blend trees (4 stops), per-clip joint masks of 64. The World grows sm_ / tree_ / cl_mask_ / pl_sm_ columns and `bs_world_size` moves 33466056 → 33478552 bytes. The 24 new exports are also published on the WebAssembly host (`web/wasm.js`).
+- Transitions fire on the first hit in registration order while not blending. Firing snapshots the source clip / tree and time into src, the fire frame keeps u = 0 so the old pose is fully in effect, and blend_t advances only after the pose is produced (bdur of 0 or less switches instantly). When several transitions out of a state are true, the one registered earlier wins.
+- Tree stops are inserted in ascending pos (duplicates within 1e-6 give `BS_ERR_RANGE`); outside the stop range the edge pair is used at 100 % / 0 %. Contributions are grouped by entity and kind, combined as sum(w*s) / sum(w), rotations renormalized (nlerp); groups whose weight total is near zero are not written.
+- Machines are exclusive with the legacy crossfade / blend stack (`bs_anim_sm_play` clears the legacy state and `bs_anim_update` routes attached players). Masked-out clips renormalize the remaining weights on the legacy path and drop out of the blend on the machine path. Kinematic bodies recover body_vel / body_omega from the pose delta.
+- SCENE 13 round-trips `trees` / `smachines` / `smplay` and `clips[].mask`, loading versions 1-13. `tests/m14_sm.test.mjs` covers transition priority, the frozen source pose, insertion order, mask renormalization, SM / legacy exclusivity, nlerp, and the `BS_ERR_CAPACITY` / `BS_ERR_RANGE` boundaries.
+
+### Wave 37: WebGPU ↔ WebGL2 full-scene parity gate (no engine changes, 2027-01-02)
+
+- A gate now compares the WebGPU and WebGL2 hosts across all 24 scenes continuously. Both backends are captured through the same CDP screenshot path to remove color-management differences, with thresholds MAE ≤ 4 / p99 ≤ 64 / large-diff share under 2 %. Only `m3fx` carries a documented allowance for ANGLE's implementation-dependent gl_PointSize rounding (p99 ≤ 160 / large 3 %, MAE unchanged). Reflected in the verification guide in three languages.
+
+### Wave 36: WebGPU fourth host fully implemented, docs updated (no engine ABI change, 2027-01-02)
+
+- The `web/` WebGPU host: 4 shadow slots, all 6 post ops, skin + morph, batch matrices, sprite / point / line, transmission. Parity against WebGL2 measures MAE ≤ 2.64/255 (lit / albedo / normal / shadow / m4 / agx / neutral / trans / demo at 0.000), zero console errors, and smoke runs of the showcase / editor / plain modes confirm the same on-demand behavior as WebGL2.
+- README ×3 / SPEC ×2 / docs-site ×3 add WebGPU as the fourth host (`?backend=webgpu`).
 
 ## M12 — Physics extensions and platform verification
 

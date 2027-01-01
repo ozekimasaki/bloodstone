@@ -8,7 +8,7 @@ sidebar:
 
 Bloodstone 的验证由 `tools/verify.sh` 一键执行，遇到第一个失败即以非零退出。以下汇总各条命令与每个关卡的内容。
 
-{/* SPEC §17.2 的 bs_abi_version() == 8 / bs_frame_max_words() == 131072 是 M1 时点的描述。现为 ABI 17 / FRAME_MAX_WORDS 409600。§17.6 的 Node 测试列举也已过时，现行 tools/verify.sh 含 m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe 等。README 的「全 10 项目」表是 2026-12-30（M1 后）的记录，现行 verify.sh 为把 verify-gl 计入 11/11 的 11 步。 */}
+{/* SPEC §17.2 的 bs_abi_version() == 8 / bs_frame_max_words() == 131072 是 M1 时点的描述。现为 ABI 18 / FRAME_MAX_WORDS 409600。§17.6 的 Node 测试列举也已过时，现行 tools/verify.sh 含 m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe 等。README 的「全 10 项目」表是 2026-12-30（M1 后）的记录，现行 verify.sh 为把 verify-gl 计入 11/11 的 11 步。 */}
 
 ## 一键执行（tools/verify.sh）
 
@@ -62,7 +62,7 @@ node tests/perf.mjs                   # 性能测量（ego-browser）
 ## Node ABI 测试（tests/abi.test.mjs）
 
 1. 读取 `dist/bloodstone.wasm`，在无 import 的情况下实例化。
-2. 确认 `bs_abi_version()`（现行 17）、`bs_abi_info` 的 32 字（版本、容量、帧段表）、`bs_world_size()`、`bs_frame_max_words()`（现行 409600）。
+2. 确认 `bs_abi_version()`（现行 18）、`bs_abi_info` 的 32 字（版本、容量、帧段表）、`bs_world_size()`、`bs_frame_max_words()`（现行 409600）。
 3. 用 `blood_alloc(size, 16)` 把 `World` 与各缓冲分配到不同区域。
 4. 执行 `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)`，验证帧头部、段表、灯光、材质表、实例矩阵与材质值。
 5. 两次执行 180 步的 `bs_physics_step_once`，确认实体读取结果逐位一致。

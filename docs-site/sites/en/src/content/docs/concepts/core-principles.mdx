@@ -29,9 +29,9 @@ This policy lets wasm and staticlib use the same state representation and remove
 
 | Item | Value | How to obtain |
 | --- | --- | --- |
-| ABI | 17 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; the 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
+| ABI | 18 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; the 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
 | Frame packet | 6 | Header word 0 |
-| Scene format | 12 | JSON `version`. Loading accepts 1-12. |
+| Scene format | 13 | JSON `version`. Loading accepts 1-13. |
 | Material format | 4 | JSON `version`. Loading accepts 1, 2, 3, and 4. |
 
 ## Determinism

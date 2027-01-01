@@ -1,21 +1,21 @@
 ---
 title: シーン入出力とローダー
-description: .bscene の保存と読み込み（形式バージョン 12）、glTF 基本・完全版取り込み、meshopt / Draco 圧縮ビューの列挙と復号ビュー、OBJ / STL / PLY ローダー。
+description: .bscene の保存と読み込み（形式バージョン 13）、glTF 基本・完全版取り込み、meshopt / Draco 圧縮ビューの列挙と復号ビュー、OBJ / STL / PLY ローダー。
 source: SPEC.ja.md#6.4.8 / SPEC.ja.md#6.4.19 / SPEC.ja.md#6.4.20
 sidebar:
   order: 6
 ---
 
-シーンの保存・読み込みと、外部アセット（glTF / OBJ / STL / PLY）の取り込みをまとめます。シーン形式の現行バージョンは **12**（保存は 12、読み込みは 1〜12 を受理）です。
+シーンの保存・読み込みと、外部アセット（glTF / OBJ / STL / PLY）の取り込みをまとめます。シーン形式の現行バージョンは **13**（保存は 13、読み込みは 1〜13 を受理）です。
 
-{/* SPEC §6.4.8 の「形式バージョン 3」「形式バージョン 1〜6 を受け付ける」「1 でも 2 でもなければ BS_ERR_VERSION」は M2 時点の記述。現行は SCENE_FORMAT_VERSION = 12、読み込みは 1〜12（engine/scene.blood）。bs_gltf_image_info の mime は 0 PNG / 1 JPEG に加え 2 KTX2（M8b）。 */}
+{/* SPEC §6.4.8 の「形式バージョン 3」「形式バージョン 1〜6 を受け付ける」「1 でも 2 でもなければ BS_ERR_VERSION」は M2 時点の記述。現行は SCENE_FORMAT_VERSION = 13、読み込みは 1〜13（engine/scene.blood）。bs_gltf_image_info の mime は 0 PNG / 1 JPEG に加え 2 KTX2（M8b）。 */}
 
 ## シーン入出力
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
-| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 12）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1〜12 を受け付ける。 |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | バイト数 | `.bscene` JSON（形式バージョン 13）を書く。`out` 不足は `BS_ERR_BUFFER_TOO_SMALL`、`MAX_SCENE_BYTES` 超は `BS_ERR_CAPACITY`。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | アクティブエンティティ数 | 検証後に置き換える。失敗時は元のシーンを保つ。形式バージョン 1〜13 を受け付ける。 |
 | `bs_scene_max_bytes() -> u32` | 8388608 | 保存バッファの最大バイト数。読み込み入力の上限も同じ（超えると `BS_ERR_CAPACITY`）。 |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加エンティティ数 | GLB を取り込む（画像はデコードしない）。失敗時は元のシーンを保つ。 |
 | `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 語: 画像数、idx のエンコード済みバイト数、mime（0 PNG / 1 JPEG / 2 KTX2）、srgb（0/1）。 |
@@ -24,7 +24,7 @@ sidebar:
 | `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | エンティティ番号 | プリミティブ用メッシュを探すか作って、エンティティを追加。位置はカメラ注視点（平面は y=0）。 |
 | `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | バイト数 | 既存名と重複しない `base`, `base 2`, `base 3` ... を返す。 |
 
-`bs_scene_load` は 2 パスで行う。第 1 パスで構文、バージョン、容量、参照、base64 の長さ、重複キー、カメラ・ライトの種別上限を完全に検証し、第 2 パスで `World` を `bs_scene_clear` と同じ状態にしてから書き込む。第 1 パスで失敗した場合は `World` に触れない。構文・重複キー・base64 の誤りは `BS_ERR_FORMAT`、存在しないメッシュ・マテリアル・ライトを指す参照、範囲外のカメラ番号・親番号、`layer < 0` は `BS_ERR_RANGE`、形式バージョンが 1〜12 でなければ `BS_ERR_VERSION`、容量超過は `BS_ERR_CAPACITY`、親を持つエンティティへのボディ指定は `BS_ERR_STATE` を返す。
+`bs_scene_load` は 2 パスで行う。第 1 パスで構文、バージョン、容量、参照、base64 の長さ、重複キー、カメラ・ライトの種別上限を完全に検証し、第 2 パスで `World` を `bs_scene_clear` と同じ状態にしてから書き込む。第 1 パスで失敗した場合は `World` に触れない。構文・重複キー・base64 の誤りは `BS_ERR_FORMAT`、存在しないメッシュ・マテリアル・ライトを指す参照、範囲外のカメラ番号・親番号、`layer < 0` は `BS_ERR_RANGE`、形式バージョンが 1〜13 でなければ `BS_ERR_VERSION`、容量超過は `BS_ERR_CAPACITY`、親を持つエンティティへのボディ指定は `BS_ERR_STATE` を返す。
 
 `bs_scene_load` は成功時に `bs_scene_clear` と同じ内容で `World` を初期化してから読み込む（カメラプール、環境光、シミュレーション設定、一時停止、表示モードは既定値に戻る）。`cameras` が無いか空なら周回カメラ 1 台を既定値で作る。各カメラは `bs_camera_add` で追加し、`active: true` の最後のカメラをアクティブにする。`active` の指定が無ければ先頭がアクティブになる。旧形式の `camera` オブジェクトは、アクティブなカメラの周回パラメータ（target、yaw、pitch、distance、fovY、near、far、auto）として適用する。
 

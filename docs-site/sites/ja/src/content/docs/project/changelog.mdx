@@ -8,7 +8,26 @@ sidebar:
 
 SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新しい順**にマイルストーン別でまとめます。各ウェーブのタイトル、バージョン差分、完了条件の要約を記録します。
 
-{/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また现行エンジンは ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
+{/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また现行エンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12、W36 の WebGPU 第四ホストとドキュメント反映、A35 のステートマシン / ブレンドツリー / クリップマスク（SCENE 13）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
+
+## M12 以降 — WebGPU ホストとアニメ状態機械（2027-01-02）
+
+### A35: アニメ状態機械 / 1D ブレンドツリー / クリップマスク（ABI 17 → 18、SCENE 12 → 13、エクスポート 212 → 236、2027-01-02）
+
+- `engine/anim_sm.blood`（約 717 行）を追加。ステートマシン 8（状態 8 / 遷移 16 / パラメータ 8）、1D ブレンドツリー 8（stop 4）、クリップ単位関節マスク 64。World に sm_ / tree_ / cl_mask_ / pl_sm_ 列が増え、`bs_world_size` は 33466056 → 33478552 バイト。新規エクスポート 24 個は WebAssembly ホスト（`web/wasm.js`）にも公開。
+- 遷移は非ブレンド時に登録順の第一ヒットで発火。発火瞬間に元クリップ / ツリーと時刻を src スナップショットへ凍結し、発火フレームは u = 0 で元ポーズを全量出力、ポーズ生成後に blend_t を進める（bdur が 0 以下は即時切替）。同一状態から複数条件が成立しても先登録が勝つ。
+- ツリー stop は pos 昇順で挿入（1e-6 未満の重複は `BS_ERR_RANGE`）、駆動値が範囲外なら端の 2 stop を 100 % / 0 % で使用。寄与は実体 × 種別でグループ化し sum(w・s) / sum(w)、回転は nlerp で正規化、重み合計ほぼ 0 のグループは書き込まない。
+- ステートマシンは従来クロスフェード / ブレンドスタックと排他（`bs_anim_sm_play` がレガシー状態を消去、`bs_anim_update` が接続プレイヤーを分岐）。マスク除外は従来経路で残り重みの再正規化、ステートマシン経路では寄与が合成から消える。運動学剛体は書き込み前後のポーズ差分から body_vel / body_omega を復元。
+- SCENE 13: `trees` / `smachines` / `smplay` と `clips[].mask` を往復、読み込みは 1〜13。検証は `tests/m14_sm.test.mjs`（遷移優先度、凍結ポーズ、挿入順、マスク再正規化、SM / 従来排他、nlerp、`BS_ERR_CAPACITY` / `BS_ERR_RANGE` 境界）。
+
+### Wave 37: WebGPU ↔ WebGL2 全シーンパリティゲート（エンジン変更なし、2027-01-02）
+
+- WebGPU ホストと WebGL2 ホストを全 24 シーンで常時比較するゲートを導入。両バックエンドを同一 CDP スクリーンショット経路で捕捉して色管理差を排除し、MAE ≤ 4 / p99 ≤ 64 / large diff 2 % 未満。`m3fx` のみ ANGLE の gl_PointSize 丸めが実装依存のため文書화된許容（p99 ≤ 160 / large 3 % 未満、MAE は据え置き）。検証ガイド 3 言語に反映。
+
+### Wave 36: WebGPU 第 4 ホストの本実装とドキュメント反映（エンジン ABI 変更なし、2027-01-02）
+
+- `web/` の WebGPU ホストを実装: 影 4 スロット、全 post 6 op、skin + morph、batch 行列、sprite / point / line、transmission。WebGL2 比パリティ MAE ≤ 2.64/255（lit / albedo / normal / shadow / m4 / agx / neutral / trans / demo は 0.000）、コンソールエラー 0、showcase / editor / plain の 3 モードスモークで WebGL2 と同一の on-demand 挙動を確認。
+- README ×3 / SPEC ×2 / docs-site ×3 に WebGPU を 4 番目のホストとして追記（`?backend=webgpu` で選択）。
 
 ## M12 — 物理拡張とプラットフォーム検証
 

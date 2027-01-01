@@ -1,14 +1,14 @@
 ---
 title: C ABI 概要
-description: 呼び出し規約、エラーコード、文字列とスライスの規約、bs_abi_info の 32/64 語レイアウト。現行 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4。
+description: 呼び出し規約、エラーコード、文字列とスライスの規約、bs_abi_info の 32/64 語レイアウト。現行 ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4。
 source: SPEC.ja.md#6
 sidebar:
   order: 1
 ---
 
-Blood コアは `bs_` 接頭辞のフラットな C ABI で機能を公開します。現行の ABI バージョンは **17**、フレームパケットは version **6**、シーン形式は version **12**、マテリアル形式は version **4** です。エクスポートは 212 個の `bs_*` 関数で、wasm とネイティブ staticlib / cdylib が同じ ABI を共有します。
+Blood コアは `bs_` 接頭辞のフラットな C ABI で機能を公開します。現行の ABI バージョンは **18**、フレームパケットは version **6**、シーン形式は version **13**、マテリアル形式は version **4** です。エクスポートは 236 個の `bs_*` 関数で、wasm とネイティブ staticlib / cdylib が同じ ABI を共有します。
 
-{/* SPEC §6.4.1 の表の bs_abi_version() 戻り値「6」は M5 時点の値。現行は engine/world.blood の ABI_VERSION = 17。エクスポート数 208 は README.ja.md と SPEC §19 Wave 29（ABI 15）の記載値。現行ビルドの実測は 212（engine/*.blood の @export 宣言数。ABI 17 で bs_cull_set_mode / bs_cull_stats などを追加）。 */}
+{/* SPEC §6.4.1 の表の bs_abi_version() 戻り値「6」は M5 時点の値。現行は engine/world.blood の ABI_VERSION = 18。エクスポート数 208 は README.ja.md と SPEC §19 Wave 29（ABI 15）の記載値。現行ビルドの実測は 236（engine/*.blood の @export 宣言数。ABI 17 で bs_cull_set_mode / bs_cull_stats など、ABI 18（A35）で bs_anim_sm_* / bs_anim_tree_* / bs_anim_clip_*_mask の 24 個を追加）。 */}
 
 ## 呼び出し規約
 
@@ -93,7 +93,7 @@ Blood コアは `bs_` 接頭辞のフラットな C ABI で機能を公開しま
 | 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
 | 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
 
-現行ビルドの先頭 4 語は `17, 6, 12, 4`（ABI / FRAME / SCENE / MATERIAL）、`FRAME_MAX_WORDS` = 409600、`MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4、`MAX_BATCH_INSTANCES` = 16384 です。容量定数の一覧は [固定容量と World](/concepts/world-and-capacities/) を参照してください。
+現行ビルドの先頭 4 語は `18, 6, 13, 4`（ABI / FRAME / SCENE / MATERIAL）、`FRAME_MAX_WORDS` = 409600、`MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4、`MAX_BATCH_INSTANCES` = 16384 です。容量定数の一覧は [固定容量と World](/concepts/world-and-capacities/) を参照してください。
 
 {/* SPEC §6.5 のフレームパケット記述（version 5、影 2 スロット・24 語、マテリアル 32 語、インスタンスオフセット 9088）は M9 以前の値。現行は FRAME_VERSION = 6、FRAME_MATERIAL_WORDS = 64、FRAME_INSTANCE_OFFSET = 17280、FRAME_SHADOW_OFFSET = 50048・128 語・4 スロット、FRAME_MAX_WORDS = 409600（engine/world.blood）。 */}
 
@@ -109,7 +109,7 @@ Blood コアは `bs_` 接頭辞のフラットな C ABI で機能を公開しま
 - [フレームパケット](/reference/abi/frame-packet/) — FRAME 6 の全セクション語レイアウト、頂点 64 バイト
 - [テクスチャと環境](/reference/abi/texture-and-environment/) — テクスチャ、環境キューブ、フォグ、BRDF LUT、LightProbe
 - [インスタンシング・スプライト・パーティクル・ポスト](/reference/abi/instancing-sprites-particles-post/) — インスタンサ、LOD、culling、ビルボード、RT / ポスト
-- [アニメーション・スキニング・モーフ](/reference/abi/animation-skinning-morph/) — クリップとミキサー、スキンパレット、モーフ重み
+- [アニメーション・スキニング・モーフ](/reference/abi/animation-skinning-morph/) — クリップとミキサー、ステートマシン / ブレンドツリー / マスク、スキンパレット、モーフ重み
 
 ## 関連ページ
 

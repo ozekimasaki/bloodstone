@@ -1,21 +1,21 @@
 ---
 title: 场景输入输出与加载器
-description: .bscene 的保存与读取（格式版本 12）、glTF 基础版与完整版导入、meshopt / Draco 压缩视图的枚举与解码视图、OBJ / STL / PLY 加载器。
+description: .bscene 的保存与读取（格式版本 13）、glTF 基础版与完整版导入、meshopt / Draco 压缩视图的枚举与解码视图、OBJ / STL / PLY 加载器。
 source: SPEC.md#6.4.8 / SPEC.md#6.4.19 / SPEC.md#6.4.20
 sidebar:
   order: 6
 ---
 
-汇总场景的保存、读取与外部资产（glTF / OBJ / STL / PLY）的导入。场景格式的现行版本为 **12**（保存为 12，读取接受 1-12）。
+汇总场景的保存、读取与外部资产（glTF / OBJ / STL / PLY）的导入。场景格式的现行版本为 **13**（保存为 13，读取接受 1-13）。
 
-{/* SPEC §6.4.8 的「格式版本 3」「接受格式版本 1-6」「非 1 亦非 2 则 BS_ERR_VERSION」是 M2 时点的记述。现行为 SCENE_FORMAT_VERSION = 12、读取 1-12（engine/scene.blood）。bs_gltf_image_info 的 mime 除 0 PNG / 1 JPEG 外还有 2 KTX2（M8b）。 */}
+{/* SPEC §6.4.8 的「格式版本 3」「接受格式版本 1-6」「非 1 亦非 2 则 BS_ERR_VERSION」是 M2 时点的记述。现行为 SCENE_FORMAT_VERSION = 13、读取 1-13（engine/scene.blood）。bs_gltf_image_info 的 mime 除 0 PNG / 1 JPEG 外还有 2 KTX2（M8b）。 */}
 
 ## 场景输入输出
 
 | 函数 | 返回值 | 内容 |
 | --- | --- | --- |
-| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | 字节数 | 写出 `.bscene` JSON（格式版本 12）。`out` 不足返回 `BS_ERR_BUFFER_TOO_SMALL`，超过 `MAX_SCENE_BYTES` 返回 `BS_ERR_CAPACITY`。 |
-| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | 激活实体数 | 校验后替换。失败时保留原场景。接受格式版本 1-12。 |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | 字节数 | 写出 `.bscene` JSON（格式版本 13）。`out` 不足返回 `BS_ERR_BUFFER_TOO_SMALL`，超过 `MAX_SCENE_BYTES` 返回 `BS_ERR_CAPACITY`。 |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | 激活实体数 | 校验后替换。失败时保留原场景。接受格式版本 1-13。 |
 | `bs_scene_max_bytes() -> u32` | 8388608 | 保存缓冲区的最大字节数。读取输入的上限也相同（超出返回 `BS_ERR_CAPACITY`）。 |
 | `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | 追加实体数 | 导入 GLB（不解码图像）。失败时保留原场景。 |
 | `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 字：图像数、idx 的编码字节数、mime（0 PNG / 1 JPEG / 2 KTX2）、srgb（0/1）。 |
@@ -24,7 +24,7 @@ sidebar:
 | `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | 实体编号 | 查找或创建图元网格并追加实体。位置为相机注视点（平面为 y=0）。 |
 | `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | 字节数 | 返回不与现有名称重复的 `base`、`base 2`、`base 3` …。 |
 
-`bs_scene_load` 分两趟进行。第 1 趟完整校验语法、版本、容量、引用、base64 长度、重复键、相机与灯光的类型上限，第 2 趟把 `World` 恢复到与 `bs_scene_clear` 相同的状态后再写入。第 1 趟失败则完全不触碰 `World`。语法、重复键、base64 错误返回 `BS_ERR_FORMAT`，指向不存在的网格、材质、灯光的引用，越界的相机编号与父编号，`layer < 0` 返回 `BS_ERR_RANGE`，格式版本不在 1-12 内返回 `BS_ERR_VERSION`，容量超限返回 `BS_ERR_CAPACITY`，给有父节点的实体指定刚体返回 `BS_ERR_STATE`。
+`bs_scene_load` 分两趟进行。第 1 趟完整校验语法、版本、容量、引用、base64 长度、重复键、相机与灯光的类型上限，第 2 趟把 `World` 恢复到与 `bs_scene_clear` 相同的状态后再写入。第 1 趟失败则完全不触碰 `World`。语法、重复键、base64 错误返回 `BS_ERR_FORMAT`，指向不存在的网格、材质、灯光的引用，越界的相机编号与父编号，`layer < 0` 返回 `BS_ERR_RANGE`，格式版本不在 1-13 内返回 `BS_ERR_VERSION`，容量超限返回 `BS_ERR_CAPACITY`，给有父节点的实体指定刚体返回 `BS_ERR_STATE`。
 
 `bs_scene_load` 成功时先以与 `bs_scene_clear` 相同的内容初始化 `World` 再读取（相机池、环境光、模拟配置、暂停、显示模式回到默认值）。`cameras` 缺失或为空时按默认值创建 1 台环绕相机。各相机用 `bs_camera_add` 追加，把 `active: true` 中最后设为激活。若没有任何 `active` 指定则首台激活。旧格式的 `camera` 对象作为激活相机的环绕参数（target、yaw、pitch、distance、fovY、near、far、auto）套用。
 

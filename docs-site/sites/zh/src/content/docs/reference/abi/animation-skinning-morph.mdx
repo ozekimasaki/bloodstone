@@ -1,12 +1,12 @@
 ---
 title: 动画、蒙皮与形态
-description: 剪辑类型（TRS / 形态 8 / 旋转 / 非均匀缩放）与关键帧布局（5/9/13/25 字）、混合器与加法混合、蒙皮调色板、形态目标与实体权重。
+description: 剪辑类型（TRS / 形态 8 / 旋转 / 非均匀缩放）与关键帧布局（5/9/13/25 字）、混合器与加法混合、ABI 18 的状态机 / 混合树 / 逐剪辑遮罩、蒙皮调色板、形态目标与实体权重。
 source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
 sidebar:
   order: 10
 ---
 
-汇总动画剪辑与混合器（M4）、蒙皮（M4）、形态目标（M4）。剪辑类型 1（形态 8 权重）与 3（非均匀缩放）是 ABI 17 的现行规格。
+汇总动画剪辑与混合器（M4）、蒙皮（M4）、形态目标（M4）。剪辑类型 1（形态 8 权重）与 3（非均匀缩放）是 ABI 17 的现行规格；状态机、混合树与逐剪辑遮罩（A35）是 ABI 18 的现行规格。
 
 ## 动画剪辑与混合器（M4）
 
@@ -59,6 +59,85 @@ bs_anim_revision(w: World) -> u32
 ```
 
 容量：剪辑 64（`MAX_CLIPS`）、关键帧合计 16384（`MAX_KEYS`）、播放器 64（`MAX_PLAYERS`）。
+
+## 状态机、混合树与剪辑遮罩（A35）
+
+ABI 18（A35）新增动画状态机、一维混合树与逐剪辑关节遮罩。状态机通过 `bs_anim_sm_play` 挂接到既有播放器：挂接时该播放器的旧式交叉淡化 / 混合栈被初始化，改由状态机独占驱动。实现在 `engine/anim_sm.blood`。
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_sm_create(mut w) -> i32` | 机器编号 | 取空槽并清零。槽满返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_free(mut w, sm) -> i32` | 0 | 释放机器并断开引用它的播放器（播放器本身保留）。非法槽返回 `BS_ERR_RANGE`。 |
+| `bs_anim_sm_state_add(mut w, sm, kind, ref_id, loop_on) -> i32` | 状态编号 | kind 0 = 剪辑（ref = 剪辑 id）、1 = 混合树（ref = 树 id）。ref 非法返回 `BS_ERR_RANGE`，第 9 个状态返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_transition_add(mut w, sm, from, to, ckind, cparam, cth, bdur) -> i32` | 迁移编号 | ckind 0 = TIME（经过 ≥ cth）、1 = PARAM ≥ cth、2 = PARAM 小于 cth（cparam 取 0..7）。cth / bdur 为 NaN、bdur 为负、from / to 越界返回 `BS_ERR_RANGE`，第 17 条返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_sm_param_set / bs_anim_sm_param_get` | 0 / f32 | 每台机器 8 个参数。set 传 NaN 或越界返回 `BS_ERR_RANGE`，非法 get 返回 -1.0。 |
+| `bs_anim_sm_play(mut w, player, sm, entry_state) -> i32` | 0 | 挂接到既有播放器并从 entry_state 起步，同时清除旧式淡化 / 混合栈。 |
+| `bs_anim_sm_stop(mut w, player) -> i32` | 0 | 从状态机断开（播放器保留）。 |
+| `bs_anim_sm_state / bs_anim_sm_time` | 状态 id / 经过时间 | 未挂接返回 -1 / -1.0。 |
+| `bs_anim_sm_info(w, sm, out) -> i32` | 0 | out 2 字（state_n, trans_n）。 |
+| `bs_anim_sm_state_info(w, sm, st, out) -> i32` | 0 | out 3 字（kind, ref, loop）。 |
+| `bs_anim_sm_trans_info(w, sm, tk, out) -> i32` | 0 | out 6 字（from, to, ckind, cparam, cval, bdur）。 |
+| `bs_anim_sm_player_info(w, player, out) -> i32` | 0 | out 9 字（sm（未挂接为 -1）、state、time、next、blend_t、blend_dur、src_kind、src_ref、src_time）。 |
+
+混合树（`bs_anim_tree_*`）:
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_tree_create(mut w) -> i32` | 树编号 | 槽满返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_tree_free(mut w, tree) -> i32` | 0 | stop 引用的剪辑在求值时重新校验有效性。 |
+| `bs_anim_tree_stop_add(mut w, tree, clip, pos) -> i32` | 插入后索引 | 按 pos 升序插入。pos 重复（差小于 1e-6）或剪辑不存在返回 `BS_ERR_RANGE`，第 5 个返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_tree_set / bs_anim_tree_get` | 0 / f32 | 驱动值（不校验值域，按 0..1 设计）。set 传 NaN 或非法槽返回 `BS_ERR_RANGE`，非法 get 返回 -1.0。 |
+| `bs_anim_tree_info(w, tree, out) -> i32` | 0 | out 2 字（stop_n, val）。 |
+| `bs_anim_tree_stop_info(w, tree, k, out) -> i32` | 0 | out 2 字（clip, pos）。 |
+
+逐剪辑关节遮罩（`bs_anim_clip_*_mask` 系）:
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_set_mask(mut w, clip, joints, n) -> i32` | 0 | 该剪辑允许写入的关节索引白名单，n=0 解除。joint 按 0..256 校验；超过 64 个或索引越界返回 `BS_ERR_RANGE`，数组不足 n 个字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_clip_mask_n(w, clip) -> i32` | 数量 | 未设置返回 0；非法剪辑返回 `BS_ERR_RANGE`。 |
+| `bs_anim_clip_mask_read(w, clip, out) -> i32` | 读出数量 | out 不足 n 个字返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+求值顺序与设计行为（`bs_anim_update` 对挂接状态机的播放器走专用路径）:
+
+- 迁移仅在非混合期按登记顺序（索引升序）从头扫描，首个命中即触发。同一状态多条迁移同时成立时，先登记者胜出。
+- 触发瞬间把来源剪辑 / 树与时刻冻结进 src 快照；触发帧 u = 0，仍完全输出原姿态，生成姿态后才推进 blend_t。混合期间 src（保持在 src_time 的冻结采样）权重 1 - u、目标权重 u。bdur 为 0 或负则瞬时切换。
+- 混合树只对夹住驱动值的前后两个 stop 插值；值超出首 / 末 stop 时按端点相邻两 stop 以 100 % / 0 % 取用（边缘钳制）。
+- 各贡献按目标实体 × 剪辑种类分组，以 sum(w・s) / sum(w) 加权合成，旋转在合成后再归一化（nlerp）。权重和接近 0 的分组不写入。
+- 状态机与旧式交叉淡化 / 混合栈互斥：`bs_anim_sm_play` 会清掉旧式状态，`bs_anim_update` 也不会让挂接播放器进入旧式路径。
+- 遮罩语义：列表内任一关节属于该剪辑的目标实体即允许写入；n=0（未设置）恒允许。旧式路径跳过被遮罩排除的剪辑，并用剩余贡献的权重和重新归一化；状态机路径中被排除的贡献直接退出合成。
+- 运动学刚体用写入前后姿态差恢复 body_vel / body_omega（dt 极小时置零速）。
+
+完整签名（`engine/api.blood`，SPEC 表格为省略式）:
+
+```text
+bs_anim_sm_create(mut w: World) -> i32
+bs_anim_sm_free(mut w: World, sm: i32) -> i32
+bs_anim_sm_state_add(mut w: World, sm: i32, kind: i32, ref_id: i32, loop_on: i32) -> i32
+bs_anim_sm_transition_add(mut w: World, sm: i32, from: i32, to: i32, ckind: i32, cparam: i32, cth: f32, bdur: f32) -> i32
+bs_anim_sm_param_set(mut w: World, sm: i32, idx: i32, v: f32) -> i32
+bs_anim_sm_param_get(w: World, sm: i32, idx: i32) -> f32
+bs_anim_sm_play(mut w: World, player: i32, sm: i32, entry_state: i32) -> i32
+bs_anim_sm_stop(mut w: World, player: i32) -> i32
+bs_anim_sm_state(w: World, player: i32) -> i32
+bs_anim_sm_time(w: World, player: i32) -> f32
+bs_anim_sm_info(w: World, sm: i32, mut out: [f32]) -> i32
+bs_anim_sm_state_info(w: World, sm: i32, st: i32, mut out: [f32]) -> i32
+bs_anim_sm_trans_info(w: World, sm: i32, tk: i32, mut out: [f32]) -> i32
+bs_anim_sm_player_info(w: World, player: i32, mut out: [f32]) -> i32
+bs_anim_tree_create(mut w: World) -> i32
+bs_anim_tree_free(mut w: World, tree: i32) -> i32
+bs_anim_tree_stop_add(mut w: World, tree: i32, clip: i32, pos: f32) -> i32
+bs_anim_tree_set(mut w: World, tree: i32, v: f32) -> i32
+bs_anim_tree_get(w: World, tree: i32) -> f32
+bs_anim_tree_info(w: World, tree: i32, mut out: [f32]) -> i32
+bs_anim_tree_stop_info(w: World, tree: i32, k: i32, mut out: [f32]) -> i32
+bs_anim_clip_set_mask(mut w: World, clip: i32, joints: [i32], n: u32) -> i32
+bs_anim_clip_mask_n(w: World, clip: i32) -> i32
+bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
+```
+
+容量：机器 8（`SM_MAX`）、状态 8（`SM_STATES`）、迁移 16（`SM_TRANSITIONS`）、参数 8（`SM_PARAMS`）、树 8（`TREE_MAX`）、stop 4（`TREE_STOPS`）、遮罩 64 关节（`MASK_MAX`）。
 
 ## 蒙皮（M4）
 

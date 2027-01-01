@@ -6,9 +6,9 @@ sidebar:
   order: 2
 ---
 
-`World` の生成・初期化・シーン構築と、シミュレーション（物理ステップ・一時停止・重力・タイムスケール・表示モード）の制御をまとめます。現行の ABI バージョンは **17**、エクスポートは **212** 個の `bs_*` 関数、`bs_world_size()` の実測値は **33466056** バイトです。
+`World` の生成・初期化・シーン構築と、シミュレーション（物理ステップ・一時停止・重力・タイムスケール・表示モード）の制御をまとめます。現行の ABI バージョンは **18**、エクスポートは **236** 個の `bs_*` 関数、`bs_world_size()` の実測値は **33478552** バイトです。
 
-{/* SPEC §6.4.1 の表の bs_abi_version() 戻り値「6」は M5 時点の値。現行は engine/world.blood の ABI_VERSION = 17。エクスポート数 212 と world_size 33466056 は現行ビルドの実測値（engine/api.blood の @export 宣言数、std.mem.size_of による World のサイズ）。 */}
+{/* SPEC §6.4.1 の表の bs_abi_version() 戻り値「6」は M5 時点の値。現行は engine/world.blood の ABI_VERSION = 18。エクスポート数 236 と world_size 33478552 は現行ビルドの実測値（engine/api.blood の @export 宣言数、std.mem.size_of による World のサイズ）。 */}
 
 ## ライフサイクルと情報
 
@@ -16,7 +16,7 @@ sidebar:
 | --- | --- | --- |
 | `bs_abi_version() -> u32` | 17 | ABI バージョン。 |
 | `bs_abi_info(mut out: [f32]) -> i32` | 0 | ABI 情報を書く（下の表）。len-tolerant: out 長 ≥ 32 で先頭 32 語、≥ 64 で拡張ブロック（語 32–63）も書く。32 未満は `BS_ERR_BUFFER_TOO_SMALL`。旧 32 語 caller はそのまま動く。 |
-| `bs_world_size() -> u32` | バイト数 | `World` のサイズ。現行ビルドは 33466056。 |
+| `bs_world_size() -> u32` | バイト数 | `World` のサイズ。現行ビルドは 33478552。 |
 | `bs_world_init(mut w: World) -> i32` | 0 | 全領域をゼロ化し、既定カメラ（周回カメラ 1 台）、既定環境光、既定シミュレーション値、ビューポート 800×600、改訂番号 0 にする。シーンは空。 |
 | `bs_scene_clear(mut w: World) -> i32` | 0 | シーン内容を空にし、カメラプールを既定の周回カメラ 1 台、既定環境光、既定シミュレーション値（時刻 0、一時停止、重力 (0,-9.81,0)、タイムスケール 1、反発スケール 1）へ戻し、表示モードを 0 にする。`mesh_revision` と `material_revision` も増える。 |
 | `bs_scene_default(mut w: World) -> i32` | 0 | 空にして、既定マテリアル（`default`、`grid`）と平面メッシュ、床 1 枚（静的平面ボディ）、指向性ライト 1 灯を置く。一時停止・自動周回なしで開始。 |

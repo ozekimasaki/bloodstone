@@ -6,9 +6,9 @@ sidebar:
   order: 3
 ---
 
-本页是对需求原文的忠实再现。文中的版本号（ABI 6 / 帧 version 2 / 场景 version 6 / 材质 version 2、阴影 2 槽、帧最大 131072 字等）是**需求定义时点的基线**。现行值（ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4、阴影 4 槽、FRAME_MAX_WORDS 409600）请参见[变更日志](/project/changelog/)与 [C ABI 概览](/reference/abi/)。「范围外」中的部分条目（操纵器、撤销重做、Wayland 等）在随后已实现（参见[路线图](/project/roadmap/)）。
+本页是对需求原文的忠实再现。文中的版本号（ABI 6 / 帧 version 2 / 场景 version 6 / 材质 version 2、阴影 2 槽、帧最大 131072 字等）是**需求定义时点的基线**。现行值（ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4、阴影 4 槽、FRAME_MAX_WORDS 409600）请参见[变更日志](/project/changelog/)与 [C ABI 概览](/reference/abi/)。「范围外」中的部分条目（操纵器、撤销重做、Wayland 等）在随后已实现（参见[路线图](/project/roadmap/)）。
 
-{/* PRD §1 的「ABI 版本为 6」是 M5 时点的计划值。现行为 ABI_VERSION = 17。§6.3 的「阴影最多 2 槽」在 M9 已扩展为 4 槽（CSM / VSM / 点光源立方体）。§6.7 / §8.1 的场景 version 6 / 帧 131072 字也是旧值（现行为 SCENE 12 / 409600 字）。§10 的范围外条目中，操纵器 / 撤销重做（Wave 13）、Wayland / EGL surfaceless（Wave 31）、多场景管理（Wave 30 的场景槽）已实现。 */}
+{/* PRD §1 的「ABI 版本为 6」是 M5 时点的计划值。现行为 ABI_VERSION = 18。§6.3 的「阴影最多 2 槽」在 M9 已扩展为 4 槽（CSM / VSM / 点光源立方体）。§6.7 / §8.1 的场景 version 6 / 帧 131072 字也是旧值（现行为 SCENE 13 / 409600 字）。§10 的范围外条目中，操纵器 / 撤销重做（Wave 13）、Wayland / EGL surfaceless（Wave 31）、多场景管理（Wave 30 的场景槽）已实现。 */}
 
 ## 1. 概要
 
@@ -154,7 +154,7 @@ Blood 核心作为 1 个包 `bloodstone` 实现，从同一源码生成 wasm 的
 | 必需 | 保存格式为 version 6，可读 version 1-6。保存写入宿主提供的缓冲，容量不足以错误码返回（上限 8MiB）。 |
 | 必需 | 读取替换既有场景，失败时保留原场景。引用越界、循环、带父刚体、容量超限在读取时拒绝。 |
 
-{/* §6.7 的 version 6 / 1-6 是 M5 时点的值。现行为保存 12 / 读取 1-12（SCENE_FORMAT_VERSION = 12）。 */}
+{/* §6.7 的 version 6 / 1-6 是 M5 时点的值。现行为保存 13 / 读取 1-13（SCENE_FORMAT_VERSION = 13）。 */}
 
 ### 6.8 编辑器
 

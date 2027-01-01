@@ -1,14 +1,14 @@
 ---
 title: C ABI Overview
-description: Calling convention, error codes, string and slice conventions, and the 32/64-word bs_abi_info layout. Current ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4.
+description: Calling convention, error codes, string and slice conventions, and the 32/64-word bs_abi_info layout. Current ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4.
 source: SPEC.md#6
 sidebar:
   order: 1
 ---
 
-The Blood core exposes its functionality through a flat C ABI with the `bs_` prefix. The current ABI version is **17**, the frame packet is version **6**, the scene format is version **12**, and the material format is version **4**. There are 212 `bs_*` exports; wasm and the native staticlib / cdylib share the same ABI.
+The Blood core exposes its functionality through a flat C ABI with the `bs_` prefix. The current ABI version is **18**, the frame packet is version **6**, the scene format is version **13**, and the material format is version **4**. There are 236 `bs_*` exports; wasm and the native staticlib / cdylib share the same ABI.
 
-{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 17 in engine/world.blood. The export count 208 is the README / SPEC §19 Wave 29 (ABI 15) figure; the current build measures 212 (@export declarations across engine/*.blood; ABI 17 added bs_cull_set_mode / bs_cull_stats and others). */}
+{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 18 in engine/world.blood. The export count 208 is the README / SPEC §19 Wave 29 (ABI 15) figure; the current build measures 236 (@export declarations across engine/*.blood; ABI 17 added bs_cull_set_mode / bs_cull_stats and others, ABI 18 (A35) added the 24 state machine / blend tree / mask functions). */}
 
 ## Calling convention
 
@@ -93,7 +93,7 @@ Extended block (words 32-63, written only when out length ≥ 64). Hosts read ca
 | 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
 | 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
 
-In the current build the first 4 words are `17, 6, 12, 4` (ABI / FRAME / SCENE / MATERIAL), `FRAME_MAX_WORDS` = 409600, `MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4, and `MAX_BATCH_INSTANCES` = 16384. See [Fixed Capacities and World](/concepts/world-and-capacities/) for the full capacity list.
+In the current build the first 4 words are `18, 6, 13, 4` (ABI / FRAME / SCENE / MATERIAL), `FRAME_MAX_WORDS` = 409600, `MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4, and `MAX_BATCH_INSTANCES` = 16384. See [Fixed Capacities and World](/concepts/world-and-capacities/) for the full capacity list.
 
 {/* SPEC §6.5's frame-packet description (version 5, 2 shadow slots / 24 words, 32-word materials, instance offset 9088) predates M9. Current: FRAME_VERSION = 6, FRAME_MATERIAL_WORDS = 64, FRAME_INSTANCE_OFFSET = 17280, FRAME_SHADOW_OFFSET = 50048 with 128 words and 4 slots, FRAME_MAX_WORDS = 409600 (engine/world.blood). */}
 
@@ -109,7 +109,7 @@ Detailed reference by function group:
 - [Frame Packet](/reference/abi/frame-packet/) — the full FRAME 6 section word layout, 64-byte vertices
 - [Texture and Environment](/reference/abi/texture-and-environment/) — textures, environment cubes, fog, BRDF LUT, LightProbe
 - [Instancing, Sprites, Particles, Post](/reference/abi/instancing-sprites-particles-post/) — instancers, LOD, culling, billboards, RT / post
-- [Animation, Skinning, Morph](/reference/abi/animation-skinning-morph/) — clips and mixer, skin palettes, morph weights
+- [Animation, Skinning, Morph](/reference/abi/animation-skinning-morph/) — clips and mixer, state machines / blend trees / masks, skin palettes, morph weights
 
 ## Related pages
 
