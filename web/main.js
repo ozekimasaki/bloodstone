@@ -519,9 +519,14 @@ async function bootInteractive() {
     if (!vp) return null;
     const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
     const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
+    const zz = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
     const ww = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
     if (ww <= 1e-6) return null;
-    return [(x / ww + 1) / 2 * w, (1 - y / ww) / 2 * h];
+    // Screen x/y map identically on both hosts (NDC xy stays -1..1 in WebGPU;
+    // only the depth range differs: WebGL2 clip z is -1..1, WebGPU/Metal 0..1
+    // because buildFrameView(w,h,true) selects the graphics-API convention).
+    const ndcZ = BACKEND === 'webgpu' ? zz / ww : 2 * (zz / ww) - 1;
+    return [(x / ww + 1) / 2 * w, (1 - y / ww) / 2 * h, ndcZ];
   }
   function distPointSeg(px, py, a, b) {
     const abx = b[0] - a[0], aby = b[1] - a[1];

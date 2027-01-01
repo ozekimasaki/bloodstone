@@ -1,14 +1,17 @@
-// Bloodstone W35: WebGPU render host — real scene rendering.
+// Bloodstone W36: WebGPU render host — full frame pipeline.
 // Mirrors the WebGL2 Renderer surface in web/gl.js (constructor / init /
 // render / restore / drawGizmoLines) so web/main.js can swap backends.
 // Reuses the backend-agnostic Engine (web/wasm.js) and the shared frame
 // packet (SPEC 6.5). WebGPU clip space is 0..1, so buildFrameView is called
 // with clipZeroToOne=true (the Metal host convention).
-// W35 scope: revision-gated mesh/texture/env/batch sync + main PBR pass +
-// lights + sky + depth (view modes 0/1/2). Shadows, post, transmission and
-// skinning are stubbed gracefully and land in W36.
+// W36 adds: shadow maps (single/point/CSM/VSM with the same PCF/VSM math as
+// gl.js, sampled through the WebGPU row flip), the post chain (tonemap ops,
+// bloom, FXAA, vignette, SSAO, DOF, ping-pong to canvas), skinning + morphs
+// via storage pools, sprite/point/line2 passes, and the two-pass
+// transmission scene-color copy. Render-target camera targets (rtInfo) stay
+// on the WebGL2 host.
 
-const SHADER_FILES = ['main.wgsl', 'sky.wgsl', 'line.wgsl'];
+const SHADER_FILES = ['common.wgsl', 'main.wgsl', 'shadow.wgsl', 'blur.wgsl', 'post.wgsl', 'passes.wgsl', 'sky.wgsl', 'line.wgsl'];
 
 const VERTEX_STRIDE = 64;
 const MAX_INSTANCES = 1024;
@@ -19,6 +22,8 @@ const SHADOW_STRIDE = 128;
 const MAX_SHADOWS = 4;
 const SHADOW_FACES = 6;
 const CSM_FACES = 4;
+const SHADOW_SIZE = 2048;
+const POINT_SHADOW_SIZE = 1024;
 const MAX_TEXTURES = 64;
 const ENV_SLOTS = 2;
 const ENV_LEVELS = 7;
@@ -26,6 +31,14 @@ const BRDF_LUT_SIZE = 64;
 const MAX_BATCH_DESCS = 64;
 const MAX_BATCH_MATS = 16384;
 const MAX_MATERIALS = 256;
+const MAX_SPRITES = 1024;
+const MAX_POINTS = 4096;
+const MAX_LINES2 = 8192;
+const MAX_POST_OPS = 8;
+const SPRITE_WORDS = 24; // SpriteUniforms vec4 count
+const PALETTE_INIT_VEC4 = 4096;
+const MORPH_INIT_VEC4 = 65536;
+const DUMMY_SKIN_VERTS = 65536;
 
 const MAT_FLAG_ALPHA_MASK = 1;
 const MAT_FLAG_ALPHA_BLEND = 2;
@@ -40,8 +53,8 @@ const SELECTION_COLOR = [0.30, 0.90, 1.00];
 const SELECTION_MARGIN = 0.04;
 
 // Frame uniform block: float4-packed like native/renderer.m MainFrameUniforms.
-// Word offsets mirror the FrameUniforms struct in shaders/wgsl/main.wgsl.
-const FRAME_UNIFORM_WORDS = 828; // 3312 bytes
+// Word offsets mirror the FrameUniforms struct in shaders/wgsl/common.wgsl.
+const FRAME_UNIFORM_WORDS = 832; // 3328 bytes
 const FW = {
   view_proj: 0, camera_pos: 16, ambient_sky: 20, ambient_ground: 24,
   ambient_intensity: 28, shadow_info: 32, shadow_texel: 36, shadow_vp: 52,
@@ -52,9 +65,12 @@ const FW = {
   hemi_sky: 732, hemi_ground: 740, viewport: 748, linear_out: 752, fog: 756,
   fog_color: 760, env: 764, probe_sh: 768, probe_active: 804, time: 808,
   counts2: 812, bg_color: 816, cam_forward: 820, cam_params: 824,
+  point_scale: 828,
 };
 
-// Per-draw dynamic uniform slots (256-byte alignment).
+// Per-draw dynamic uniform slots (256-byte alignment, matches the WGSL
+// dynamic-offset contract for bindings 4 (draw) / 5 (shadow_pass) /
+// 6 (sprite)).
 const DRAW_SLOT_STRIDE = 256;
 const DRAW_SLOTS = MAX_INSTANCES + MAX_BATCH_DESCS;
 
@@ -64,6 +80,17 @@ const VERTEX_ATTRIBUTES = [
   { shaderLocation: 2, offset: 24, format: 'float32x2' },
   { shaderLocation: 3, offset: 32, format: 'float32x4' },
   { shaderLocation: 4, offset: 48, format: 'float32x4' },
+];
+
+// Skinned meshes add joint indices (uint16x4) and weights (float32x4) as
+// separate vertex buffers, same locations 5/6 as the GL host attributes.
+const SKIN_VERTEX_BUFFERS = [
+  { arrayStride: VERTEX_STRIDE, attributes: VERTEX_ATTRIBUTES },
+  { arrayStride: 8, attributes: [{ shaderLocation: 5, offset: 0, format: 'uint16x4' }] },
+  { arrayStride: 16, attributes: [{ shaderLocation: 6, offset: 0, format: 'float32x4' }] },
+];
+const BATCH_VERTEX_BUFFERS = [
+  { arrayStride: VERTEX_STRIDE, attributes: VERTEX_ATTRIBUTES },
 ];
 
 async function fetchShaderSources() {
@@ -113,6 +140,7 @@ export class Renderer {
     this._lastH = 0;
     this.shadowPasses = 0;
     this.shadowSkips = 0;
+    this.paletteUploads = 0;
     this.lastDraws = {
       shadowPass: 0, shadowDraws: 0, opaqueDraws: 0, transparentDraws: 0,
       sceneDraws: 0, lineDraws: 0, skyDraws: 0,
@@ -121,6 +149,19 @@ export class Renderer {
     this._drawInfoData = new Int32Array(DRAW_SLOTS * (DRAW_SLOT_STRIDE / 4));
     this._lineData = new Float32Array(20); // mat4 + vec4
     this._selectionBuf = new Float32Array(24 * 3);
+    this._skinMetaData = new Uint32Array(MAX_INSTANCES * 16);
+    this._spriteData = new Float32Array(MAX_SPRITES * (DRAW_SLOT_STRIDE / 4));
+    this._weightBits = new Uint32Array(8);
+    this._weightF32 = new Float32Array(this._weightBits.buffer);
+    this._postUniformBuf8 = new ArrayBuffer(MAX_POST_OPS * DRAW_SLOT_STRIDE);
+    this._postUniformF32 = new Float32Array(this._postUniformBuf8);
+    this._postUniformI32 = new Int32Array(this._postUniformBuf8);
+    this._blurData = new Float32Array(2 * (DRAW_SLOT_STRIDE / 4));
+    this._shadowPassData = new Float32Array(MAX_SHADOWS * SHADOW_FACES * (DRAW_SLOT_STRIDE / 4));
+    this._shadowPassBits = new Int32Array(this._shadowPassData.buffer);
+    this._spriteBits = new Int32Array(this._spriteData.buffer);
+    this._maxVerts = 0;
+    // Resource caches (populated in _createResources / reset below).
     this.meshes = [];
     this.meshRevision = -1;
     this.texCache = new Map();
@@ -139,6 +180,54 @@ export class Renderer {
     this.depthView = null;
     this._depthW = 0;
     this._depthH = 0;
+    this._resetW36State();
+  }
+
+  _resetW36State() {
+    // Skin / morph pools
+    this.skinJointsBuf = [];
+    this.skinWeightsBuf = [];
+    this._skinVboRev = -1;
+    this._skinMeshRev = -1;
+    this._morphRev = -1;
+    this._morphMeshRev = -1;
+    this._morphBase = [];
+    this._morphCnt = [];
+    this._morphNv = [];
+    this._paletteCapVec4 = PALETTE_INIT_VEC4;
+    this._morphCapVec4 = MORPH_INIT_VEC4;
+    this._paletteF32 = new Float32Array(PALETTE_INIT_VEC4 * 4);
+    this._morphF32 = new Float32Array(MORPH_INIT_VEC4 * 4);
+    // Shadow slots
+    this.shadowTex = [null, null, null, null];
+    this.shadowTexB = [null, null, null, null];
+    this.shadowViews = [null, null, null, null];
+    this.shadowLayerViews = [null, null, null, null];
+    this.shadowMomentViews = [null, null, null, null];
+    this._shadowAlloc = [null, null, null, null];
+    this._shadowKeyValid = false;
+    this._skShadowCount = -1;
+    this._skH0 = NaN; this._skH1 = NaN; this._skH2 = NaN; this._skH3 = NaN;
+    // Post / transmission targets
+    this.postTex = [null, null];
+    this.postViews = [null, null];
+    this.postW = 0;
+    this.postH = 0;
+    this.sampleDepthTex = null;
+    this.sampleDepthView = null;
+    this.sceneCopyTex = null;
+    this.sceneCopyView = null;
+    this._sceneCopyW = 0;
+    this._sceneCopyH = 0;
+    // Bind group caches with staleness flags
+    this.frameBindGroup = null;
+    this._frameBgDirty = true;
+    this.shadowBindGroups = null; // [whiteGroup, copyGroup]
+    this._shadowBgDirty = true;
+    this.postBindGroups = null; // [postTex0 bg, postTex1 bg]
+    this.presentBindGroup = null;
+    this._postBgDirty = true;
+    this.spriteBindGroups = new Map();
   }
 
   async init() {
@@ -193,23 +282,35 @@ export class Renderer {
     }
     return pipeline;
   }
+
   async _createResources() {
     const device = this.device;
     const s = this.sources;
+    const COMMON = s['common.wgsl'];
 
     // ---- Bind group layouts ----
+    const vert = GPUShaderStage.VERTEX;
+    const frag = GPUShaderStage.FRAGMENT;
+    const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     this.bglFrame = device.createBindGroupLayout({
       label: 'frame',
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-        { binding: 2, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-        { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-        { binding: 4, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        { binding: 0, visibility: both, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: both, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: vert, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        { binding: 5, visibility: vert, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        { binding: 6, visibility: both, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        { binding: 7, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 8, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 9, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 10, visibility: vert, buffer: { type: 'read-only-storage' } },
+        { binding: 11, visibility: vert, buffer: { type: 'read-only-storage' } },
       ],
     });
-    const fragTex = (binding, dim) => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: dim } });
-    const fragSamp = (binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } });
+    const fragTex = (binding, dim) => ({ binding, visibility: frag, texture: { sampleType: 'float', viewDimension: dim } });
+    const fragSamp = (binding) => ({ binding, visibility: frag, sampler: { type: 'filtering' } });
     this.bglMat = device.createBindGroupLayout({
       label: 'material',
       entries: [
@@ -218,16 +319,45 @@ export class Renderer {
         fragTex(10, 'cube'), fragSamp(11), fragTex(12, '2d'), fragSamp(13),
       ],
     });
+    this.bglShadow = device.createBindGroupLayout({
+      label: 'shadow',
+      entries: [
+        { binding: 0, visibility: frag, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        { binding: 1, visibility: frag, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        { binding: 2, visibility: frag, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        { binding: 3, visibility: frag, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        fragTex(4, '2d-array'), fragTex(5, '2d-array'), fragTex(6, '2d-array'), fragTex(7, '2d-array'),
+        fragTex(8, '2d'),
+        { binding: 9, visibility: frag, sampler: { type: 'non-filtering' } },
+        fragSamp(10), fragSamp(11),
+      ],
+    });
+    this.bglBlur = device.createBindGroupLayout({
+      label: 'blur',
+      entries: [
+        fragTex(0, '2d-array'), fragSamp(1),
+        { binding: 2, visibility: frag, buffer: { type: 'uniform', hasDynamicOffset: true } },
+      ],
+    });
+    this.bglPost = device.createBindGroupLayout({
+      label: 'post',
+      entries: [
+        { binding: 0, visibility: frag, buffer: { type: 'uniform', hasDynamicOffset: true } },
+        fragTex(1, '2d'), fragSamp(2),
+        { binding: 3, visibility: frag, texture: { sampleType: 'depth', viewDimension: '2d' } },
+        { binding: 4, visibility: frag, sampler: { type: 'non-filtering' } },
+      ],
+    });
     this.bglSky = device.createBindGroupLayout({
       label: 'sky',
       entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 0, visibility: frag, buffer: { type: 'uniform' } },
         fragTex(1, 'cube'), fragSamp(2),
       ],
     });
     this.bglLine = device.createBindGroupLayout({
       label: 'line',
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+      entries: [{ binding: 0, visibility: both, buffer: { type: 'uniform' } }],
     });
 
     // ---- Buffers ----
@@ -240,30 +370,56 @@ export class Renderer {
     this.lineUniformBuf = buf('line-uniforms', 80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.gizmoBuf = buf('gizmo-vertices', 64 * 3 * 4, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     this.selectionVbo = buf('selection-vertices', 24 * 3 * 4, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    // W36 pass buffers
+    this.shadowPassBuf = buf('shadow-pass', MAX_SHADOWS * SHADOW_FACES * DRAW_SLOT_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.spriteBuf = buf('sprite-uniforms', MAX_SPRITES * DRAW_SLOT_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.pointBuf = buf('point-data', MAX_POINTS * 5 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.line2Buf = buf('line2-data', MAX_LINES2 * 4 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.skinMetaBuf = buf('skin-meta', MAX_INSTANCES * 16 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.paletteBuf = buf('palette', this._paletteCapVec4 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.morphBuf = buf('morph-data', this._morphCapVec4 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.postUniformBuf = buf('post-uniforms', MAX_POST_OPS * DRAW_SLOT_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.blurUniformBuf = buf('blur-uniforms', 2 * DRAW_SLOT_STRIDE, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    // Dummy skin vertex buffers (GL generic-attribute defaults: joints 0,
+    // weights (0,0,0,1)).
+    this.dummyJoints = buf('dummy-joints', DUMMY_SKIN_VERTS * 8, GPUBufferUsage.VERTEX);
+    this.dummyWeights = buf('dummy-weights', DUMMY_SKIN_VERTS * 16, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    {
+      const w = new Float32Array(DUMMY_SKIN_VERTS * 4);
+      for (let i = 0; i < DUMMY_SKIN_VERTS; i++) w[i * 4 + 3] = 1.0;
+      device.queue.writeBuffer(this.dummyWeights, 0, w.buffer, 0, w.byteLength);
+    }
 
-    // ---- Modules ----
-    const mainModule = await this._createModule('main', s['main.wgsl']);
+    // ---- Modules (common.wgsl is prepended to the composed shaders; WGSL
+    // has no import mechanism) ----
+    const mainModule = await this._createModule('main', COMMON + '\n' + s['main.wgsl']);
+    const shadowModule = await this._createModule('shadow', COMMON + '\n' + s['shadow.wgsl']);
+    const passesModule = await this._createModule('passes', COMMON + '\n' + s['passes.wgsl']);
+    const blurModule = await this._createModule('blur', s['blur.wgsl']);
+    const postModule = await this._createModule('post', s['post.wgsl']);
     const skyModule = await this._createModule('sky', s['sky.wgsl']);
     const lineModule = await this._createModule('line', s['line.wgsl']);
 
     // ---- Pipelines ----
-    const vertexLayout = [{ arrayStride: VERTEX_STRIDE, attributes: VERTEX_ATTRIBUTES }];
-    const mainLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglFrame, this.bglMat] });
+    const mainLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglFrame, this.bglMat, this.bglShadow] });
+    const shadowLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglFrame, this.bglMat] });
+    const passLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglFrame] });
     const blendState = {
       color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
       alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
     };
+    const depthState = (write, compare) => ({ format: 'depth24plus', depthWriteEnabled: write, depthCompare: compare });
     // Index: (blend ? 2 : 0) + (cull ? 1 : 0). depthWrite = !blend.
     const mkMain = async (vs, blend, cull) => this._createPipeline(`main-${vs}-${blend}-${cull}`, {
       label: `main-${vs}-${blend}-${cull}`,
       layout: mainLayout,
-      vertex: { module: mainModule, entryPoint: vs, buffers: vertexLayout },
+      vertex: { module: mainModule, entryPoint: vs, buffers: vs === 'vs_main' ? SKIN_VERTEX_BUFFERS : BATCH_VERTEX_BUFFERS },
       fragment: {
         module: mainModule, entryPoint: 'fs_main',
         targets: [{ format: this.format, blend: blend ? blendState : undefined }],
       },
       primitive: { topology: 'triangle-list', cullMode: cull ? 'back' : 'none', frontFace: 'ccw' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: !blend, depthCompare: 'less' },
+      depthStencil: depthState(!blend, 'less'),
     });
     this.mainPipelines = [
       await mkMain('vs_main', false, false),
@@ -277,13 +433,73 @@ export class Renderer {
       await mkMain('vs_batch', true, false),
       await mkMain('vs_batch', true, true),
     ];
+
+    // Shadow caster pipelines: depth-only (no color targets) and VSM moments.
+    const mkShadow = async (vs, vsm) => this._createPipeline(`shadow-${vs}-${vsm ? 'vsm' : 'depth'}`, {
+      label: `shadow-${vs}-${vsm ? 'vsm' : 'depth'}`,
+      layout: shadowLayout,
+      vertex: { module: shadowModule, entryPoint: vs, buffers: vs === 'vs_main' ? SKIN_VERTEX_BUFFERS : BATCH_VERTEX_BUFFERS },
+      fragment: vsm
+        ? { module: shadowModule, entryPoint: 'fs_vsm', targets: [{ format: 'rg16float' }] }
+        : { module: shadowModule, entryPoint: 'fs_depth', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none', frontFace: 'ccw' },
+      depthStencil: vsm ? undefined : depthState(true, 'less'),
+    });
+    this.shadowInstDepth = await mkShadow('vs_main', false);
+    this.shadowInstVsm = await mkShadow('vs_main', true);
+    this.shadowBatchDepth = await mkShadow('vs_batch', false);
+    this.shadowBatchVsm = await mkShadow('vs_batch', true);
+
+    this.blurPipeline = await this._createPipeline('blur', {
+      label: 'blur',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.bglBlur] }),
+      vertex: { module: blurModule, entryPoint: 'vs_blur' },
+      fragment: { module: blurModule, entryPoint: 'fs_blur', targets: [{ format: 'rg16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+
+    this.postPipeline = await this._createPipeline('post', {
+      label: 'post',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.bglPost] }),
+      vertex: { module: postModule, entryPoint: 'vs_main' },
+      fragment: { module: postModule, entryPoint: 'fs_main', targets: [{ format: this.format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+
+    // Sprites / points / line2 (mirror gl.js state: blend+no depth write for
+    // sprites/points, LEQUAL no write for line2).
+    this.spritePipeline = await this._createPipeline('sprite', {
+      label: 'sprite',
+      layout: shadowLayout,
+      vertex: { module: passesModule, entryPoint: 'vs_sprite' },
+      fragment: { module: passesModule, entryPoint: 'fs_sprite', targets: [{ format: this.format, blend: blendState }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: depthState(false, 'less'),
+    });
+    this.pointPipeline = await this._createPipeline('point', {
+      label: 'point',
+      layout: passLayout,
+      vertex: { module: passesModule, entryPoint: 'vs_point' },
+      fragment: { module: passesModule, entryPoint: 'fs_point', targets: [{ format: this.format, blend: blendState }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: depthState(false, 'less'),
+    });
+    this.line2Pipeline = await this._createPipeline('line2', {
+      label: 'line2',
+      layout: passLayout,
+      vertex: { module: passesModule, entryPoint: 'vs_line2' },
+      fragment: { module: passesModule, entryPoint: 'fs_line2', targets: [{ format: this.format }] },
+      primitive: { topology: 'line-list', cullMode: 'none' },
+      depthStencil: depthState(false, 'less-equal'),
+    });
+
     this.skyPipeline = await this._createPipeline('sky', {
       label: 'sky',
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.bglSky] }),
       vertex: { module: skyModule, entryPoint: 'vs_main' },
       fragment: { module: skyModule, entryPoint: 'fs_main', targets: [{ format: this.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+      depthStencil: depthState(false, 'always'),
     });
     const lineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglLine] });
     const lineVertex = { module: lineModule, entryPoint: 'vs_main', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }] };
@@ -291,7 +507,7 @@ export class Renderer {
     this.lineDepthPipeline = await this._createPipeline('line-depth', {
       label: 'line-depth', layout: lineLayout, vertex: lineVertex, fragment: lineFragment,
       primitive: { topology: 'line-list', cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+      depthStencil: depthState(false, 'less-equal'),
     });
     this.lineNoDepthPipeline = await this._createPipeline('line-nodepth', {
       label: 'line-nodepth', layout: lineLayout, vertex: lineVertex, fragment: lineFragment,
@@ -311,6 +527,19 @@ export class Renderer {
     }
     this.dummyCubeView = this.dummyCube.createView({ dimension: 'cube' });
 
+    // 1x1 stand-ins for the shadow / moment arrays before slots allocate.
+    this.dummyDepthArray = device.createTexture({ label: 'dummy-shadow', size: [1, 1, 1], format: 'depth24plus', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.dummyDepthArrayView = this.dummyDepthArray.createView({ dimension: '2d-array' });
+    this.dummyMomentArray = device.createTexture({ label: 'dummy-moment', size: [1, 1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.dummyMomentArrayView = this.dummyMomentArray.createView({ dimension: '2d-array' });
+    this.dummyDepth2d = device.createTexture({ label: 'dummy-depth-2d', size: [1, 1], format: 'depth24plus', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.dummyDepth2dView = this.dummyDepth2d.createView();
+
+    this.shadowSamp = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.momentSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.sceneSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.postSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+    this.depthSamp = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.envSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
     this.brdfSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     this.brdfTex = device.createTexture({ label: 'brdf-lut', size: [BRDF_LUT_SIZE, BRDF_LUT_SIZE], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -321,26 +550,24 @@ export class Renderer {
     this.brdfView = this.brdfTex.createView();
 
     // ---- Bind groups ----
-    this.frameBindGroup = device.createBindGroup({
-      label: 'frame', layout: this.bglFrame,
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuf } },
-        { binding: 1, resource: { buffer: this.instanceBuf } },
-        { binding: 2, resource: { buffer: this.materialBuf } },
-        { binding: 3, resource: { buffer: this.batchBuf } },
-        { binding: 4, resource: { buffer: this.drawInfoBuf, size: 16 } },
-      ],
-    });
     this.lineBindGroup = device.createBindGroup({
       label: 'line', layout: this.bglLine,
       entries: [{ binding: 0, resource: { buffer: this.lineUniformBuf } }],
     });
+    this._frameBgDirty = true;
 
     // ---- Reset revision gates / caches ----
     this.meshes = [];
     this.meshRevision = -1;
+    for (const entry of this.texCache.values()) entry.texture.destroy();
     this.texCache = new Map();
     this.texRevision = -1;
+    for (let slot = 0; slot < ENV_SLOTS; slot++) {
+      if (this.envCubes[slot]) {
+        this.envCubes[slot].texture.destroy();
+        this.envCubes[slot] = null;
+      }
+    }
     this.envCubes = [null, null];
     this.envRevision = -1;
     this.matRevision = -1;
@@ -351,10 +578,22 @@ export class Renderer {
     this.skyBindGroup = null;
     this._skyEnvKey = null;
     this._displayEnvKey = null;
-    this.depthTex = null;
-    this.depthView = null;
+    if (this.depthTex) { this.depthTex.destroy(); this.depthTex = null; this.depthView = null; }
     this._depthW = 0;
     this._depthH = 0;
+    for (const t of this.shadowTex) if (t) t.destroy();
+    for (const t of this.shadowTexB) if (t) t.destroy();
+    for (const t of this.postTex) if (t) t.destroy();
+    if (this.sampleDepthTex) this.sampleDepthTex.destroy();
+    if (this.sceneCopyTex) this.sceneCopyTex.destroy();
+    for (const b of this.skinJointsBuf) if (b) b.destroy();
+    for (const b of this.skinWeightsBuf) if (b) b.destroy();
+    this.paletteBuf.destroy();
+    this.morphBuf.destroy();
+    this._resetW36State();
+    this.paletteBuf = buf('palette', this._paletteCapVec4 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.morphBuf = buf('morph-data', this._morphCapVec4 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this._frameBgDirty = true;
   }
 
   async restore() {
@@ -379,6 +618,7 @@ export class Renderer {
       m.ibo.destroy();
     }
     const meshes = new Array(count);
+    let maxVerts = 0;
     for (let i = 0; i < count; i++) {
       const data = engine.meshRead(i);
       if (!data || data.indexCount === 0) continue;
@@ -387,7 +627,11 @@ export class Renderer {
       const ibo = device.createBuffer({ label: `mesh-ibo-${i}`, size: data.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(ibo, 0, data.indices.buffer, data.indices.byteOffset, data.indices.byteLength);
       meshes[i] = { vbo, ibo, indexCount: data.indexCount };
+      const vc = data.vertices.byteLength / VERTEX_STRIDE;
+      if (vc > maxVerts) maxVerts = vc;
     }
+    if (maxVerts > DUMMY_SKIN_VERTS) console.warn(`bloodstone: mesh vertex count ${maxVerts} exceeds dummy skin buffer`);
+    this._maxVerts = Math.min(maxVerts, DUMMY_SKIN_VERTS);
     this.meshes = meshes;
     this.meshRevision = rev;
   }
@@ -422,6 +666,8 @@ export class Renderer {
     }
     this.texRevision = rev;
     this.matBindGroups.clear();
+    this.spriteBindGroups.clear();
+    this._shadowKeyValid = false;
   }
 
   syncEnvironment() {
@@ -489,16 +735,322 @@ export class Renderer {
     this.matBindGroups.clear();
   }
 
+  // Skin/morph resource sync (gl.js syncSkinMorph): per-mesh joint/weight
+  // vertex buffers keyed to skinRevision/meshRevision, plus the packed
+  // morph delta pool keyed to morphRevision/meshRevision.
+  syncSkinMorph() {
+    const engine = this.engine;
+    const device = this.device;
+    const skinRev = engine.skinRevision();
+    const morphRev = engine.morphRevision();
+    const meshRev = engine.meshRevision();
+    if (skinRev !== this._skinVboRev || meshRev !== this._skinMeshRev) {
+      this._skinVboRev = skinRev;
+      this._skinMeshRev = meshRev;
+      for (const b of this.skinJointsBuf) if (b) b.destroy();
+      for (const b of this.skinWeightsBuf) if (b) b.destroy();
+      this.skinJointsBuf = [];
+      this.skinWeightsBuf = [];
+      for (let m = 0; m < this.meshes.length; m++) {
+        if (!this.meshes[m]) continue;
+        if (engine.meshSkin(m) < 0) continue;
+        const data = engine.meshSkinRead(m);
+        if (!data) continue;
+        const joints = data.joints instanceof Uint16Array ? data.joints : new Uint16Array(data.joints);
+        const weights = data.weights instanceof Float32Array ? data.weights : new Float32Array(data.weights);
+        const jb = device.createBuffer({ label: `skin-joints-${m}`, size: Math.max(4, joints.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(jb, 0, joints.buffer, joints.byteOffset, joints.byteLength);
+        const wb = device.createBuffer({ label: `skin-weights-${m}`, size: Math.max(4, weights.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(wb, 0, weights.buffer, weights.byteOffset, weights.byteLength);
+        this.skinJointsBuf[m] = jb;
+        this.skinWeightsBuf[m] = wb;
+      }
+    }
+    if (morphRev !== this._morphRev || meshRev !== this._morphMeshRev) {
+      this._morphRev = morphRev;
+      this._morphMeshRev = meshRev;
+      this._morphBase = [];
+      this._morphCnt = [];
+      this._morphNv = [];
+      let at = 0;
+      for (let m = 0; m < this.meshes.length; m++) {
+        const cnt = engine.meshMorphCount(m);
+        if (cnt <= 0) continue;
+        const info = engine.meshInfo(m);
+        if (!info) continue;
+        const nv = info.vertexCount;
+        const rows = cnt * 2;
+        if (at + nv * rows > this._morphCapVec4) this._growMorph(at + nv * rows);
+        for (let t = 0; t < cnt; t++) {
+          const target = engine.meshMorphTarget(m, t);
+          const deltas = engine.morphRead(target);
+          if (!deltas) continue;
+          for (let v = 0; v < nv; v++) {
+            const dpos = at + (t * 2 * nv + v) * 4;
+            const dnrm = at + ((t * 2 + 1) * nv + v) * 4;
+            this._morphF32[dpos] = deltas[v * 6];
+            this._morphF32[dpos + 1] = deltas[v * 6 + 1];
+            this._morphF32[dpos + 2] = deltas[v * 6 + 2];
+            this._morphF32[dnrm] = deltas[v * 6 + 3];
+            this._morphF32[dnrm + 1] = deltas[v * 6 + 4];
+            this._morphF32[dnrm + 2] = deltas[v * 6 + 5];
+          }
+        }
+        this._morphBase[m] = at;
+        this._morphCnt[m] = cnt;
+        this._morphNv[m] = nv;
+        at += nv * rows;
+      }
+      this.device.queue.writeBuffer(this.morphBuf, 0, this._morphF32.buffer, 0, Math.max(16, at * 16));
+    }
+  }
+
+  _growPalette(vec4Count) {
+    const cap = Math.max(vec4Count, this._paletteCapVec4 * 2);
+    this.paletteBuf.destroy();
+    this.paletteBuf = this.device.createBuffer({ label: 'palette', size: cap * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this._paletteF32 = new Float32Array(cap * 4);
+    this._paletteCapVec4 = cap;
+    this._frameBgDirty = true;
+  }
+
+  _growMorph(vec4Count) {
+    const cap = Math.max(vec4Count, this._morphCapVec4 * 2);
+    this.morphBuf.destroy();
+    this.morphBuf = this.device.createBuffer({ label: 'morph-data', size: cap * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this._morphF32 = new Float32Array(cap * 4);
+    this._morphCapVec4 = cap;
+    this._frameBgDirty = true;
+  }
+
+  // Per-frame skin_meta records + palette pool (gl.js _bindSkinMorph reads
+  // the same frame words: 21 = skin+1, 22 = entity, 23 = morph mesh+1).
+  _buildSkinMeta(frame, instBase, instTotal) {
+    const engine = this.engine;
+    const meta = this._skinMetaData;
+    meta.fill(0);
+    const skinCount = engine.skinCount ? engine.skinCount() : 0;
+    const skinBase = new Map();
+    let palAt = 0;
+    let palDirty = false;
+    for (let i = 0; i < instTotal; i++) {
+      const off = instBase + i * INSTANCE_STRIDE;
+      const m0 = i * 16;
+      const skin = (frame[off + 21] | 0) - 1;
+      const morphMesh = (frame[off + 23] | 0) - 1;
+      const ent = frame[off + 22] | 0;
+      if (skin >= 0 && skin < skinCount) {
+        let base = skinBase.get(skin);
+        if (base === undefined) {
+          const info = engine.skinInfo(skin);
+          const pal = info && info.used ? engine.skinPalette(skin) : null;
+          const joints = info ? (info.jointCount | 0) : 0;
+          if (pal && joints > 0 && pal.length >= joints * 16) {
+            if (palAt + joints * 4 > this._paletteCapVec4) this._growPalette(palAt + joints * 4);
+            base = palAt;
+            palAt += joints * 4;
+            this._paletteF32.set(pal.length > joints * 16 ? pal.subarray(0, joints * 16) : pal.subarray(0, joints * 16), base * 4);
+            skinBase.set(skin, base);
+            palDirty = true;
+          } else {
+            base = -1;
+          }
+        }
+        if (base >= 0) {
+          meta[m0] = base;
+          meta[m0 + 12] = 1;
+        }
+      }
+      if (morphMesh >= 0 && (this._morphCnt[morphMesh] | 0) > 0) {
+        meta[m0 + 1] = this._morphBase[morphMesh];
+        meta[m0 + 2] = this._morphCnt[morphMesh];
+        meta[m0 + 3] = this._morphNv[morphMesh];
+        const w = engine.entityMorphWeights(ent);
+        if (w) {
+          // Zero-copy view: consume immediately (SPEC 6.5).
+          this._weightF32.set(w.length >= 8 ? w.subarray(0, 8) : w);
+          for (let t = 0; t < 8; t++) meta[m0 + 4 + t] = this._weightBits[t];
+        }
+      }
+    }
+    this.device.queue.writeBuffer(this.skinMetaBuf, 0, meta.buffer, 0, Math.max(64, instTotal * 64));
+    if (palDirty) {
+      this.device.queue.writeBuffer(this.paletteBuf, 0, this._paletteF32.buffer, 0, Math.max(16, palAt * 16));
+      this.paletteUploads += skinBase.size;
+    }
+  }
+
   _ensureDepth(width, height) {
     if (this.depthTex && this._depthW === width && this._depthH === height) return;
     if (this.depthTex) this.depthTex.destroy();
     this.depthTex = this.device.createTexture({
       label: 'scene-depth', size: [width, height], format: 'depth24plus',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
     });
     this.depthView = this.depthTex.createView();
     this._depthW = width;
     this._depthH = height;
+    this._postBgDirty = true;
+    this._shadowBgDirty = true;
+  }
+
+  // postTex[0] doubles as the linear scene target when the post chain or the
+  // transmission copy is active (gl.js _ensurePost + sceneFbo=postFbo[0]).
+  _ensurePost(w, h) {
+    if (this.postW === w && this.postH === h && this.postTex[0]) return;
+    const device = this.device;
+    for (let i = 0; i < 2; i++) {
+      if (this.postTex[i]) this.postTex[i].destroy();
+      this.postTex[i] = device.createTexture({
+        label: `post-${i}`, size: [w, h], format: this.format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
+      });
+      this.postViews[i] = this.postTex[i].createView();
+    }
+    if (this.sampleDepthTex) this.sampleDepthTex.destroy();
+    this.sampleDepthTex = device.createTexture({
+      label: 'sample-depth', size: [w, h], format: 'depth24plus',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.sampleDepthView = this.sampleDepthTex.createView();
+    this.postW = w;
+    this.postH = h;
+    this._postBgDirty = true;
+    this._shadowBgDirty = true; // scene color fallback is postTex-independent; safe
+  }
+
+  _ensureSceneCopy(w, h) {
+    if (this.sceneCopyTex && this._sceneCopyW === w && this._sceneCopyH === h) return;
+    if (this.sceneCopyTex) this.sceneCopyTex.destroy();
+    this.sceneCopyTex = this.device.createTexture({
+      label: 'scene-copy', size: [w, h], format: this.format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.sceneCopyView = this.sceneCopyTex.createView();
+    this._sceneCopyW = w;
+    this._sceneCopyH = h;
+    this._shadowBgDirty = true;
+  }
+
+  // gl.js _ensureShadowSlot: depth24plus 2D-array per depth slot; an RG16F
+  // ping-pong pair for VSM.
+  _ensureShadowSlot(slot, type) {
+    const size = type === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
+    const layers = type === 1 ? SHADOW_FACES : (type === 2 ? CSM_FACES : 1);
+    const cur = this._shadowAlloc[slot];
+    if (cur && cur.size === size && cur.layers === layers && cur.type === type) return;
+    if (this.shadowTex[slot]) this.shadowTex[slot].destroy();
+    if (this.shadowTexB[slot]) this.shadowTexB[slot].destroy();
+    this.shadowTex[slot] = null;
+    this.shadowTexB[slot] = null;
+    this.shadowViews[slot] = null;
+    this.shadowLayerViews[slot] = null;
+    this.shadowMomentViews[slot] = null;
+    const device = this.device;
+    if (type === 3) {
+      const mk = () => {
+        const t = device.createTexture({
+          label: `shadow-vsm-${slot}`, size: [size, size, 1], format: 'rg16float', arrayLayerCount: 1,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        });
+        return [t, t.createView({ dimension: '2d-array' }), t.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 1 })];
+      };
+      const [ta, tav, tal0] = mk();
+      const [tb, tbv, tbl0] = mk();
+      this.shadowTex[slot] = ta;
+      this.shadowMomentViews[slot] = tav;
+      this.shadowViews[slot] = tal0;
+      this.shadowTexB[slot] = tb;
+      if (!this.shadowMomentViewsB) this.shadowMomentViewsB = [null, null, null, null];
+      if (!this.shadowViewsB) this.shadowViewsB = [null, null, null, null];
+      this.shadowMomentViewsB[slot] = tbv;
+      this.shadowViewsB[slot] = tbl0;
+      if (!this.shadowLayerViews[slot]) this.shadowLayerViews[slot] = [];
+      this.shadowLayerViews[slot][0] = tal0;
+    } else {
+      const t = device.createTexture({
+        label: `shadow-depth-${slot}`, size: [size, size, layers], format: 'depth24plus', arrayLayerCount: layers,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.shadowTex[slot] = t;
+      this.shadowViews[slot] = t.createView({ dimension: '2d-array' });
+      this.shadowLayerViews[slot] = [];
+      for (let f = 0; f < layers; f++) {
+        this.shadowLayerViews[slot][f] = t.createView({ dimension: '2d-array', baseArrayLayer: f, arrayLayerCount: 1 });
+      }
+    }
+    this._shadowAlloc[slot] = { size, layers, type };
+    this._shadowKeyValid = false;
+    this._shadowBgDirty = true;
+  }
+
+  _ensureFrameBindGroup() {
+    if (!this._frameBgDirty && this.frameBindGroup) return this.frameBindGroup;
+    const device = this.device;
+    this.frameBindGroup = device.createBindGroup({
+      label: 'frame', layout: this.bglFrame,
+      entries: [
+        { binding: 0, resource: { buffer: this.uniformBuf } },
+        { binding: 1, resource: { buffer: this.instanceBuf } },
+        { binding: 2, resource: { buffer: this.materialBuf } },
+        { binding: 3, resource: { buffer: this.batchBuf } },
+        { binding: 4, resource: { buffer: this.drawInfoBuf, size: 16 } },
+        { binding: 5, resource: { buffer: this.shadowPassBuf, size: 80 } },
+        { binding: 6, resource: { buffer: this.spriteBuf, size: SPRITE_WORDS * 4 } },
+        { binding: 7, resource: { buffer: this.pointBuf } },
+        { binding: 8, resource: { buffer: this.line2Buf } },
+        { binding: 9, resource: { buffer: this.skinMetaBuf } },
+        { binding: 10, resource: { buffer: this.paletteBuf } },
+        { binding: 11, resource: { buffer: this.morphBuf } },
+      ],
+    });
+    this._frameBgDirty = false;
+    return this.frameBindGroup;
+  }
+
+  _ensureShadowBindGroups() {
+    if (!this._shadowBgDirty && this.shadowBindGroups) return this.shadowBindGroups;
+    const device = this.device;
+    const depthViews = [];
+    const momentViews = [];
+    for (let s = 0; s < MAX_SHADOWS; s++) {
+      const alloc = this._shadowAlloc[s];
+      depthViews.push(!alloc || alloc.type === 3 ? this.dummyDepthArrayView : this.shadowViews[s]);
+      momentViews.push(alloc && alloc.type === 3 ? this.shadowMomentViews[s] : this.dummyMomentArrayView);
+    }
+    const mk = (sceneView) => {
+      const entries = [];
+      for (let s = 0; s < MAX_SHADOWS; s++) entries.push({ binding: s, resource: depthViews[s] });
+      for (let s = 0; s < MAX_SHADOWS; s++) entries.push({ binding: 4 + s, resource: momentViews[s] });
+      entries.push({ binding: 8, resource: sceneView });
+      entries.push({ binding: 9, resource: this.shadowSamp });
+      entries.push({ binding: 10, resource: this.momentSamp });
+      entries.push({ binding: 11, resource: this.sceneSamp });
+      return device.createBindGroup({ label: 'shadow', layout: this.bglShadow, entries });
+    };
+    this.shadowBindGroups = [mk(this.whiteView), mk(this.sceneCopyView || this.whiteView)];
+    this._shadowBgDirty = false;
+    return this.shadowBindGroups;
+  }
+
+  _ensurePostBindGroups() {
+    if (!this._postBgDirty && this.postBindGroups) return this.postBindGroups;
+    const device = this.device;
+    const depthView = this.sampleDepthView || this.dummyDepth2dView;
+    const mk = (srcView) => device.createBindGroup({
+      label: 'post', layout: this.bglPost,
+      entries: [
+        { binding: 0, resource: { buffer: this.postUniformBuf, size: 80 } },
+        { binding: 1, resource: srcView },
+        { binding: 2, resource: this.postSamp },
+        { binding: 3, resource: depthView },
+        { binding: 4, resource: this.depthSamp },
+      ],
+    });
+    this.postBindGroups = [mk(this.postViews[0]), mk(this.postViews[1])];
+    this.presentBindGroup = mk(this.postViews[0]);
+    this._postBgDirty = false;
+    return this.postBindGroups;
   }
 
   _displayEnv(envActive) {
@@ -538,6 +1090,33 @@ export class Renderer {
     return group;
   }
 
+  _spriteBindGroup(texId) {
+    const cached = this.spriteBindGroups.get(texId);
+    if (cached) return cached;
+    const entry = texId > 0 ? this.texCache.get(texId) : null;
+    const albedoView = entry ? entry.view : this.whiteView;
+    const albedoSamp = entry ? entry.sampler : this.whiteSamp;
+    const entries = [
+      { binding: 0, resource: albedoView },
+      { binding: 1, resource: this.whiteView },
+      { binding: 2, resource: this.whiteView },
+      { binding: 3, resource: this.whiteView },
+      { binding: 4, resource: this.whiteView },
+      { binding: 5, resource: albedoSamp },
+      { binding: 6, resource: this.whiteSamp },
+      { binding: 7, resource: this.whiteSamp },
+      { binding: 8, resource: this.whiteSamp },
+      { binding: 9, resource: this.whiteSamp },
+      { binding: 10, resource: this.dummyCubeView },
+      { binding: 11, resource: this.envSamp },
+      { binding: 12, resource: this.brdfView },
+      { binding: 13, resource: this.brdfSamp },
+    ];
+    const group = this.device.createBindGroup({ label: `sprite-${texId}`, layout: this.bglMat, entries });
+    this.spriteBindGroups.set(texId, group);
+    return group;
+  }
+
   _skyBindGroupFor(envView) {
     if (this.skyBindGroup && this._skyEnvKey === envView) return this.skyBindGroup;
     this.skyBindGroup = this.device.createBindGroup({
@@ -552,7 +1131,7 @@ export class Renderer {
     return this.skyBindGroup;
   }
 
-  _packFrame(frame, width, height, counts) {
+  _packFrame(frame, width, height, counts, linearOut) {
     const u = this._uniformData;
     u.fill(0);
     const set4 = (off, x, y, z, w) => { u[off] = x; u[off + 1] = y; u[off + 2] = z; u[off + 3] = w; };
@@ -565,7 +1144,6 @@ export class Renderer {
     set4(FW.ambient_intensity, frame[17], 0, 0, 0);
     set4(FW.shadow_info, shadowTotal, viewMode, 0, 0);
 
-    // Shadow metadata (packed for W36; sampling is stubbed in W35).
     for (let s = 0; s < shadowTotal; s++) {
       const soff = shadowBase + s * SHADOW_STRIDE;
       set4(FW.shadow_texel + s * 4, frame[soff + 1], frame[soff + 2], frame[soff + 3], frame[soff + 4]);
@@ -580,7 +1158,7 @@ export class Renderer {
       }
     }
 
-    let dirCount = 0, pointCount = 0, spotCount = 0, hemiCount = 0;
+    let dirCount = 0, pointL = 0, spotCount = 0, hemiCount = 0;
     for (let i = 0; i < lightTotal; i++) {
       const off = lightBase + i * LIGHT_STRIDE;
       const kind = frame[off] | 0;
@@ -590,8 +1168,8 @@ export class Renderer {
         const k = dirCount++;
         set4(FW.dir_direction + k * 4, frame[off + 6], frame[off + 7], frame[off + 8], slotW);
         set4(FW.dir_color + k * 4, frame[off + 9], frame[off + 10], frame[off + 11], frame[off + 12]);
-      } else if (kind === 1 && pointCount < 8) {
-        const k = pointCount++;
+      } else if (kind === 1 && pointL < 8) {
+        const k = pointL++;
         set4(FW.point_pos + k * 4, frame[off + 3], frame[off + 4], frame[off + 5], 0);
         set4(FW.point_color + k * 4, frame[off + 9], frame[off + 10], frame[off + 11], frame[off + 12]);
         set4(FW.point_range + k * 4, frame[off + 13], slotW, 0, 0);
@@ -608,7 +1186,7 @@ export class Renderer {
       }
     }
     set4(FW.dir_count, dirCount, 0, 0, 0);
-    set4(FW.point_count, pointCount, 0, 0, 0);
+    set4(FW.point_count, pointL, 0, 0, 0);
     set4(FW.spot_count, spotCount, 0, 0, 0);
     set4(FW.hemi_count, hemiCount, 0, 0, 0);
 
@@ -621,9 +1199,11 @@ export class Renderer {
     set4(FW.csm_cam_fwd, fx, fy, fz, 0);
     set4(FW.cam_forward, fx, fy, fz, 0);
     set4(FW.cam_params, camFov, width / height, camKind, 0);
+    // gl.js _drawSpritesPointsLines: u_point_scale = height / (2 tan(fov/2)).
+    set4(FW.point_scale, height / (2 * Math.tan(camFov * 0.5)), 0, 0, 0);
 
     set4(FW.viewport, width, height, 0, 0);
-    set4(FW.linear_out, 0, 0, 0, 0); // W35: no post / transmission scene copy
+    set4(FW.linear_out, linearOut ? 1 : 0, 0, 0, 0);
     set4(FW.fog, frame[85], frame[21], frame[22], frame[23]);
     set4(FW.fog_color, frame[18], frame[19], frame[20], 0);
     set4(FW.env, envActive, 0, 0, 0);
@@ -642,6 +1222,7 @@ export class Renderer {
     set4(FW.bg_color, frame[26], frame[27], frame[28], 1);
 
     this.device.queue.writeBuffer(this.uniformBuf, 0, u.buffer, u.byteOffset, u.byteLength);
+    return { camFov, fx, fy, fz };
   }
 
   _clampMat(matIdx, matTotal) {
@@ -658,6 +1239,283 @@ export class Renderer {
     return (blend ? 2 : 0) + (cull ? 1 : 0);
   }
 
+  _shadowKeyMatches(frame, shadowCount) {
+    return this._shadowKeyValid && shadowCount === this._skShadowCount &&
+      frame[87] === this._skH0 && frame[88] === this._skH1 &&
+      frame[89] === this._skH2 && frame[90] === this._skH3;
+  }
+
+  _cacheShadowKey(frame, shadowCount) {
+    this._shadowKeyValid = true;
+    this._skShadowCount = shadowCount;
+    this._skH0 = frame[87];
+    this._skH1 = frame[88];
+    this._skH2 = frame[89];
+    this._skH3 = frame[90];
+  }
+
+  // gl.js shadow light loop: depth-array layers or VSM rg16f moments with a
+  // separable 5-tap blur (texA -> texB horizontal, texB -> texA vertical).
+  // WebGPU has no polygon offset, so shadow.wgsl fs_depth biases
+  // z + 1.5 * slope + 2 * DEPTH_MIN_RES in the fragment (GL polygonOffset
+  // (1.5, 2.0) factor/units, identical constants).
+  renderShadowPasses(encoder, frame, counts, envView, draws) {
+    const { shadowBase, shadowTotal, instBase, instTotal, matBase, matTotal } = counts;
+    if (shadowTotal <= 0) return;
+    if (this._shadowKeyMatches(frame, shadowTotal)) {
+      this.shadowSkips += 1;
+      return;
+    }
+    const device = this.device;
+    const types = [];
+    for (let s = 0; s < shadowTotal; s++) {
+      const type = frame[shadowBase + s * SHADOW_STRIDE + 5] | 0;
+      types.push(type);
+      this._ensureShadowSlot(s, type);
+    }
+    const SW = DRAW_SLOT_STRIDE / 4;
+    const pd = this._shadowPassData;
+    pd.fill(0);
+    for (let s = 0; s < shadowTotal; s++) {
+      const soff = shadowBase + s * SHADOW_STRIDE;
+      const faces = types[s] === 1 ? SHADOW_FACES : (types[s] === 2 ? CSM_FACES : 1);
+      for (let f = 0; f < faces; f++) {
+        pd.set(frame.subarray(soff + 8 + f * 16, soff + 24 + f * 16), (s * SHADOW_FACES + f) * SW);
+      }
+    }
+    device.queue.writeBuffer(this.shadowPassBuf, 0, pd.buffer, pd.byteOffset, shadowTotal * SHADOW_FACES * DRAW_SLOT_STRIDE);
+    const fbg = this._ensureFrameBindGroup();
+    this.shadowPasses += 1;
+    draws.shadowPass = 1;
+
+    for (let s = 0; s < shadowTotal; s++) {
+      const isVsm = types[s] === 3;
+      const faces = types[s] === 1 ? SHADOW_FACES : (types[s] === 2 ? CSM_FACES : 1);
+      const ssize = types[s] === 1 ? POINT_SHADOW_SIZE : SHADOW_SIZE;
+      for (let f = 0; f < faces; f++) {
+        const dyn = (s * SHADOW_FACES + f) * DRAW_SLOT_STRIDE;
+        const desc = isVsm
+          ? { colorAttachments: [{ view: this.shadowViews[s], clearValue: { r: 1, g: 1, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }
+          : { colorAttachments: [], depthStencilAttachment: { view: this.shadowLayerViews[s][f], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } };
+        const pass = encoder.beginRenderPass(desc);
+        let boundMat = -2;
+        for (let i = 0; i < instTotal; i++) {
+          const off = instBase + i * INSTANCE_STRIDE;
+          if ((frame[off + 19] | 0) === 0) continue;
+          const meshIdx = frame[off + 17] | 0;
+          const mesh = this.meshes[meshIdx];
+          if (!mesh) continue;
+          const matIdx = this._clampMat(frame[off + 16] | 0, matTotal);
+          pass.setPipeline(isVsm ? this.shadowInstVsm : this.shadowInstDepth);
+          pass.setBindGroup(0, fbg, [i * DRAW_SLOT_STRIDE, dyn, 0]);
+          if (matIdx !== boundMat) {
+            pass.setBindGroup(1, this._materialBindGroup(frame, matBase, matIdx, envView));
+            boundMat = matIdx;
+          }
+          pass.setVertexBuffer(0, mesh.vbo);
+          pass.setVertexBuffer(1, this.skinJointsBuf[meshIdx] || this.dummyJoints);
+          pass.setVertexBuffer(2, this.skinWeightsBuf[meshIdx] || this.dummyWeights);
+          pass.setIndexBuffer(mesh.ibo, 'uint32');
+          pass.drawIndexed(mesh.indexCount);
+          draws.shadowDraws += 1;
+        }
+        for (let b = 0; b < this.batchDescs.length; b++) {
+          const d = this.batchDescs[b];
+          if (!d.cast) continue;
+          const mesh = this.meshes[d.mesh];
+          if (!mesh || d.count <= 0) continue;
+          const matIdx = this._clampMat(d.mat, matTotal);
+          pass.setPipeline(isVsm ? this.shadowBatchVsm : this.shadowBatchDepth);
+          pass.setBindGroup(0, fbg, [(instTotal + b) * DRAW_SLOT_STRIDE, dyn, 0]);
+          if (matIdx !== boundMat) {
+            pass.setBindGroup(1, this._materialBindGroup(frame, matBase, matIdx, envView));
+            boundMat = matIdx;
+          }
+          pass.setVertexBuffer(0, mesh.vbo);
+          pass.setIndexBuffer(mesh.ibo, 'uint32');
+          pass.drawIndexed(mesh.indexCount, d.count);
+          draws.shadowDraws += 1;
+        }
+        pass.end();
+      }
+      if (isVsm) {
+        // gl.js blur: u_texel = 1/SHADOW_SIZE both passes, dirs (1,0) then (0,1).
+        const bd = this._blurData;
+        bd.fill(0);
+        bd[0] = 1; bd[4] = 1 / ssize; bd[5] = 1 / ssize;
+        bd[SW + 1] = 1; bd[SW + 4] = 1 / ssize; bd[SW + 5] = 1 / ssize;
+        device.queue.writeBuffer(this.blurUniformBuf, 0, bd.buffer, bd.byteOffset, 2 * DRAW_SLOT_STRIDE);
+        const mkBlurBg = (srcArrayView) => device.createBindGroup({
+          label: 'blur', layout: this.bglBlur,
+          entries: [
+            { binding: 0, resource: srcArrayView },
+            { binding: 1, resource: this.momentSamp },
+            { binding: 2, resource: { buffer: this.blurUniformBuf, size: 32 } },
+          ],
+        });
+        const bgA = mkBlurBg(this.shadowMomentViews[s]);
+        const bgB = mkBlurBg(this.shadowMomentViewsB[s]);
+        let p = encoder.beginRenderPass({ colorAttachments: [{ view: this.shadowViewsB[s], loadOp: 'load', storeOp: 'store' }] });
+        p.setPipeline(this.blurPipeline);
+        p.setBindGroup(0, bgA, [0]);
+        p.draw(3);
+        p.end();
+        p = encoder.beginRenderPass({ colorAttachments: [{ view: this.shadowViews[s], loadOp: 'load', storeOp: 'store' }] });
+        p.setPipeline(this.blurPipeline);
+        p.setBindGroup(0, bgB, [DRAW_SLOT_STRIDE]);
+        p.draw(3);
+        p.end();
+      }
+    }
+    this._cacheShadowKey(frame, shadowTotal);
+  }
+
+  // gl.js _drawSpritesPointsLines data prep: camera-basis billboard slots,
+  // back-to-front sorted; points/line2 records are raw word slices.
+  _uploadSpritesPointsLines(frame, fx, fy, fz, fov, width, height) {
+    const eye = [frame[8], frame[9], frame[10]];
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    const fwd = [fx / fl, fy / fl, fz / fl];
+    const upRef = Math.abs(fwd[1]) > 0.999 ? [0, 0, -1] : [0, 1, 0];
+    const right = [
+      fwd[1] * upRef[2] - fwd[2] * upRef[1],
+      fwd[2] * upRef[0] - fwd[0] * upRef[2],
+      fwd[0] * upRef[1] - fwd[1] * upRef[0],
+    ];
+    const rl = Math.hypot(right[0], right[1], right[2]) || 1;
+    right[0] /= rl; right[1] /= rl; right[2] /= rl;
+    const up = [
+      right[1] * fwd[2] - right[2] * fwd[1],
+      right[2] * fwd[0] - right[0] * fwd[2],
+      right[0] * fwd[1] - right[1] * fwd[0],
+    ];
+    const depthOf = (x, y, z) => (x - eye[0]) * fwd[0] + (y - eye[1]) * fwd[1] + (z - eye[2]) * fwd[2];
+
+    const SW = DRAW_SLOT_STRIDE / 4;
+    const sprBase = frame[108] | 0;
+    const sprCount = Math.min(frame[109] | 0, MAX_SPRITES);
+    const list = [];
+    for (let i = 0; i < sprCount; i++) {
+      const b = sprBase + i * 10;
+      list.push({
+        x: frame[b], y: frame[b + 1], z: frame[b + 2], d: depthOf(frame[b], frame[b + 1], frame[b + 2]),
+        i, tex: frame[b + 9] | 0,
+      });
+    }
+    list.sort((a, b) => b.d - a.d);
+    const sd = this._spriteData;
+    for (let slot = 0; slot < list.length; slot++) {
+      const sp = list[slot];
+      const b = sprBase + sp.i * 10;
+      const o = slot * SW;
+      sd[o] = frame[b]; sd[o + 1] = frame[b + 1]; sd[o + 2] = frame[b + 2];
+      sd[o + 4] = frame[b + 3]; sd[o + 5] = frame[b + 4];
+      sd[o + 8] = frame[b + 5]; sd[o + 9] = frame[b + 6]; sd[o + 10] = frame[b + 7]; sd[o + 11] = frame[b + 8];
+      let has = 0;
+      if (sp.tex > 0) {
+        const entry = this.texCache.get(sp.tex);
+        if (entry) has = 1;
+      }
+      sd[o + 12] = has;
+      sd[o + 16] = right[0]; sd[o + 17] = right[1]; sd[o + 18] = right[2];
+      sd[o + 20] = up[0]; sd[o + 21] = up[1]; sd[o + 22] = up[2];
+      sp.slot = slot;
+    }
+    if (list.length > 0) {
+      this.device.queue.writeBuffer(this.spriteBuf, 0, sd.buffer, sd.byteOffset, list.length * DRAW_SLOT_STRIDE);
+    }
+
+    const ptBase = frame[110] | 0;
+    const ptCount = Math.min(frame[111] | 0, MAX_POINTS);
+    if (ptCount > 0) {
+      this.device.queue.writeBuffer(this.pointBuf, 0, frame.buffer, frame.byteOffset + ptBase * 4, ptCount * 5 * 4);
+    }
+    const lnBase = frame[112] | 0;
+    const lnCount = Math.min(frame[113] | 0, MAX_LINES2);
+    if (lnCount > 0) {
+      this.device.queue.writeBuffer(this.line2Buf, 0, frame.buffer, frame.byteOffset + lnBase * 4, lnCount * 4 * 4);
+    }
+    return { sprites: list, ptCount, lnCount };
+  }
+
+  _drawSpritesPointsLines(pass, fbg, passInfo, draws) {
+    const { sprites, ptCount, lnCount } = passInfo;
+    for (const sp of sprites) {
+      pass.setPipeline(this.spritePipeline);
+      pass.setBindGroup(0, fbg, [0, 0, sp.slot * DRAW_SLOT_STRIDE]);
+      pass.setBindGroup(1, this._spriteBindGroup(sp.tex));
+      pass.draw(6);
+      draws.sceneDraws += 1;
+      draws.transparentDraws += 1;
+    }
+    if (ptCount > 0) {
+      pass.setPipeline(this.pointPipeline);
+      pass.setBindGroup(0, fbg, [0, 0, 0]);
+      pass.draw(6, ptCount);
+      draws.sceneDraws += 1;
+      draws.transparentDraws += 1;
+    }
+    if (lnCount > 0) {
+      pass.setPipeline(this.line2Pipeline);
+      pass.setBindGroup(0, fbg, [0, 0, 0]);
+      pass.draw(lnCount);
+      draws.lineDraws += 1;
+    }
+  }
+
+  // gl.js _runPost: ping-pong postTex[0/1]; last op writes the default FBO.
+  _runPost(encoder, canvasView, frame, postBase, postCount, w, h) {
+    const f32 = this._postUniformF32;
+    const i32 = this._postUniformI32;
+    const SW = DRAW_SLOT_STRIDE / 4;
+    for (let i = 0; i < postCount; i++) {
+      const b = postBase + i * 8;
+      const o = i * SW;
+      i32[o] = frame[b] | 0;
+      i32[o + 1] = frame[b + 1] | 0;
+      f32[o + 4] = frame[b + 2]; f32[o + 5] = frame[b + 3]; f32[o + 6] = frame[b + 4]; f32[o + 7] = frame[b + 5];
+      f32[o + 8] = frame[b + 6]; f32[o + 9] = frame[b + 7];
+      f32[o + 12] = 1 / w; f32[o + 13] = 1 / h;
+      f32[o + 16] = w; f32[o + 17] = h;
+    }
+    this.device.queue.writeBuffer(this.postUniformBuf, 0, this._postUniformBuf8, 0, postCount * DRAW_SLOT_STRIDE);
+    const bgs = this._ensurePostBindGroups();
+    let srcIdx = 0;
+    for (let i = 0; i < postCount; i++) {
+      const last = i === postCount - 1;
+      const dstIdx = 1 - (i % 2);
+      const dstView = last ? canvasView : this.postViews[dstIdx];
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: dstView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      pass.setPipeline(this.postPipeline);
+      pass.setBindGroup(0, bgs[srcIdx], [i * DRAW_SLOT_STRIDE]);
+      pass.draw(3);
+      pass.end();
+      if (!last) srcIdx = dstIdx;
+    }
+  }
+
+  // gl.js _presentLinearTonemap: op 0 / mode 0 / p0 = (1, 2.2, 1, 0) over postTex[0].
+  _presentTonemap(encoder, canvasView, w, h) {
+    const f32 = this._postUniformF32;
+    const i32 = this._postUniformI32;
+    i32[0] = 0; i32[1] = 0;
+    f32[4] = 1.0; f32[5] = 2.2; f32[6] = 1.0; f32[7] = 0.0;
+    f32[8] = 0; f32[9] = 0; f32[10] = 0; f32[11] = 0;
+    f32[12] = 1 / w; f32[13] = 1 / h;
+    f32[16] = w; f32[17] = h;
+    this.device.queue.writeBuffer(this.postUniformBuf, 0, this._postUniformBuf8, 0, DRAW_SLOT_STRIDE);
+    const bgs = this._ensurePostBindGroups();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: canvasView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+    });
+    pass.setPipeline(this.postPipeline);
+    pass.setBindGroup(0, this.presentBindGroup || bgs[0], [0]);
+    pass.draw(3);
+    pass.end();
+  }
+
   render(selection = -1) {
     const device = this.device;
     if (!device || this._deviceLost || !this.context) return;
@@ -669,6 +1527,7 @@ export class Renderer {
     this.syncMeshes();
     this.syncTextures();
     this.syncEnvironment();
+    this.syncSkinMorph();
 
     // WebGPU clip space is 0..1 (like Metal), unlike the WebGL2 host.
     const frame = this.engine.buildFrameView(width, height, true);
@@ -688,14 +1547,27 @@ export class Renderer {
     const viewMode = frame[7] | 0;
     const envActive = frame[84] | 0;
     const bgMode = frame[25] | 0;
+    let opaqueCount = frame[80] | 0;
+    if (opaqueCount < 0) opaqueCount = 0;
+    if (opaqueCount > instTotal) opaqueCount = instTotal;
+    let transCount = frame[92] | 0;
+    if (transCount < 0) transCount = 0;
+    if (opaqueCount + transCount > instTotal) transCount = instTotal - opaqueCount;
+    const transStart = opaqueCount;
+    const transEnd = opaqueCount + transCount;
+    const hasTrans = transCount > 0 && viewMode === 0;
+    const postCount = Math.min(frame[117] | 0, MAX_POST_OPS);
+    const postBase = frame[116] | 0;
+    const postActive = postCount > 0 && viewMode === 0;
 
     this.syncBatches(frame);
     this._uploadMaterials(frame, matBase, matTotal);
     if (instTotal > 0) {
       device.queue.writeBuffer(this.instanceBuf, 0, frame.buffer, frame.byteOffset + instBase * 4, instTotal * INSTANCE_STRIDE * 4);
     }
+    this._buildSkinMeta(frame, instBase, instTotal);
     const counts = { lightBase, lightTotal, matBase, matTotal, instBase, instTotal, shadowBase, shadowTotal, batchMatCount, viewMode, envActive, bgMode };
-    this._packFrame(frame, width, height, counts);
+    const cam = this._packFrame(frame, width, height, counts, (postActive || hasTrans) ? 1 : 0);
     this._ensureDepth(width, height);
 
     const envView = this._displayEnv(envActive);
@@ -729,65 +1601,64 @@ export class Renderer {
     } catch {
       return;
     }
-    const view = texture.createView();
+    const canvasView = texture.createView();
     const encoder = device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
-      depthStencilAttachment: { view: this.depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
-    });
-
     const draws = { shadowPass: 0, shadowDraws: 0, opaqueDraws: 0, transparentDraws: 0, sceneDraws: 0, lineDraws: 0, skyDraws: 0 };
 
-    // Sky (no depth write, covers the whole screen).
-    pass.setPipeline(this.skyPipeline);
-    pass.setBindGroup(0, this._skyBindGroupFor(envView));
-    pass.draw(3);
-    draws.skyDraws = 1;
+    // gl.js: sceneFbo = postFbo[0] whenever postActive || hasTrans (the
+    // transmission copy needs a COPY_SRC color surface). Targets must exist
+    // before the shadow bind groups resolve their scene-color fallback.
+    const offscreen = postActive || hasTrans;
+    if (offscreen) this._ensurePost(width, height);
+    if (hasTrans) this._ensureSceneCopy(width, height);
 
-    // Main pass: opaque then transparent in frame order (depth-sorted by core).
-    const drawInstance = (i, transparentPass) => {
+    this.renderShadowPasses(encoder, frame, counts, envView, draws);
+    const shadowBgs = this._ensureShadowBindGroups();
+    const passInfo = this._uploadSpritesPointsLines(frame, cam.fx, cam.fy, cam.fz, cam.camFov, width, height);
+
+    const sceneView = offscreen ? this.postViews[0] : canvasView;
+    const fbg = this._ensureFrameBindGroup();
+
+    const drawInstance = (pass, i, transparentPass, sbg) => {
       const off = instBase + i * INSTANCE_STRIDE;
-      const mesh = this.meshes[frame[off + 17] | 0];
+      const meshIdx = frame[off + 17] | 0;
+      const mesh = this.meshes[meshIdx];
       if (!mesh) return;
       const matIdx = this._clampMat(frame[off + 16] | 0, matTotal);
       const flags = flagsOf(matIdx);
       pass.setPipeline(this.mainPipelines[this._pipelineIndex(flags)]);
-      pass.setBindGroup(0, this.frameBindGroup, [i * DRAW_SLOT_STRIDE]);
+      pass.setBindGroup(0, fbg, [i * DRAW_SLOT_STRIDE, 0, 0]);
       pass.setBindGroup(1, this._materialBindGroup(frame, matBase, matIdx, envView));
+      pass.setBindGroup(2, sbg);
       pass.setVertexBuffer(0, mesh.vbo);
+      pass.setVertexBuffer(1, this.skinJointsBuf[meshIdx] || this.dummyJoints);
+      pass.setVertexBuffer(2, this.skinWeightsBuf[meshIdx] || this.dummyWeights);
       pass.setIndexBuffer(mesh.ibo, 'uint32');
-      pass.drawIndexed(mesh.indexCount, 1, 0, 0, 0);
+      pass.drawIndexed(mesh.indexCount);
       draws.sceneDraws += 1;
       if (transparentPass) draws.transparentDraws += 1; else draws.opaqueDraws += 1;
     };
-    let opaqueCount = frame[80] | 0;
-    if (opaqueCount < 0) opaqueCount = 0;
-    if (opaqueCount > instTotal) opaqueCount = instTotal;
-    for (let i = 0; i < opaqueCount; i++) drawInstance(i, false);
-    // Transmissive instances render opaque in W35 (transmission stubbed);
-    // BLEND-flag instances use the blend pipeline with depth write off.
-    for (let i = opaqueCount; i < instTotal; i++) drawInstance(i, true);
-
-    // Batches (instanced).
-    for (let b = 0; b < this.batchDescs.length; b++) {
-      const d = this.batchDescs[b];
-      const mesh = this.meshes[d.mesh];
-      if (!mesh || d.count <= 0) continue;
-      const matIdx = this._clampMat(d.mat, matTotal);
-      const flags = flagsOf(matIdx);
-      const blend = (flags & MAT_FLAG_ALPHA_BLEND) !== 0 && (flags & MAT_FLAG_ALPHA_MASK) === 0;
-      pass.setPipeline(this.batchPipelines[this._pipelineIndex(flags)]);
-      pass.setBindGroup(0, this.frameBindGroup, [(instTotal + b) * DRAW_SLOT_STRIDE]);
-      pass.setBindGroup(1, this._materialBindGroup(frame, matBase, matIdx, envView));
-      pass.setVertexBuffer(0, mesh.vbo);
-      pass.setIndexBuffer(mesh.ibo, 'uint32');
-      pass.drawIndexed(mesh.indexCount, d.count, 0, 0, 0);
-      draws.sceneDraws += 1;
-      if (blend) draws.transparentDraws += 1; else draws.opaqueDraws += 1;
-    }
-
-    // Selection AABB lines (depth test, no depth write).
-    if (selection >= 0 && this._buildSelectionLines(selection, this._selectionBuf)) {
+    const drawBatches = (pass, sbg) => {
+      for (let b = 0; b < this.batchDescs.length; b++) {
+        const d = this.batchDescs[b];
+        const mesh = this.meshes[d.mesh];
+        if (!mesh || d.count <= 0) continue;
+        const matIdx = this._clampMat(d.mat, matTotal);
+        const flags = flagsOf(matIdx);
+        const blend = (flags & MAT_FLAG_ALPHA_BLEND) !== 0 && (flags & MAT_FLAG_ALPHA_MASK) === 0;
+        pass.setPipeline(this.batchPipelines[this._pipelineIndex(flags)]);
+        pass.setBindGroup(0, fbg, [(instTotal + b) * DRAW_SLOT_STRIDE, 0, 0]);
+        pass.setBindGroup(1, this._materialBindGroup(frame, matBase, matIdx, envView));
+        pass.setBindGroup(2, sbg);
+        pass.setVertexBuffer(0, mesh.vbo);
+        pass.setIndexBuffer(mesh.ibo, 'uint32');
+        pass.drawIndexed(mesh.indexCount, d.count);
+        draws.sceneDraws += 1;
+        if (blend) draws.transparentDraws += 1; else draws.opaqueDraws += 1;
+      }
+    };
+    const drawSelection = (pass) => {
+      if (selection < 0 || !this._buildSelectionLines(selection, this._selectionBuf)) return;
       this._lineData.set(this._lastVP, 0);
       this._lineData[16] = SELECTION_COLOR[0];
       this._lineData[17] = SELECTION_COLOR[1];
@@ -800,9 +1671,48 @@ export class Renderer {
       pass.setVertexBuffer(0, this.selectionVbo);
       pass.draw(24);
       draws.lineDraws = 1;
+    };
+
+    const scenePassDesc = {
+      colorAttachments: [{ view: sceneView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: this.depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    };
+    let pass = encoder.beginRenderPass(scenePassDesc);
+    pass.setPipeline(this.skyPipeline);
+    pass.setBindGroup(0, this._skyBindGroupFor(envView));
+    pass.draw(3);
+    draws.skyDraws = 1;
+    for (let i = 0; i < transStart; i++) drawInstance(pass, i, false, shadowBgs[0]);
+
+    if (hasTrans) {
+      pass.end();
+      // gl.js _copySceneColor + depth sample for post SSAO/DOF (always copied
+      // so the post bind group stays valid even when post starts later).
+      encoder.copyTextureToTexture(
+        { texture: this.postTex[0] }, { texture: this.sceneCopyTex }, [width, height, 1]);
+      encoder.copyTextureToTexture(
+        { texture: this.depthTex }, { texture: this.sampleDepthTex }, [width, height, 1]);
+      pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: this.postViews[0], loadOp: 'load', storeOp: 'store' }],
+        depthStencilAttachment: { view: this.depthView, depthLoadOp: 'load', depthStoreOp: 'store' },
+      });
+      for (let i = transStart; i < transEnd; i++) drawInstance(pass, i, false, shadowBgs[1]);
+      for (let i = transEnd; i < instTotal; i++) drawInstance(pass, i, true, shadowBgs[1]);
+    } else {
+      for (let i = opaqueCount; i < instTotal; i++) drawInstance(pass, i, true, shadowBgs[0]);
     }
 
+    drawBatches(pass, hasTrans ? shadowBgs[1] : shadowBgs[0]);
+    this._drawSpritesPointsLines(pass, fbg, passInfo, draws);
+    drawSelection(pass);
     pass.end();
+
+    if (postActive) {
+      this._runPost(encoder, canvasView, frame, postBase, postCount, width, height);
+    } else if (hasTrans) {
+      this._presentTonemap(encoder, canvasView, width, height);
+    }
+
     device.queue.submit([encoder.finish()]);
     this.lastDraws = draws;
   }

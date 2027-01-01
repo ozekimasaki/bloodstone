@@ -1,10 +1,12 @@
-// Bloodstone W35: main PBR pass (WebGPU host).
+// Bloodstone W36: main PBR pass (WebGPU host).
 // Port of shaders/glsl/main.vert.glsl + main.frag.glsl. SPEC §12: identical
 // constants, function decomposition and computation order to the GLSL host.
-// Clip space is 0..1 (frame built with clipZeroToOne=true). Canvas format is
-// bgra8unorm (non-srgb); gamma is written here, all packet colors are linear.
-// W35 stubs: shadow sampling (fully lit), skinning/morph (identity),
-// transmission (opaque). W36 replaces the stubs.
+// The FrameUniforms / storage binding preamble lives in common.wgsl (prepended
+// by web/wgpu.js). Clip space is 0..1 (frame built with clipZeroToOne=true).
+// Canvas format is bgra8unorm (non-srgb); gamma is written here, all packet
+// colors are linear. Shadow maps sample with the WebGPU row flip (mirror of
+// the Metal host), skinning/morphs read the storage pools in common.wgsl, and
+// transmission samples the scene-color copy bound by the host mid-frame.
 
 const PI = 3.141592653589793;
 const ROUGH_MIN = 0.04;
@@ -31,65 +33,6 @@ const FLAG_MAP_OCCLUSION = 128;
 const FLAG_MAP_EMISSIVE = 256;
 const FLAG_UNLIT = 512;
 
-// Frame uniform block, float4-packed like native/renderer.m MainFrameUniforms
-// (see web/wgpu.js FRAME_WORDS for the matching word offsets).
-struct FrameUniforms {
-  view_proj: mat4x4<f32>,
-  camera_pos: vec4<f32>,
-  ambient_sky: vec4<f32>,
-  ambient_ground: vec4<f32>,
-  ambient_intensity: vec4<f32>,   // x: intensity
-  shadow_info: vec4<f32>,         // x: shadow_count, y: view_mode
-  shadow_texel: array<vec4<f32>, 4>,
-  shadow_vp: array<mat4x4<f32>, 24>,
-  shadow_meta: array<vec4<f32>, 4>,
-  csm_splits: vec4<f32>,
-  csm_cam_fwd: vec4<f32>,
-  dir_count: vec4<f32>,
-  dir_direction: array<vec4<f32>, 4>,  // xyz: toward light, w: shadow slot + 1
-  dir_color: array<vec4<f32>, 4>,      // xyz: color, w: intensity
-  point_count: vec4<f32>,
-  point_pos: array<vec4<f32>, 8>,
-  point_color: array<vec4<f32>, 8>,    // w: intensity
-  point_range: array<vec4<f32>, 8>,    // x: range, y: shadow slot + 1
-  spot_count: vec4<f32>,
-  spot_pos: array<vec4<f32>, 8>,
-  spot_dir: array<vec4<f32>, 8>,       // w: shadow slot + 1
-  spot_color: array<vec4<f32>, 8>,     // w: intensity
-  spot_params: array<vec4<f32>, 8>,    // x: range, y: inner cos, z: outer cos
-  hemi_count: vec4<f32>,
-  hemi_sky: array<vec4<f32>, 2>,
-  hemi_ground: array<vec4<f32>, 2>,    // w: intensity
-  viewport: vec4<f32>,                 // xy: pixel size
-  linear_out: vec4<f32>,               // x: 1 = linear output (pre-post)
-  fog: vec4<f32>,                      // x: mode, y: density, z: near, w: far
-  fog_color: vec4<f32>,
-  env: vec4<f32>,                      // x: env active (0/1/2)
-  probe_sh: array<vec4<f32>, 9>,
-  probe_active: vec4<f32>,
-  time: vec4<f32>,                     // x: shader time
-  counts2: vec4<f32>,                  // x: mat_total, y: inst_total, z: batch mats, w: bg_mode
-  bg_color: vec4<f32>,
-  cam_forward: vec4<f32>,
-  cam_params: vec4<f32>,               // x: fov, y: aspect, z: kind
-};
-
-// Per-draw info, bound with a dynamic uniform offset (one 256-byte slot per
-// draw). draw_index: instance-section index (main) or batch-matrix base
-// (batch). mat_idx: clamped material index, -1 = defaults.
-struct DrawInfo {
-  draw_index: u32,
-  mat_idx: i32,
-  is_batch: u32,
-  pad: u32,
-};
-
-@group(0) @binding(0) var<uniform> frame: FrameUniforms;
-@group(0) @binding(1) var<storage, read> instances: array<f32>;
-@group(0) @binding(2) var<storage, read> materials: array<f32>;
-@group(0) @binding(3) var<storage, read> batch_matrices: array<f32>;
-@group(0) @binding(4) var<uniform> draw: DrawInfo;
-
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var metal_rough_tex: texture_2d<f32>;
 @group(1) @binding(2) var normal_tex: texture_2d<f32>;
@@ -104,6 +47,44 @@ struct DrawInfo {
 @group(1) @binding(11) var env_samp: sampler;
 @group(1) @binding(12) var brdf_tex: texture_2d<f32>;
 @group(1) @binding(13) var brdf_samp: sampler;
+
+// ---- Shadow + scene-color group (group 2, web/wgpu.js bglShadow) ----
+// Depth arrays (single/CSM/point) with a non-filtering sampler; VSM moment
+// arrays (filterable RG16F) and the transmission scene-color copy. WebGPU
+// stores the light view top-left while GL is bottom-up: sample_shadow* flips
+// uv.y at the choke point, mirroring shadow_pcf in shaders.metal.
+@group(2) @binding(0) var shadow0: texture_depth_2d_array;
+@group(2) @binding(1) var shadow1: texture_depth_2d_array;
+@group(2) @binding(2) var shadow2: texture_depth_2d_array;
+@group(2) @binding(3) var shadow3: texture_depth_2d_array;
+@group(2) @binding(4) var moment0: texture_2d_array<f32>;
+@group(2) @binding(5) var moment1: texture_2d_array<f32>;
+@group(2) @binding(6) var moment2: texture_2d_array<f32>;
+@group(2) @binding(7) var moment3: texture_2d_array<f32>;
+@group(2) @binding(8) var scene_tex: texture_2d<f32>;
+@group(2) @binding(9) var shadow_samp: sampler;
+@group(2) @binding(10) var moment_samp: sampler;
+@group(2) @binding(11) var scene_samp: sampler;
+
+fn sample_shadow(slot: i32, uv: vec2<f32>, layer: u32) -> f32 {
+  let suv = vec2<f32>(uv.x, 1.0 - uv.y);
+  switch (slot) {
+    case 0: { return textureSampleLevel(shadow0, shadow_samp, suv, layer, 0i); }
+    case 1: { return textureSampleLevel(shadow1, shadow_samp, suv, layer, 0i); }
+    case 2: { return textureSampleLevel(shadow2, shadow_samp, suv, layer, 0i); }
+    default: { return textureSampleLevel(shadow3, shadow_samp, suv, layer, 0i); }
+  }
+}
+
+fn sample_shadow_rg(slot: i32, uv: vec2<f32>, layer: u32) -> vec2<f32> {
+  let suv = vec2<f32>(uv.x, 1.0 - uv.y);
+  switch (slot) {
+    case 0: { return textureSampleLevel(moment0, moment_samp, suv, layer, 0.0).rg; }
+    case 1: { return textureSampleLevel(moment1, moment_samp, suv, layer, 0.0).rg; }
+    case 2: { return textureSampleLevel(moment2, moment_samp, suv, layer, 0.0).rg; }
+    default: { return textureSampleLevel(moment3, moment_samp, suv, layer, 0.0).rg; }
+  }
+}
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -124,41 +105,25 @@ struct VsOut {
   @location(6) @interpolate(flat) mat_idx: i32,
 };
 
-fn load_mat4(buf: ptr<storage, array<f32>, read>, base: u32) -> mat4x4<f32> {
-  return mat4x4<f32>(
-    vec4<f32>(buf[base + 0u], buf[base + 1u], buf[base + 2u], buf[base + 3u]),
-    vec4<f32>(buf[base + 4u], buf[base + 5u], buf[base + 6u], buf[base + 7u]),
-    vec4<f32>(buf[base + 8u], buf[base + 9u], buf[base + 10u], buf[base + 11u]),
-    vec4<f32>(buf[base + 12u], buf[base + 13u], buf[base + 14u], buf[base + 15u]),
-  );
-}
-
-// Inverse-transpose 3x3, same cofactor/det decomposition as gl.js
-// normalFromModel (column-major output columns u1, u2, u3 scaled by 1/det).
-fn normal_from_model(m: mat4x4<f32>) -> mat3x3<f32> {
-  let c0 = vec3<f32>(m[0].x, m[0].y, m[0].z);
-  let c1 = vec3<f32>(m[1].x, m[1].y, m[1].z);
-  let c2 = vec3<f32>(m[2].x, m[2].y, m[2].z);
-  let u1 = cross(c1, c2);
-  let det = dot(c0, u1);
-  if (abs(det) < 1e-12) {
-    return mat3x3<f32>(
-      vec3<f32>(1.0, 0.0, 0.0),
-      vec3<f32>(0.0, 1.0, 0.0),
-      vec3<f32>(0.0, 0.0, 1.0),
-    );
-  }
-  let inv = 1.0 / det;
-  let u2 = cross(c2, c0);
-  let u3 = cross(c0, c1);
-  return mat3x3<f32>(u1 * inv, u2 * inv, u3 * inv);
-}
-
 @vertex
-fn vs_main(in: VertexInput) -> VsOut {
-  // W35 stub: skinning/morph are identity (W36 adds palette/morph fetch).
-  let pos = in.position;
-  let nrm = in.normal;
+fn vs_main(
+  in: VertexInput,
+  @location(5) joints: vec4<u32>,
+  @location(6) weights: vec4<f32>,
+  @builtin(vertex_index) vid: u32,
+) -> VsOut {
+  let m = skin_meta_base_u32(draw.draw_index);
+  var pos = in.position;
+  var nrm = in.normal;
+  // bs_* order from main.vert.glsl: morph first, then skin (tangent untouched).
+  if (skin_meta[m + 2u] > 0u) {
+    pos = bs_morph_pos(pos, vid, m);
+    nrm = bs_morph_nrm(nrm, vid, m);
+  }
+  if (skin_meta[m + 12u] != 0u) {
+    pos = bs_skin_pos(vec4<f32>(pos, 1.0), joints, weights, m).xyz;
+    nrm = bs_skin_nrm(nrm, joints, weights, m);
+  }
   let model = load_mat4(&instances, draw.draw_index * 32u);
   let nm = normal_from_model(model);
   let world = model * vec4<f32>(pos, 1.0);
@@ -338,14 +303,115 @@ fn apply_fog(color: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
   return color;
 }
 
-// W35 stub: no shadow maps yet; every shadow term is fully lit (1.0).
-// W36 ports shadow_pcf / eval_shadow / eval_point_shadow from main.frag.glsl.
+// Shadow evaluation, port of main.frag.glsl shadow_pcf / eval_shadow /
+// eval_point_shadow with the WebGPU row flip inside sample_shadow. Window
+// depth here is already 0..1 (clipZeroToOne build), so uvz.z = sp.z/sp.w
+// without the GL 0.5 remap (mirror of shaders.metal).
+fn shadow_pcf(slot: i32, face: i32, world_pos: vec3<f32>, N: vec3<f32>) -> f32 {
+  let svp = frame.shadow_vp[u32(slot) * 6u + u32(face)];
+  let texel = frame.shadow_texel[u32(slot)];
+  let sp = svp * vec4<f32>(world_pos + N * texel.z, 1.0);
+  let ndc = sp.xyz / sp.w;
+  let uvz = vec3<f32>(ndc.xy * 0.5 + 0.5, ndc.z);
+  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+    return 1.0;
+  }
+  var sum = 0.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let sample_uv = uvz.xy + vec2<f32>(f32(dx), f32(dy)) * texel.xy;
+      let stored = sample_shadow(slot, sample_uv, u32(face));
+      if (stored + texel.w >= uvz.z) {
+        sum += 1.0;
+      }
+    }
+  }
+  return sum / 9.0;
+}
+
 fn eval_shadow(slot: i32, world_pos: vec3<f32>, N: vec3<f32>) -> f32 {
-  return 1.0;
+  let shadow_count = i32(frame.shadow_info.x);
+  if (slot < 0 || slot >= shadow_count || slot >= 4) {
+    return 1.0;
+  }
+  let u_type = i32(frame.shadow_meta[u32(slot)].x);
+  if (u_type == 2) {
+    let depth = dot(world_pos - frame.camera_pos.xyz, frame.csm_cam_fwd.xyz);
+    var c = 3;
+    for (var i = 0; i < 4; i++) {
+      if (depth < frame.csm_splits[i]) {
+        c = i;
+        break;
+      }
+    }
+    var s = shadow_pcf(slot, c, world_pos, N);
+    if (c < 3) {
+      let lo = select(0.0, frame.csm_splits[c - 1], c > 0);
+      let hi = frame.csm_splits[c];
+      let zone = (hi - lo) * 0.1;
+      if (zone > 0.0 && depth > hi - zone) {
+        let t = clamp((depth - (hi - zone)) / zone, 0.0, 1.0);
+        s = mix(s, shadow_pcf(slot, c + 1, world_pos, N), t);
+      }
+    }
+    return s;
+  }
+  if (u_type == 3) {
+    let svp = frame.shadow_vp[u32(slot) * 6u];
+    let texel = frame.shadow_texel[u32(slot)];
+    let sp = svp * vec4<f32>(world_pos + N * texel.z, 1.0);
+    let ndc = sp.xyz / sp.w;
+    let uvz = vec3<f32>(ndc.xy * 0.5 + 0.5, ndc.z);
+    if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+      return 1.0;
+    }
+    let mom = sample_shadow_rg(slot, uvz.xy, 0u);
+    let m1 = mom.x;
+    if (uvz.z <= m1) {
+      return 1.0;
+    }
+    let variance = max(mom.y - m1 * m1, 0.0001);
+    let d = uvz.z - m1;
+    let p = variance / (variance + d * d);
+    return clamp((p - 0.3) / 0.7, 0.0, 1.0);
+  }
+  return shadow_pcf(slot, 0, world_pos, N);
 }
 
 fn eval_point_shadow(slot: i32, world_pos: vec3<f32>, N: vec3<f32>, light_pos: vec3<f32>) -> f32 {
-  return 1.0;
+  let shadow_count = i32(frame.shadow_info.x);
+  if (slot < 0 || slot >= shadow_count || slot >= 4) {
+    return 1.0;
+  }
+  let texel = frame.shadow_texel[u32(slot)];
+  let d = world_pos - light_pos;
+  let ad = abs(d);
+  var face = 0;
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    face = select(1, 0, d.x > 0.0);
+  } else if (ad.y >= ad.z) {
+    face = select(3, 2, d.y > 0.0);
+  } else {
+    face = select(5, 4, d.z > 0.0);
+  }
+  let svp = frame.shadow_vp[u32(slot) * 6u + u32(face)];
+  let sp = svp * vec4<f32>(world_pos + N * texel.z, 1.0);
+  let ndc = sp.xyz / sp.w;
+  let uvz = vec3<f32>(ndc.xy * 0.5 + 0.5, ndc.z);
+  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) {
+    return 1.0;
+  }
+  var sum = 0.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let sample_uv = uvz.xy + vec2<f32>(f32(dx), f32(dy)) * texel.xy;
+      let stored = sample_shadow(slot, sample_uv, u32(face));
+      if (stored + texel.w >= uvz.z) {
+        sum += 1.0;
+      }
+    }
+  }
+  return sum / 9.0;
 }
 
 fn half_vector(L: vec3<f32>, V: vec3<f32>, N: vec3<f32>) -> vec3<f32> {
@@ -636,8 +702,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     return vec4<f32>(N * 0.5 + 0.5, 1.0);
   }
   if (view_mode == 3) {
-    // W35 stub: shadow display shows the fully-lit factor until W36.
-    return vec4<f32>(vec3<f32>(1.0), 1.0);
+    // Shadow-only debug view; quirk ported verbatim from main.frag.glsl:
+    // any non-single first slot is evaluated through eval_point_shadow with
+    // the light position packed in shadow_meta[0].yzw.
+    var s0 = 1.0;
+    if (i32(frame.shadow_info.x) > 0) {
+      if (frame.shadow_meta[0].x > 0.5) {
+        s0 = eval_point_shadow(0, world_pos, N, frame.shadow_meta[0].yzw);
+      } else {
+        s0 = eval_shadow(0, world_pos, N);
+      }
+    }
+    return vec4<f32>(vec3<f32>(s0), 1.0);
   }
 
   let flags = m.flags;
@@ -752,8 +828,27 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
   }
   ambient *= ao;
   ambient += eval_hemi_lights(N, V, f0, base_color, metallic, rough);
-  let linear_color = apply_fog(direct + ambient + emissive_term, world_pos);
-  // W35 stub: transmission renders opaque (W36 adds the scene-color refraction).
+  let linear_color_pre = apply_fog(direct + ambient + emissive_term, world_pos);
+  // Transmission: refract the scene-color copy (host binds white when no
+  // copy is available, so the mix below degenerates to opaque background).
+  // GL samples bottom-origin screen_uv; the WebGPU RT is top-left, hence the
+  // negated refraction y (port of main.frag.glsl's transmission block).
+  var linear_color = linear_color_pre;
+  if (m.transmission > 0.0) {
+    let vright = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), V));
+    let vup = cross(V, vright);
+    let Nv = vec2<f32>(dot(N, vright), dot(N, vup));
+    let screen_uv = vec2<f32>(in.position.x / frame.viewport.x, in.position.y / frame.viewport.y);
+    let refr = vec2<f32>(Nv.x, -Nv.y) * m.thickness * 0.05;
+    let ds = m.dispersion * 0.5;
+    var scene = vec3<f32>(0.0);
+    scene.r = textureSampleLevel(scene_tex, scene_samp, clamp(screen_uv + refr * (1.0 + ds), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).r;
+    scene.g = textureSampleLevel(scene_tex, scene_samp, clamp(screen_uv + refr, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).g;
+    scene.b = textureSampleLevel(scene_tex, scene_samp, clamp(screen_uv + refr * (1.0 - ds), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).b;
+    let sigma = (vec3<f32>(1.0) - m.attenuation_color) / max(m.attenuation_distance, 1e-4);
+    let transmitted = scene * exp(-sigma * m.thickness);
+    linear_color = mix(linear_color, transmitted, m.transmission);
+  }
   let rgb = select(finalize_lit(linear_color, pixel_coord), linear_color, frame.linear_out.x != 0.0);
   return vec4<f32>(rgb, out_alpha);
 }
