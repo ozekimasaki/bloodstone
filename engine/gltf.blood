@@ -4022,6 +4022,7 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
             let mut_oq = json_skip_ws(src, mut_cq + 1u64)
             let mut_si: i64 = -1
             let mut_node: i64 = -1
+            let mut_ptr_seen: u64 = 0
             let mut_path: [u8; 16] = [0u8; 16]
             let mut_path_n: i64 = 0
             let mut_oseen: [u32; 1] = [0u32; 1]
@@ -4060,6 +4061,12 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                                     mut_tnx = gv_int(src, tvp, mut mut_iv)
                                     if mut_tnx == JSON_ERR || mut_tnx > end { return BS_ERR_FORMAT }
                                     mut_node = mut_iv[0]
+                                } else if key_is(mut_kb, tkr.val, "ptr") {
+                                    // KHR_animation_pointer: ptr は解決しない（未実装）。
+                                    // マークだけ残し、チャンネル全体を下の明示スキップで落とする。
+                                    if gv_mark(mut mut_tseen, 3u32) { return BS_ERR_FORMAT }
+                                    mut_ptr_seen = 1u64
+                                    mut_tnx = json_skip_value(src, tvp, 5u64, GV_JSON_DEPTH)
                                 } else if key_is(mut_kb, tkr.val, "path") {
                                     if gv_mark(mut mut_tseen, 2u32) { return BS_ERR_FORMAT }
                                     let pr = gv_str(src, tvp, mut mut_path)
@@ -4088,6 +4095,18 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                     if src[mut_oq] == 125u8 { mut_oq += 1u64; break }
                     return BS_ERR_FORMAT
                 }
+            }
+            // KHR_animation_pointer: target.ptr のみのチャンネル（node 無し）は仕様上あえて
+            // インポートしない。ptr の JSON ポインタ解決は未実装のため、エラーにせず
+            // このチャンネルだけスキップし、残りの正規チャンネルのインポートを続ける。
+            if mut_node < 0 && mut_ptr_seen == 1u64 {
+                mut_cq = json_skip_ws(src, mut_oq)
+                mut_ci += 1u64
+                if mut_ci < mut_chan_n {
+                    if mut_cq >= end || src[mut_cq] != 44u8 { return BS_ERR_FORMAT }
+                    mut_cq = json_skip_ws(src, mut_cq + 1u64)
+                }
+                continue
             }
             if mut_si < 0 || mut_si.to_u64() >= mut_samp_n || mut_node < 0 || mut_node.to_u64() >= g.node_count {
                 return BS_ERR_FORMAT
