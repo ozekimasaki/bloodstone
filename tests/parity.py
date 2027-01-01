@@ -539,6 +539,11 @@ def make_files():
         raise RuntimeError(f"parity_m15big.bscene を作成できませんでした:\n" + res.stderr)
     if res.stdout.strip():
         print(res.stdout.strip())
+    res = run_node(["tools/make_m14_scene.mjs", str(OUT / "parity_m14sm.bscene"), str(OUT / "parity_m14blend.bscene")], capture_output=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"parity_m14sm/parity_m14blend.bscene を作成できませんでした:\n" + res.stderr)
+    if res.stdout.strip():
+        print(res.stdout.strip())
 
 
 def server_alive(port):
@@ -983,12 +988,21 @@ def main():
         capture_web(port, "/tests/fixtures/out/parity_m15big.bscene", "parity_m15biggl")
         render_native_gl(OUT / "parity_m15big.bscene", "parity_m15biggl")
         results.append(compare("parity_m15biggl", "lit"))
+        # A35: scene v13 SM/tree/mask round-trip and legacy blend stack (lit).
+        for px in ("parity_m14sm", "parity_m14blend"):
+            capture_web(port, f"/tests/fixtures/out/{px}.bscene", px)
+            render_native(OUT / f"{px}.bscene", px)
+            results.append(compare(px, "lit"))
+            capture_web(port, f"/tests/fixtures/out/{px}.bscene", px + "gl")
+            render_native_gl(OUT / f"{px}.bscene", px + "gl")
+            results.append(compare(px + "gl", "lit"))
         # W37: WebGPU host vs WebGL2, pixel-level (MAE gate, not byte-identical).
         wgpu_all = ("parity", "parity_m1", "parity_m2", "parity_m3", "parity_m4", "parity_m3fx",
                     "parity_m5gltf", "parity_m5", "parity_m6meshopt", "parity_m8ktx2", "parity_m8draco",
                     "parity_m9point", "parity_m9csm", "parity_m9vsm", "parity_m8rot", "parity_m10phys")
         wgpu_lit = ("parity_m7rt", "parity_m10trans", "parity_m11agx", "parity_m11neutral",
-                    "parity_m11ssao", "parity_m11dof", "parity_m11probe", "parity_m15big")
+                    "parity_m11ssao", "parity_m11dof", "parity_m11probe", "parity_m15big",
+                    "parity_m14sm", "parity_m14blend")
         wgpu_sprite = {"parity_m3fx": (WGPU_MAE_LIMIT, WGPU_SPRITE_P99_LIMIT, WGPU_SPRITE_LARGE_LIMIT)}
         for prefix in wgpu_all:
             capture_webgpu(port, f"/tests/fixtures/out/{prefix}.bscene", prefix)

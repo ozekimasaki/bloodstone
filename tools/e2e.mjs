@@ -475,7 +475,7 @@ check(
   savedName === "scene.bscene" &&
     !!savedJson &&
     savedJson.format === "bloodstone.scene" &&
-    savedJson.version === 11 &&
+    savedJson.version === 13 &&
     rt.rc === rowCount9 &&
     rt.entities === rowCount9,
   { savedName, bytes: savedBuf.length, format: savedJson && savedJson.format, rt, rowCount9 },
