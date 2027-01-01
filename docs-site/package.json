@@ -1,0 +1,23 @@
+{
+  "name": "bloodstone-docs-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bloodstone docs site (Cloudflare Nimbus). ja shell first; en/zh shells land in D1+.",
+  "workspaces": [
+    "packages/*",
+    "sites/*"
+  ],
+  "scripts": {
+    "sync": "npm run sync --workspaces --if-present",
+    "dev:ja": "npm run dev --workspace @bloodstone/site-ja",
+    "build": "npm run build --workspaces --if-present",
+    "check": "npm run check --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "parity": "echo \"parity: reserved for D1 (ja/en/zh combined-build parity); D0 ships ja only\"",
+    "preview": "npm run preview --workspace @bloodstone/site-ja"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  }
+}

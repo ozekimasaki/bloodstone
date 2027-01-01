@@ -1,0 +1,118 @@
+---
+title: C ABI Overview
+description: Calling convention, error codes, string and slice conventions, and the 32/64-word bs_abi_info layout. Current ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4.
+source: SPEC.md#6
+sidebar:
+  order: 1
+---
+
+The Blood core exposes its functionality through a flat C ABI with the `bs_` prefix. The current ABI version is **17**, the frame packet is version **6**, the scene format is version **12**, and the material format is version **4**. There are 212 `bs_*` exports; wasm and the native staticlib / cdylib share the same ABI.
+
+{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 17 in engine/world.blood. The export count 208 is the README / SPEC §19 Wave 29 (ABI 15) figure; the current build measures 212 (@export declarations across engine/*.blood; ABI 17 added bs_cull_set_mode / bs_cull_stats and others). */}
+
+## Calling convention
+
+- Export names start with `bs_`.
+- Scalars are passed as `u32`, `i32`, `f32` directly.
+- The World is passed as a pointer. In the generated header: `bloodstone_World *` or `const bloodstone_World *`.
+- Mutable slices `mut [T]` are passed as "pointer and element count". Immutable slices `[T]` likewise.
+- An empty slice can be represented by length 0 and any non-null pointer. Never pass a null pointer.
+- All pointers passed in one call must point to non-overlapping memory regions. Generated code traps on overlap combinations including write arguments. The host allocates the World, frame buffer, scene buffer, input buffers, and scratch as separate regions.
+- On wasm, growing memory invalidates existing `ArrayBuffer` views. The JS host creates views from the latest `memory.buffer` immediately before each call.
+- Native hosts call `blood_thread_enter()` at startup and `blood_thread_leave()` at exit. If a trap occurs inside Blood, read `blood_last_trap_code()` and `blood_last_trap_msg()` and treat it as an error.
+- The wasm host catches `WebAssembly.RuntimeError` and shows an error in the UI.
+
+## Error codes
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `BS_OK` | 0 | Success. |
+| `BS_ERR_FORMAT` | -1 | Invalid JSON, GLB, or number format. |
+| `BS_ERR_VERSION` | -2 | Unsupported version. |
+| `BS_ERR_CAPACITY` | -3 | Fixed capacity exceeded. |
+| `BS_ERR_RANGE` | -4 | Index out of range, non-finite value, name too long. |
+| `BS_ERR_BUFFER_TOO_SMALL` | -5 | Output buffer too small. |
+| `BS_ERR_UNSUPPORTED` | -6 | Unsupported feature (extension, primitive kind, etc.). |
+| `BS_ERR_STATE` | -7 | Operation not allowed in the current state. |
+
+Functions returning an index return a non-negative index on success and a negative code on failure. Functions returning a count return 0 or more on success and a negative code on failure.
+
+See [Error Handling and Boundaries](/reference/error-handling/) for the mapping from error codes to UI messages.
+
+## String and slice conventions
+
+- Strings are UTF-8 byte sequences, not NUL-terminated. Length is passed as a separate argument.
+- Names stored in the engine are at most `MAX_NAME_BYTES`. Longer input is `BS_ERR_RANGE`.
+- Names loaded from glTF or scenes that are too long are truncated to 64 bytes or less at a UTF-8 character boundary.
+- Structured slices containing numbers are all fixed-count `f32` arrays. Integer values are kept within the range exactly representable as `f32` (below 16777216).
+- Decimal input values that are NaN are `BS_ERR_RANGE`. Infinities and out-of-range values are clamped to the specified range.
+
+## bs_abi_info layout
+
+`bs_abi_info(mut out: [f32]) -> i32` writes ABI information. Len-tolerant: with out length ≥ 32 it writes the first 32 words; with ≥ 64 it also writes the extended block (words 32-63). Below 32 is `BS_ERR_BUFFER_TOO_SMALL`. Old 32-word callers keep working.
+
+First 32 words:
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+Extended block (words 32-63, written only when out length ≥ 64). Hosts read caps/offsets from here rather than hardcoding them:
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
+
+In the current build the first 4 words are `17, 6, 12, 4` (ABI / FRAME / SCENE / MATERIAL), `FRAME_MAX_WORDS` = 409600, `MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4, and `MAX_BATCH_INSTANCES` = 16384. See [Fixed Capacities and World](/concepts/world-and-capacities/) for the full capacity list.
+
+{/* SPEC §6.5's frame-packet description (version 5, 2 shadow slots / 24 words, 32-word materials, instance offset 9088) predates M9. Current: FRAME_VERSION = 6, FRAME_MATERIAL_WORDS = 64, FRAME_INSTANCE_OFFSET = 17280, FRAME_SHADOW_OFFSET = 50048 with 128 words and 4 slots, FRAME_MAX_WORDS = 409600 (engine/world.blood). */}
+
+## ABI subpages
+
+Detailed reference by function group:
+
+- [Lifecycle and Simulation](/reference/abi/lifecycle-and-simulation/) — World initialization, abi_info / world_state, physics stepping
+- [Camera and Selection](/reference/abi/camera-and-selection/) — the camera pool, orbit operations, raycast / pick
+- [Mesh and Material](/reference/abi/mesh-and-material/) — primitives, the 64-word material spec
+- [Entity and Light](/reference/abi/entity-and-light/) — hierarchy, bodies, velocity, light specs and shadow kinds
+- [Scene I/O and Loaders](/reference/abi/scene-io-and-loaders/) — .bscene, full glTF, meshopt / Draco, OBJ / STL / PLY
+- [Frame Packet](/reference/abi/frame-packet/) — the full FRAME 6 section word layout, 64-byte vertices
+- [Texture and Environment](/reference/abi/texture-and-environment/) — textures, environment cubes, fog, BRDF LUT, LightProbe
+- [Instancing, Sprites, Particles, Post](/reference/abi/instancing-sprites-particles-post/) — instancers, LOD, culling, billboards, RT / post
+- [Animation, Skinning, Morph](/reference/abi/animation-skinning-morph/) — clips and mixer, skin palettes, morph weights
+
+## Related pages
+
+- [Error Handling and Boundaries](/reference/error-handling/) — boundary validation and UI messages
+- [Fixed Capacities and World](/concepts/world-and-capacities/) — capacity constants and World initialization
+- [Asset Formats Overview](/reference/asset-formats/) — `.bmat` / `.bscene` / glTF

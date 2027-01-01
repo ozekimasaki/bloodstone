@@ -1,0 +1,150 @@
+---
+title: テストと検証
+description: verify.sh の一括実行（11 ステップ）、Blood 単体テスト、Node ABI テスト、パリティ検証の閾値、決定性ゲート、ネイティブ / OpenGL 検証、静的検査と性能計測。
+source: SPEC.ja.md#17 / README.ja.md#検証
+sidebar:
+  order: 8
+---
+
+Bloodstone の検証は `tools/verify.sh` が一括実行し、最初の失敗で非ゼロ終了します。個別コマンドと各ゲートの内容を以下にまとめます。
+
+{/* SPEC §17.2 の bs_abi_version() == 8 / bs_frame_max_words() == 131072 は M1 時点の記述。現行は ABI 17 / FRAME_MAX_WORDS 409600。§17.6 の Node テスト列挙も古く、現行 tools/verify.sh は m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe などを含む。README の「全 10 項目」表は 2026-12-30（M1 後）の記録で、現行 verify.sh は verify-gl を 11/11 として含む 11 ステップ。 */}
+
+## 一括実行（tools/verify.sh）
+
+```
+./tools/verify.sh
+```
+
+現行の `tools/verify.sh` は次の 11 ステップを順に実行する。
+
+1. Blood バージョン（0.0.22）の確認。
+2. ビルド: `tools/build.sh`（wasm・staticlib、共有画像デコーダを含む）と `native/build.sh`。
+3. 静的検査: `engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認。
+4. `blood check`。
+5. `blood lint`（0 件）。
+6. `blood test`（デバッグと `--release` の両方）。
+7. Node ABI / M2 / デコーダテスト: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`。
+8. パリティ: `python3 tests/parity.py`（WebGL2 vs Metal）。
+9. ブラウザ性能 + E2E: `node tests/perf.mjs`、`node tools/e2e.mjs`。
+10. ネイティブ検証: `./tools/verify-native.sh`。
+11. ポータブル OpenGL ホスト: `./tools/verify-gl.sh`（Linux で DISPLAY が無い場合はスキップし、`xvfb-run -a ./tools/verify.sh` での実行を案内）。
+
+## 個別実行
+
+```
+export PATH="$HOME/.blood/bin:$PATH"
+BLOOD_NO_VERDICT_CACHE=1 blood test   # Blood 単体テストを実際に実行
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node スイート
+python3 tests/parity.py               # WebGL2 / Metal / OpenGL 3.3 の画素比較
+node tools/e2e.mjs                    # ブラウザ E2E（ego-browser）
+./tools/verify-native.sh              # ネイティブ検証
+node tests/perf.mjs                   # 性能計測（ego-browser）
+./tools/verify-gl.sh                  # ポータブル OpenGL ホスト検証（Linux は xvfb-run -a 経由、macOS はオフスクリーンのみ）
+```
+
+## Blood 単体テスト（blood test）
+
+`engine/bloodstone_tests.blood` がコアを検証する。主な対象:
+
+- JSON: 数値、文字列エスケープ、`\uXXXX`、入れ子、キー重複エラー、深さ制限、未知キーの読み飛ばし。
+- 文字列・数値: 64 バイト（`MAX_NAME_BYTES`）の UTF-8 切り詰めと名前、f32 の 10 進往復、base64 の往復と不正入力。
+- プリミティブ: 頂点数、インデックス数、境界、法線の正規化、容量超過の拒否。
+- ECS: 追加、削除、再利用、名前、トランスフォーム、ボディ同期、削除時のボディ無効化。
+- カメラ: 周回・パン・ズームのクランプ、行列の有限性、カメラプール（8 スロット）、三角形レイキャスト・ピック。
+- 物理: 球と球の正面衝突で運動量保存、球の平面落下と静止、球と OBB のめり込み押し戻し、OBB と平面の多点接触、OBB と OBB の軸分離、動的ボックスの安定、キネマティックボックスが球を押す、2 回実行の決定性（全ボディの位置・姿勢・速度のビット一致）、300 ステップ後の全値が有限。
+- 改訂番号: `scene_revision` / `mesh_revision` / `material_revision` / `camera_revision` が分離して増えること、フレームパケットの予約語が 0 のまま。
+- マテリアル: 既定値、クランプ、`.bmat` 往復、未知 kind の拒否、同名更新。
+- ライトと影: 4 種ライトの既定値・クランプ・レイヤー・上限（方向 4 / 点 8 / スポット 8 / 半球 2、合計 22）、影スロット、レイヤーの絞り込み。
+- シーン: `bs_scene_save` / `bs_scene_load` の往復、壊れた JSON で元のシーンが不変、容量超過の拒否、旧 version の読み込み。
+- ショーケース: `bs_demo_build` 後のエンティティ数 34、ボディ数 31、メッシュ数 4、マテリアル数 13、ライト数 2、インスタンス数 34、マテリアル値が [ショーケース](/guides/showcase/) の表と一致。
+
+## Node ABI テスト（tests/abi.test.mjs）
+
+1. `dist/bloodstone.wasm` を読み込み、インポートなしでインスタンス化する。
+2. `bs_abi_version()`（現行 17）、`bs_abi_info` の 32 語（バージョン、容量、フレームのセクション表）、`bs_world_size()`、`bs_frame_max_words()`（現行 409600）を確認する。
+3. `blood_alloc(size, 16)` で `World` と各バッファを別領域に確保する。
+4. `bs_world_init`、`bs_demo_build`、`bs_world_state`、`bs_build_frame(w, 800, 600, 0, out)` を実行し、フレームのヘッダ、セクション表、ライト、マテリアル表、インスタンスの行列とマテリアル値を検証する。
+5. 180 ステップの `bs_physics_step_once` を 2 回実行し、エンティティ読み出しの結果がビット一致することを確認する。
+6. `bs_mesh_info` と `bs_mesh_read` でメッシュデータを取得し、頂点長、インデックス範囲、法線長を確認する。
+7. `bs_scene_save` → `bs_scene_load` 往復で、状態とフレームパケットが一致することを確認する。
+8. `bs_scene_load` に壊れた入力（version 不一致、範囲外参照、自己親、循環、親を持つボディ、容量超過など）を渡し、状態が変わらないことを確認する。
+9. `assets/sample.glb` を `bs_gltf_import` し、メッシュ、エンティティ、マテリアル、トランスフォーム、階層が保持されることを確認する。
+10. `bs_material_export` → `bs_material_import` 往復と、全マテリアル `.bmat` の値一致を確認する。
+11. 無効インデックス、短いバッファ、NaN、巨大な名前、切り詰めたファイルで、エラーコードが返り状態が壊れないことを確認する。
+12. 改訂番号の分離と、影 / マテリアルのキャッシュが各改訂番号で無効化されること、予約語が 0 であることを確認する。
+
+マイルストーン別スイート: M2（テクスチャ / ミップ / マテリアル v2 / シーン v3）、M3（インスタンサ / LOD / パーティクル / スプライト / RT / ポスト）、M4（クリップ / スキン / モーフ / glTF アニメーション）、M5（glTF 完全版 / OBJ / STL / PLY）、M6（meshopt）、M8（KTX2 / Basis / Draco）、M10（物理マテリアル / transmission）、M11（LightProbe）、M12（CCD / 速度 API、`tests/m12_ccd.test.mjs`）。
+
+## パリティ検証（tests/parity.py）
+
+1. Node で `bs_demo_build` 後に 180 ステップ実行したシーンを保存し、`tests/fixtures/out/parity.bscene` を作る。続けて M1 用のシーン `tests/fixtures/out/parity_m1.bscene` も作る。
+2. Web の plain モードで両方の `.bscene` を読み込み、4 表示モードを 800×600 で描画してスクリーンショットを保存する。Web 側の画像は描画済みキャンバスの `toDataURL("image/png")` から保存する（`preserveDrawingBuffer: true`）。
+3. ネイティブ（Metal）で同じ `.bscene` を 4 表示モードでオフスクリーン描画する。M2 以降のシーンは OpenGL 3.3 ホストでも描画し、フィルタ誤差の許容比較を行う。
+4. Pillow で各シーン・各モードの平均絶対誤差と 99 パーセンタイルを計算し、閾値内であることを確認する。閾値を超えた場合は差分画像を `tests/fixtures/out/parity_diff_<シーン>_<mode>.png` に保存する。
+
+許容値（[レンダリング](/guides/rendering/) と同じ）:
+
+- 平均絶対誤差 4/255 以下。
+- 差の 99 パーセンタイル 24/255 以下。
+- 差が 24/255 を超える画素が全体の 1% 未満。
+
+WebGL2 / Metal は厳密一致（MAE 0.000〜0.001）が典型で、OpenGL 3.3 はフィルタ誤差として同じ閾値で比較する。shadow 表示は影の境界に幅 1 テクセルの差が出やすく、p99 が閾値を超える場合がある（lit / albedo / normal は一致）。
+
+## 決定性ゲート
+
+- 物理: 同一プロセス内で同じシーンを 2 回構築し、同じステップ数を実行した後の全ボディ状態がビット単位で一致（`blood test` と `tests/abi.test.mjs` の 180 ステップ × 2）。
+- ブロードフェーズ: `tools/check_broad_equivalence.mjs` が導入前エンジン（`BS_REF_ENGINE`）へ 4 シード × 480 歩を再生し、スナップショットのバイト一致を検証する。
+- オフスクリーン: 同じシーンを 2 回描画し、PNG がバイト単位で一致（`verify-native.sh` / `verify-gl.sh`）。
+- パーティクル: xorshift の 2 回実行ビット一致（`tests/m3.test.mjs`）。
+
+## ネイティブ検証（tools/verify-native.sh）
+
+1. `dist/bloodstone-view` が存在することを確認する。
+2. オフスクリーンで lit、albedo、normal、shadow の 4 枚を 800×600・180 ステップで書き出し、`tests/image_check.py` で PNG であること、寸法、RGBA、全画素のアルファ 255、単色でないことを検査する。
+3. 無効な引数（`--bogus`、`--view nope`、`--width abc`、値なしの `--scene`、負の `--steps`）で終了コード 2、存在しない・不正な `.bscene` と `.glb` で終了コード 7 を返すことを確認する。
+4. 同じシーンを 2 回オフスクリーン描画し、PNG がバイト単位で一致することを確認する。
+5. 一時的な `.app` バンドルからウィンドウ付きで起動し、プロセスが立ち上がることを確認する。計測の間は `caffeinate` でディスプレイのスリープを防ぎ、300 フレームの計測行 `perf: ...` が標準出力に出るまで待って表示し、プロセスを終了する。
+6. 対話起動でのウィンドウ表示、HUD と 3D ビューの描画、マウス・キー操作による状態変化は、コンピュータ操作で確認してスクリーンショットを `tests/fixtures/out/` に保存する。
+
+## ポータブル OpenGL 検証（tools/verify-gl.sh）
+
+Linux では DISPLAY が必要（無い場合はエラーで終了）。macOS では CGL のオフスクリーン部分だけを実行する。
+
+1. `dist/bloodstone-gl` が実行可能であることを確認する。
+2. オフスクリーンで 4 表示モード 800×600・180 ステップを書き出し、`tests/image_check.py` で検査する。
+3. 無効な引数で終了コード 2、不正な `.bscene` / `.glb` で終了コード 7 を確認する。
+4. 同じシーンを 2 回オフスクリーン描画し、PNG のバイト一致を確認する。
+5. Linux ではウィンドウ付きで起動し（ソフトウェアラスタライザでは 800×600 の 300 フレームに数分かかるため 320×240）、300 フレームの計測行 `perf: ...` が出るまで最大 300 秒待って表示し、プロセスを終了する。
+
+Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）と macOS（Apple GL、CGL）での実行結果は README.ja.md の検証節に記録されている。macOS のウィンドウ付き起動は終了コード 3（オフスクリーン専用）を返す。
+
+## 静的検査と性能計測
+
+- 静的検査: `engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認し、`blood lint` を 0 件で通す。
+- 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
+- Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測）。ストレス条件（256 エンティティ、128 ボディ、9 ライト）も計測し、影の再描画 / 省略と描画コール数を検証する。
+- `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは `shadowPasses` / `shadowSkips` と `lastDraws` を公開する。
+
+## 記録された実行結果（README.ja.md、2026-12-30・M1 後）
+
+以下は README.ja.md に記録された過去の実行結果（全 10 項目が成功、終了コード 0）。現行のスイートはこれより大きい（上記 11 ステップ参照）。
+
+| 項目 | 結果 |
+| --- | --- |
+| 1. Blood バージョン | 0.0.22 |
+| 2. ビルド | wasm・staticlib・ネイティブとも成功 |
+| 3. 静的検査 | `engine/` に `Vec<`、`HashMap`、`unsafe` なし |
+| 4. `blood check` | ok |
+| 5. `blood lint` | 0 件 |
+| 6. `blood test`（デバッグ + `--release`） | 39 件すべて成功 |
+| 7. Node ABI テスト | 13 件成功 |
+| 8. パリティ（WebGL2 vs Metal） | 2 シーンの 4 表示モードとも MAE 0.000/255、p99 0/255、差 24/255 超 0.00% |
+| 9. ブラウザ E2E | 34 件成功、0 件失敗（コンソールエラー 0） |
+| 10. ネイティブ検証 | オフスクリーン 4 表示モード 800×600、引数不正 5 ケースが終了コード 2、読み込み失敗 4 ケースが終了コード 7、同一シーンの 2 回描画がバイト一致、ウィンドウ付き起動が成功 |
+
+## 関連ページ
+
+- [レンダリング](/guides/rendering/) — パリティの閾値と 3 ホスト
+- [物理](/guides/physics/) — 決定性と CCD テスト
+- [ネイティブビューア](/guides/native-viewer/) — 終了コードとオフスクリーン

@@ -1,0 +1,52 @@
+---
+title: Camera
+description: The 8-camera pool (orbit / perspective / orthographic), view and projection matrix generation, layer masks, and triangle picking with bs_raycast / bs_pick.
+source: SPEC.md#10.1-10.2
+sidebar:
+  order: 4
+---
+
+## Camera matrices
+
+- Cameras are managed in a pool of up to 8; the one `active` camera is the target of drawing and input. Kinds are 0 (orbit), 1 (perspective), 2 (orthographic).
+- Camera position `eye` and target `target`:
+  - Orbit: `eye = target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`. Uses `target`, `yaw`, `pitch`, `distance`.
+  - Perspective/orthographic: `eye = pos`, target is `target` (values set by `bs_camera_set_transform`).
+- View direction `forward = normalize(target - eye)`.
+- The view matrix is `look_at_rh(eye, target, up)`. `up` is normally `(0,1,0)`, or `(0,0,-1)` when `|forward.y| > 0.999`.
+- The projection matrix uses `aspect = width / height`; if `clip_zero_to_one` is 0 use RH no (-1..1), if 1 use RH zo (0..1).
+  - Orbit/perspective: `perspective_rh_no/zo(fovY, aspect, near, far)`.
+  - Orthographic: with `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`, use `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`.
+- The view-projection matrix `view_proj = projection * view` is written to frame header `[32..47]`.
+- For the active camera's layer mask `camera_layers`, lights and instances with `(layer & camera_layers) == 0` are excluded from the frame packet. The same mask is used for `bs_pick` target filtering.
+- Shadow matrices are written to the shadow section per light kind. There are up to 4 shadow slots: directional/spot use a single 2048² map, point lights a 6-face 1024² cube atlas (CSM / VSM supported). Shadow matrices do not depend on the camera.
+- On frames with no shadow-casting light, `shadow_count = 0` and the shader treats shadow as 1 (lit).
+
+## Picking
+
+Picking uses triangle intersection via `bs_raycast` and `bs_pick`. No axis-aligned bounding box or slab method is used.
+
+### bs_raycast
+
+`bs_raycast(origin, dir, max_dist, layer_mask, out)`:
+
+- Origin `origin`, direction `dir` normalized; if squared length is below `1e-12`, `BS_ERR_RANGE`.
+- Targets all entities that are active, visible (`visible != 0`), have a mesh, and `(entity_layer & layer_mask) != 0` (`layer_mask == 0` is `LAYER_ALL`, all layers). `layer_mask` uses only the low 16 bits.
+- The ray is transformed into entity local space and tested against all mesh triangles with Möller–Trumbore. The transform is the inverse of the world matrix obtained by walking parents (up to 64 levels). Entities with matrix determinant absolute value at or below `1e-12`, or any scale component below `1e-9`, are excluded.
+- Intersection conditions are `u ∈ [0,1]`, `v >= 0`, `u + v <= 1`, `t > 1e-6`. If `max_dist > 0`, intersections with `t > max_dist` are excluded.
+- Intersections are sorted by ascending `t`, ties by ascending entity number, and the first `min(max_hits, out.len()/2, 16)` (`max_hits == 0` is 1) are written to `out` as `(entity, t)`. The return value is the count written.
+
+### bs_pick
+
+`bs_pick(ndc_x, ndc_y)`:
+
+- NDC assumes `[-1,1]`; out of range is clamped to `±1000`. The viewport uses the `bs_set_viewport` value (default 800×600), `aspect = width / height`.
+- Basis is `right = normalize(cross(forward, (0,1,0)))`, or `cross(forward, (0,0,1))` if squared length is below `1e-12`; `up = cross(right, forward)`.
+- Perspective/orbit: `dir = normalize(forward + right * ndc_x * aspect * tan(fovY/2) + up * ndc_y * tan(fovY/2))`, origin is `eye`.
+- Orthographic: `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`, origin `eye + right * ndc_x * half_w + up * ndc_y * half_h`, direction is `forward`.
+- Raycasts with the active camera's layer mask, `max_dist = 0`, `max_hits = 1`, and returns the nearest entity number. -1 if no intersection.
+
+## Related pages
+
+- [Core Principles](/concepts/core-principles/) — coordinate system, column-major matrices, NDC
+- [Controls](/getting-started/controls/) — orbit / pan / zoom / fly camera input

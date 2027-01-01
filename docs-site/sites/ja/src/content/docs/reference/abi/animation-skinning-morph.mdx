@@ -1,0 +1,122 @@
+---
+title: アニメーション・スキニング・モーフ
+description: クリップ種別（TRS / モーフ 8 / 回転 / 非一様スケール）とキーレイアウト（5/9/13/25 語）、ミキサーと加算ブレンド、スキンパレット、モーフターゲットとエンティティ重み。
+source: SPEC.ja.md#6.4.16 / SPEC.ja.md#6.4.17 / SPEC.ja.md#6.4.18
+sidebar:
+  order: 10
+---
+
+アニメーションクリップとミキサー（M4）、スキニング（M4）、モーフターゲット（M4）をまとめます。クリップ種別 1（モーフ 8 ウェイト）と 3（非一様スケール）は ABI 17 の現行仕様です。
+
+## アニメーションクリップとミキサー（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_add(mut w, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32` | クリップ番号 | keys は昇順。kind 0 = TRS（pos3 + 一様スケール）、1 = モーフ重み 0..7（8 ウェイト、ABI 17）、2 = 回転 quat、3 = 非一様スケール（scale3、ABI 17）。interp 0 = STEP、1 = LINEAR、2 = CUBICSPLINE（Hermite、M8）。key layout: TRS / ROT / scale = (time, v0..v3) × count 5 語/key（CUBIC 13 語/key = time, in0..3, val0..3, out0..3）、morph = (time, v0..v7) × count 9 語/key（CUBIC 25 語/key = time, in0..7, val0..7, out0..7）。NaN・非昇順は `BS_ERR_RANGE`、容量超過は `BS_ERR_CAPACITY`。 |
+| `bs_anim_clip_remove / info / keys / count` | — | 削除は参照プレイヤーも停止する。info は 6 語（used, kind, interp, target, key_count, key_off）。 |
+| `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | プレイヤー番号 | 再生開始。loop_on != 0 でループ。 |
+| `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | ミキサー操作。set_time は 0 以上。 |
+| `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | 2 クリップの重みブレンド（weight は 0..1 にクランプ）。 |
+| `bs_anim_player_info / count` | — | info は 8 語（used, clip, clip_b, weight, time, speed, loop, playing）。 |
+| `bs_anim_update(mut w, dt: f32)` | — | ホストが毎フレーム呼ぶ。プレイヤー時刻を進め、ターゲットのローカル TRS・非一様スケール・モーフ重み 0..7 へサンプリングする。剛体付きエンティティは対象外（§2）。`build_frame` はサンプリング済みのローカル値からワールド行列を計算する。 |
+| `bs_anim_revision(w) -> u32` | 改訂番号 | クリップ / プレイヤー / サンプリング変更で増える。影キャッシュキーに含める。 |
+
+キーレイアウト（1 キーあたりの語数）:
+
+| kind | STEP / LINEAR | CUBICSPLINE |
+| --- | --- | --- |
+| 0 TRS / 2 回転 / 3 スケール | 5 語（time, v0..v3） | 13 語（time, in0..3, val0..3, out0..3） |
+| 1 モーフ | 9 語（time, v0..v7） | 25 語（time, in0..7, val0..7, out0..7） |
+
+加算ブレンド（`engine/anim.blood`。SPEC.ja §6.4.16 の表に未掲載）:
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32` | 0 | クリップを加算モードにする（0 以外は 1）。クロスフェードの clip_b が加算のとき、t=0 のサンプルを基準とした差分を weight 倍して主クリップへ加算する。回転は差分クォータニオンを slerp で適用する。 |
+
+完全シグネチャ（`engine/api.blood`。SPEC の表は省略形）:
+
+```text
+bs_anim_clip_add(mut w: World, kind: u32, interp: u32, target: i32, keys: [f32], count: u32) -> i32
+bs_anim_clip_remove(mut w: World, idx: i32) -> i32
+bs_anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_clip_count(w: World) -> u32
+bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32
+bs_anim_play(mut w: World, clip: i32, loop_on: u32) -> i32
+bs_anim_stop(mut w: World, player: i32) -> i32
+bs_anim_pause(mut w: World, player: i32, paused: u32) -> i32
+bs_anim_set_time(mut w: World, player: i32, t: f32) -> i32
+bs_anim_set_speed(mut w: World, player: i32, speed: f32) -> i32
+bs_anim_set_loop(mut w: World, player: i32, loop_on: u32) -> i32
+bs_anim_crossfade(mut w: World, player: i32, clip_b: i32, weight: f32) -> i32
+bs_anim_update(mut w: World, dt: f32) -> i32
+bs_anim_player_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_anim_player_count(w: World) -> u32
+bs_anim_revision(w: World) -> u32
+```
+
+容量: クリップ 64（`MAX_CLIPS`）、キー合計 16384（`MAX_KEYS`）、プレイヤー 64（`MAX_PLAYERS`）。
+
+## スキニング（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_skin_add(mut w, mesh: i32, joint_count: u32) -> i32` | スキン番号 | 1 メッシュ 1 スキン。joint_count は 1〜64。 |
+| `bs_skin_set_joint(mut w, skin, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32` | 0 | parent はスキン内ジョイント番号（-1 = ルート）、entity はジョイントのエンティティ、ibm は逆バインド行列 16 語（列優先）。 |
+| `bs_skin_info / joint_read / count / remove` | — | joint_read は 18 語（parent, entity, ibm16）。 |
+| `bs_skin_palette(w, skin, mut out: [f32]) -> i32` | 0 | jointWorld × inverseBind を count×16 語で返す。ホストは RGBA32F テクスチャ（ジョイントあたり 4 テクセル）としてアップロードする。 |
+| `bs_mesh_set_skin_attrs(mut w, mesh, joints: [u16], weights: [f32]) -> i32` | 0 | 頂点あたり joints u16×4 + weights f32×4。別プールに保持し `Vtx` 64B は維持。 |
+| `bs_mesh_skin_read / bs_mesh_skin` | — | 属性読取とメッシュのスキン番号（無しは -1）。 |
+| `bs_skin_revision(w) -> u32` | 改訂番号 | スキン / ジョイント / 属性変更で増える。 |
+
+`bs_skin_info` は 4 語（used, joint_count, joint_off, mesh）。容量: スキン 32（`MAX_SKINS`）、ジョイント合計 256（`MAX_JOINTS`、1 スキンあたり 64）。
+
+完全シグネチャ（`engine/api.blood`）:
+
+```text
+bs_skin_add(mut w: World, mesh: i32, joint_count: u32) -> i32
+bs_skin_set_joint(mut w: World, skin: i32, j: u32, parent: i32, entity: i32, ibm: [f32]) -> i32
+bs_skin_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_skin_joint_read(w: World, skin: i32, j: u32, mut out: [f32]) -> i32
+bs_skin_palette(w: World, skin: i32, mut out: [f32]) -> i32
+bs_skin_remove(mut w: World, skin: i32) -> i32
+bs_skin_count(w: World) -> u32
+bs_skin_revision(w: World) -> u32
+bs_mesh_set_skin_attrs(mut w: World, mesh: i32, joints: [u16], weights: [f32]) -> i32
+bs_mesh_skin_read(w: World, mesh: i32, mut joints: [u16], mut weights: [f32]) -> i32
+bs_mesh_skin(w: World, mesh: i32) -> i32
+```
+
+## モーフターゲット（M4）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_morph_add(mut w, mesh: i32, vcount: u32, deltas: [f32]) -> i32` | ターゲット番号 | deltas は (pos3, normal3) × vcount の加算デルタ。メッシュあたり 8、合計 128、プール 65536 頂点。 |
+| `bs_morph_info / read / count` | — | info は 4 語（used, mesh, vcount, delta_off）。 |
+| `bs_mesh_morph_count / bs_mesh_morph_target` | 件数 / 番号 | メッシュのモーフセット参照（インスタンス word 23）。 |
+| `bs_entity_set_morph_weights / bs_entity_morph_weights` | 0 / — | エンティティごと 8 f32（0..1 にクランプ）。 |
+| `bs_morph_revision(w) -> u32` | 改訂番号 | モーフ / 重み変更で増える。 |
+
+`bs_morph_read` は vcount×6 語（pos3 + normal3 のデルタ）を書く。`bs_entity_morph_weights` は 8 語。アニメーションの kind 1 クリップは `bs_anim_update` がこの重みへサンプリングする。
+
+完全シグネチャ（`engine/api.blood`）:
+
+```text
+bs_morph_add(mut w: World, mesh: i32, vcount: u32, deltas: [f32]) -> i32
+bs_morph_info(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_read(w: World, idx: i32, mut out: [f32]) -> i32
+bs_morph_count(w: World) -> u32
+bs_mesh_morph_count(w: World, mesh: i32) -> i32
+bs_mesh_morph_target(w: World, mesh: i32, i: u32) -> i32
+bs_entity_set_morph_weights(mut w: World, ent: i32, weights: [f32]) -> i32
+bs_entity_morph_weights(w: World, ent: i32, mut out: [f32]) -> i32
+bs_morph_revision(w: World) -> u32
+```
+
+## 関連ページ
+
+- [glTF 2.0 取り込み](/reference/asset-formats/gltf/) — animations / skins / morphs の輸入
+- [エンティティとライト](/reference/abi/entity-and-light/) — ローカル TRS と階層
+- [フレームパケット](/reference/abi/frame-packet/) — インスタンス word 21/23（スキン・モーフ参照）
+- [メッシュとマテリアル](/reference/abi/mesh-and-material/) — 頂点 64 バイトレイアウト

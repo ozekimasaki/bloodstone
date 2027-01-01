@@ -1,0 +1,33 @@
+---
+title: アセット形式の概要
+description: .bmat / .bscene / glTF の 3 つのアセット形式と、動的確保なしのカーソル方式 JSON 基盤。現行 MATERIAL 4 / SCENE 12。
+source: SPEC.ja.md#13
+sidebar:
+  order: 2
+---
+
+Bloodstone は 3 つのアセット形式を扱います。いずれもエンジン内のカーソル方式 JSON リーダ / ライタ（動的確保なし）で処理され、失敗時はエラーコードを返して `World` の一貫性を保ちます。
+
+| 形式 | 内容 | 現行バージョン |
+| --- | --- | --- |
+| [`.bmat`](/reference/asset-formats/bmat/) | マテリアル定義（JSON） | 保存 4、読み込み 1〜4 |
+| [`.bscene`](/reference/asset-formats/bscene/) | シーン全体の自己完結保存（JSON + base64 バイナリ） | 保存 12、読み込み 1〜12 |
+| [glTF 2.0](/reference/asset-formats/gltf/) | GLB / glTF 取り込み（読み込み専用） | glTF 2.0 |
+
+{/* SPEC §13.1 / §13.2 のバージョン記述（保存 2 / 保存 6）は M2 / M5 時点の値。現行は engine/world.blood の MATERIAL_FORMAT_VERSION = 4、SCENE_FORMAT_VERSION = 12。 */}
+
+## JSON 基盤
+
+- エンジンは動的確保なしのカーソル方式 JSON リーダとライタを使う。
+- 対応: オブジェクト、配列、文字列（`\"`、`\\`、`\/`、`\b`、`\f`、`\n`、`\r`、`\t`、`\uXXXX` を UTF-8 に変換）、数値（整数、小数、指数）、`true`、`false`、`null`。
+- オブジェクトのキー重複は `BS_ERR_FORMAT`。配列とオブジェクトの入れ子はシーンとマテリアルで 32 段、glTF で 64 段。
+- 未知のキーは値を読み飛ばして無視する。
+- 数値の範囲は有限であること。NaN や無限大は不可。
+- 書き出しの `f32` は、10 進で最大 9 桁の有効数字を使い、必要なら指数表記にする。読み戻すと元の `f32` とビット単位で一致すること。
+
+## 関連ページ
+
+- [.bmat マテリアル形式](/reference/asset-formats/bmat/)
+- [.bscene シーン形式](/reference/asset-formats/bscene/)
+- [glTF 2.0 取り込み](/reference/asset-formats/gltf/)
+- [エラー処理と境界](/reference/error-handling/) — 読み込み失敗時の保証

@@ -4,15 +4,15 @@
 
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
-使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux 和 Windows 的 OpenGL 3.3。
-支持物理演算、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、编辑器 UI 和原生查看器。
+使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和三个渲染后端：WebGL2、macOS Metal、以及适用于 Linux（X11 和 Wayland）和 Windows 的 OpenGL 3.3。
+支持带哈希网格宽相和连续碰撞检测（CCD）的刚体物理、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、带场景槽位的编辑器 UI 和原生查看器。
 
-- 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 194 个 `bs_*` C ABI 函数对外提供（ABI 版本 13、帧数据包 version 4、场景格式 version 10、材质格式 version 4）。
+- 核心（ECS、物理、网格、材质、灯光、相机、场景、glTF、帧生成）实现为一个 Blood 模块，通过 212 个 `bs_*` C ABI 函数对外提供（ABI 版本 17、帧数据包 version 6、场景格式 version 12、材质格式 version 4）。
 - 固定容量，不做动态分配：1024 个实体、128 个物理刚体、128 个网格、256 个材质、8 台相机、32 个灯光槽（每类上限为方向光 4、点光源 8、聚光灯 8、半球光 2）、4 个阴影槽（方向/聚光 2048²、点光 6 面 1024² 立方体、CSM/VSM）、名称 64 字节。`engine/` 中不使用 `Vec<`、`HashMap`、`unsafe`。
 - M1 基础：带 Group 节点的父子层级、16 位图层、8 台相机池（orbit / perspective / orthographic）、带图层的 4 种灯光与 2 张阴影贴图、带图层掩码的三角形网格射线检测、仍可读取 v1 的 `.bscene` v2、glTF 节点层级。
 - M2 渲染：PNG / JPEG 纹理（确定性 mipmap 与 sRGB）、albedo / metalRough / normal / occlusion / emissive 贴图、顶点色、UV 变换、MASK / BLEND（远→近排序）、无光照 Basic、双环境立方体槽的 GGX split-sum IBL 与 CPU BRDF LUT、单色 / 程序化 / 立方体天空盒、线性 / exp2 雾。三个后端一致。
 - WebGL2 与 Metal 渲染相同的帧数据包，在物理展示场景和 M1 场景（层级、聚光灯、半球光、2 个阴影槽）的 4 种显示模式下均逐像素一致（MAE 0.000/255）。
-- 为 Linux（X11/GLX）和 Windows（Win32/WGL）提供了仅依赖操作系统标准窗口功能的 OpenGL 3.3 原生宿主（`native/gl/`），使用相同的帧数据包、HUD 和 CLI。Linux 已完成构建和运行验证；Windows 仅提供源码和构建脚本，尚未在实机上运行验证。
+- 为 Linux（X11/GLX 和 Wayland/libdecor）和 Windows（Win32/WGL）提供了仅依赖操作系统标准窗口功能的 OpenGL 3.3 原生宿主（`native/gl/`），使用相同的帧数据包、HUD 和 CLI。Linux 已在 X11（Xvfb）和 Wayland（Weston headless）上完成运行验证；Windows 通过 Docker 的 mingw + xwin 交叉构建（`tools/build_windows_cross.sh`）验证了 PE32+ EXE / DLL 的生成，尚未在实机上运行。
 
 ## 截图
 
@@ -41,7 +41,7 @@ shaders/glsl/    WebGL2 / OpenGL 3.3 用 GLSL（主通道、阴影、天空、�
 shaders/msl/     Metal 用 MSL（所有通道在一个文件中）
 web/             WebGL2 宿主（wasm 封装、GL 渲染器、展示场景 / 编辑器 UI、图标、CSS）
 native/          Objective-C 的 Metal 查看器（AppKit、HUD、离屏 CLI）
-native/gl/       便携式 OpenGL 3.3 宿主（C、X11/GLX、Win32/WGL、CGL、HUD、离屏 CLI）
+native/gl/       便携式 OpenGL 3.3 宿主（C、X11/GLX、Wayland、Win32/WGL、CGL、HUD、离屏 CLI）
 materials/       13 种 .bmat 材质定义与 index.json
 assets/          sample.glb（导入验证用）、brand/（Logo、横幅、社交预览图）、screenshots/（README 使用的实际渲染图片）
 tests/           Blood 单元测试、Node ABI 测试、一致性、图像检查、性能测试、fixtures
@@ -62,7 +62,7 @@ dist/            构建产物（已加入 .gitignore）
 使用 Linux / Windows 原生宿主时：
 
 - Linux: clang 16 及以上（已在 Ubuntu 24.04 的 clang 18 上验证）、`libx11-dev`、`libgl-dev`、X11 显示环境（无头验证使用 Xvfb 与 Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（验证时）、含拉丁字形的 TTF/OTF 字体（用于 HUD 显示，例如 Noto Sans CJK、DejaVu Sans；不要求日文字体）
-- Windows: Visual Studio Build Tools（`cl` 或 `clang-cl`）、Blood 0.0.22、支持 OpenGL 3.3 的 GPU 驱动。尚未在 Windows 实机上验证。
+- Windows: Visual Studio Build Tools（`cl` 或 `clang-cl`）、Blood 0.0.22、支持 OpenGL 3.3 的 GPU 驱动。已通过 Docker 的 mingw + xwin 交叉构建（`tools/build_windows_cross.sh`）验证构建；尚未在 Windows 实机上运行。
 
 ## 构建
 
@@ -87,6 +87,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 - 使用其他位置的 Blood 时执行 `BLOOD=/path/to/blood ./native/gl/build.sh`。C 编译器可通过 `CC` 修改。
 - Linux 链接使用 `-lGL -lX11 -lm -ldl`。在 Ubuntu 24.04 上安装 `sudo apt install clang libx11-dev libgl-dev`。
 - 在 macOS 上只构建 CGL 离屏版本（窗口显示请使用 Metal 版 `dist/bloodstone-view`）。
+- Wayland 版本执行 `BSG_PLATFORM=wayland ./native/gl/build.sh` 生成 `dist/bloodstone-gl-wayland`（链接 `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`）。没有安装 libdecor 插件时窗口不带装饰，不影响无头验证。
 
 ### Windows（Win32/WGL）
 
@@ -96,9 +97,9 @@ export PATH="$HOME/.blood/bin:$PATH"
 powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 ```
 
-- 用 `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` 生成 DLL，再把 `native\gl\*.c`（含 `platform_win32.c` 与 `bsapi_dll.c`）与 `opengl32.lib user32.lib gdi32.lib` 链接，生成 `dist\bloodstone-gl.exe`。
+- 用 `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` 生成 DLL，再把宿主源码（`glmain.c`、`glrenderer.c`、`glhud.c`、`glfuncs.c`、`glio.c`、`bsapi_dll.c`、`platform_win32.c`）与图像/几何解码器（meshopt、Basis、Draco）编译后同 `opengl32.lib user32.lib gdi32.lib` 链接，生成 `dist\bloodstone-gl-win.exe`。
 - EXE 运行时通过 `LoadLibraryA` 加载 `bloodstone.dll`。查找顺序为环境变量 `BLOODSTONE_DLL`、EXE 所在文件夹、PATH。
-- 尚未在 Windows 实机上验证（仅提供源码和构建脚本）。
+- 尚未在 Windows 实机上验证；`tools/build_windows_cross.sh` 已用交叉构建证明同一套源码可链接出 PE32+ 的 EXE 和 DLL。
 
 ## 运行方法
 
@@ -235,7 +236,8 @@ node tests/perf.mjs                   # 性能测试（ego-browser、24 项判�
 | macOS 27.2（Apple GL、CGL） | 离屏 | 4 种显示模式成功、`image_check: ok`、两次渲染字节一致（487036 字节）、退出码 2 / 7 |
 | | M1 场景一致性（`parity_m1.bscene`，与 WebGL2 比较） | lit / albedo / normal：MAE 0.000/255、p99 0、差值 > 24 0.00%。shadow：MAE 0.128/255、p99 0、差值 > 24 0.13%。4 种显示模式均在阈值内 |
 | | 带窗口启动 | 显示仅支持离屏的提示并以退出码 3 结束 |
-| Windows | 交叉编译 | 用 zig cc（x86_64-windows-gnu）可编译全部源码，并已确认 EXE 链接（321536 字节）。尚未在实机运行验证 |
+| Wayland（Debian trixie 容器，Weston headless，llvmpipe） | 构建与运行 | `BSG_PLATFORM=wayland` 构建成功；`dist/bloodstone-gl-wayland` 渲染 300 帧：`perf: frames=300 avg_ms=30.70 p95_ms=33.52 max_ms=43.66 fps=32.6 substeps=6`（软件光栅化，非性能指标） |
+| Windows | 交叉构建（Docker，mingw + xwin 的 MSVC 库） | `tools/build_windows_cross.sh`：`dist/bloodstone-gl-win.exe` 链接为 PE32+ 控制台程序，`blood build --target windows-x64` 生成 PE32+ DLL `dist/bloodstone.dll`。尚未在实机运行 |
 
 一致性（`parity.bscene`、800×600，与 WebGL2 / Metal 图像比较）：
 
@@ -355,6 +357,7 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 | transmission + dispersion + attenuation（scene-color 折射） | 支持（M10b） | 支持（MeshPhysicalMaterial） |
 | Alpha mask / blend 与深度排序 | 支持 | 支持 |
 | IBL / 天空盒 / 雾 | 支持 | 支持（IBL 需 PMREMGenerator） |
+| LightProbe SH9 环境光（替换半球光，3 主机一致） | 支持（M11） | 支持（LightProbe 仅 SH3）|
 | 实例化（1024 = 1 draw，含阴影） | 支持 | 支持（InstancedMesh） |
 | 相机距离 LOD | 支持 | 支持（LOD） |
 | 精灵 / 点 / 线 | 支持 | 支持 |
@@ -376,14 +379,14 @@ HUD 在 120Hz 显示器上显示 `120 fps · p95 9.2 ms`；之后在 60Hz 显示
 
 ## 已知限制
 
-- 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、2 个阴影槽）。超出即报错。
+- 容量固定（1024 个实体、128 个刚体、8 台相机、32 个灯光槽、4 个阴影槽）。超出即报错。
 - 编辑器: 变换 gizmo（移动 / 旋转 / 缩放、轴约束拖拽）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、128 步快照）、六种欧拉序、采样器编辑。
 - 已支持动画剪辑与混合器（STEP / LINEAR / crossfade）、GPU 蒙皮（RGBA32F 关节调色板，含阴影）与形态目标（每实体 8 个权重）（M4），含 glTF animations / skins / morphs 导入。纹理、PBR 贴图、MASK / BLEND、IBL、雾与天空盒（M2），以及实例化（1024 实例 = 1 draw）、LOD、精灵 / 点 / 线、确定性粒子、渲染目标与后处理（M3）已支持。已支持 glTF 2.0 完整版（外部缓冲 / data URI / sparse / normalized / samplers / 相机 / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY 与指针锁定 WASD 飞行（M5）。glTF rotation 通道（slerp）、EXT_meshopt_compression、CUBICSPLINE 动画、texture transform 的 rotation、动画驱动运动学刚体、KTX2/Basis 压缩（宿主转码为 RGBA8）已支持。Draco 网格压缩（宿主解码器＋引擎访问器重映射，3 宿主一致）已支持（M8a）。点光源立方体阴影（6 面 2D-array 图集、4 个阴影槽、跨宿主一致的主轴面选择）已支持（M9a）。级联阴影贴图（相机视锥拟合 4 级联＋边界混合）已支持（M9b）。方差阴影贴图（RG16F 矩＋可分离模糊＋方差钳制）已支持（M9c）。
-- 每帧最多渲染 2 张阴影贴图（从方向光与聚光灯中按确定规则选出最多 2 盏）。点光源与半球光不投射阴影，也没有级联阴影。
+- 每帧最多渲染 4 张阴影贴图（4 个槽，按确定规则选出）：方向/聚光单张 2048²、点光 6 面 1024² 立方体图集、级联阴影贴图（CSM，4 级视锥拟合＋边界混合）与方差阴影贴图（VSM）。半球光不投射阴影。
 - 物理刚体只能附加在根实体上；带刚体父节点的子实体跟随父实体的变换。
 - 编辑器通过数值输入和 3D 操纵器（移动 / 旋转 / 缩放、轴约束拖拽）编辑变换。旋转可选六种欧拉序（XYZ / XZY / YXZ / YZX / ZXY / ZYX），内部为四元数。
 - 相机操作增加 `camera_revision`（与 `scene_revision` 分离）。阴影缓存使用排除相机的核心计算哈希，因此仅移动相机不会重新渲染阴影。
-- 物理为单线程全对遍历，但带保守的包围球预拒绝。
+- 物理为单线程，带哈希网格宽相（256 桶、基数排序扫描）与扫描连续碰撞检测（CCD）；保守的包围球预拒绝门控配对测试。
 - 浏览器 E2E 与性能测试需要 ego-browser。
 - 原生窗口验证需要显示器处于唤醒状态。屏幕锁定时操作系统不会传递鼠标输入，因此此时的交互确认仅限于键盘和 HUD。
 

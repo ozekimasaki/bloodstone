@@ -4,15 +4,15 @@
 
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
-[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux・Windows OpenGL 3.3 の 3 つのバックエンド。
-物理演算、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、エディタ UI、ネイティブビューアを含む。
+[Blood](https://blood-lang.org/) 0.0.22 で書いた 3D エンジンの共通コアと、WebGL2 / macOS Metal / Linux（X11・Wayland）・Windows OpenGL 3.3 の 3 つのバックエンド。
+ハッシュグリッドのブロードフェーズと連続衝突検出（CCD）を備えた剛体物理、テクスチャマップ付き PBR、MASK / BLEND 透過、IBL、フォグ、スカイボックス、階層と Group ノード、複数カメラと複数種のライト、影、シーン保存、埋め込み画像付き glTF 取り込み、シーンタブ付きのエディタ UI、ネイティブビューアを含む。
 
-- コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、194 個の `bs_*` C ABI で公開する（ABI バージョン 13、フレームパケット version 4、シーン形式 version 10、マテリアル形式 version 4）。
+- コア（ECS・物理・メッシュ・マテリアル・ライト・カメラ・シーン・glTF・フレーム生成）は Blood の 1 つのモジュールとして実装し、212 個の `bs_*` C ABI で公開する（ABI バージョン 17、フレームパケット version 6、シーン形式 version 12、マテリアル形式 version 4）。
 - 動的確保を行わない固定容量: エンティティ 1024、物理ボディ 128、メッシュ 128、マテリアル 256、カメラ 8、ライトスロット 32（種類別の上限は方向 4・点 8・スポット 8・半球 2）、影スロット 4（方向/スポット 2048²、点 6 面 1024² キューブ、CSM/VSM）、名前 64 バイト。`engine/` に `Vec<`、`HashMap`、`unsafe` は使わない。
 - M1 基盤: Group ノード付きの親子階層、16 ビットのレイヤー、8 台のカメラプール（orbit / perspective / orthographic）、レイヤー付きの 4 種類のライトと 2 枚の影マップ、レイヤーマスク付きの三角形メッシュレイキャスト、v1 も読める `.bscene` v2、glTF のノード階層。
 - M2 描画: PNG / JPEG テクスチャ（決定的ミップと sRGB）、albedo / metalRough / normal / occlusion / emissive マップ、頂点カラー、UV transform、MASK / BLEND（遠→近ソート）、アンリット Basic、環境キューブ 2 スロットの GGX スプリットサム IBL と CPU BRDF LUT、単色 / 手続き / キューブのスカイボックス、線形 / exp2 フォグ。3 ホストで同一。
 - WebGL2 と Metal は同じフレームパケットを描画し、物理ショーケースシーンと M1 シーン（階層・スポットライト・半球ライト・影 2 スロット）の両方で、4 表示モードの画素単位の一致（MAE 0.000/255）を確認している。
-- Linux（X11/GLX）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux はビルドと動作を検証済み、Windows はソースとビルドスクリプトのみで実行は未検証。
+- Linux（X11/GLX と Wayland/libdecor）と Windows（Win32/WGL）向けに、OS 標準のウィンドウ機能だけで動く OpenGL 3.3 ネイティブホスト（`native/gl/`）を用意している。同じフレームパケット、同じ HUD、同じ CLI を使う。Linux は X11（Xvfb）と Wayland（Weston headless）の両方で動作検証済み。Windows は Docker の mingw + xwin クロスビルド（`tools/build_windows_cross.sh`）で PE32+ の EXE / DLL 生成まで検証し、実機での実行は未確認。
 
 ## スクリーンショット
 
@@ -41,7 +41,7 @@ shaders/glsl/    WebGL2 / OpenGL 3.3 用 GLSL（メイン、影、空、線分�
 shaders/msl/     Metal 用 MSL（1 ファイルに全パス）
 web/             WebGL2 ホスト（wasm ラッパ、GL レンダラ、ショーケース / エディタ UI、アイコン、CSS）
 native/          Objective-C の Metal ビューア（AppKit、HUD、オフスクリーン CLI）
-native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Win32/WGL、CGL、HUD、オフスクリーン CLI）
+native/gl/       ポータブル OpenGL 3.3 ホスト（C、X11/GLX、Wayland、Win32/WGL、CGL、HUD、オフスクリーン CLI）
 materials/       .bmat マテリアル定義 13 種と index.json
 assets/          sample.glb（取り込み検証用）、brand/（ロゴ、バナー、ソーシャルプレビュー）、screenshots/（README 掲載用の実描画画像）
 tests/           Blood 単体テスト、Node ABI テスト、パリティ、画像検査、性能計測、fixtures
@@ -61,8 +61,8 @@ dist/            ビルド生成物（.gitignore 対象）
 
 Linux / Windows のネイティブホストを使う場合:
 
-- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、ラテン文字の字形を持つ TTF / OTF フォント（HUD 表示用。例: Noto Sans CJK、DejaVu Sans。日本語フォントは必須ではない）
-- Windows: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22、OpenGL 3.3 対応の GPU ドライバー。Windows 実機での動作は未検証。
+- Linux: clang 16 以上（Ubuntu 24.04 の clang 18 で検証）、`libx11-dev`、`libgl-dev`、X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）、Blood 0.0.22、`python3-pil`（検証時）、ラテン文字の字形を持つ TTF / OTF フォント（HUD 表示用。例: Noto Sans CJK、DejaVu Sans。日本語フォントは必須ではない）。Wayland ビルド（`BSG_PLATFORM=wayland`）は `libx11-dev` の代わりに `libwayland-dev`、`libegl-dev`、`libdecor-0-dev`、`libxkbcommon-dev` を使う
+- Windows: Visual Studio Build Tools（`cl` または `clang-cl`）、Blood 0.0.22、OpenGL 3.3 対応の GPU ドライバー。Docker の mingw + xwin クロスビルド（`tools/build_windows_cross.sh`）でビルド検証済み。Windows 実機での動作は未確認。
 
 ## ビルド
 
@@ -87,6 +87,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 - 別の場所の Blood を使う場合は `BLOOD=/path/to/blood ./native/gl/build.sh`。C コンパイラは `CC` で変更できる。
 - Linux のリンクは `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 では `sudo apt install clang libx11-dev libgl-dev`。
 - macOS では CGL のオフスクリーン専用としてビルドする（ウィンドウ表示は Metal 版 `dist/bloodstone-view`）。
+- Wayland 版は `BSG_PLATFORM=wayland ./native/gl/build.sh` で `dist/bloodstone-gl-wayland` を作る（リンクは `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`）。libdecor のプラグインが無い環境では装飾なしのウィンドウになるが、ヘッドレス検証には影響しない。
 
 ### Windows（Win32/WGL）
 
@@ -96,9 +97,9 @@ Visual Studio Build Tools（`cl` または `clang-cl`）の開発者コマンド
 powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 ```
 
-- `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` で DLL を作り、`native\gl\*.c`（`platform_win32.c` と `bsapi_dll.c` を含む）を `opengl32.lib user32.lib gdi32.lib` でリンクして `dist\bloodstone-gl.exe` を作る。
+- `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` で DLL を作り、ホストソース（`glmain.c`、`glrenderer.c`、`glhud.c`、`glfuncs.c`、`glio.c`、`bsapi_dll.c`、`platform_win32.c`）と画像・ジオメトリデコーダ（meshopt、Basis、Draco）をコンパイルして `opengl32.lib user32.lib gdi32.lib` でリンクし、`dist\bloodstone-gl-win.exe` を作る。
 - EXE は実行時に `bloodstone.dll` を `LoadLibraryA` で読み込む。探索順は環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH。
-- Windows 実機では未検証（ソースとビルドスクリプトのみ提供）。
+- Windows 実機では未検証。`tools/build_windows_cross.sh` が同じ依存セットをクロスビルドで通し、PE32+ の EXE / DLL を生成することまで確認している。
 
 ## 起動方法
 
@@ -235,7 +236,8 @@ Linux では `xvfb-run -a ./tools/verify-gl.sh`、macOS では `./tools/verify-g
 | macOS 27.2（Apple GL、CGL） | オフスクリーン | 4 表示モード成功、`image_check: ok`、決定性 2 回ともバイト一致（487036 バイト）、終了コード 2 / 7 |
 | | M1 シーンのパリティ（`parity_m1.bscene`、WebGL2 と比較） | lit / albedo / normal: MAE 0.000/255、p99 0、差 > 24 0.00%。shadow: MAE 0.128/255、p99 0、差 > 24 0.13%。4 表示モードとも閾値内 |
 | | ウィンドウ付き起動 | オフスクリーン専用の案内を表示して終了コード 3 |
-| Windows | クロスコンパイル | zig cc（x86_64-windows-gnu）で全ソースがビルドでき、EXE のリンクまで確認（321536 バイト）。実機での実行は未検証 |
+| Wayland（Debian trixie コンテナ、Weston headless、llvmpipe） | ビルドと実行 | `BSG_PLATFORM=wayland` のビルドが成功し、`dist/bloodstone-gl-wayland` が 300 フレーム描画: `perf: frames=300 avg_ms=30.70 p95_ms=33.52 max_ms=43.66 fps=32.6 substeps=6`（llvmpipe のソフトウェア描画のため性能値ではない） |
+| Windows | クロスビルド（Docker、mingw + xwin の MSVC ライブラリ） | `tools/build_windows_cross.sh` で `dist/bloodstone-gl-win.exe` が PE32+ コンソール実行ファイル、`blood build --target windows-x64` の `dist/bloodstone.dll` が PE32+ DLL としてリンクされることを確認。実機での実行は未検証 |
 
 パリティ（`parity.bscene`、800×600、WebGL2 / Metal の画像と比較）:
 
@@ -355,6 +357,7 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 | transmission + dispersion + attenuation（scene-color 屈折） | 対応（M10b） | 対応（MeshPhysicalMaterial） |
 | アルファマスク / ブレンドと深度ソート | 対応 | 対応 |
 | IBL / スカイボックス / フォグ | 対応 | 対応（IBL は PMREMGenerator） |
+| LightProbe SH9 アンビエント（hemi を置換、3 ホスト一致） | 対応（M11） | 対応（LightProbe は SH3） |
 | インスタンシング（1024 = 1 ドロー、影含む） | 対応 | 対応（InstancedMesh） |
 | カメラ距離 LOD | 対応 | 対応（LOD） |
 | スプライト / ポイント / ライン | 対応 | 対応 |
@@ -376,14 +379,14 @@ HUD の表示は 120Hz ディスプレイで `120 fps · p95 9.2 ms`。後日の
 
 ## 既知の制約
 
-- 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 2）。超過はエラーになる。
+- 容量は固定（エンティティ 1024、ボディ 128、カメラ 8、ライトスロット 32、影スロット 4）。超過はエラーになる。
 - エディタ: ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）、undo / redo（Ctrl+Z / Ctrl+Shift+Z、快照 128）、オイラー 6 次数、サンプラー編集。
 - アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）、GPU スキニング（RGBA32F ジョイントパレット、影含む）、モーフターゲット（エンティティごと重み 8）に対応（M4）。glTF の animations / skins / morphs 取り込みを含む。テクスチャ、PBR マップ、MASK / BLEND、IBL、フォグ、スカイボックス（M2）、インスタンシング（1024 インスタンス = 1 ドロー）、LOD、スプライト / ポイント / ライン、決定論的パーティクル、レンダーターゲット / ポスト（M3）に対応。glTF 2.0 完全版（外部バッファ / data URI / sparse / normalized / samplers / カメラ / KHR_lights_punctual / KHR_texture_transform）、OBJ+MTL / STL / PLY、ポインターロック + WASD フライに対応（M5）。glTF rotation チャンネル（slerp）、EXT_meshopt_compression、CUBICSPLINE アニメーション、texture transform の rotation、アニメーション駆動キネマティックボディ、KTX2/Basis 圧縮（ホストトランスコーダで RGBA8）に対応。Draco メッシュ圧縮（ホストデコーダ＋エンジンアクセサ remap、3ホスト parity）に対応（M8a）。ポイントライト cube シャドウ（6-face 2D-array アトラス、影4スロット、ホスト共通の major-axis face 選択）に対応（M9a）。カスケードシャドウマップ（カメラフラスタム fit 4 カスケード＋境界ブレンド）に対応（M9b）。VSM（RG16F モーメント＋分離可能 blur＋variance clamp）に対応（M9c）。
-- 1 フレームに描く影マップは最大 2 枚（方向・スポットのうち決定的に選ばれた最大 2 灯）。点光源と半球ライトは影を落とさず、カスケードシャドウもない。
+- 1 フレームに描く影マップは最大 4 枚（4 スロット、決定的に選択）: 方向・スポットは単一 2048²、点光源は 6-face 1024² cube アトラス、カスケードシャドウマップ（CSM、カメラフラスタム fit 4 カスケード＋境界ブレンド）、バリアンスシャドウマップ（VSM）。半球ライトは影を落とさない。
 - 物理ボディはルートのエンティティにだけ付けられる。ボディ付き親の子は親のトランスフォームに追従する。
 - エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ）でトランスフォームを編集する。回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX）を選択可能で、内部はクォータニオン。
 - カメラ操作は `camera_revision` を増やす（`scene_revision` から分離）。影キャッシュはカメラを除外するコア計算ハッシュで判定するため、カメラのみ動かしても影は再描画されない。
-- 物理は単一スレッドで全ペア走査を行うが、保守的な包围球プリリジェクトを備える。
+- 物理は単一スレッドで、ハッシュグリッドのブロードフェーズ（256 バケット、基数ソートスイープ）とスイープ連続衝突検出（CCD）を備える。保守的なバウンディング球プリリジェクトがペアテストをゲートする。
 - ブラウザ E2E と性能計測には ego-browser が必要。
 - ネイティブのウィンドウ検証はディスプレイが起きている必要がある。画面ロック中のマウス操作は OS が届けないため、その場合の対話確認はキーボードと HUD に限られる。
 

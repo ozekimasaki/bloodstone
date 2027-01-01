@@ -1,0 +1,104 @@
+---
+title: ビルド
+description: Blood コアの wasm / staticlib ビルド、macOS Metal ビューア、ポータブル OpenGL 3.3 ホスト（Linux / Wayland / macOS / Windows）のビルド手順。
+source: README.ja.md#ビルド / SPEC.ja.md#3
+sidebar:
+  order: 2
+---
+
+すべてのコマンドはリポジトリ直下で実行します。事前に [必要環境](/getting-started/requirements/) を揃えてください。
+
+## Blood マニフェスト
+
+`workspace.blood`:
+
+```
+Workspace {
+    members: ["engine"]
+}
+```
+
+`engine/package.blood`:
+
+```
+Package {
+    name: "bloodstone"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["bs_*"] }
+    caps: []
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    test_caps: []
+}
+```
+
+`blood pkg lock` で `math` v0.0.22 を `package.lock` に固定します。依存を変えた場合は必ずロックを更新してください。
+
+## コアのビルドコマンド
+
+```sh
+blood pkg lock
+blood check
+blood lint
+blood test
+blood test --release
+blood build bloodstone --release --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+blood build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+```
+
+- wasm 出力は `dist/bloodstone.wasm`（インポート不要）。
+- ネイティブ出力は `dist/libbloodstone.a` と `dist/bloodstone.h`。
+- `tools/build.sh` は上記 2 つのビルドを `--release` 付きで順に行い、生成物の存在を確認します。配布物と性能計測は `--release` ビルドを使います。`blood test` はデバッグと `--release` の両方を実行します。
+- `native/gl/build.sh` は `dist/libbloodstone.a` が無いか、`engine/` の `.blood` が staticlib より新しい場合に `--release` で staticlib を作り直してから OpenGL ホストをリンクします。
+
+## wasm と staticlib（tools/build.sh）
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+./tools/build.sh      # dist/bloodstone.wasm, dist/libbloodstone.a, dist/bloodstone.h
+```
+
+`tools/build.sh` は `blood check` の後、`blood build --release` で wasm（cdylib）と staticlib + ヘッダを出力します。単体テストはデバッグと `--release` の両方（`blood test` と `blood test --release`）を実行します。
+
+## macOS Metal ビューア（native/build.sh）
+
+```sh
+./native/build.sh     # 上記に加えて dist/bloodstone-view
+```
+
+`native/build.sh` は `tools/build.sh` を呼んだ後、`clang -fobjc-arc` でネイティブビューアをリンクします。フレームワークは Foundation、AppKit、Metal、MetalKit、QuartzCore、ImageIO、CoreGraphics を使い、リンクする追加ライブラリは不要です。
+
+## ポータブル OpenGL 3.3 ホスト（Linux / macOS）
+
+```sh
+./native/gl/build.sh          # dist/bloodstone-gl
+```
+
+- `dist/libbloodstone.a` と `dist/bloodstone.h` が無い、または `engine/**/*.blood` が staticlib より新しい場合は、先に `blood build --release` で staticlib を作り直します。それ以外は C ソースのコンパイルとリンクだけを行います。
+- 別の場所の Blood を使う場合は `BLOOD=/path/to/blood ./native/gl/build.sh`。C コンパイラは `CC` で変更できます。
+- Linux のリンクは `-lGL -lX11 -lm -ldl`。Ubuntu 24.04 では `sudo apt install clang libx11-dev libgl-dev`。
+- macOS では CGL のオフスクリーン専用としてビルドします（ウィンドウ表示は Metal 版 `dist/bloodstone-view`）。
+
+### Wayland 版
+
+```sh
+BSG_PLATFORM=wayland ./native/gl/build.sh    # dist/bloodstone-gl-wayland
+```
+
+リンクは `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0` です。libdecor のプラグインが無い環境では装飾なしのウィンドウになりますが、ヘッドレス検証には影響しません。
+
+## Windows（Win32/WGL）
+
+Visual Studio Build Tools（`cl` または `clang-cl`）の開発者コマンドプロンプトで実行します。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
+```
+
+- `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll` で DLL を作り、ホストソース（`glmain.c`、`glrenderer.c`、`glhud.c`、`glfuncs.c`、`glio.c`、`bsapi_dll.c`、`platform_win32.c`）と画像・ジオメトリデコーダ（meshopt、Basis、Draco）をコンパイルして `opengl32.lib user32.lib gdi32.lib` でリンクし、`dist\bloodstone-gl-win.exe` を作ります。
+- EXE は実行時に `bloodstone.dll` を `LoadLibraryA` で読み込みます。探索順は環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH。
+- Windows 実機では未検証です。`tools/build_windows_cross.sh` が同じ依存セットをクロスビルド（Docker、mingw + xwin の MSVC ライブラリ）で通し、PE32+ の EXE / DLL を生成することまで確認しています。
+
+## 次のステップ
+
+- [Web で実行](/getting-started/running-web/)
+- [ネイティブで実行](/getting-started/running-native/)

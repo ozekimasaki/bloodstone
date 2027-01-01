@@ -1,0 +1,54 @@
+---
+title: Running on the Web
+description: Starting the local server with tools/serve.mjs, the showcase / editor / verification render-mode URLs, and what window.__bloodstone exposes.
+source: README.md#running / SPEC.md#3.3
+sidebar:
+  order: 3
+---
+
+## Starting the local server
+
+```sh
+node tools/serve.mjs --port 4173
+```
+
+Open `http://localhost:4173/` (302 redirect to `/web/`). `file://` does not work because wasm and fetch fail there, so always go through the server.
+
+`tools/serve.mjs` serves the repository root, returning `application/wasm` for `.wasm`, `text/javascript` for `.js` and `.mjs`, `model/gltf-binary` for `.glb`, `application/json` for `.bmat` and `.bscene`, and `text/plain` for `.glsl`. It does not allow caching. Requests to `/` (and `/index.html`, `/web`) are 302-redirected to `/web/` preserving the query.
+
+## Display modes
+
+The display mode is switched via URL query.
+
+| URL | Contents |
+| --- | --- |
+| `/web/` or `?mode=showcase` | Showcase: top bar, playback controls, display modes, control hints, switch to editor. |
+| `?mode=editor` | Editor: scene list, inspector, add / delete, file import / export. |
+| `?mode=plain&w=800&h=600&steps=180&view=lit` | Render-only mode for verification, no UI. `scene=<URL>` loads a `.bscene`; `gltf=<URL>` loads a `.glb`. Signals completion via `__bloodstoneReady` / `__bloodstoneError`. |
+
+### Verification render mode (plain) in detail
+
+- No UI. The canvas is `w`×`h` in CSS pixels with devicePixelRatio fixed at 1.
+- After `steps` fixed steps it draws one frame and sets `window.__bloodstoneReady` to `"1"`. On failure it puts a message in `window.__bloodstoneError`.
+- Adding `scene=<URL>` loads that `.bscene` instead of the demo before running `steps` (with `steps=0` it draws the loaded state as-is).
+- Adding `gltf=<URL>` adds that `.glb` via `bs_gltf_import`. With neither `scene` nor `gltf` it builds the demo; with only `gltf` it adds to an empty scene.
+- If fetching or parsing `scene` or `gltf` fails, it puts a message in `window.__bloodstoneError` and does not set `__bloodstoneReady`.
+- `view` is `lit`, `albedo`, `normal`, or `shadow`.
+
+## window.__bloodstone
+
+In normal modes `window.__bloodstone` exposes `{ stats, state }` so E2E verification can read it.
+
+```js
+{
+  ready,
+  error,
+  stats: { fps, frameMsP95, entities, bodies, substeps, backend },
+  state: { paused, viewMode, cameraAuto, selected }
+}
+```
+
+## Next steps
+
+- [Controls](/getting-started/controls/) — mouse, keyboard, and touch input
+- [Running Natively](/getting-started/running-native/) — the Metal / OpenGL viewers

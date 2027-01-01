@@ -1,0 +1,138 @@
+---
+title: アーキテクチャ
+description: Blood 共通コアと 3 つのホスト（WebGL2 / Metal / OpenGL 3.3）の全体構成と、リポジトリのファイル構成。
+source: SPEC.ja.md#1 / SPEC.ja.md#2
+sidebar:
+  order: 1
+---
+
+## 全体構成
+
+Bloodstone は、Blood で書かれた 1 つの共通コア（`engine/`）と、それを描画する 3 系統のホストで構成されます。
+
+```
+                   ┌──────────────────────────────┐
+                   │  engine/ (Blood パッケージ)   │
+                   │  bloodstone                   │
+                   │  ECS / 物理 / カメラ / メッシュ  │
+                   │  マテリアル / JSON / glTF       │
+                   │  シーン / フレーム生成 / デモ    │
+                   └──────────────┬───────────────┘
+                                  │ 固定容量 World を共有
+              ┌───────────────────┴───────────────────┐
+              │                                       │
+      wasm32 cdylib (C ABI)              native staticlib / cdylib (C ABI)
+              │                                       │
+      ┌───────┴────────┐            ┌─────────────────┴───────────────┐
+      │ web/           │            │ native/ (macOS) │ native/gl/      │
+      │ ES Modules     │            │ Objective-C     │ ポータブル C     │
+      │ WebGL2 ホスト   │            │ AppKit + Metal  │ OpenGL 3.3 ホスト │
+      │ ショーケース＋  │            │ ビューア＋HUD    │ X11/GLX, Win32/WGL│
+      │ エディタ        │            │ オフスクリーン    │ CGL, HUD, CLI    │
+      └────────────────┘            └─────────────────┴─────────────────┘
+```
+
+- Blood コアは GPU API を呼びません。物理状態、シーン状態、描画用のフレームパケットを生成します。
+- ホストは `World` 用メモリと入出力バッファを確保し、ABI 関数を呼び、フレームパケットを解釈して GPU に描画します。
+- Web とネイティブは同じフレームパケット、同じシーン形式、同じライティング式を使います。
+- `native/gl/` は同じフレームパケットを OpenGL 3.3 core で描画するポータブルホストです。Linux は X11/GLX（ウィンドウとオフスクリーン）、Windows は Win32/WGL（`bloodstone.dll` を実行時ロード）、macOS は CGL（オフスクリーンのみ、Metal 版との比較用）。
+
+コアは 208 個の `bs_*` C ABI 関数で公開されます（ABI バージョン 17、フレームパケット version 6、シーン形式 version 12、マテリアル形式 version 4）。
+
+## リポジトリ構成
+
+```
+.
+├── workspace.blood          ワークスペース定義（members: ["engine"]）
+├── package.lock             依存ロック（math v0.0.22）
+├── README.md               英語（メイン）
+├── README.ja.md            日本語
+├── README.zh.md            中国語（簡体字）
+├── docs/
+│   ├── PRD.md
+│   └── SPEC.md
+├── engine/
+│   ├── package.blood        パッケージ bloodstone
+│   ├── world.blood          World 定義、容量、定数、初期化
+│   ├── ecs.blood            エンティティとコンポーネント列
+│   ├── physics.blood        形状、衝突検出、接触マニフォールド、ソルバ
+│   ├── camera.blood         カメラプール（周回/透視/正射）、行列生成、レイキャスト、ピッキング
+│   ├── light.blood          ライト表（指向性、点、スポット、半球）
+│   ├── mesh.blood           プリミティブ生成、メッシュ情報、頂点読み出し
+│   ├── material.blood       マテリアル表、.bmat 入出力
+│   ├── json.blood           動的確保なしの JSON カーソルとライタ
+│   ├── gltf.blood           GLB 取り込み
+│   ├── scene.blood          .bscene 保存・読み込み
+│   ├── frame.blood          フレームパケット生成
+│   ├── showcase.blood       ショーケース構築と既定シーン
+│   ├── strings.blood        固定長 UTF-8 文字列、base64、数値書式
+│   ├── api.blood            @export 関数（bs_*）
+│   └── bloodstone_tests.blood  Blood 単体テスト
+├── shaders/
+│   ├── glsl/
+│   │   ├── fullscreen.vert.glsl
+│   │   ├── sky.frag.glsl
+│   │   ├── shadow.vert.glsl
+│   │   ├── shadow.frag.glsl
+│   │   ├── main.vert.glsl
+│   │   ├── main.frag.glsl
+│   │   ├── line.vert.glsl
+│   │   └── line.frag.glsl
+│   └── msl/
+│       └── shaders.metal    全パイプラインのシェーダー関数
+├── web/
+│   ├── index.html
+│   ├── style.css
+│   ├── main.js              起動、モード切替、フレームループ
+│   ├── wasm.js              wasm 読み込み、World とバッファ確保、ABI ラッパ
+│   ├── gl.js                WebGL2 レンダラ
+│   ├── editor.js            シーン一覧、インスペクタ、操作
+│   ├── materials.js         .bmat ユーティリティと sRGB 変換
+│   └── icons.js             Lucide インライン SVG
+├── native/
+│   ├── main.m               引数解析、アプリ起動、オフスクリーン
+│   ├── app.m / app.h        AppKit ウィンドウ、HUD、入力
+│   ├── renderer.m / renderer.h  Metal レンダラ
+│   ├── frame.h              フレームパケットのオフセット定数
+│   ├── Info.plist
+│   ├── build.sh
+│   └── gl/                  ポータブル OpenGL 3.3 ホスト（C）
+│       ├── glmain.c         CLI、ウィンドウループ、HUD 状態、オフスクリーン
+│       ├── glrenderer.c / glrenderer.h  OpenGL 3.3 レンダラ
+│       ├── glhud.c / glhud.h  フォントアトラスと HUD 描画（stb_truetype）
+│       ├── glfuncs.c / glfuncs.h  GL 定数と関数ポインタの読み込み
+│       ├── bsapi.h、bsapi_static.c（staticlib リンク）、bsapi_dll.c（DLL ロード）
+│       ├── glio.c / glio.h  ファイル入出力と PNG 書き出し（stb_image_write）
+│       ├── glplatform.h、bsg_frame.h  プラットフォーム境界とパケット定数
+│       ├── platform_x11.c   Linux: X11/GLX
+│       ├── platform_win32.c Windows: Win32/WGL
+│       ├── platform_cgl.c   macOS: CGL（オフスクリーンのみ）
+│       ├── vendor/          stb_truetype.h、stb_image_write.h
+│       ├── build.sh         Linux / macOS ビルド
+│       └── build_windows.ps1 Windows ビルド（DLL + EXE）
+├── materials/
+│   ├── index.json
+│   └── *.bmat               ショーケース用マテリアル
+├── assets/
+│   ├── sample.glb           検証用 GLB（生成スクリプトで再生成可能）
+│   ├── brand/               ロゴ（bloodstone-banner.svg / .png、bloodstone-mark.svg / .png）
+│   └── screenshots/         README 掲載用の実描画画像（テスト出力からの抜粋）
+├── tools/
+│   ├── build.sh             wasm と staticlib のビルド
+│   ├── serve.mjs            静的 HTTP サーバー
+│   ├── e2e.mjs              ブラウザ自動検証（ego-browser）
+│   ├── make_sample_glb.mjs  検証用 GLB 生成
+│   ├── verify.sh            全検証の一括実行
+│   └── verify-gl.sh         ポータブル OpenGL ホストの検証
+├── tests/
+│   ├── abi.test.mjs         Node による ABI 検証
+│   ├── parity.py            WebGL2 と Metal の画像比較
+│   ├── image_check.py       スクリーンショットの基本検査
+│   └── fixtures/            検証用の小さな JSON と画像出力先
+└── dist/                    ビルド成果物（.gitignore 対象）
+```
+
+## 関連ページ
+
+- [共通コアの原則](/concepts/core-principles/) — 動的確保なし、座標系、リニア色、決定性
+- [固定容量と World](/concepts/world-and-capacities/) — 容量表と World の保持内容

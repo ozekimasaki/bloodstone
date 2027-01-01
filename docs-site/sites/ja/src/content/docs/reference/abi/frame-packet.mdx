@@ -1,0 +1,259 @@
+---
+title: フレームパケット
+description: bs_build_frame が書く FRAME 6 パケット。ヘッダ 128 語、セクションテーブル、ライト 24 / マテリアル 64 / インスタンス 32 / 影 128 語、バッチ・extras・drawcmd、頂点 64 バイトレイアウト。
+source: SPEC.ja.md#6.4.9 / SPEC.ja.md#6.5 / SPEC.ja.md#6.6
+sidebar:
+  order: 7
+---
+
+ワードはすべて 32 ビットの `f32`。整数も正確に表せる値として格納する。現行のパケットバージョンは **6**（`FRAME_VERSION`）。セクションは固定オフセットに置く。最大語数は `FRAME_MAX_WORDS` = **409600**。
+
+{/* SPEC.ja §6.5 は version 5、マテリアル 32 語、インスタンスオフセット 9088、影 24 語・41856 語目・2 スロットの M9 以前の記述。現行は FRAME_VERSION = 6、FRAME_MATERIAL_WORDS = 64、FRAME_INSTANCE_OFFSET = 17280、FRAME_SHADOW_OFFSET = 50048・128 語・4 スロット（engine/world.blood・frame.blood）。以下の表は現行エンジン準拠。 */}
+
+## フレーム生成
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_frame_max_words() -> u32` | 409600 | フレームパケットの最大語数（`f32` 単位、`FRAME_MAX_WORDS`）。 |
+| `bs_build_frame(w: World, width: u32, height: u32, clip_zero_to_one: u32, mut out: [f32]) -> i32` | 書き込んだ語数 | 6.5 のパケットを書く。`width` と `height` が 0 なら `BS_ERR_RANGE`。`out` が 409600 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。`clip_zero_to_one` は WebGL2 で 0、Metal と OpenGL 3.3 ホストで 1。戻り値は `17280 + 32 * instance_count`。 |
+
+## セクション配置
+
+| セクション | 開始語 | 1 件の語数 | 最大件数 |
+| --- | --- | --- | --- |
+| ヘッダ | 0 | 128 | 1 |
+| ライト | 128（`FRAME_LIGHT_OFFSET`） | 24 | 32 |
+| マテリアル | 896（`FRAME_MATERIAL_OFFSET`） | 64 | 256 |
+| インスタンス | 17280（`FRAME_INSTANCE_OFFSET`） | 32 | 1024 |
+| 影 | 50048（`FRAME_SHADOW_OFFSET`） | 128 | 4 |
+| バッチ記述子 | 50560（`FRAME_BATCH_OFFSET`） | 5 | 64 |
+| per-instance extras | 50896（`FRAME_IEXTRA_OFFSET`） | 1 | 16384 |
+| スプライト | 67280（`FRAME_SPRITE_OFFSET`） | 10 | 1024 |
+| ポイント | 77520（`FRAME_POINT_OFFSET`） | 5 | 4096 |
+| ライン | 98000（`FRAME_LINE_OFFSET`） | 4 | 8192 |
+| バッチ行列 | 131072（`FRAME_BATCH_MATRIX_OFFSET`、tail） | 16 | 16384 |
+| レンダーターゲット | 130768（`FRAME_RT_OFFSET`） | 8 | 4 |
+| ポスト | 130800（`FRAME_POST_OFFSET`） | 8 | 8 |
+| カメラ→RT | 130864（`FRAME_CAMTARGET_OFFSET`） | 2 | 8 |
+| LightProbe SH9 | 130880（`FRAME_PROBE_OFFSET`） | 28 | 1 |
+| indirect draw command | 393216（`FRAME_DRAWCMD_OFFSET`） | 8 | 64 |
+
+- 書き込みのたびにヘッダ 128 語（0..127）を 0 で初期化し、以下に挙げる語だけを書く。セクション内の未使用スロットの語は書かない。
+- ホストはセクションテーブル（96..127）の offset と count を使って各セクションを読む。件数 0 のセクションは存在しないものとして扱う。
+
+## ヘッダ（語 0..127）
+
+| 語 | 内容 |
+| --- | --- |
+| 0 | パケットバージョン（6） |
+| 1 | instance_count（不透明＋透過＋半透明の合計） |
+| 2 | light_count（カメラのレイヤーで絞った後の発行数） |
+| 3 | shadow_count（0〜4） |
+| 4 | width |
+| 5 | height |
+| 6 | time（シェーダーのアニメーション時刻） |
+| 7 | view_mode（0〜3） |
+| 8..10 | camera_pos xyz（アクティブなカメラの視点） |
+| 11..13 | ambient_sky r, g, b |
+| 14..16 | ambient_ground r, g, b |
+| 17 | ambient_intensity |
+| 18..20 | fog_color r, g, b（リニア） |
+| 21 | fog_density |
+| 22 | fog_near |
+| 23 | fog_far |
+| 24 | 予約。0 |
+| 25 | bg_mode（0 手続き的、1 単色、2 環境キューブ） |
+| 26..28 | bg_color r, g, b（リニア） |
+| 29..31 | 予約。0 |
+| 32..47 | view_proj（16 語、列優先。アクティブなカメラのビュー射影行列） |
+| 48..79 | 予約。0 |
+| 80 | opaque_count（不透明インスタンス数） |
+| 81 | transparent_count（半透明インスタンス数） |
+| 82 | shadow_count（ミラー） |
+| 83 | exposure（1） |
+| 84 | env_map: アクティブな環境スロット + 1（0 = なし） |
+| 85 | fog_mode（0〜2） |
+| 86 | bg_mode（ミラー） |
+| 87..90 | 影キャッシュハッシュ（FNV-1a 2 系統を 16 ビットずつ 4 語に格納。カメラは含めない） |
+| 91 | hdr フラグ（RGBA8 以外のレンダーターゲットがあれば 1） |
+| 92 | transmission_count（transmission が 0 より大きい のインスタンス数） |
+| 93..95 | 予約。0 |
+| 96..127 | セクションテーブル（16 組の offset, count。下表） |
+
+{/* SPEC.ja §6.5.1 は語 3 を「shadow_count（0〜2）」、語 87..95 を「予約。0」とする。現行は影 4 スロット、語 87..90 が影キャッシュハッシュ（M9）、語 91 が HDR フラグ（M7）、語 92 が透過（transmission）インスタンス数（M10b）。engine/frame.blood。 */}
+
+セクションテーブル:
+
+| 語 | 内容 |
+| --- | --- |
+| 96 / 97 | ライト: offset 128、count light_count |
+| 98 / 99 | マテリアル: offset 896、count `mat_count`（≤ 256） |
+| 100 / 101 | インスタンス: offset 17280、count instance_count |
+| 102 / 103 | 影: offset 50048、count shadow_count |
+| 104 / 105 | バッチ記述子: offset 50560、count バッチ数 |
+| 106 / 107 | バッチ行列: offset 131072（tail）、count 総インスタンス数（上限 16384） |
+| 108 / 109 | スプライト: offset 67280、count |
+| 110 / 111 | ポイント: offset 77520、count（ユーザ point + パーティクル） |
+| 112 / 113 | ライン: offset 98000、count 頂点数 |
+| 114 / 115 | レンダーターゲット: offset 130768、count |
+| 116 / 117 | ポスト: offset 130800、count 段数 |
+| 118 / 119 | カメラ→RT: offset 130864、count 8 |
+| 120 / 121 | LightProbe SH9: offset 130880、probe active 時 count 28（inactive 時 0。M11） |
+| 122 / 123 | per-instance extras: offset 50896、count バッチインスタンス数（1 語/インスタンス。LOD/cull-visible/layer のパック用。現行は可視インスタンスに 1.0、未使用は 0） |
+| 124 / 125 | indirect draw command: offset 393216、count バッチ数（8 語×64。バッチごとに充填、未使用スロットは 0） |
+| 126 / 127 | 予約。0 |
+
+{/* SPEC.ja §6.5.1 のセクションテーブルはインスタンス offset 9088・影 offset 41856 で、extras（122/123）と drawcmd（124/125）を「ABI 17 ではゼロ予約」とする。現行エンジンは extras を可視フラグ 1.0 で充填し（I34）、drawcmd もバッチごとに充填する（I35）。offset 50896 / 393216 / 131072 は現行値。 */}
+
+`view_proj` は 10.1 の行列。周回・透視カメラは `perspective_rh_no`（`clip_zero_to_one == 0`）または `perspective_rh_zo`（`1`）、正射カメラは `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`、`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。アスペクト比は `width / height`。
+
+## ライト（各 24 語、128 語目から）
+
+アクティブなライトをスロット順に並べ、`(light_layer & カメラのレイヤーマスク) != 0` のものだけを最大 32 灯書く（ライトのレイヤーが 0 なら `LAYER_ALL` として扱う）。intensity はパルス反映後の現在値。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0 | kind（0 指向性、1 点光源、2 スポット、3 半球） |
+| 1 | shadow flag（影スロットを得たライトは 1、それ以外 0） |
+| 2 | layer（照合したレイヤーマスク） |
+| 3..5 | 点光源・スポット: 位置 xyz。指向性・半球: 0。 |
+| 6..8 | 指向性: 光源へ向かう単位方向。スポット: 照射方向（単位）。半球: 地面色 r, g, b。点光源: 0。 |
+| 9..11 | 色 r, g, b（半球は天空色） |
+| 12 | intensity（パルス反映後の現在値） |
+| 13 | range（点光源・スポット。それ以外 0） |
+| 14 | innerCos（スポット。それ以外 0） |
+| 15 | outerCos（スポット。それ以外 0） |
+| 16 | 影スロット番号（0〜3）。影を落とさないライトは -1。 |
+| 17..23 | 予約。0 |
+
+## マテリアル（各 64 語、896 語目から）
+
+`mat_count`（最大 256）件をマテリアル番号順に書く。内容は [64 語マテリアル仕様](/reference/abi/mesh-and-material/) と同じ（正規化済み）。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0..14 | kind / base_color / metallic / roughness / emissive / emissiveStrength / params |
+| 15 | flags |
+| 16..20 | マップのテクスチャ id（albedo, metalRough, normal, occlusion, emissive） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform |
+| 28..31 | UV 回転行列 R00, R01, R10, R11 |
+| 32..63 | 物理特性語（clearcoat / sheen / iridescence / anisotropy / ior / specular / dispersion / transmission。[.bmat](/reference/asset-formats/bmat/) 参照） |
+
+{/* SPEC.ja §6.5.3 は「各 32 語」で語 28..31 を予約とする。現行は 64 語（M10a）。 */}
+
+## インスタンス（各 32 語、17280 語目から）
+
+アクティブかつ `visible != 0` かつ `has_mesh != 0` で `(entity_layer & カメラのレイヤーマスク) != 0` のエンティティを最大 1024 件書く。Group は含まれない。順序は不透明（BLEND フラグなし・transmission 0）をエンティティ昇順の元順で先に、次に透過（transmission が 0 より大きい・BLEND なし）を元順で、半透明（BLEND フラグあり）を視線深度 `dot(pos - eye, forward)` の降順（同値はエンティティ昇順）で後に並べる。ヘッダ 80/81/92 がそれぞれの件数。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0..15 | model（16 語、列優先）。ルートから自分までのローカル行列の積。 |
+| 16 | material 番号 |
+| 17 | mesh 番号 |
+| 18 | layer（エンティティのレイヤーマスク） |
+| 19 | cast_shadow（0/1） |
+| 20 | shadow_mesh（影パスで使うメッシュ。LOD は最上位レベル） |
+| 21 | skin + 1（スキン無しは 0） |
+| 22 | entity 番号（モーフ重みの参照元） |
+| 23 | morph mesh + 1（モーフセット参照。モーフ無しは 0） |
+| 24..27 | 予約。1.0 を書く。 |
+| 28..31 | 予約。0 |
+
+{/* SPEC.ja §6.5.4 はオフセット 9088、不透明→半透明の 2 区分。現行はオフセット 17280 で、不透明→透過（transmission）→半透明の 3 区分（M10b）。 */}
+
+## 影（各 128 語、50048 語目から）
+
+発行順に、`cast_shadow` フラグが立ち、種別が指向性（0）・点光源（1）・スポット（2）のライトへ最大 4 スロット（`MAX_SHADOWS`）割り当てる。スロット番号はライトセクションの相対語 16 とヘッダの shadow_count に反映される。指向性・スポットは単一 2048² フェイス、点光源は 6 面 1024² の 2D 配列アトラス（+X,-X,+Y,-Y,+Z,-Z の順に 90° フェイス）を使う。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0 | 発行ライト番号（ライトセクション内の 0 始まりのインデックス） |
+| 1 | texel_x（`SHADOW_TEXEL` = 1/2048） |
+| 2 | texel_y（同上） |
+| 3 | normal_bias（0.02 m） |
+| 4 | depth_bias（0.0015、深度 [0, 1] 基準） |
+| 5 | 影種別（0 単一フェイス指向性/スポット、1 ポイントキューブ、2 CSM、3 VSM） |
+| 6 | フェイス数（1、ポイント 6、CSM 4、VSM 1） |
+| 7 | 予約。0 |
+| 8..23 | フェイス 0 の shadow_view_proj（16 語、列優先） |
+| 24..103 | フェイス 1..5 の shadow_view_proj（5×16 語。ポイントのみ） |
+| 104..106 | 点光源の位置 x, y, z（ポイントのみ）。CSM はカスケード far 分割 0..2 |
+| 107 | 点光源の range（ポイントのみ）。CSM はカスケード far 分割 3 |
+| 108..127 | 予約。0 |
+
+{/* SPEC.ja §6.5.5 は「各 24 語、41856 語目から」の 2 スロット時点の記述。現行は 128 語・50048 語目・4 スロットで、ポイントキューブ（M9a）・CSM（M9b）・VSM（M9c）の種別語 5/6 とフェイス配列を持つ（engine/frame.blood）。 */}
+
+影行列の作り方:
+
+- 指向性: `d` は光源へ向かう単位方向。焦点は (0, 0.5, 0)、光源位置は `focus + d * 30`。注視点は焦点。アップは `|d.x| < 0.0001` かつ `|d.z| < 0.0001` のとき (0, 0, 1)、それ以外 (0, 1, 0)。`look_at_rh(light_pos, focus, up)` と `orthographic_rh_zo/no(-18, 18, -18, 18, 1, 70)` の積。
+- スポット: 位置 `p`、照射方向 `d`（零なら (0, -1, 0)）、注視点 `p + d * 10`。アップは `|d.y| > 0.999` のとき (0, 0, 1)、それ以外 (0, 1, 0)。range は 0.2 未満なら 0.2、outer コサインは [0.001, 1] にクランプし、`fov = 2 * acos(outer)`、`perspective_rh_zo/no(fov, 1.0, 0.1, range)` と `look_at_rh(p, target, up)` の積。
+- 点光源: 位置 `p`、range は 0.2 以上にクランプ。6 面それぞれの方向 `fd` とアップ `fu`（+X:(0,-1,0)、-X:(0,-1,0)、+Y:(0,0,1)、-Y:(0,0,-1)、+Z:(0,-1,0)、-Z:(0,-1,0)）について、`perspective_rh_zo/no(π/2, 1.0, 0.1, range)` と `look_at_rh(p, p + fd, fu)` の積。フラグメントシェーダーは `world_pos - p` の優位軸でフェイスを選ぶ。
+- CSM（`cascades` 4 以上の指向性）: カメラの near/far を 4 等分した分割ごとに、その視錐台セグメントの包围球（中心 `eye + forward * (nc+fc)/2`、半径 = 最大コーナー距離）へフィットする。ortho half-size = 半径、光源位置 `center + d * 2*radius`、far `4*radius`。4 カスケードの VP がフェイス 0..3、far 分割が語 104..107 に入る。カメラ移動で VP が変わるため、影ハッシュは CSM 有効時のみカメラ移動で無効化される。
+- VSM（`vsm` フラグ付き指向性/スポット）: 影パスはウィンドウ空間の深度モーメント（z, z²）を RG16F カラーターゲットへ描き、分離可能な 9 タップ Gaussian ブラーを掛ける。フラグメントシェーダーは Chebyshev 分散クランプ（`p_max = variance / (variance + (z - m1)²)`、light-bleeding 低減 `clamp((p_max - 0.3) / 0.7, 0, 1)`）を適用する。
+
+`clip_zero_to_one` に従い、0 のとき `no`（-1..1）、1 のとき `zo`（0..1）を使う。
+
+影キャッシュ: コアが影パスの入力（影 VP / texel / キャスター / バッチ / 各 revision）を FNV-1a で 2 系統ハッシュし、ヘッダ 87..90 へ 16 ビットずつ格納する（カメラは含めない）。ホストは 4 語が前フレームと一致すれば影パスをスキップし、前回の深度テクスチャを再利用する。
+
+## バッチ記述子・extras・indirect draw command
+
+バッチ記述子は 5 語（mesh, material, count, matrix_off, cast）。行列は 16 語×count をバッチ行列セクション（offset 131072、tail）へ連続配置する。ホストは 1 インスタンサにつき 1 ドロー（`drawElementsInstanced` / `drawIndexedPrimitives:instanceCount:` / `glDrawElementsInstanced`）。
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0 | mesh 番号 |
+| 1 | material 番号 |
+| 2 | count（cull 後の可視インスタンス数） |
+| 3 | matrix_off（バッチ行列セクション内の語オフセット / 16） |
+| 4 | cast（影投射 0/1） |
+
+per-instance extras（offset 50896、1 語/インスタンス）は LOD / cull-visible / layer のパック用。現行は可視インスタンスに 1.0、未使用スロットに 0 を書く。
+
+indirect draw command（offset 393216、8 語×最大 64 バッチ）:
+
+| 相対語 | 内容 |
+| --- | --- |
+| 0 | index_count（メッシュのインデックス数） |
+| 1 | instance_count（可視インスタンス数） |
+| 2 | first_index（メッシュのインデックスオフセット） |
+| 3 | base_vertex（メッシュの頂点オフセット） |
+| 4 | matrix_off（バッチ行列セクション内のインスタンスオフセット） |
+| 5 | mesh 番号 |
+| 6 | material 番号 |
+| 7 | cast（影投射 0/1） |
+
+{/* バッチ記述子 5 語は SPEC.ja §6.4.12 にも記載。extras / drawcmd の語レイアウトと充填は engine/frame.blood（I34 / I35）。Metal / WebGPU は native 消費、GL は count を読んで emulate する。 */}
+
+## M3 セクションの語レイアウト
+
+- スプライト（10 語）: pos xyz, size, rot, color rgba（4 語）, tex。
+- ポイント（5 語）: pos xyz, size, color（RGBA8 パック u32 の f32 ビットキャスト）。ユーザ point の後ろにパーティクルを続ける（寿命比率でサイズとアルファを減衰）。
+- ライン（4 語）: pos xyz, color（RGBA8 パック u32 の f32 ビットキャスト）。
+- レンダーターゲット（8 語）: used, width, height, samples, format, depth, 予約 0×2。
+- ポスト（8 語）: kind, mode, params 6 語。
+- カメラ→RT（2 語×8 スロット）: rt + 1（-1 = 既定フレームバッファは 0）, 予約 0。
+- LightProbe SH9（28 語）: active フラグ 1.0 + SH9 係数 27 語（probe active 時のみ書く）。
+
+## 頂点レイアウト
+
+`bs_mesh_read` の `vout` に書かれる 1 頂点は 64 バイトで、リトルエンディアンの `f32` 16 個。
+
+| バイト | 内容 |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z（正規化済み） |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w はミラー符号 ±1。UV から決定的に生成） |
+| 48..63 | color r, g, b, a（リニア。既定 1,1,1,1） |
+
+インデックスはリトルエンディアンの `u32`。プリミティブ生成メッシュは tangent と color を常に埋める。glTF 取り込みは TANGENT / COLOR_0 があればそれを使い、なければ生成する。
+
+## 関連ページ
+
+- [C ABI 概要](/reference/abi/) — bs_abi_info の offset / cap 語
+- [インスタンシング・スプライト・パーティクル・ポスト](/reference/abi/instancing-sprites-particles-post/) — バッチと cull の API
+- [テクスチャと環境](/reference/abi/texture-and-environment/) — LightProbe SH9
+- [レンダリング](/guides/rendering/) — ホストの描画パス

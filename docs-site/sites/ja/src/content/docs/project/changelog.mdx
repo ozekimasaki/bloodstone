@@ -1,0 +1,254 @@
+---
+title: 変更履歴（実装ウェーブ）
+description: 32 の実装ウェーブ（Wave 0〜31）を新しい順にマイルストーン別で整理。各ウェーブの ABI / FRAME / SCENE バージョン差分と完了条件。
+source: SPEC.ja.md#19
+sidebar:
+  order: 2
+---
+
+SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新しい順**にマイルストーン別でまとめます。各ウェーブのタイトル、バージョン差分、完了条件の要約を記録します。
+
+{/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また现行エンジンは ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
+
+## M12 — 物理拡張とプラットフォーム検証
+
+### Wave 31: M12d プラットフォーム検証 — Linux/X11 実走、Wayland、Windows（エンジン変更なし）
+
+- `native/gl/platform_wayland.c`: EGL-on-Wayland ホスト（libdecor、xkbcommon、v120 ホイール蓄積）。`visible=0` は EGL surfaceless + pbuffer へフォールバック。`BSG_PLATFORM=wayland` でビルド選択。
+- Debian trixie コンテナで検証: Weston headless + llvmpipe 上で Wayland ホスト実走（ウィンドウ付き 300 フレームの perf 行）、X11 経路は Xvfb 上で `verify-gl: ok`。
+- `tools/build_windows_cross.sh`: Docker で PE32+ のホスト exe（mingw-w64 静的リンク）と `bloodstone.dll`（xwin splat の MSVC/SDK ライブラリでリンク）を生成。実機 Windows での実行は未検証のまま。
+- mingw の `-Warray-bounds` で実バグを発見・修正: `glrenderer.c` の `TEX_UNIT_COUNT` を 11 → 14（unit 13 の `scene_copy_tex` バインドが範囲外だった）。
+
+### Wave 30: M12c エディタの名前付きシーン枠（コア変更なし）
+
+- トップバーのファイル操作にシーン枠マネージャ（最大 8 枠、自動名前 `scene-N`）。キャプチャ / 読込み / 削除。
+- 枠は `localStorage`（`bloodstone.sceneSlots.v1`、`.bscene` バイトの base64）に永続化。クォータ超過は通知して既存枠を保つ。
+- 読込みは undo 1 エントリ（`scene-slot-load`）を記録。e2e セクション 24 がキャプチャ → 読込み → 削除をコンソールエラーゼロで検証。
+
+### Wave 29: M12b OBB 連続衝突（CCD）+ 速度 API（ABI 14 → 15、エクスポート 208 個）
+
+- `bs_entity_set_velocity` / `bs_entity_read_velocity`: NaN/Inf は `BS_ERR_RANGE`、ボディなし/静的ボディは `BS_ERR_STATE`。設定でウェイクアップ。
+- 位置補正の後のスイープ通過（サブステップ段 7b）: 変位² ≥ `CCD_MIN_DISP_SQ` とペア別 `ccd_fast_enough` でゲート。球-球は正確な二次方程式、球-ボックスは正確なスラブスイープ、ボックス-ボックスは保守的ウィンドウ + 4 点 lerp プローブ。巻き戻しは動ボディのみ。
+- 低速シーンはビット一致を維持（等価性ハーネスが 4 シード通過）。
+- `tests/m12_ccd.test.mjs`: v=−160 の球が薄いボックスを抜けない、v=−300 の球が平面を貫通しない、低速落下は従来どおり板上で静止。参考 HEAD は高速 2 ケースともトンネリングする。
+
+### Wave 28: M12a 物理ブロードフェーズ（空間ハッシュ、ABI 変更なし）
+
+- 一様グリッドの空間ハッシュ（`broad_hash/broad_cell/broad_push/broad_sort/broad_span/broad_candidates`）。256 バケット、ペアキーの基数ソート、ビットセット重複除去。候補列は旧 O(n²) ペア列の部分集合、ナローフェーズは無変更。
+- World にブロードフェーズ列を追加（+512 バイト）、当時の `bs_world_size()` = 31694392。
+- `tools/check_broad_equivalence.mjs` が導入前エンジン（`BS_REF_ENGINE`）と 4 シード × 480 歩のスナップショットバイト一致を検証。既存物理テストは無変更で全通過。
+
+## M11 — ポストとアンビエント
+
+### Wave 27: M11 LightProbe SH9 アンビエント（ABI 14 / FRAME 5 / SCENE 11）
+
+- `bs_lightprobe_set/read/clear/active`。`World.probe_sh[27]` + `probe_active`。基底順 `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`、A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 を事前ベーク。非有限値は `BS_ERR_RANGE`。
+- フレーム v5: プロブ活性時はオフセット 130880 に 28 語。非活性なら hemi パスは v4 とビット一致。
+- アンビエント優先順位は `env (IBL) > probe (SH9) > hemi`。GLSL↔MSL 1:1。
+- `.bscene` v11 は最上位 `lightprobe` を常に書く。`parity_m11probe` / `parity_m11probegl` は閾値内（Web↔Metal MAE 0.91 p99 1、Web↔GL MAE 0.33 p99 0）。
+
+### Wave 26: M11 被写界深度（ポスト op 5、ABI 差分なし）
+
+- クリップモード対応のビューデプス → 混同円 `clamp(|z-focus|·aperture, 0, maxCoC)`、12 サンプルのポアソンディスク収集ブラー。`POST_DOF` 定数、`post_add` は kind ≤ 5 を受理。
+- `parity_m11dof` / `parity_m11dofgl` は閾値内（Web↔Metal MAE 0.99、Web↔GL 1.17）。
+
+### Wave 25: M11 SSAO（ポスト op 4、ABI 差分なし）
+
+- サンプル可能なデプステクスチャからビューデプスを復元、12 サンプルの黄金角スパイラル半球テスト + 範囲チェック + 距離フェード。`POST_SSAO` 定数、`post_add` は kind ≤ 4 を受理。
+- ポストのデプスアタッチメントを renderbuffer からテクスチャへ変更（WebGL2 / GL）。Metal は `_sceneDepth` を保持してバインド。
+- `parity_m11ssao` / `parity_m11ssaogl` は閾値内（Web↔Metal MAE 0.94、Web↔GL 2.21）。
+
+### Wave 24: M11 AgX / Neutral トーンマップ（ポストモード 4/5、ABI 差分なし）
+
+- モード 4（AgX: inset/outset 行列 + log2 エンコード + シグモイド対比近似）とモード 5（Khronos PBR Neutral: start compression / 脱飽和ピークレマップ）。GLSL↔MSL 1:1。`post_add` はモード ≤ 5 を受理。
+- `parity_m11agx` / `parity_m11neutral`（+ `gl`）は閾値内（Web↔Metal MAE 0.62/0.64、Web↔GL 0.000）。
+## M10 — 物理マテリアル
+
+### Wave 23: M10b transmission + dispersion（FRAME 4、ヘッダ語 92）
+
+- フレームがインスタンスを 不透明（transmission 0、BLEND なし）→ 屈折（transmission > 0、BLEND なし、原順序）→ 透明（BLEND、デプスソート）へ分割。ヘッダ語 92 は transmissive_count。後方互換（既存シーンは 0）。
+- 屈折シェーディング（GLSL↔MSL 1:1）: ビュー空間法線 → スクリーン空間屈折オフセットでシーンカラーコピーをサンプリング。dispersion（語 50）は RGB 3 サンプル、Beer-Lambert 減衰（語 52/53/54..56）、transmission（語 51）で PBR カラーと混合。
+- ホストは transmissive_count > 0 のときシーンをリニアなオフスクリーンターゲットへ描画してカラーコピー（WebGL2 unit 13 blit、Metal texture 9 blit + エンコーダ分割、GL unit 13 blit）。
+- `parity_m10trans` / `parity_m10transgl` は閾値内（Web↔Metal MAE 0.97、Web↔GL 0.001）。
+
+### Wave 22: M10a 物理マテリアル基盤（ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10）
+
+- マテリアル仕様を 32→64 語へ拡張（`MAT_SPEC_WORDS` 64）。Instance と後続フレームセクションが +8192 語シフト。語 32..63 は clearcoat / sheen / iridescence / anisotropy / dispersion / ior / specular / transmission 用。`mat_prepare` は 32〜64 語を受理（既定 ior 1.5、specularIntensity 1.0、specularColor 1,1,1）。`.bmat` v4 は `physical` 配列（語 32..56）を追加、輸入は v1〜4 対応。
+- 実装シェーディング（GLSL↔MSL 1:1）: clearcoat GGX ロブ、誘電体 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`）+ specularColor、sheen（Charlie 微細面分布 + Neubert 可視性）、異方性 GGX、薄膜 iridescence（波長 650/550/450 nm の Airy 二界面干渉反射）。
+- glTF 輸入は `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` を語 32..56 へ対応付け。
+- `parity_m10phys` / `parity_m10physgl` は MAE 0.000（Web↔Metal）。`tests/abi.test.mjs` / `m2` / `perf` を ABI 13 / FRAME 4 / MATERIAL 4 / 64 語仕様に更新。
+
+## M9 — 高度なシャドウ
+
+### Wave 21: M9 高度なシャドウ（ABI 12 / FRAME 3）
+
+- シャドウレコードを 128 語へ拡張、`MAX_SHADOWS` 4。タイプ 0 は単一フェース（方向/スポット 2048²）、タイプ 1 はポイントキューブ（6 フェース 1024² 2D-array アトラス、主軸フェース選択）、タイプ 2 は CSM（カメラ視錐台にフィットする 4 キャスケード、境界 10% ブレンド）、タイプ 3 は VSM（RG16F モーメント z/z² + 9 タップ分離ガウシアンブラー + Chebyshev 分散クランプ）。
+- ホストはフェース別に 2D-array のデプス/カラーをバインド。GLSL/MSL のシャドウサンプリングは 1:1（MSL y フリップ）。ライト仕様語 16 に CSM フラグ、語 17 に VSM フラグ。`.bscene` は `cascades` / `vsm` を往復。
+- `parity_m9point` / `parity_m9csm` / `parity_m9vsm`（+ `gl` 版）は厳格閾値内（Web↔Metal MAE 0.000、VSM 0.006）。
+
+## M8 — アニメーションと圧縮拡張
+
+### Wave 20: M8b KTX2 / Basis Universal 圧縮（ホストデコーダ、ABI 差分なし）
+
+- basis_universal v1_50_0 トランスコーダとデコード専用 zstd をベンダー化（`native/basis_decode/`、`native/zstd/`）。freestanding wasm32 モジュール + ネイティブオブジェクト。`bsk_transcode_rgba8` / `bsk_level_count` をエクスポートし、ETC1S/UASTC（Zstd 超圧縮含む）を RGBA8 へトランスコード。
+- エンジン: `KHR_texture_basisu` を解析（`source` → KTX2 image）、画像 mime 2（`image/ktx2`）。ホストがトランスコード後に `texture_create`/`texture_upload`。デコーダがない場合 KTX2 輸入は `BS_ERR_UNSUPPORTED`。
+- wasm トランスコーダ出力はネイティブとバイト一致。`tests/ktx2_decode.test.mjs`（7 件）、`tests/m8_ktx2.test.mjs`（3 件）、`parity_m8ktx2` / `parity_m8ktx2gl`（4 モード全種、MAE 0.000）。
+
+### Wave 19: M8 アニメーション駆動キネマティックボディ（ABI 11）
+
+- `body_anim_driven` フラグ。`anim_update` がキネマティックボディ付きエンティティのサンプリング姿勢を `body_pos` / `body_rot` へ同期し、姿勢差分から `body_vel` / `body_omega` を導出して接触応答に使う。物理側はフラグ付きボディのキネマティック回転積分をスキップ。静的/動的ボディは従来どおり除外。
+- `tests/m4.test.mjs` にアニメーション駆動 + 決定論的再生。
+
+### Wave 18: M8 CUBICSPLINE アニメーション（ABI 10 / SCENE 8）
+
+- `INTERP_CUBIC = 2`。出入りタンジェントは別アリーナ `clip_tangents`（1 キー 8 語）。`anim_clip_add` は 13 語/キーの立方キーを受理し、glTF の CUBICSPLINE チャネル（出力アクセサ 3 組）は Hermite トラックとして輸入。
+- サンプリングは立方 Hermite。回転トラックは成分別 Hermite 後に正規化。`.bscene` v8 は 13 語/キーで往復。
+- `tests/m4.test.mjs` に解析的 Hermite サンプリング + v8 往復、`tests/m4_gltf.test.mjs` に CUBICSPLINE 輸入。決定論的（純 f32、ホスト RNG なし）。
+
+### Wave 17: M8 KHR_texture_transform 回転（MATERIAL 3）
+
+- マテリアル仕様語 28..31 にコア計算済みの UV 回転行列（R00,R01,R10,R11、既定は単位行列）。glTF の `KHR_texture_transform.rotation` はコアで行列へ変換（ホスト側三角関数なし）。`.bmat` v3 は省略可能な `uvRotationMatrix` を追加。
+- UV 変換は GLSL main/shadow と MSL main/shadow で `uv = R * (uv * scale) + offset`（1:1）。Metal の `ShadowVertexUniforms` に `u_uv_rotation`（208 バイト）。GL は main/shadow/batch プログラムで uniform を読み込む。
+- `parity_m8rot` / `parity_m8rotgl`（回転市松テクスチャ、4 モード全種）はホスト間で MAE 0.000。
+
+## M7 — HDR レンダーターゲット
+
+### Wave 16: M7 HDR レンダターゲット（ABI 9 / SCENE 7）
+
+- `bs_rendertarget_add_fmt`（カラー RGBA8 / RGBA16F / RGBA32F、デプス D24S8 / D32F、サンプル 1/2/4）。`World` に `rt_format` / `rt_depth` 列。フレームの RT セクション語 4/5 にフォーマット/デプス、ヘッダ語 91 が HDR フラグ。`.bscene` v7 で往復（1〜7 を受理）。
+- WebGL2 / Metal / OpenGL 3.3 でカメラ→RT 描画を実装。MSAA はリsolve。ポストチェーンはリsolve 済み RT を消費し、ポスト非活性時は RT をデフォルトターゲットへ提示（RGBA8 blit、float はトーンマップ）。
+- `tests/m3.test.mjs` に HDR RT 往復 + フレーム語検証。`parity_m7rt` / `parity_m7rtgl`（RGBA16F + MSAA4 + ポスト トーンマップ）は厳格閾値内。
+
+## M5〜M6 — glTF 完全版 / ローダー / 最適化
+
+### Wave 15: glTF rotation チャンネル（コア変更のみ）
+
+- clip kind 2 = quaternion トラック。LINEAR は slerp、STEP はキー値。crossfade は nlerp+正規化。
+- glTF `rotation` チャンネル取込（VEC4 出力）。tests/m4_gltf に slerp 検証追加。
+
+### Wave 14: EXT_meshopt_compression（ABI 8 / SCENE 6）
+
+- vendored meshoptimizer デコーダ（native object + 無 import wasm、selfcheck で encode→decode roundtrip 検証）。
+- エンジン: 圧縮ビュー列挙 export（`bs_gltf_meshopt_count`/`info`）と decoded-view アリーナ 4MiB（`bs_gltf_decoded_view`）。
+- Web は import 前に JS で圧縮ビューを復号、ネイティブは gltf_images.c の prepare_meshopt が復号。
+- tests/m6_meshopt.test.mjs、parity_m6meshopt / parity_m6meshoptgl、verify-native / verify-gl に meshopt GLB 取込ステップ。
+
+### Wave 13: エディタ UX（コア変更なし）
+
+- ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ、スクリーン空間ヒットテストとレイ投射）。
+- アンドゥ / リドゥ（快照スタック 128、1 秒コアレス、Ctrl+Z / Y / Shift+Z、ツールバー）。
+- オイラー 6 次数選択（three.js 方式抽出 + 次数別ジンバル復元、全次数 roundtrip 検証）。
+- サンプラー編集 UI（アルベドマップの Wrap / Mag / Min）。e2e 23a-23e 追加（56 checks）。
+
+### Wave 12: 監査最適化（ABI 7 / SCENE 6）
+
+- 影キャッシュハッシュ: コアが FNV-1a 2 系統で影入力をハッシュしヘッダ 87..90 へ書く（カメラ除外）。3 ホストは 4 語比較のみ。
+- ワールド行列キャッシュ: `matrix_revision` + スロット毎キャッシュで親子チェーン乗算をメモ化（root→leaf 順は維持、ビット一致）。
+- 物理: バウンディング球のプリリジェクト（保守的）、ソルバ接線基底を prepass でキャッシュ。
+- `anim_update` はサンプリング結果が変化したときだけ revision を bump。Web パレットは revision ゲート + texSubImage2D。
+- `camera_revision` 新設（カメラ操作を scene_revision から分離）。`bs_camera_revision` / `bs_matrix_revision` 追加（export 193）。
+- wasm 境界: morph weights ゼロコピー view、model 行列 tmp 再利用。stats 集計は 5Hz。エディタファイル上限 8MiB（コアと整合）。
+- （ABI 8 は Wave 14 で meshopt decoded-view アリーナを追加した際に更新）
+
+### Wave 11: M5 ローダー / ユーティリティ（ABI 6 / SCENE 6）
+
+- glTF 2.0 完全版: `.gltf` 外部バッファ / data URI、sparse / normalized、samplers、`KHR_lights_punctual`、cameras、`KHR_texture_transform`。（Draco / meshopt / KTX2 / Basis は当時未対応エラー。M6〜M8 で実装済み）
+- OBJ+MTL / STL / PLY パーサとサンプル、3 ホストパリティ。
+- ポインターロック + WASD フライ（透視カメラ）、orbit / pan / zoom 維持。
+- `.bscene` v6（テクスチャサンプラー）、README 3 言語の Three.js 対比表、SPEC 確定。
+
+## M4 — アニメーション / スキニング / モーフ
+
+### Wave 10: M4 アニメーション / スキニング / モーフ（ABI 5 / SCENE 5）
+
+- クリップ 64 / キー 16384 / プレイヤー 64、STEP / LINEAR、crossfade、ホスト `bs_anim_update(dt)`、剛体除外。
+- スキン 32 / ジョイント 256（1 スキン 64）、RGBA32F パレット、3 ホストの頂点テクスチャスキニング（影含む）。
+- モーフ 128（メッシュあたり 8）、エンティティ重み 8、3 ホストのデルタ加算（影含む）。
+- glTF animations / skins / morphs 取り込み。（CUBICSPLINE / rotation は当時未対応エラー。Wave 15・18 で実装済み）
+- `.bscene` v5、`tests/m4.test.mjs` / `tests/m4_gltf.test.mjs`、perf 8a、e2e 20a-20c、parity_m4 / parity_m4gl を追加し全ゲートを通す。
+
+## M3 — インスタンシング / LOD / スプライト / パーティクル / ポスト
+
+### Wave 9: M3 インスタンシング / LOD / スプライト / パーティクル / ポスト（ABI 4 / SCENE 4）
+
+- インスタンサ 64（行列プール 1024、当時）とバッチセクション、3 ホストのインスタンスドロー（1 ドロー / 影 1 ドロー）。
+- LOD 4 段×256、`build_frame` の距離選択と影の最上位 LOD。
+- スプライト 1024 / ポイント 4096 / ライン 8192、透明パス統合、uint パック色。
+- パーティクル 4096（xorshift・固定ステップ）、ポイントとして描画。
+- RT 4 / ポスト 8 / カメラ→RT、リニアシーン→合成、ポスト無効時は直接描画を維持。
+- `.bscene` v4、`tests/m3.test.mjs`、perf 7a-7b、e2e 19a-19d、parity_m3 / parity_m3fx を追加し全ゲートを通す。
+
+## M2 — テクスチャ / PBR / 透過 / IBL / フォグ
+
+### Wave 8: M2 テクスチャ / PBR / 透過 / IBL / フォグ（ABI 3 / FRAME 2 / SCENE 3）
+
+- 頂点 64 バイト（tangent / color）、マテリアル 32 語（flags / maps / alpha / normalScale / occlusionStrength / uvTransform）、kind 3 Basic を実装。
+- 共有 PNG/JPEG デコーダ（`native/image_decode/`、stb_image）を native と wasm の両方へビルドし、glTF 埋め込み画像（bufferView / data URI）をテクスチャとして取り込む。
+- テクスチャ API（63 スロット、16 MiB アリーナ、1024 上限、決定的ミップ）と環境キューブ 2 スロット（7 ミップ）、BRDF LUT、フォグ、背景モード。
+- フレームは不透明元順 + 半透明遠→近の 2 パス、ヘッダに opaque / transparent / env / fog / bg を書く。
+- 3 ホストで TBN 法線マップ、metalRough / AO / emissive マップ、頂点カラー、UV transform、MASK シャドウ、IBL、スカイボックス、フォグ、ブレンド（出力アルファ 1）を実装。
+- `.bmat` v2 / `.bscene` v3（textures / environment）の保存・読み込みと v1 / v2 互換。
+- `tests/m2.test.mjs`、`tests/image_decode.test.mjs`、perf 6a〜6b、parity_m2 / parity_m2gl、e2e 18a〜18d を追加し全ゲートを通す。
+
+## M1 — 基盤
+
+### Wave 7: M1 基盤（ABI 2 / FRAME 2 / SCENE 2）
+
+- 階層（`parent`、Group、ワールド行列、親削除時の付け替え、ボディはルートのみ）、レイヤー（16 ビット）、エンティティ名の改訂番号更新。
+- カメラプール（8 スロット、orbit / perspective / orthographic、レイヤー、正射高さ）、三角形レイキャストとピック。
+- ライト 32 スロット（方向 4 / 点 8 / スポット 8 / 半球 2）、影 2 スロット（方向・スポット）、フレーム v2（セクション表、24 語ライト、32 語インスタンス、マテリアル表、131072 語）。
+- 3 ホスト（WebGL2 / Metal / OpenGL 3.3）で影 2 枚、ライト配列、レイヤー絞り込み、フレーム v2 の読み取り、キャッシュキーの改訂番号対応。
+- エディタに Group、Parent、Layer、カメラ（追加・削除・アクティブ・FOV・正射高さ）、ライト（スポット・半球の追加、強度・色・影編集・削除）を追加。
+- `.bscene` v2（カメラプール、ライト 4 種、階層、Group、レイヤー、影）の保存・読み込みと version 1 互換、glTF の階層保持。
+- `tests/abi.test.mjs`、`tests/parity.py`（M1 シーン追加）、`tests/perf.mjs`、`tools/e2e.mjs`（16 と 17 を追加）を更新し、`tools/verify.sh` と `tools/verify-gl.sh` を通す。
+
+## pre-M1 — コアとホストの立ち上げ
+
+### Wave 6: Linux / Windows ネイティブ対応
+
+- `native/gl/` にポータブル OpenGL 3.3 ホストを追加（Linux: X11/GLX、Windows: Win32/WGL + `bloodstone.dll` の実行時ロード、macOS: CGL のオフスクリーン）。
+- `native/gl/build.sh`、`native/gl/build_windows.ps1`、`tools/verify-gl.sh` を用意。
+- Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）でビルド、オフスクリーン 4 表示モード、終了コード、決定性、ウィンドウ付き起動と HUD 操作を確認。
+- Windows はソースとビルドスクリプトの提供までとし、実機でのビルド・実行は未検証と明記。（Wave 31 でクロスビルド検証済み、実機は未検証のまま）
+
+### Wave 5: 安定化と仕上げ
+
+- 物理の安定性、スリープ、性能を調整し、パフォーマンスを計測（Web は `tests/perf.mjs`、ネイティブは HUD と `perf:` 行）。
+- `tools/verify.sh` の全項目を通し、README に構成、起動方法、操作、検証結果を書く。
+- 受け入れ条件 1〜10 を満たす。
+
+### Wave 4: エディタと UI 仕上げ
+
+- シーン一覧、インスペクタ、追加・削除、物理ボディ操作、マテリアル編集、ファイル入出力、選択 AABB、ショートカット、レスポンシブ、通知を実装。
+- ネイティブ HUD と入力の仕上げ、アクセシビリティ確認。
+- E2E の全項目とスクリーンショットの目視確認。
+
+### Wave 3: 資産とシーン
+
+- `json`、`.bmat` 入出力、`.bscene` 保存・読み込み、GLB 取り込み、`assets/sample.glb`、マテリアルファイル一式を実装。
+- Node ABI テストの往復、破損入力、GLB 検証が通る。
+- シーン保存・読み込みと glTF 取り込みをブラウザとネイティブの画面で確認。
+
+### Wave 2: Metal とパリティ
+
+- MSL シェーダー、Metal レンダラ、Objective-C アプリ、HUD、オフスクリーン書き出しを実装。
+- `tests/parity.py` が 4 表示モードで閾値内に入る。
+- ネイティブの対話起動とオフスクリーン再現性を確認。
+
+### Wave 1: コアと WebGL2 ショーケース
+
+- `world`、`ecs`、`camera`、`mesh`、`material`、`physics`（全形状とソルバ）、`strings`、`showcase`、`frame`、`api` を実装。
+- WebGL2 ホスト（wasm ラッパ、GL レンダラ、シェーダー）とショーケース表示、再生制御、カメラ操作、表示モードを実装。
+- Blood の物理・ECS・メッシュテストと Node ABI の基本検証が通る。
+- ブラウザでショーケースが動作し、スクリーンショットとコンソール 0 エラーを確認。
+
+### Wave 0: 基盤（ABI 1）
+
+- `workspace.blood`、`engine/package.blood`、`package.lock`、`tools/build.sh`、空の `api.blood` を用意。
+- `blood check` と wasm・staticlib ビルドが通り、`bs_abi_version()` が 1 を返す。
+
+## 関連ページ
+
+- [ロードマップ](/project/roadmap/) — 既知の制約と M13〜M16 の計画
+- [製品要件定義書](/project/prd/) — 要件と受け入れ条件
+- [C ABI 概要](/reference/abi/) — 現行のバージョンとレイアウト

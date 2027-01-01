@@ -1,0 +1,188 @@
+---
+title: Rendering
+description: Pass structure, PBR / IBL shading, shadows (single-face / point cube / CSM / VSM), fog, skybox, transmission, post-processing (AgX / Neutral / SSAO / DOF), and three-host parity verification.
+source: SPEC.md#11 / SPEC.md#12
+sidebar:
+  order: 4
+---
+
+The three hosts (WebGL2 / Metal / OpenGL 3.3) use the same frame packet, the same scene format, and the same lighting equations (see [Architecture](/concepts/architecture/)). The Blood core does not call GPU APIs; it produces the frame packet (version 6) used for drawing, and the hosts interpret it and draw.
+
+{/* SPEC §11.1 / §11.2 "up to 2 shadow slots" predates M9. Current: MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4 (engine/world.blood); shadow records were extended to 128 words. The §11.1 shadow-cache key (revision + VP + caster comparison) was replaced by the core-computed hash (header words 87..90). The §11.11 matrix pool of 1024 is MAX_BATCH_INSTANCES = 16384 at ABI 17. Host-side RT drawing (§11.14) shipped at M7. */}
+
+## Pass structure
+
+1. **Sky pass**: draws the background with a full-screen triangle. No depth test, no depth write. bg_mode 0 is the procedural gradient, 1 is solid (linear), 2 is the environment-cube skybox.
+2. **Shadow pass**: repeats for the number of shadow-section slots (up to 4). For slot `s`'s matrix `VP_s`, draws frame instances with `castShadow` (`instance[19]`) set into a depth texture, depth only. Targets are the instances in the frame packet (active, visible, has mesh, camera-layer match), so the host does not scan entities. Single-face maps are 2048×2048.
+3. **Main pass (opaque)**: draws header 80's `opaque_count` items in original order. Depth test on (less), depth write on, no blending. Culling follows the material flags' CULL_BACK bit (default double-sided).
+4. **Refraction pass (transmission > 0, no BLEND)**: after opaque, in original order (M10b). The host copies the opaque color into a scene-color texture, which the refraction shader samples.
+5. **Main pass (transparent)**: draws the remaining `transparent_count` items back-to-front. Depth test on, depth write off, blend `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`, alpha channel `ZERO / ONE` (output alpha always stays 1, preserving the PNG alpha-255 contract).
+6. **Selection pass** (editor and native viewer only): draws 12 line segments of the selected entity's world AABB expanded by 0.04m. Color (0.30, 0.90, 1.00). Depth test on, depth write off. Selection state is not in the World; the host holds it. Excluded from parity verification (no selection during verification).
+
+- Materials are looked up from the frame material table. The fragment shader flips the normal for double-sided rendering based on view direction (GLSL `gl_FrontFacing`, MSL `front_facing`).
+- Texture units: 0 shadow 0, 1 shadow 1, 2 environment cube (2D albedo or white in the shadow pass), 3 BRDF LUT, 4 albedo, 5 metalRough, 6 normal, 7 occlusion, 8 emissive. Units without a map bind 1×1 white. The transmission scene-color copy uses unit 13 on WebGL2 / GL and texture 9 on Metal (M10b).
+- The shadow pass discards by albedo alpha for MASK-material casters (`u_mask_enabled` / `u_base_alpha` / `u_mat_cutoff` / `u_uv_transform`). OPAQUE is depth-only.
+- Resolution is the frame's width/height. The viewport is full-screen.
+
+### Shadow-pass cache
+
+All hosts cache the shadow pass. The core hashes the shadow inputs with two FNV-1a seeds and writes them to frame header words 87..90 (camera excluded). Hosts decide a cache hit by comparing only those 4 words; on a hit the shadow pass is skipped and the previous depth texture is reused in the main pass.
+
+- A frame with `shadow_count == 0` runs no shadow pass and neither checks nor updates the cache. Context restore, reinitialization on resize, and mesh re-sync also invalidate the cache.
+- Shadow-cache inputs include `instancer_revision`, `anim_revision` / `skin_revision` / `morph_revision`, and `texture_revision`. During animation playback shadows are re-rendered each frame; while stopped the cache hits. Moving only the camera does not re-render shadows (except CSM: cascades fit the camera frustum, so camera movement re-renders them).
+- Hosts keep numeric shadow-pass and cache-hit counts (WebGL2 `shadowPasses` / `shadowSkips` and `lastDraws`, Metal `_shadowPasses` / `_shadowSkips`, OpenGL 3.3 `shadow_passes` / `shadow_skips`).
+
+## Shading (PBR)
+
+Common fragment-shader equations. World normal `N` is after double-sided correction; view `V = normalize(camera_pos - world_pos)`.
+
+- Inputs: `baseColor` (linear RGB), `metallic`, `roughness`, `emissive` (linear RGB), `emissiveStrength`, `params`, material kind `kind`.
+- `rough = clamp(roughness, 0.04, 1.0)`, `alpha = rough * rough`.
+- `F0 = mix(vec3(0.04), baseColor, metallic)`.
+- Direct light sums up to 4 directional, 8 point, 8 spot, and 2 hemisphere lights with the following BRDF.
+
+```
+D = alpha^2 / (pi * ((N·H)^2 * (alpha^2 - 1) + 1)^2)
+G1(x) = x / (x * (1 - k) + k), k = (rough + 1)^2 / 8
+G = G1(N·L) * G1(N·V)
+F = F0 + (1 - F0) * (1 - V·H)^5
+spec = D * G * F / (4 * (N·L) * (N·V) + 1e-4)
+diff = (1 - F) * (1 - metallic) * baseColor / pi
+contribution = (spec + diff) * radiance * (N·L)
+```
+
+- `H = normalize(L + V)`. If the sum's length is at or below `1e-6`, `H = N`. `N·L`, `N·V`, `V·H` are `clamp(..., 0, 1)`.
+- Directional light: `L = direction` (unit vector toward the light), `shadow = eval_shadow(shadow_slot, world_pos, N)`, `radiance = color * intensity * shadow`. If `N·L <= 0`, contribution 0.
+- Point light: `to_light = light_pos - world_pos`, `d = length(to_light)`, `L = to_light / max(d, 1e-6)`. When `d < range`, `ratio = d / range`, `falloff = 1 - ratio^4`, `attenuation = falloff^2 / (d^2 + 0.25)`, else 0. `radiance = color * intensity * attenuation`.
+- Spot light: attenuation same as point. Additionally `c = dot(-L, spot_dir)`, `t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`, `cone = t * t * (3 - 2 * t)`. If `cone <= 0`, contribution 0. `shadow = eval_shadow(shadow_slot, world_pos, N)`, `radiance = color * intensity * attenuation * cone * shadow`. `inner`/`outer` are cosine values.
+- Ambient: `hemi = mix(ambient_ground, ambient_sky, 0.5 + 0.5 * N.y) * ambient_intensity`.
+  - `F_amb = F0 + (max(vec3(1 - rough), F0) - F0) * (1 - max(N·V, 0))^5`.
+  - `ambient_diff = (1 - F_amb) * (1 - metallic) * baseColor * hemi`.
+  - `ambient_spec = F_amb * hemi * (1 - rough * 0.7)`.
+  - Each hemisphere light computes the same `ambient_diff + ambient_spec` with `hemi_i = mix(ground, sky, 0.5 + 0.5 * N.y) * intensity` and adds it to ambient.
+- Total `linear = direct_sum + ambient + emissive_term`. `emissive_term` depends on the material kind.
+
+From M10a the material spec is 64 words (`MAT_SPEC_WORDS`), adding a clearcoat GGX lobe, sheen (Charlie microfacet distribution + Neubert visibility), anisotropic GGX, thin-film iridescence (Airy two-interface interference at wavelengths 650/550/450 nm), and dielectric F0 (`F0 = ((ior-1)/(ior+1))²·specularIntensity`, default ior 1.5 / specularIntensity 1.0), with GLSL↔MSL 1:1.
+
+### Shadow computation
+
+`eval_shadow(slot, world_pos, N)`:
+
+- If `slot < 0`, `slot >= shadow_count`, or `slot` is at or above the slot limit (4), then `shadow = 1`.
+- Uses slot `slot`'s matrix `svp` and `texel = (texel_x, texel_y, normal_bias, depth_bias)` from the shadow section. Defaults: texel 1/2048, normal_bias 0.02 m, depth_bias 0.0015 (depth in [0,1]).
+- Computes `sp = svp * vec4(world_pos + N * normal_bias, 1)`. WebGL2: `uvz = sp.xyz / sp.w * 0.5 + 0.5`. Metal: `uv = sp.xy / sp.w * 0.5 + 0.5`, `z = sp.z / sp.w`.
+- If `uv` is outside [0,1] or `z` outside [0,1], `shadow = 1`.
+- Single-face maps compare the 3×3 neighborhood at `(texel_x, texel_y)` spacing; if `stored_depth + depth_bias < z` it is shadow (0), else lit (1); the average of 9 taps is `shadow`.
+- The shadow-matrix-to-slot mapping is held by the light's `shadow_slot`. The renderer only reads the slot's matrix, regardless of light kind.
+
+## Shadow kinds (M9)
+
+Shadow records are 128 words; `MAX_SHADOWS` is 4. Directional, point, and spot lights can cast shadows, up to 4 in issue order. Hemisphere lights cast no shadows.
+
+| Type | Content |
+| --- | --- |
+| 0 | Single face (directional / spot, 2048² depth) |
+| 1 | Point cube (6-face 1024² 2D-array atlas, major-axis face selection) |
+| 2 | CSM (4 cascades fitted to the camera frustum, 10% boundary blending) |
+| 3 | VSM (RG16F moments z/z² + 9-tap separable Gaussian blur + Chebyshev variance clamp with light-leak reduction) |
+
+- Hosts bind per-face 2D-array depth/color attachments (WebGL2 `framebufferTextureLayer`, Metal attachment slices, GL `glFramebufferTextureLayer`). GLSL/MSL shadow sampling is 1:1 (MSL flips y).
+- Light spec word 16 carries the CSM flag (`cascades` ≥ 4), word 17 the VSM flag (shadow value 2). `.bscene` round-trips `cascades` / `vsm`.
+- Single-face shadow matrices use a fixed target and extent independent of the camera (directional: focus (0, 0.5, 0), orthographic ±18 / 1..70; spot: perspective built from the cone and range). CSM fits the camera frustum, so camera movement re-renders it.
+- Parity: `parity_m9point` / `parity_m9csm` / `parity_m9vsm` (plus `gl` variants) are within the strict thresholds (Web↔Metal MAE 0.000, VSM 0.006).
+
+## Material kinds
+
+`emissive_term` and the pre-shading `baseColor` processing are defined per kind. `time` is the frame-header value.
+
+- **kind 0 (PBR)**: `emissive_term = emissive * emissiveStrength`. `baseColor` unchanged.
+- **kind 1 (grid)**: `cell = params[0]`, `lineIntensity = params[1]`, `majorStrength = params[2]`, `fadeDistance = params[3]`. `p = world_pos.xz / cell`, `p4 = p * 0.25`. `g = abs(fract(p - 0.5) - 0.5) / fwidth(p)`, `minor = 1 - clamp(min(g.x, g.y), 0, 1)`. `g4 = abs(fract(p4 - 0.5) - 0.5) / fwidth(p4)`, `major = 1 - clamp(min(g4.x, g4.y), 0, 1)`. `fade = clamp(1 - length(world_pos.xz - camera_pos.xz) / fadeDistance, 0, 1)`. `line = max(minor * 0.45, major * majorStrength) * fade * lineIntensity`. `baseColor = mix(baseColor, emissive, clamp(line, 0, 1) * 0.25)`. `emissive_term = emissive * line`.
+- **kind 2 (plasma)**: `speed = params[0]`, `scale = params[1]`, `rimPower = params[2]`, `pulseDepth = params[3]`. `q = world_pos * scale + vec3(0, time * speed, 0)`. `n1 = 0.5 + 0.5 * sin(q.x * 1.7 + 1.3 * sin(q.z * 2.3 + q.y * 1.1))`. `n2 = 0.5 + 0.5 * sin(q.z * 2.9 - q.y * 1.9 + 1.7 * sin(q.x * 1.3))`. `bands = pow(clamp(n1 * n2 * 1.6, 0, 1), 1.5)`. `pulse = 1 - pulseDepth * (0.5 + 0.5 * sin(time * speed * 2.0))`. `rim = pow(clamp(1 - max(dot(N, V), 0), 0, 1), rimPower)`. `energy = (0.25 + 0.75 * bands) * pulse`. `hot = mix(baseColor, vec3(1), clamp(rim * 0.8 + bands * 0.35, 0, 1))`. `emissive_term = hot * emissiveStrength * (energy + rim * 1.2)`.
+
+PBR maps (M2): the metalRough map multiplies B=metallic, G=roughness as factors. The occlusion map interpolates R toward 1 by `occlusionStrength` and multiplies only ambient (IBL or hemisphere ambient), not hemisphere lights. The normal map applies only to kind 0; the tangent is `a_tangent.xyz` transformed by the normal matrix and orthogonalized against N, with `a_tangent.w` determining the bitangent sign. `normalScale` multiplies nt.xy. emissive is `emissiveColor * emissiveStrength`; for kind 0 with MAP_EMISSIVE, the map's rgb is additionally multiplied.
+
+## IBL, fog, skybox
+
+- **IBL**: when `env_active > 0`, diffuse samples the environment cube by N at lod 5, specular by reflection vector R at lod `rough * 5`, and the BRDF LUT is looked up by `(ndv, rough)` for the GGX split-sum approximation. Without env it falls back to hemisphere ambient.
+- **Fog**: applied in linear space before tone mapping. Linear is `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`; exp2 is `exp(-(density * dist)^2)`, interpolating with the fog color. The sky uses the fog color itself for linear fog, and interpolates by `density * fog_far` for exp2.
+- **Skybox**: for bg_mode 2, a ray is generated from camera forward / fov / aspect and the environment cube sampled at lod 0 (orthographic camera uses constant forward). bg_mode 1 is solid (linear); 0 is the procedural sky.
+- **Procedural sky**: with screen coordinates `uv` (top 0, bottom 1), `t = clamp(uv.y, 0, 1)`. `grad = mix(vec3(0.020, 0.028, 0.055), vec3(0.004, 0.006, 0.012), t)`. `glow = vec3(0.025, 0.055, 0.075) * pow(clamp(1 - length((uv - vec2(0.5, 0.38)) * vec2(1.6, 1.0)) / 0.7, 0, 1), 2)`. The sky's linear color is `grad + glow`. It passes through the same tone map / gamma / dither as the main pass.
+- **LightProbe SH9 (M11)**: ambient selection priority is `env (IBL) > probe (SH9) > hemi`. The probe replaces the hemisphere ambient and ignores `ambient_intensity` (coefficients are absolute). The 27 coefficients (`sh[i*3+c]`, basis order `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`) pre-bake A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 (UE4/Frostbite convention). Evaluated irradiance is clamped per channel with `max(0, e)`. When the probe is active the frame packet writes 28 words at fixed offset 130880.
+
+## Transmission (M10b)
+
+- The frame splits instances into opaque (transmission 0, no BLEND) → refractive (transmission > 0, no BLEND, original order) → transparent (BLEND, depth-sorted). Header word 92 is `transmissive_count`.
+- Refraction shading (GLSL↔MSL 1:1): camera-relative view-space normal → screen-space refraction offset sampling the scene-color copy. Dispersion (word 50) widens per-channel offsets across 3 RGB samples; Beer-Lambert attenuation `exp(-(1-attenuationColor)/attenuationDistance · thickness)` (words 52/53/54..56); transmission (word 51) blends with the PBR color.
+- When `transmissive_count > 0`, hosts render the scene into a linear offscreen target, copy the opaque color into the scene-color texture (WebGL2 blits to unit 13; Metal blits to texture 9 with encoder split + StoreAndMultisampleResolve; GL blits to unit 13), draw the refraction pass sampling it, then transparent, and finally present with tone mapping (aces + gamma + dither).
+- `parity_m10trans` / `parity_m10transgl` are within thresholds (Web↔Metal MAE 0.97, Web↔GL 0.001).
+
+## Tone map and final output
+
+Final output for the lighting view (view_mode 0):
+
+```
+x = linear
+aces(x) = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+color = pow(aces(x), vec3(1 / 2.2))
+n = fract(52.9829189 * fract(dot(pixel_coord, vec2(0.06711056, 0.00583715))))
+color += (n - 0.5) / 255
+output = color
+```
+
+`pixel_coord` is the fragment's pixel-center coordinate (lower-left origin, including +0.5). GLSL uses `gl_FragCoord.xy`, MSL uses `in.position.xy`.
+
+Final output for debug views (written directly without tone map / gamma / dither):
+
+- view_mode 1 (albedo): `pow(baseColor.rgb, vec3(1/2.2))`. No kind-based `baseColor` processing.
+- view_mode 2 (normal): `N * 0.5 + 0.5`.
+- view_mode 3 (shadow factor): `vec3(shadow)`.
+- The sky draws the normal sky in every display mode.
+
+Output color and framebuffer:
+
+- Shaders write gamma-encoded values. The framebuffer is 8-bit UNORM (RGBA8 on WebGL2, bgra8Unorm on Metal); no sRGB-conversion format is used. Alpha is always 1.
+- Parity verification and offscreen export use no MSAA. Interactive WebGL2 uses context `antialias: true`, Metal uses `sampleCount = 4` (1 if unsupported).
+
+## Post-processing (M3 / M11)
+
+Up to 8 post steps (`MAX_POST_STEPS`). With post enabled the scene outputs linear (`u_linear_out=1`), and the composite stage applies tone map + gamma + dither. Metal post flips UV Y when sampling because its texture origin is top-left.
+
+| op | Content |
+| --- | --- |
+| 0 | Tone map. Mode 0 ACES / 1 Reinhard / 2 Linear / 3 None / 4 AgX / 5 Neutral (Khronos PBR Neutral) |
+| 1 | Bloom |
+| 2 | FXAA |
+| 3 | Vignette |
+| 4 | SSAO (screen-space ambient occlusion) |
+| 5 | DOF (depth of field) |
+
+- **AgX / Neutral (M11)**: AgX uses inset/outset matrices + log2 encoding + sigmoid contrast approximation; Neutral uses start compression / desaturated peak remapping. GLSL↔MSL 1:1. `post_add` accepts modes ≤ 5. `parity_m11agx` / `parity_m11neutral` (plus `gl`) are within thresholds (Web↔Metal MAE 0.62/0.64, Web↔GL 0.000).
+- **SSAO (M11)**: reconstructs view depth from a sampleable depth texture (`u_p1.z` handles clip mode), 12-sample golden-angle spiral hemisphere test + range check + distance fade, multiplied into color. The post depth attachment is texturized (WebGL2 / GL changed from renderbuffer; Metal keeps `_sceneDepth` and binds it at texture 1). `parity_m11ssao` / `parity_m11ssaogl` are within thresholds (Web↔Metal MAE 0.94, Web↔GL 2.21).
+- **DOF (M11)**: clip-mode-aware view depth → circle of confusion `clamp(|z-focus|·aperture, 0, maxCoC)`, 12-sample Poisson-disc gather blur (symmetric kernel, no orientation dependence). Parameters `u_p0=(focus, aperture, maxCoC, 0)`, `u_p1=(near, far, clipzo, 0)`. Reuses SSAO's depth-texture binding. `parity_m11dof` / `parity_m11dofgl` are within thresholds (Web↔Metal MAE 0.99, Web↔GL 1.17).
+
+## Instancing, LOD, sprites, particles (M3)
+
+- Instancers share the matrix pool (`MAX_BATCH_INSTANCES` 16384) and reach the host via the frame batch section. The host transfers matrices to the GPU buffer only when `instancer_revision` changes. The shadow pass also uses instanced drawing (1 draw).
+- LOD is selected by `build_frame` from camera distance. Shadows use the top LOD.
+- Sprites are billboarded with camera right/up (6 vertices). Points use `gl_PointSize` / `[[point_size]]`. Lines are 1px wide. All are merged into the transparent pass with no depth write.
+- Particles are an in-engine CPU simulation (fixed step, xorshift). The host draws them as points (no shadow, blending, no depth write).
+
+## Render targets (M7)
+
+- RT supports color RGBA8 / RGBA16F / RGBA32F, depth D24S8 / D32F, and MSAA samples 1/2/4 (`bs_rendertarget_add_fmt`).
+- All three hosts implement camera→RT drawing and MSAA resolve (WebGL2 blit, Metal multisample resolve, GL blit). The post chain consumes the resolved RT; with post inactive the RT is presented to the default target (RGBA8 blit; float goes through tone mapping).
+- `parity_m7rt` / `parity_m7rtgl` (RGBA16F + MSAA4 + post tone map, lit) are within the strict thresholds.
+
+## Three-host parity verification
+
+- WebGL2 and Metal (and OpenGL 3.3) draw the same `.bscene`, same resolution (800×600), same time, no MSAA, no selection.
+- WebGL2 draws from the saved scene state via `?mode=plain&w=800&h=600&steps=0&view=<mode>` and captures a canvas screenshot. Metal / OpenGL draw the same file via `--offscreen` and `--scene`.
+- Comparison is done by `tests/parity.py`, computing mean absolute error and 99th percentile for all 4 display modes.
+- Tolerances: mean absolute error at or below 4/255, 99th percentile of difference at or below 24/255. Pixels with large difference (over 24/255) must be below 1% of the total.
+- OpenGL 3.3 is compared at the same thresholds as filter error. The shadow view tends to show a 1-texel-wide difference along shadow boundaries (polygon-offset handling differences), and p99 can exceed the threshold. lit / albedo / normal match. See [Verification](/guides/verification/) for details.
+
+## Related pages
+
+- [Shader Specification](/guides/shaders/) — GLSL / MSL correspondence and constants
+- [Native Viewer](/guides/native-viewer/) — offscreen rendering and CLI
+- [Verification](/guides/verification/) — parity.py procedure and thresholds

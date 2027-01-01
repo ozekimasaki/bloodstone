@@ -1,0 +1,154 @@
+---
+title: Entity and Light
+description: Entity hierarchy / transform / body / velocity APIs, the 40-word entity_read, light specs and the 24-word light_read, and shadow kinds (CSM / VSM / point cube).
+source: SPEC.md#6.4.6 / SPEC.md#6.4.7
+sidebar:
+  order: 5
+---
+
+This page covers scene-node (entity) and light operations.
+
+## Entity
+
+Functions taking `idx` return `BS_ERR_RANGE` outside the slot range and `BS_ERR_STATE` for an in-range but inactive slot. The exception is `bs_entity_read`, which writes all-zero words and returns 0 for an in-range inactive number.
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_entity_count(w: World) -> u32` | slot count | `entity_count` (including unused slots). |
+| `bs_entity_add(mut w: World, mesh: i32, material: i32) -> i32` | entity number | Adds a draw node in the lowest inactive slot (or at the end). Out-of-range `mesh` / `material` is `BS_ERR_RANGE`; no free slot is `BS_ERR_CAPACITY`. Initial values: origin, identity pose, scale 1, visible 1, shadow 1, name `Entity N` (N is slot number + 1), parent -1, layer `LAYER_DEFAULT`, no body. |
+| `bs_entity_add_group(mut w: World) -> i32` | entity number | Adds a Group without mesh or material under the same rules. Shadow 0, name `Group N`. |
+| `bs_entity_set_parent(mut w: World, idx: i32, parent: i32) -> i32` | 0 | Sets the parent. `parent < -1` and out-of-range / inactive parents are `BS_ERR_RANGE`. Self, cycles, chains of 65+ levels, and children with an active body are `BS_ERR_STATE`. `-1` returns to root. |
+| `bs_entity_parent(w: World, idx: i32) -> i32` | parent number or -1 | Returns the parent. |
+| `bs_entity_set_layer(mut w: World, idx: i32, layer: u32) -> i32` | 0 | Sets the layer mask. `layer & 0xFFFF`. |
+| `bs_entity_layer(w: World, idx: i32) -> i32` | layer mask | Returns the layer. |
+| `bs_entity_world_matrix(mut w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Returns the world matrix in 16 words (column-major). `out` below 16 words is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_entity_remove(mut w: World, idx: i32) -> i32` | 0 | Deactivates the entity and its body. Immediate children are reparented to the deleted node's parent. Other indices are unchanged. |
+| `bs_entity_set_transform(mut w: World, idx: i32, trs: [f32]) -> i32` | 0 | 10 words: position xyz, quaternion xyzw, scale xyz. NaN is `BS_ERR_RANGE`. Position clamped to ±1000000, scale to ±10000. The quaternion is normalized (zero becomes identity). With a body, the current and initial poses are updated, velocity is zeroed, and sleep is cleared. |
+| `bs_entity_set_mesh(mut w: World, idx: i32, mesh: i32) -> i32` | 0 | Replaces the mesh. Out of range is `BS_ERR_RANGE`. Setting a mesh on a Group makes it a draw node. The body shape is unchanged. |
+| `bs_entity_set_material(mut w: World, idx: i32, material: i32) -> i32` | 0 | Replaces the material. Out of range is `BS_ERR_RANGE`. Increases `scene_revision` and `material_revision`. |
+| `bs_entity_set_flags(mut w: World, idx: i32, visible: u32, cast_shadow: u32) -> i32` | 0 | Sets visibility and shadow casting (nonzero becomes 1). |
+| `bs_entity_set_name(mut w: World, idx: i32, name: [u8]) -> i32` | 0 | Sets the name. Over `MAX_NAME_BYTES` (64 bytes) is `BS_ERR_RANGE`. Increases `scene_revision`. |
+| `bs_entity_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes 40 words of info. `out` below 40 words is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_entity_name(w: World, idx: i32, mut out: [u8]) -> i32` | bytes | Writes the name. `out` shorter than the name is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_entity_set_body(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | Sets or replaces the body (below). |
+| `bs_entity_set_velocity(mut w: World, idx: i32, x: f32, y: f32, z: f32) -> i32` | 0 | Sets the body's linear velocity. NaN is `BS_ERR_RANGE`. No body or a static body is `BS_ERR_STATE`. Clears sleep. |
+| `bs_entity_read_velocity(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes the body's linear velocity in 3 words (x, y, z). Out length below 3 is `BS_ERR_BUFFER_TOO_SMALL`. No body is `BS_ERR_STATE`. |
+| `bs_entity_clear_body(mut w: World, idx: i32) -> i32` | 0 | Deactivates the body. Returns 0 even without a body. |
+
+{/* bs_entity_set_velocity / bs_entity_read_velocity are not listed in the SPEC §6.4.6 table (the M12b velocity API, engine/ecs.blood). SPEC lists bs_entity_world_matrix with w: World, but the current signature is mut w: World (it updates the world-matrix cache; engine/ecs.blood / api.blood). */}
+
+## The 40 words of bs_entity_read
+
+| Word | Content |
+| --- | --- |
+| 0 | active (0/1) |
+| 1 | mesh number |
+| 2 | material number |
+| 3 | visible (0/1) |
+| 4 | cast_shadow (0/1) |
+| 5 | has_body (0/1) |
+| 6 | body_kind (0 static, 1 dynamic, 2 kinematic) |
+| 7 | shape (0 sphere, 1 box, 2 plane) |
+| 8..10 | position xyz (local) |
+| 11..14 | rotation xyzw (local) |
+| 15..17 | scale xyz (local) |
+| 18 | radius (sphere; 0 otherwise) |
+| 19..21 | half_extents xyz (box; 0 otherwise) |
+| 22 | mass |
+| 23 | restitution |
+| 24 | friction |
+| 25 | linear_damping |
+| 26 | angular_damping |
+| 27..29 | angular_velocity xyz (current) |
+| 30..32 | linear_velocity xyz (current) |
+| 33 | has_mesh (0/1; Group is 0) |
+| 34 | parent (-1 is root) |
+| 35 | layer (layer mask) |
+| 36..39 | Reserved. 0 |
+
+## The 16 words of the body spec
+
+| Word | Content |
+| --- | --- |
+| 0 | kind: 0 static, 1 dynamic, 2 kinematic |
+| 1 | shape: 0 sphere, 1 box, 2 plane |
+| 2 | radius (sphere; greater than 0) |
+| 3..5 | half_extents xyz (box; each greater than 0) |
+| 6 | mass (greater than 0 for dynamic; ignored for static/kinematic) |
+| 7 | restitution [0,1] |
+| 8 | friction [0,2] |
+| 9 | linear_damping [0,10] |
+| 10 | angular_damping [0,10] |
+| 11..13 | angular_velocity xyz (rad/s; kinematic keeps this axis velocity, dynamic uses it as the initial angular velocity) |
+| 14..15 | Reserved (0) |
+
+- The plane shape is the half-space through the entity position with normal = local +Y transformed by the rotation; the collision region is outside `dot(n, p - position) >= 0`.
+- A body cannot be set on an entity with a parent (`BS_ERR_STATE`), and a child cannot be attached to an entity with an active body (`bs_entity_set_parent` returns `BS_ERR_STATE`). Children of an entity with a body are drawn as if rooted and follow the parent's physics motion.
+- The body's initial pose is the entity pose at the time `bs_entity_set_body` is called. `bs_physics_reset` returns to this pose.
+- Calling `bs_entity_set_body` when the entity already has a body replaces it with the new spec and sets the initial pose to the current transform. Body slots reuse the lowest inactive slot, or append at the end (over `MAX_BODIES` is `BS_ERR_CAPACITY`).
+- `bs_entity_set_transform` updates both the current and initial poses. Static / kinematic body poses are reflected immediately.
+- `bs_entity_set_parent`, `bs_entity_set_layer`, `bs_entity_set_transform`, `bs_entity_set_flags`, `bs_entity_set_mesh`, `bs_entity_set_body`, `bs_entity_clear_body`, `bs_entity_add`, `bs_entity_add_group`, and `bs_entity_remove` increase `scene_revision` on success.
+
+## Matrix revision
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_matrix_revision(w: World) -> u32` | revision | Increases on transforms, hierarchy changes, physics steps, and animation sampling. The key of the world-matrix cache. |
+
+{/* bs_matrix_revision is not listed in the SPEC §6.4.6 table (engine/api.blood / world.blood). */}
+
+## Light
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_light_count(w: World) -> u32` | slot count | `light_count` (including deleted unused slots). |
+| `bs_light_add(mut w: World, spec: [f32]) -> i32` | number | Validates the spec, adds it, and returns the slot number. Reuses the lowest inactive slot, or appends at the end. Exceeding a per-kind limit or `MAX_LIGHTS` is `BS_ERR_CAPACITY`. |
+| `bs_light_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | Replaces the slot. The kind may change (the slot itself is excluded from the limit count). Out of range is `BS_ERR_RANGE`; inactive is `BS_ERR_STATE`. If the target is the pulse point light and the new kind is not point, the pulse is cleared. |
+| `bs_light_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes the normalized 24 words (table below). `out` below 24 words is `BS_ERR_BUFFER_TOO_SMALL`. Out of range is `BS_ERR_RANGE`; inactive is `BS_ERR_STATE`. |
+| `bs_light_remove(mut w: World, idx: i32) -> i32` | 0 | Deactivates without compacting indices. Out of range is `BS_ERR_RANGE`; inactive is `BS_ERR_STATE`. If the target is the pulse point light, the pulse is cleared. |
+| `bs_set_pulse_light(mut w: World, light: i32, base_intensity: f32, depth: f32, speed: f32) -> i32` | 0 | Sets the pulse target point light. `light` of -1 means no pulse. NaN is `BS_ERR_RANGE`. Out of range / inactive / non-point is `BS_ERR_RANGE`. `base_intensity` clamped to [0, 1000], `depth` to [0, 1], `speed` to [0, 100]. |
+
+Light spec (16 words or more, read up to 24; below 16 is `BS_ERR_BUFFER_TOO_SMALL`, NaN is `BS_ERR_RANGE`):
+
+| Word | Content |
+| --- | --- |
+| 0 | kind: 0 directional, 1 point, 2 spot, 3 hemisphere. Anything else is `BS_ERR_RANGE`. |
+| 1..3 | Directional: direction vector toward the light (clamped to ±1000 and normalized; zero becomes (0, 1, 0)). Point / spot: position xyz (clamped to ±1000). Hemisphere: ignored. |
+| 4..6 | color r, g, b (clamped to [0, 64]). Hemisphere: sky color. |
+| 7 | intensity (clamped to [0, 1000]) |
+| 8 | range (point / spot: must be greater than 0, invalid is `BS_ERR_RANGE`; clamped to [0.001, 1000]. Ignored for directional / hemisphere) |
+| 9 | casts_shadow (0 none, 1 shadow map, 2 or more VSM. Valid for directional / point / spot) |
+| 10 | layer (greater than 0: integerized and `& 0xFFFF`, result 0 becomes `LAYER_ALL`; 0 or less becomes `LAYER_ALL`) |
+| 11..13 | Spot: illumination direction (normalized; zero becomes (0, -1, 0)). Hemisphere: ground color r, g, b (clamped to [0, 64]). Directional: word 11 is an alternate cascade count (the larger of it and word 16 is used). Point: ignored. |
+| 14 | Spot: inner cosine (clamped to at least `outer`, at most 1) |
+| 15 | Spot: outer cosine (clamped to [0.001, 1]) |
+| 16 | Directional: cascade count (4 or more enables CSM, 4 cascades) |
+| 17 | VSM flag (nonzero forces VSM when shadow is enabled) |
+| 18..23 | Reserved (0; read but ignored) |
+
+{/* SPEC §6.4.7's spec table describes M2: word 9 "nonzero becomes 1; valid only for directional and spot", words 16..23 "reserved". Current: point lights also cast shadows (M9a point cube). Word 16 = cascades (M9b CSM), word 17 = vsm (M9c VSM; normalized shadow value 2). Setting word 9 to 2 or more directly also yields VSM (engine/light.blood light_prepare). */}
+
+The 24 words of `bs_light_read`:
+
+| Word | Content |
+| --- | --- |
+| 0 | kind (0-3) |
+| 1..3 | Directional: unit direction toward the light. Point / spot: position. Hemisphere: 0. |
+| 4..6 | color (hemisphere: sky color) |
+| 7 | intensity |
+| 8 | range (point / spot; 0 otherwise) |
+| 9 | casts_shadow (0/1/2; 2 = VSM) |
+| 10 | layer |
+| 11..13 | Spot: illumination direction. Hemisphere: ground color. Directional CSM: (4, 0, 0). Otherwise 0. |
+| 14 | innerCos (spot; 0 otherwise) |
+| 15 | outerCos (spot; 0 otherwise) |
+| 16..23 | Reserved. 0 |
+
+Per-kind limits are directional 4, point 8, spot 8, hemisphere 2 (up to 22 total, 32 slots). Output to the frame packet is limited to lights whose layer mask AND the camera's layer mask is nonzero (§6.5.2). Directional, point, and spot lights can cast shadows, up to `MAX_SHADOWS` (4) in issue order. The pulse applies only to point lights; `pulse_apply` computes intensity from `time`.
+
+## Related pages
+
+- [Physics](/guides/physics/) — bodies and the step procedure
+- [Frame Packet](/reference/abi/frame-packet/) — the 24-word light and 128-word shadow layouts
+- [Entities and Components](/concepts/world-and-capacities/) — slot management
+- [Animation, Skinning, Morph](/reference/abi/animation-skinning-morph/) — driving local TRS

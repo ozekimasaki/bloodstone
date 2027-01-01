@@ -1,0 +1,55 @@
+---
+title: カメラ
+description: 8 台のカメラプール（オービット / 透視 / 正射）、ビュー・射影行列の生成、レイヤーマスク、bs_raycast / bs_pick による三角形ピッキング。
+source: SPEC.ja.md#10.1-10.2
+sidebar:
+  order: 4
+---
+
+## カメラ行列
+
+- カメラは最大 8 台のプールで管理し、`active` の 1 台が描画と入力操作の対象になります。種類は 0（オービット）、1（透視投影）、2（正射影）の 3 種です。
+- カメラ位置 `eye` と注視点 `target`:
+  - オービット: `eye = target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。`target`、`yaw`、`pitch`、`distance` を使う。
+  - 透視投影・正射影: `eye = pos`、注視点は `target`（`bs_camera_set_transform` で設定した値）。
+- 視線方向 `forward = normalize(target - eye)`。
+- ビュー行列は `look_at_rh(eye, target, up)`。`up` は通常 `(0,1,0)`、`|forward.y| > 0.999` のときは `(0,0,-1)`。
+- 射影行列は `aspect = width / height` とし、`clip_zero_to_one` が 0 なら RH no（-1..1）、1 なら RH zo（0..1）を使う。
+  - オービット・透視投影: `perspective_rh_no/zo(fovY, aspect, near, far)`。
+  - 正射影: `half_h = ortho_h * 0.5`、`half_w = half_h * aspect` として `orthographic_rh_no/zo(-half_w, half_w, -half_h, half_h, near, far)`。
+- ビュー射影行列 `view_proj = projection * view` をフレームヘッダの `[32..47]` に書く。
+- アクティブカメラのレイヤーマスク `camera_layers` に対し `(layer & camera_layers) == 0` のライトとインスタンスはフレームパケットに含めない。同じマスクは `bs_pick` の対象判定にも使う。
+
+{/* SPEC §10.1 の「最大 2 灯」は M9 以前の記述。現行は影 4 スロット（engine/world.blood MAX_SHADOWS = 4、README 既知の制約）。 */}
+
+- 影の行列はシャドウセクションにライトの種類ごとに書く。影スロットは最大 4 で、方向・スポットは単一 2048²、点光源は 6-face 1024² cube アトラス（CSM / VSM 対応）。影の行列はカメラには依存しない。
+- 影を落とすライトがないフレームでは `shadow_count = 0` になり、シェーダーは影を 1（光）として扱う。
+
+## ピッキング
+
+- ピッキングは `bs_raycast` と `bs_pick` の三角形交差で行います。軸平行境界箱やスラブ法は使いません。
+
+### bs_raycast
+
+`bs_raycast(origin, dir, max_dist, layer_mask, out)`:
+
+- 原点 `origin`、方向 `dir` を正規化し、長さの 2 乗が `1e-12` 未満なら `BS_ERR_RANGE`。
+- アクティブで表示中（`visible != 0`）かつメッシュを持ち、`(entity_layer & layer_mask) != 0` の全エンティティを対象にする（`layer_mask == 0` は `LAYER_ALL` として全レイヤー）。`layer_mask` は下位 16 ビットだけを使う。
+- レイをエンティティのローカル空間へ変換し、メッシュの全三角形と Möller–Trumbore で交差判定する。変換は親をたどった（最大 64 段）ワールド行列の逆行列による。行列式の絶対値が `1e-12` 以下、またはスケール成分のいずれかが `1e-9` 未満のエンティティは対象外。
+- 交差条件は `u ∈ [0,1]`、`v >= 0`、`u + v <= 1`、`t > 1e-6`。`max_dist > 0` なら `t > max_dist` の交差を除く。
+- 交差は `t` の昇順、同じ `t` ならエンティティ番号の昇順で並べ、先頭から `min(max_hits, out.len()/2, 16)` 件（`max_hits == 0` は 1 件）を `(entity, t)` の順に `out` へ書く。戻り値は書き込んだ件数。
+
+### bs_pick
+
+`bs_pick(ndc_x, ndc_y)`:
+
+- NDC は `[-1,1]` を想定し、範囲外は `±1000` に clamp する。ビューポートは `bs_set_viewport` の値（既定 800×600）を使い、`aspect = width / height`。
+- 基底は `right = normalize(cross(forward, (0,1,0)))`、長さの 2 乗が `1e-12` 未満なら `cross(forward, (0,0,1))`、`up = cross(right, forward)`。
+- 透視投影・オービット: `dir = normalize(forward + right * ndc_x * aspect * tan(fovY/2) + up * ndc_y * tan(fovY/2))`、原点は `eye`。
+- 正射影: `half_h = ortho_h * 0.5`、`half_w = half_h * aspect`、原点 `eye + right * ndc_x * half_w + up * ndc_y * half_h`、方向は `forward`。
+- アクティブカメラのレイヤーマスク、`max_dist = 0`、`max_hits = 1` でレイキャストし、最も近いエンティティ番号を返す。交差がなければ -1。
+
+## 関連ページ
+
+- [共通コアの原則](/concepts/core-principles/) — 座標系、列優先行列、NDC
+- [操作](/getting-started/controls/) — orbit / pan / zoom / フライカメラの操作

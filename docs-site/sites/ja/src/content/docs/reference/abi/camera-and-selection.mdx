@@ -1,0 +1,104 @@
+---
+title: カメラと選択
+description: カメラプール（周回・透視・正射）、周回操作、camera_read / camera_info の語レイアウト、bs_raycast / bs_pick の仕様。
+source: SPEC.ja.md#6.4.3
+sidebar:
+  order: 3
+---
+
+カメラはスロット `0..MAX_CAMERAS-1` のプールで管理する。種別は 0 周回（orbit）、1 透視（perspective）、2 正射（orthographic）。常に 1 つのアクティブスロットがあり、`bs_world_init`、`bs_scene_clear`、`bs_scene_default`、`bs_demo_build` はスロット 0 に周回カメラを作ってアクティブにする。
+
+## 関数一覧
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32` | 0 | アクティブな周回カメラを回す。ドラッグ移動量（ピクセル）を [-100000, 100000] にクランプし、`yaw -= dx * 0.005`、`pitch = clamp(pitch - dy * 0.005, -0.10, 1.45)`。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32` | 0 | 注視点をカメラの右・上方向へ移動。`target += (-right*dx + up*dy) * distance * 0.0015`。`target` は x,z [-15, 15]、y [-2, 12] にクランプ。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_zoom(mut w: World, delta: f32) -> i32` | 0 | `delta` はホイール量。`distance *= exp(clamp(delta, -500, 500) * 0.0012)` を [3.0, 40.0] にクランプ。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32` | 0 | 自動周回が有効で `input_hold == 0` のとき `yaw += 0.12 * clamp(dt, -1, 1)`。NaN は `BS_ERR_RANGE`。 |
+| `bs_camera_reset(mut w: World) -> i32` | 0 | アクティブなカメラを既定値へ戻す。周回なら target (0, 1.6, 0)、yaw 0.65、pitch 0.42、distance 13.5、fov 0.785398、near 0.1、far 120。透視・正射なら fov/near/far/ortho_h を fov 0.785398、near 0.1、far 120、ortho_h 16 へ戻す。自動周回フラグは維持する。 |
+| `bs_camera_set_auto(mut w: World, enabled: u32) -> i32` | 0 | アクティブな周回カメラの自動周回を設定する（0 以外は 1）。 |
+| `bs_camera_read(w: World, mut out: [f32]) -> i32` | 0 | アクティブなカメラの状態を 12 語で返す（下表）。`out` が 12 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_camera_add(mut w: World, kind: u32, layers: u32) -> i32` | スロット番号 | カメラを追加してスロット番号を返す。`kind > 2` は `BS_ERR_RANGE`。最小の未使用スロットを使い、空きが無ければ `BS_ERR_CAPACITY`。`layers` は `& 0xFFFF` し、0 なら `LAYER_ALL`。周回以外は並進・回転・クリップ面を既定の周回視点から初期化し、正射は `ortho_h` を 16 にする。アクティブは変えない。 |
+| `bs_camera_remove(mut w: World, idx: i32) -> i32` | 0 | スロットを削除する。範囲外・未使用は `BS_ERR_RANGE`、残り 1 つなら `BS_ERR_STATE`。アクティブを消した場合は最小番号の使用中スロットがアクティブになる。 |
+| `bs_camera_set_active(mut w: World, idx: i32) -> i32` | 0 | アクティブスロットを切り替える。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_camera_active(w: World) -> u32` | スロット番号 | アクティブなスロット番号。 |
+| `bs_camera_count(w: World) -> u32` | 0〜8 | 使用中のカメラ数。 |
+| `bs_camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32` | 0 | レイヤーマスクを設定する。`layers` は `& 0xFFFF` し、0 なら `LAYER_ALL`。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32` | 0 | 透視・正射カメラの視点、注視点、視野角、クリップ面、正射高を設定する。周回カメラは `BS_ERR_STATE`。範囲外・未使用は `BS_ERR_RANGE`。NaN は `BS_ERR_RANGE`。`near > 0`、`far > near`、`0.01 < fov < 3.14159`、`ortho_h > 0.001`。位置と注視点は各成分 ±1000000 にクランプ。 |
+| `bs_camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32` | 0 | 正射カメラの高さとクリップ面を設定する。正射以外は `BS_ERR_STATE`。範囲外・未使用は `BS_ERR_RANGE`。NaN は `BS_ERR_RANGE`。`height > 0.001`、`near > 0`、`far > near`。 |
+| `bs_camera_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | スロット `idx` の情報を 20 語で返す（下表）。`out` が 20 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。範囲外・未使用は `BS_ERR_RANGE`。 |
+| `bs_raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32` | ヒット数 | ワールド空間のレイと表示中のメッシュ三角形の交差を近い順に返す（下記）。 |
+| `bs_pick(mut w: World, ndc_x: f32, ndc_y: f32) -> i32` | エンティティ番号または -1 | アクティブなカメラのレイで `bs_raycast` を最大 1 件実行し、最初のエンティティ番号を返す（下記）。 |
+
+## bs_camera_read の出力
+
+| 語 | 内容 |
+| --- | --- |
+| 0..2 | target x, y, z |
+| 3 | yaw |
+| 4 | pitch |
+| 5 | distance |
+| 6 | fovY |
+| 7 | near |
+| 8 | far |
+| 9 | auto（0/1） |
+| 10 | 種別（0 周回、1 透視、2 正射） |
+| 11 | アクティブなスロット番号 |
+
+## bs_camera_info の出力
+
+| 語 | 内容 |
+| --- | --- |
+| 0 | 種別（0 周回、1 透視、2 正射） |
+| 1 | 使用中フラグ（1） |
+| 2 | アクティブなら 1、そうでなければ 0 |
+| 3 | レイヤーマスク |
+| 4..6 | 視点（周回は注視点・角度・距離から計算） |
+| 7..9 | 注視点 |
+| 10 | fovY |
+| 11 | near |
+| 12 | far |
+| 13 | 正射高 `ortho_h` |
+| 14..16 | 前方ベクトル（単位ベクトル、退化時は (0, 0, -1)） |
+| 17 | 自動周回フラグ（0/1） |
+| 18..19 | 予約。0 |
+
+## 周回カメラの制約
+
+周回操作（`bs_camera_orbit`、`bs_camera_pan`、`bs_camera_zoom`、`bs_camera_tick`、`bs_camera_set_auto`）は、アクティブなカメラが周回（種別 0）でなければ `BS_ERR_STATE` を返す。
+
+周回カメラの制約: `pitch` は [-0.10, 1.45]、`distance` は [3.0, 40.0]、`target` は x,z が [-15, 15]、y が [-2, 12]、`fovY` は 0.785398、`near` 0.1、`far` 120.0。周回カメラの視点は `target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`。周回の前方ベクトルは `normalize(target - eye)`。透視・正射カメラは `bs_camera_set_transform` で位置と注視点を別に持ち、前方ベクトルは `normalize(target - position)`。
+
+## bs_raycast の仕様
+
+- 入力の NaN は `BS_ERR_RANGE`。`(dx, dy, dz)` を正規化し、長さの二乗が `1e-12` 未満なら `BS_ERR_RANGE`。
+- `out` の長さが 2 語未満なら `BS_ERR_BUFFER_TOO_SMALL`。最大件数は `min(max_hits, out.len()/2, 16)`、0 なら 1。
+- `mask` は `& 0xFFFF`。0 なら `LAYER_ALL`。
+- 対象はアクティブかつ表示中でメッシュを持つエンティティのうち `(entity_layer & mask) != 0` のもの。Group は対象外。
+- 交差は Möller–Trumbore 法。三角形はメッシュのローカル空間で判定し、レイをエンティティのローカル変換の逆で変換する（祖先は 64 段まで）。いずれかのスケール成分の絶対値が `1e-9` 未満のエンティティは飛ばす。`|det| > 1e-12`、`0 <= u <= 1`、`v >= 0`、`u + v <= 1`、`t > 1e-6` を交差とする。`t` はワールド空間の距離。
+- `max_dist > 0` のとき `t > max_dist` を除外する（0 以下は無制限）。
+- 結果は `t` 昇順、同値ならエンティティ番号昇順。`out[2i]` にエンティティ番号、`out[2i+1]` に `t` を書く。
+
+## bs_pick の仕様
+
+- `ndc_x`、`ndc_y` の NaN は `BS_ERR_RANGE`。値は [-1000, 1000] にクランプする。
+- アクティブなカメラと `bs_set_viewport` で設定したビューポート（既定 800×600）からレイを作る。アスペクト比は `width / height`。
+  - 周回・透視: 原点は視点、方向は `normalize(forward + right * ndc_x * aspect * tan(fov/2) + up * ndc_y * tan(fov/2))`。
+  - 正射: 原点は `eye + right * ndc_x * half_w + up * ndc_y * half_h`、方向は `forward`。`half_h = ortho_h * 0.5`、`half_w = half_h * aspect`。
+- レイキャストは `max_dist = 0`、`mask = アクティブなカメラのレイヤーマスク`、`max_hits = 1`。
+- ヒットがあればエンティティ番号、無ければ -1 を返す。NaN 以外でエラーを返すことはない。
+
+## カメラ改訂番号
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_camera_revision(w: World) -> u32` | 改訂番号 | カメラ操作（orbit / pan / zoom / tick など）で増える番号。ABI 7 で `scene_revision` から分離された。 |
+
+{/* bs_camera_revision は SPEC.ja §6.4.3 の表に未掲載（engine/api.blood・camera.blood、ABI 7 で分離）。影キャッシュはコア計算のハッシュ（フレームヘッダ語 87..90、カメラ除外）で判定するため、カメラだけ動かしても影パスは再実行されない。 */}
+
+## 関連ページ
+
+- [カメラ](/concepts/camera/) — 行列と視点の概念
+- [フレームパケット](/reference/abi/frame-packet/) — view_proj とカメラ→RT バインド
+- [レンダーターゲットとポスト](/reference/abi/instancing-sprites-particles-post/) — bs_camera_set_target

@@ -1,0 +1,101 @@
+---
+title: Editor UI
+description: The Web editor's screen layout, playback controls and shortcuts, scene list, inspector, 3D gizmo, undo / redo, named scene slots, material and file operations, appearance and accessibility.
+source: SPEC.md#14
+sidebar:
+  order: 6
+---
+
+The editor is a Web-only scene-editing UI implemented by `web/editor.js`. Switch to it from the showcase view with the `Editor` button. All on-screen text (buttons, labels, notifications, errors, `aria-label`, `title`) is English, and the HTML uses `<html lang="en">`.
+
+{/* SPEC §14.5 "save version 6 / load versions 1-6" describes M5. Current: SCENE 12 (save version 12, load 1-12, engine/scene.blood). The gizmo / undo / redo / six Euler orders / sampler UI are described in §19 Wave 13 and §20 rather than §14 itself (M6-UX, no core change). Named scene slots are §19 Wave 30 (M12c). */}
+
+## Screen layout
+
+- Top bar (48px high): the "BLOODSTONE" wordmark and status on the left, playback controls in the center, display-mode switch on the right (4 buttons: `Lighting` / `Albedo` / `Normal` / `Shadow`), editor switch (`Editor`), and new / load / save (`New` / `Load` / `Save`).
+- Showcase view: the top bar keeps only the brand, playback controls, display modes, and editor switch. A control hint appears at the bottom center: `Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode`.
+- Editor view: left panel (260px wide, heading `Scene`, count `N items`), central 3D view, right panel (320px wide, heading `Inspector`).
+- Bottom status bar (24px high): FPS, p95 (95th-percentile frame time over the last 300 frames, in ms, formatted ` · p95 <value> ms`), `Entities <N>`, `Bodies <N>`, `Substeps <N>`, backend name (`WebGL2`), and run state (`Running` / `Paused`). FPS is the average over the last 300 frames. Values update every 200ms.
+- Below 900px the side panels become overlay drawers and `Scene` / `Inspector` buttons are added to the top bar. The layout must not break down to 360px wide. Below 520px buttons show icons only, with names in `aria-label` and `title`. Closed drawers are placed off-screen but must not cause horizontal scroll. Below 520px the status bar hides p95, body count, and substeps, keeping FPS, entity count, backend name, and run state.
+
+## Playback controls and shortcuts
+
+- Play / pause button, step button (`Step`), reset button (`Reset`), and auto-orbit toggle (`Auto-orbit`).
+- The playback state is shown both as text (`Running` / `Paused`) and as an icon (Pause, Play). The play button's `aria-label` is `Running (press to pause)` while running and `Paused (press to play)` while paused; `title` is `Pause (Space)` while running and `Play (Space)` while paused.
+- Space: play / pause. `.`: step. R: reset. A: auto-orbit. 1-4: display mode. Esc: clear selection. Delete or Backspace: delete the selected entity (editor only).
+- Shortcuts are disabled while an input field, textarea, select, or color input has focus.
+- Reset only resets physics; the camera stays put.
+
+## Scene list
+
+- Active entities are listed flat in index order. Parent-child relationships do not change the order; rows are left-indented by ancestor-chain depth (up to 64 levels) as `min(depth, 6) × 10px` (`padding-left` is `2 + indent` px when the indent is greater than 0).
+- Each row has a visibility toggle (Eye / EyeOff), the name, and a delete button (Trash2). Group rows without a mesh get a mark between the toggle and the name (`row-mark`, a 13px folder icon, `aria-hidden="true"`), and the row gets the `entity-row-group` class and `data-group="true"`. The selected row is shown with the `selected` class and a 2px accent-colored left edge.
+- Clicking a row selects it and updates the inspector. Click selection in the 3D view uses the same state.
+- `Add` menu: `Sphere`, `Box`, `Plane`, `Torus` (`bs_scene_spawn_primitive`) and `Group` (`bs_entity_add_group`, a root node without a mesh). Esc or a pointer press outside the menu closes it. After adding a primitive, that entity is selected and `<name> added.` is notified.
+- `Import glTF` button: pick a `.glb` and call `bs_gltf_import`. On success the list is re-fetched and `Added <N> entities from glTF.` is notified (`N` is the number of added entities including groups).
+- Deletion clears the selection, notifies `Entity deleted.`, and re-fetches the list.
+- The scene list scrolls at the bottom and does not exceed its height even with 256 items. With no selection it shows `No entities.`.
+
+## Inspector
+
+The following can be edited for the selected entity. Section order is Name, Transform, Hierarchy, Display, (with mesh: Rendering, Material, Physics / without mesh: Group), then Simulation, Cameras, Lights regardless of selection. Value changes are batched to the ABI once per frame.
+
+- **Name**: text input (`maxlength="64"`; anything over 64 UTF-8 bytes is truncated by the core). Confirmed on Enter or focus loss. Empty (or whitespace-only) is not allowed: the previous name is restored and `Name cannot be empty.` is notified.
+- **Transform**: Position XYZ (numeric, meters, step 0.05), Rotation XYZ (degrees, step 1, range -180..180), Scale XYZ (numeric, step 0.05, minimum 0.01). Degree/quaternion conversion happens in the UI. Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX, named by application order); internally quaternion. Switching order reinterprets while preserving the displayed angles.
+- **Hierarchy**: `Parent` select (`None (root)` (value -1) first, then all active entities except the selected entity itself and its descendants, in index order). Changes call `bs_entity_set_parent`; on failure the previous value is restored and an error is notified. The `Layer` numeric input (1-65535, step 1) calls `bs_entity_set_layer`.
+- **Display**: `Visible` checkbox. Entities with a mesh also show a `Cast shadow` checkbox.
+- **Rendering** (with mesh): mesh type `Mesh type` (read-only, `Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`). `Material` select dropdown. Material `Duplicate` / `Export` (`.bmat` download) / `Import` (`.bmat` load) buttons.
+- **Material** (with mesh): per-kind heading `Material (PBR)` / `Material (Grid)` / `Material (Plasma)`. Common: `Base color` (color picker and sRGB hex text), `Metallic` (0-1), `Roughness` (0-1), `Emissive color`, `Emissive strength` (0-16). grid: `Cell size` (0.1-10), `Line strength` (0-4), `Major line strength` (0-4), `Fade distance` (1-60). plasma: `Speed` (0-6), `Spatial scale` (0.1-8), `Rim exponent` (0.5-6), `Pulse depth` (0-1). Materials are shared across entities; edits apply to every referencing entity. When an albedo map exists, the sampler UI (Wrap S/T, Mag, Min) edits `bs_texture_set_sampler`.
+- **Physics** (with mesh): without a body, `This entity has no physics body.` and an `Add physics body` button. Pressing it derives the shape from the mesh (sphere primitive → sphere, plane → static plane, otherwise a box from the bounds). With a body: `Type` (`Dynamic` / `Static` / `Kinematic`), `Mass` (kg, 0.01-1000), `Restitution` (0-1), `Friction` (0-2), `Linear damping` (0-10), `Angular damping` (0-10), `Angular velocity` (rad/s), and a `Remove physics body` button. Changing physics properties recreates the body with the current pose as the initial pose (velocity is reset). If an entity with a parent has a body, the `BS_ERR_STATE` from `bs_entity_set_body` is notified as an error.
+- **Group** (without mesh): a `Group` heading and the note `Group nodes have no mesh. Transforms and visibility apply to child entities.`.
+- **Simulation** (shown even without selection): `Gravity Y` (m/s², -30..0), `Restitution scale` (0-1.5), `Time scale` (0-2), `Enable pulse` checkbox.
+- **Cameras** (shown even without selection): in active-slot order, `${kind} #${slot}` (`Orbit` / `Perspective` / `Orthographic`) with `Use` / `Remove` buttons. `Use` calls `bs_camera_set_active`; `Remove` calls `bs_camera_remove`. Orthographic has `Ortho height` (0.5-40, step 0.1); perspective has `Field of view` (10-150, step 1). A `Match orbit view` button appears on non-orbit cameras when an orbit camera exists. At the bottom, `Add perspective` / `Add orthographic` (`bs_camera_add(kind, 0)`; adding beyond 8 slots is `BS_ERR_CAPACITY`).
+- **Lights** (shown even without selection): cards in active-slot order (`${kind} #${slot}`, `Directional` / `Point` / `Spot` / `Hemisphere`) with a `Remove` button, color picker, `Intensity` slider (directional / hemisphere 0-10 step 0.05; point / spot 0-100 step 0.5), and a `Cast shadow` checkbox for directional and spot. Edits rewrite the 24 words from `bs_light_read` and send them to `bs_light_set`. At the bottom, `Add spot` / `Add hemisphere`. Adding beyond a per-kind limit is `BS_ERR_CAPACITY`.
+- **No selection**: `Select an entity` plus Simulation, Cameras, Lights.
+
+## 3D gizmo and undo / redo (M6-UX)
+
+- The editor edits transforms with numeric inputs and a 3D gizmo (move / rotate / scale, axis-constrained drag, world axes). The gizmo picks axes with screen-space hit testing and ray casts. A gizmo operation is recorded as one entry on the undo stack.
+- Undo / redo: a scene-snapshot stack (limit 128; identical operations coalesce within a 1-second window). Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y and toolbar buttons.
+- Six Euler orders (three.js-style extraction + per-order gimbal restoration, round-trip verified for all orders). At gimbal lock, one degree of freedom is fixed to 0 during restoration.
+
+## Named scene slots (M12c)
+
+- The top-bar file operations include a scene-slot manager (`#btn-scenes`): capture the current scene into a named slot (up to 8, auto-named `scene-N`), load, and delete.
+- Slots persist in `localStorage` (`bloodstone.sceneSlots.v1`, base64 of the `.bscene` bytes); quota overflow is notified and existing slots are kept.
+- Loading records one undo entry (`scene-slot-load`) and refreshes the scene list and inspector.
+
+## Material and file operations
+
+- At startup, `bs_demo_build` is called first, then the `.bmat` files listed in `materials/index.json` are registered via `bs_material_import`. Matching names are overwritten with the same values as the built-ins. The `index.json` format is `{"materials": ["name", ...]}`, each name corresponding to `materials/<name>.bmat`.
+- New scene calls `bs_scene_default`, clears the selection, and refreshes the panels.
+- Save downloads the result of `bs_scene_save` as `scene.bscene`. The save format is version 12, including the camera pool, light kinds, hierarchy (`parent`), layers, textures (including samplers), environment / fog / background, clips / players / skins / morphs, and LightProbe. When the result would be at or above `MAX_SCENE_BYTES` (8 MiB), `bs_scene_save` returns `BS_ERR_CAPACITY` and an error is notified.
+- Load reads a `.bscene`, calls `bs_scene_load`, re-syncs meshes / textures / environment, and refreshes the list and inspector. Versions 1-12 are read by the same parser.
+- Material export downloads the result of `bs_material_export` as `<name>.bmat`. Import reads a `.bmat`, calls `bs_material_import`, refreshes the dropdown, and applies it to the selected entity.
+- File loading rejects files over 8 MiB (`size > 8 * 1024 * 1024`) in the UI (matching the core `MAX_SCENE_BYTES`). The embedded-glTF image decode buffer is capped at 4 MiB. Files at or below 8 MiB are accepted and then validated; invalid content produces an error notification. Error notifications do not auto-dismiss; success notifications disappear after about 4 seconds.
+- All failures (capacity, format, load errors, WebGL errors) appear in the top-center notification area in English with a close button. Notifications use `role="status"`; errors use `role="alert"`.
+
+## 3D view operations
+
+- Left drag: orbit (`bs_camera_orbit`). Releasing a left drag with movement under 4px counts as a click and selects via `bs_pick` (triangle intersection, filtered by the active camera's layer mask).
+- Right drag or Shift + left drag: pan (`bs_camera_pan`). Wheel: zoom (`bs_camera_zoom`). `preventDefault` stops page scrolling.
+- Touch: one-finger drag orbits, two-finger pinch zooms, two-finger drag pans.
+- During pointer operations, `bs_camera_tick` receives `input_hold = 1` to stop auto-orbit. After release, auto-orbit resumes if the flag is enabled.
+- From M5, pointer lock + WASD fly (perspective camera) is supported (F enables fly, W moves, Esc returns).
+
+## Appearance and accessibility
+
+- Color tokens: background `#0b0d11`, panel `#12151c`, border `#262b36`, body text `#e7e9ee`, secondary `#9aa3b2`, accent `#5cc8d8`, danger `#ff6b6b`.
+- Fonts: `system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`. Numbers use `ui-monospace, "SF Mono", monospace`.
+- Panels have 8px rounded corners and 1px borders; no translucency. No emoji or gradient decoration.
+- Focus is shown with a 2px `#7ad7e6` outline and 2px offset. Focus rings are never removed.
+- Icon buttons carry `aria-label` and `title`. Sliders and numeric inputs have matching `label`s and units.
+- Under `prefers-reduced-motion: reduce`, auto-orbit starts at 0 and UI `transition` / `animation` are disabled. 3D physics advances only when the user presses play.
+- Color contrast: secondary text `#9aa3b2` on panel `#12151c` keeps at least 4.5:1. The accent color is used for borders and selection, not body text.
+- For screen readers, the canvas has `aria-label="3D view"` and the status bar has `aria-live="polite"`.
+
+## Related pages
+
+- [Camera](/concepts/camera/) — the camera pool and picking
+- [Showcase](/guides/showcase/) — the default scene and material initial values
+- [Verification](/guides/verification/) — browser E2E

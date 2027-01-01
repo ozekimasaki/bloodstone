@@ -1,0 +1,9 @@
+{
+  "ignore": [
+    "native/fbx_decode/ufbx.c",
+    "native/fbx_decode/ufbx.h",
+    "native/fbx_decode/wasm_include/**",
+    "**/tinyusdz/**",
+    "**/vendor/**"
+  ]
+}

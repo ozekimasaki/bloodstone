@@ -1,0 +1,118 @@
+---
+title: Lifecycle and Simulation
+description: World initialization and scene construction, the bs_abi_info / bs_world_state word layouts, revision numbers, physics stepping and simulation control.
+source: SPEC.md#6.4.1 / SPEC.md#6.4.2
+sidebar:
+  order: 2
+---
+
+This page covers World creation / initialization / scene construction and simulation control (physics stepping, pause, gravity, time scale, display mode). The current ABI version is **17**, there are **212** `bs_*` exports, and `bs_world_size()` measures **33466056** bytes.
+
+{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 17 in engine/world.blood. The export count 212 and world_size 33466056 are measured values from the current build (@export declarations in engine/*.blood; World size via std.mem.size_of). */}
+
+## Lifecycle and info
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_abi_version() -> u32` | 17 | ABI version. |
+| `bs_abi_info(mut out: [f32]) -> i32` | 0 | Writes ABI info (tables below). Len-tolerant: out length ≥ 32 writes the first 32 words; ≥ 64 also writes the extended block (words 32-63). Below 32 is `BS_ERR_BUFFER_TOO_SMALL`. Old 32-word callers keep working. |
+| `bs_world_size() -> u32` | bytes | Size of the World. The current build is 33466056. |
+| `bs_world_init(mut w: World) -> i32` | 0 | Zeroes all regions, sets the default camera (one orbit camera), default ambient, default simulation values, viewport 800×600, and revision numbers 0. The scene is empty. |
+| `bs_scene_clear(mut w: World) -> i32` | 0 | Empties scene contents, restores the camera pool to one default orbit camera, default ambient, default simulation values (time 0, paused, gravity (0,-9.81,0), time scale 1, restitution scale 1), and display mode 0. `mesh_revision` and `material_revision` also increase. |
+| `bs_scene_default(mut w: World) -> i32` | 0 | Empties, then places the default materials (`default`, `grid`) and a plane mesh, one floor (static plane body), and one directional light. Starts paused, without auto-orbit. |
+| `bs_demo_build(mut w: World) -> i32` | 0 | Builds the showcase, matching chapter 7. Starts running (not paused). |
+| `bs_scene_revision(w: World) -> u32` | revision | Increases on scene structure / hierarchy / layer / visibility / shadow flag / light / camera / material assignment / mesh changes. Used for host scene-info sync and shadow-cache invalidation. |
+| `bs_mesh_revision(w: World) -> u32` | revision | Increases on mesh-store changes (add, clear-all, glTF import). Used for host GPU mesh sync. |
+| `bs_material_revision(w: World) -> u32` | revision | Increases on material-data changes (add, set, import, entity assignment, scene clear). Included in the shadow-cache key. |
+| `bs_set_viewport(mut w: World, width: u32, height: u32) -> i32` | 0 | Sets the viewport used for `bs_pick` ray generation (default 800×600). `width` or `height` of 0 is `BS_ERR_RANGE`. |
+| `bs_world_state(w: World, mut out: [f32]) -> i32` | 0 | Writes 40 words of state. Out length below 40 is `BS_ERR_BUFFER_TOO_SMALL`. |
+
+## bs_abi_info layout
+
+First 32 words:
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+Extended block (words 32-63, written only when out length ≥ 64). Hosts read caps/offsets from here rather than hardcoding them:
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
+
+In the current build the first 4 words are `17, 6, 12, 4` (ABI / FRAME / SCENE / MATERIAL), `FRAME_MAX_WORDS` = 409600, and `MAX_BATCH_INSTANCES` = 16384.
+
+## bs_world_state output
+
+| Word | Content |
+| --- | --- |
+| 0 | paused (0/1) |
+| 1 | time_scale |
+| 2 | restitution_scale |
+| 3..5 | gravity x, y, z |
+| 6 | time |
+| 7 | pulse_enabled (0/1) |
+| 8 | view_mode (0-3) |
+| 9 | accumulator |
+| 10 | camera_auto (0/1) |
+| 11 | scene_revision |
+| 12 | entity_count |
+| 13 | active_entity_count |
+| 14 | body_count |
+| 15 | active_body_count |
+| 16..39 | Reserved. 0 |
+
+## Simulation control
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_physics_step(mut w: World, dt: f32) -> i32` | substeps run | Advances per the §9.1 procedure. 0 while paused. NaN `dt` is `BS_ERR_RANGE`. |
+| `bs_physics_step_once(mut w: World) -> i32` | 1 | Runs one fixed step even while paused. Time scale is not applied. |
+| `bs_physics_reset(mut w: World) -> i32` | 0 | Returns all bodies to their initial pose / velocity, zeroes accumulated time and time, and restores the pulse light to base intensity. The paused state is unchanged. |
+| `bs_set_paused(mut w: World, paused: u32) -> i32` | 0 | Sets pause (nonzero becomes 1). |
+| `bs_set_gravity(mut w: World, x: f32, y: f32, z: f32) -> i32` | 0 | Sets gravity. Each component clamped to [-100, 100]. Wakes sleeping dynamic bodies. |
+| `bs_set_restitution_scale(mut w: World, scale: f32) -> i32` | 0 | Clamps the restitution scale to [0, 2]. |
+| `bs_set_time_scale(mut w: World, scale: f32) -> i32` | 0 | Clamps the time scale to [0, 2]. |
+| `bs_set_pulse(mut w: World, enabled: u32) -> i32` | 0 | Enables / disables the pulse light. Disabling restores the target light's intensity to base. While enabled, it is recomputed from the current-time equation at the next substep. |
+| `bs_set_view_mode(mut w: World, mode: u32) -> i32` | 0 | 0 lighting, 1 albedo, 2 normal, 3 shadow factor. Out of range is `BS_ERR_RANGE`. |
+| `bs_view_mode(w: World) -> u32` | 0-3 | The current display mode. |
+
+Particle simulation also advances inside the fixed steps of `bs_physics_step` / `bs_physics_step_once` (see [Instancing, Sprites, Particles, Post](/reference/abi/instancing-sprites-particles-post/)).
+
+## Related pages
+
+- [C ABI Overview](/reference/abi/) — calling convention and error codes
+- [Fixed Capacities and World](/concepts/world-and-capacities/) — capacity constants and World initialization
+- [Physics](/guides/physics/) — the step procedure and solver
+- [Showcase](/guides/showcase/) — what bs_demo_build builds

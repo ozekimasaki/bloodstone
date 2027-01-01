@@ -1,0 +1,32 @@
+---
+title: Bloodstone
+description: Bloodstone — official documentation for the 3D engine that runs in the browser and natively.
+sidebar:
+  order: 0
+---
+
+Bloodstone is a 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
+It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI with saved scene slots, and native viewers.
+
+This site is the English documentation shell (`/bloodstone/en/`). The Japanese shell lives at `/bloodstone/ja/`.
+
+## Current versions
+
+| Item | Version / count |
+| --- | --- |
+| ABI | 17 |
+| FRAME packet | 6 |
+| SCENE format | 12 (save 12, load 1-12) |
+| MATERIAL format | 4 (load 1-4) |
+| Exports | 212 |
+
+## Fixed capacity, no dynamic allocation
+
+The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 212 `bs_*` C ABI functions. State lives in a host-allocated, fixed-capacity World: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots, 4 shadow slots, and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
+
+## Next steps
+
+- [Getting Started](/getting-started/requirements/) — requirements, building, and running your first scene
+- [Concepts](/concepts/architecture/) — the architecture and the World / Frame / Scene / Material data model
+- [Guides](/guides/showcase/) — showcase, physics, rendering, shaders, editor, and verification
+- [Reference](/reference/abi/) — the full ABI export list, frame packet, and asset formats

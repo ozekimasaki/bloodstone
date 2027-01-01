@@ -1,0 +1,61 @@
+---
+title: ネイティブで実行
+description: macOS Metal ビューア bloodstone-view と、Linux / Windows の OpenGL 3.3 ホスト bloodstone-gl の起動、CLI、終了コード、シェーダーとフォントの探索順。
+source: README.ja.md#起動方法 / SPEC.ja.md#3.4-3.5
+sidebar:
+  order: 4
+---
+
+ネイティブホストは 2 系統あります。macOS の Metal ビューア（`dist/bloodstone-view`）と、Linux / Windows / macOS のポータブル OpenGL 3.3 ホスト（`dist/bloodstone-gl`）です。どちらも同じフレームパケット、同じ HUD、同じ CLI を使います。ビルドは [ビルド](/getting-started/building/) を参照してください。
+
+## macOS Metal ビューア（bloodstone-view）
+
+```sh
+./dist/bloodstone-view
+./dist/bloodstone-view --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-view --offscreen out.png --scene scene.bscene
+./dist/bloodstone-view --offscreen out.png --gltf assets/sample.glb
+```
+
+- コマンドライン: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/msl/shaders.metal` → カレントディレクトリの `shaders/msl/shaders.metal`
+- 終了コード: 0 成功、2 引数不正、3 Metal 初期化失敗、4 シェーダーコンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
+- オフスクリーン PNG は既定 800×600、RGBA8、アルファ 255、sRGB
+
+## OpenGL 3.3 ホスト（Linux / Windows）
+
+```sh
+./dist/bloodstone-gl
+./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
+xvfb-run -a ./tools/verify-gl.sh     # Linux のヘッドレス検証
+```
+
+- コマンドラインは Metal 版と同じ: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- 終了コード: 0 成功、2 引数不正、3 OpenGL コンテキスト / レンダラ初期化失敗、4 シェーダー変換・コンパイル失敗、5 Blood エラー、6 画像書き出し失敗、7 シーン / glTF の読み込み失敗
+- Linux ではオフスクリーンも X11 ディスプレイが必要です（DISPLAY が無い場合は `xvfb-run -a` を使う）。DISPLAY が無いと `Could not connect to the X11 display (check DISPLAY)` で終了コード 3 になります。
+- シェーダーの探索順: 環境変数 `BLOODSTONE_SHADERS` → 実行ファイルの `../shaders/glsl` → カレントディレクトリの `shaders/glsl`
+- Windows 版は `bloodstone.dll` を環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH の順に探します。
+- HUD の表示モードは Metal 版のポップアップの代わりに `Lighting` `Albedo` `Normal` `Shadow` を循環するボタン（クリックまたはキー 1〜4）。
+
+### Wayland
+
+Wayland 版は `BSG_PLATFORM=wayland ./native/gl/build.sh` でビルドした `dist/bloodstone-gl-wayland` を使います。CLI と終了コードは X11 版と同じです。Linux は X11（Xvfb）と Wayland（Weston headless）の両方で動作検証済みです。
+
+### macOS の bloodstone-gl（オフスクリーン専用）
+
+macOS の `bloodstone-gl` は CGL のオフスクリーン専用で、Metal 版との比較に使います。ウィンドウ付きで起動すると `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` と表示して終了コード 3 で終わります。ウィンドウ表示には Metal 版 `dist/bloodstone-view` を使ってください。
+
+### フォントの探索順（HUD）
+
+環境変数 `BLOODSTONE_FONT` → OS ごとの候補:
+
+- Linux: Noto Sans CJK、DejaVu Sans
+- Windows: Yu Gothic、Meiryo、MS Gothic、Arial
+- macOS: Hiragino Sans、Arial Unicode
+
+HUD の文言はすべて英語なので、ラテン文字の字形を持つ TTF / OTF であればよく、日本語フォントは必須ではありません。見つからない場合は HUD を無効にして続行します（オフスクリーンは影響を受けません）。
+
+## 補足
+
+Web とネイティブの UI 文言（HUD、ボタン、通知、エラーメッセージ、CLI メッセージ）はすべて英語です。PRD / SPEC は英語で管理し、日本語原版は `docs/PRD.ja.md` / `docs/SPEC.ja.md` として保存しています。コードコメントは日本語のままです。

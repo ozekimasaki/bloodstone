@@ -1,0 +1,89 @@
+---
+title: glTF 2.0 取り込み
+description: GLB / glTF の取り込み範囲、実装上の決定、glTF 2.0 完全版（外部バッファ / sparse / normalized / samplers / カメラ / ライト拡張）、ホストデコーダ（meshopt / Draco / KTX2 / Basis）。
+source: SPEC.ja.md#13.3 / SPEC.ja.md#6.4.19
+sidebar:
+  order: 5
+---
+
+glTF 2.0 の取り込みは読み込み専用です。基本の GLB 取り込み（`bs_gltf_import`）と、完全版の `bs_gltf_import_ext`（`.gltf` JSON / 外部バッファ / data URI / 圧縮拡張）の 2 系統があります。圧縮ジオメトリと圧縮テクスチャはホスト側デコーダが復号し、エンジンへ渡します。
+
+## 対応する glTF 2.0 の範囲（基本 GLB）
+
+SPEC §13.3 の記述:
+
+- コンテナ: GLB のみ。ヘッダはマジック `glTF`、バージョン 2、全長。チャンクは JSON（`0x4E4F534A`）と BIN（`0x004E4942`）。JSON チャンクを先頭に置く。未知のチャンクは読み飛ばす。
+- バッファ: `buffers` は BIN チャンクのバッファ 0 のみ。`uri` 付きバッファ、複数バッファは `BS_ERR_UNSUPPORTED`。
+- バッファビュー: `byteOffset`、`byteLength`、`byteStride`（省略時は密に詰まっている）。範囲は BIN チャンク内に収まること。
+- アクセサ: `componentType` は FLOAT (5126)、UNSIGNED_BYTE (5121)、UNSIGNED_SHORT (5123)、UNSIGNED_INT (5125)。`type` は SCALAR、VEC2、VEC3。`byteOffset` は考慮し、`normalized` が真のアクセサは `BS_ERR_UNSUPPORTED`。スパースアクセサは `BS_ERR_UNSUPPORTED`。
+- プリミティブ: `mode` は省略または 4（TRIANGLES）のみ。それ以外は `BS_ERR_UNSUPPORTED`。`attributes.POSITION` は必須。`NORMAL`、`TEXCOORD_0`、`indices`、`material` は任意。その他の属性は無視する。
+- インデックス: 型は UNSIGNED_BYTE、UNSIGNED_SHORT、UNSIGNED_INT。値は頂点数未満であること。インデックスなしなら 0 から順に生成する。インデックス数は 3 の倍数、インデックスなしの頂点数も 3 の倍数であること。
+- 法線: 提供された場合は正規化する。ゼロベクトルや未提供の場合は、プリミティブの三角形から面積加重の頂点法線を計算する。計算後もゼロなら (0,1,0) とする。
+- 材質: `pbrMetallicRoughness.baseColorFactor`（既定 [1,1,1,1]）、`metallicFactor`（既定 1）、`roughnessFactor`（既定 1）、`emissiveFactor`（既定 [0,0,0]）、`extensions.KHR_materials_emissive_strength.emissiveStrength`（既定 1）。材質名は `name`、なければ `Material N`。材質がないプリミティブには、最初に必要になった時点で `glTF Default` マテリアルを 1 つ作る。
+- ノード: シーンの `scenes[scene].nodes`（`scene` 省略時は 0）から深さ優先でたどる。子ノードは `children` 配列順。`matrix` があれば列優先 16 要素の行列、なければ `translation`、`rotation`（xyzw）、`scale` から上位変換を計算する。行列は TRS に分解する。行列式が負の場合は X スケールを負にして鏡像を表す。
+- エンティティ: ノードの親子関係をエンティティの親子関係として保つ。トランスフォームはノードの親に対するローカル TRS（`translation`、`rotation`、`scale`、または `matrix` を分解したもの）。通常のメッシュノードはメッシュを持ち、Group ノードはメッシュを持たず子を束ねる。ボディは作らない。
+- 名前と戻り値: エンティティ名はノード名（なければ `Node N`、N は 0 始まり）、メッシュ名は `ノード名:プリミティブ番号`。どちらも 64 バイト（`MAX_NAME_BYTES`）を超える場合は UTF-8 境界で切り詰める。`bs_gltf_import` の戻り値は追加したエンティティ数（Group とプリミティブの合計）。
+- 容量: 追加前に必要量を計算し、頂点、インデックス、メッシュ、マテリアル、エンティティのいずれかが不足する場合は `BS_ERR_CAPACITY` を返す。失敗時は追加済みのエンティティ、メッシュ、マテリアル、頂点、インデックスをすべて巻き戻す。
+- 上限: JSON の入れ子は 64 段、ノードの深さは 64、メッシュあたりの頂点数は `MAX_VERTICES`。BIN チャンクがない場合は空のバッファとして扱う。
+
+{/* §13.3 は基本 GLB 取り込み（M1 時点）の記述。「画像テクスチャとテクスチャ結線は無視する」は M2 で bs_gltf_import_tex / bs_gltf_image_info / bs_gltf_image_read による埋め込み画像（bufferView / data URI の PNG・JPEG）取り込みに置き換わった。TANGENT / COLOR_0 も M2 で取り込む。sparse / normalized / 外部バッファは M5 の bs_gltf_import_ext で対応（下記）。 */}
+
+## 実装上の決定
+
+SPEC §13.3.1 の記述:
+
+- エラーコードの対応: 壊れた GLB、不正な参照、3 の倍数でないインデックス数や頂点数、`mode` 以外の矛盾は `BS_ERR_FORMAT`。GLB バージョンが 2 以外は `BS_ERR_VERSION`。`uri` 付きバッファ、複数バッファ、`bufferView.buffer` が 0 以外、`normalized: true`、スパース、三角形以外の `mode`、未対応の `componentType` や `type`、`buffers` 自体がない参照は `BS_ERR_UNSUPPORTED`。テーブル上限やエンジン容量の超過は `BS_ERR_CAPACITY`。頂点や法線のバイナリ値に NaN や無限大がある場合は `BS_ERR_RANGE`。
+- テーブル上限: bufferView 256、accessor 512、mesh 64、node 256、メッシュあたりのプリミティブ 64。超えると `BS_ERR_CAPACITY`。
+- GLB の全長はファイル長と一致していること。チャンクは境界を越えないこと。先頭チャンクは JSON で、JSON チャンクの重複は `BS_ERR_FORMAT`。BIN チャンクは省略可。JSON オブジェクトの後ろの空白は許容する。
+- ノードの深さはルートを 0 とする。同じノードへの複数回の到達と循環は `BS_ERR_FORMAT`。`matrix` と TRS の同時指定は `BS_ERR_FORMAT`。`scene` の既定値は 0。
+- `bufferView` がないアクセサは 0 埋めとして読む。`byteStride` は 4 以上 252 以下で、要素サイズ以上であること。インデックスアクセサでも `byteStride` を尊重する。`byteOffset` と `count` から計算した終端が `bufferView` に収まること（`count == 0` は `byteOffset <= byteLength`）。
+- 属性の検証: POSITION と NORMAL は VEC3、TEXCOORD_0 は VEC2。インデックスは SCALAR かつ FLOAT 以外。頂点数は 1 以上。インデックスがない場合は頂点数が 3 の倍数。インデックス数の 0 は許容する（3 の倍数のため）。インデックス値は頂点数未満。
+- 既定名の番号 N は 0 始まり（`Node N`、`Material N`、プリミティブ番号）。材質名とノード名は 256 バイトを上限としてデコードし、64 バイトへ UTF-8 境界で切り詰める。`glTF Default` は既存の同名マテリアルがあれば再利用する。
+- ノードのエンティティ化:
+  - メッシュを持ち、そのメッシュのプリミティブが 1 つのノード: ノード自身をメッシュエンティティにし、親ノードのエンティティを `entity_set_parent` で親にする。ローカル TRS、名前はノード名、`visible` と `castShadow` は真。メッシュ名は `ノード名:0`。
+  - メッシュを持たないノード: Group エンティティ（`entity_add_group`、`visible` 1、`castShadow` 0）をノードのローカル TRS で作り、子ノードのエンティティをその Group の下に付ける。
+  - プリミティブが 2 つ以上のノード: ノードのローカル TRS を持つ Group エンティティを作り、プリミティブごとに単位 TRS の子メッシュエンティティを Group の下に作る。子の名前は `ノード名:プリミティブ番号`、メッシュ名も同じ。
+  - ルートノードのエンティティは親を持たない。
+- 材質は glTF のマテリアル番号ごとに初回使用時に 1 回だけ取り込む。未使用のマテリアルは追加しない。名前付きマテリアルの spec は `mat_prepare` で正規化する。
+- プリミティブの検証と計数（パス A）は適用前に行い、材質の JSON もパス A で検証する。エンジン容量の確認後に適用（パス C）を行い、失敗時はスナップショットへ巻き戻す。
+- トップレベルのセクションは JSON 内の出現順に依存しない。まず全キーを走査して各配列の位置と件数を記録し、その後 buffers → bufferViews → accessors → meshes → nodes → scenes の依存順に解析する。各セクションの重複キーは `BS_ERR_FORMAT`。`scene` の値は走査時に読む。
+
+## glTF 2.0 完全版（M5）
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_gltf_import_ext(mut w, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32` | 追加エンティティ数 | `.glb` と `.gltf`（JSON のみ）の両方を受け付ける。外部 uri バッファはホスト供給の `ext` 表（buffer 索引順）から複製、`data:` uri バッファはエンジンが base64 復号。合計 `MAX_GLTF_DATA_BYTES` 超過は `BS_ERR_CAPACITY`。 |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror、mag 0=nearest 1=linear、min 0..5（nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear）。 |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 語（wrap_s, wrap_t, mag, min）。 |
+
+- アクセサ: sparse（indices / values の bufferView と componentType）、normalized（5120/5121/5122/5123 を 127/255/32767/65535 で除算）、符号付き 5120/5122 に対応。
+- サンプラー: `samplers` の magFilter / minFilter / wrapS / wrapT を上記コードへ写像し、テクスチャ作成時にエンジンへ反映。ホストは GPU サンプリング状態へ適用する。
+- `KHR_texture_transform`: offset / scale をマテリアル spec 24..27 へ。rotation は M8（Wave 17）でコア計算済みの UV 回転行列（spec 28..31）に変換して対応済み。
+- `KHR_lights_punctual`: directional / point / spot をエンジンライトへ（ノードのワールド行列から位置・方向、spot は cone 角を cos へ変換、range 未指定は 100）。
+- `cameras`: perspective / orthographic をカメラプールへ追加（yfov / znear / zfar / ymag×2）。アクティブカメラは変更しない。
+- `EXT_meshopt_compression`: ホスト側デコーダ（native/meshopt_decode、vendored meshoptimizer MIT）が復号し `bs_gltf_decoded_view` でエンジンへ渡す。Web は dist/meshopt_decode.wasm、ネイティブはリンク済みオブジェクト。ATTRIBUTES（none/oct/quaternion/exp）と INDICES に対応。デコーダ不在時は `BS_ERR_UNSUPPORTED`。
+- glTF `rotation` チャンネル: quaternion トラック（clip kind 2、LINEAR は slerp）に対応。
+- アニメーション: glTF の animations / skins / morphs を取り込む（M4）。CUBICSPLINE チャネルは Hermite トラックとして輸入（M8、Wave 18）。
+- 物理マテリアル拡張: `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` を 64 語仕様の語 32..56 へ対応付ける（M10a、[.bmat](/reference/asset-formats/bmat/) 参照）。
+
+{/* SPEC §6.4.19 の「未対応: KHR_draco_mesh_compression / KHR_texture_basisu / CUBICSPLINE / KHR_texture_transform rotation / 運動学的ボディ」は M5 時点の記述。Draco は M8a、KTX2/Basis は M8b（Wave 20）、CUBICSPLINE は M8（Wave 18）、texture transform rotation は M8（Wave 17）で実装済み。glTF 取り込みはボディを作らない（アニメーション駆動キネマティックボディはエンジン側の機能、Wave 19）。 */}
+
+## ホストデコーダ（meshopt / Draco / KTX2 / Basis）
+
+圧縮データはホスト側で復号してからエンジンへ渡します。デコーダがない場合、該当拡張の取り込みは `BS_ERR_UNSUPPORTED` です。
+
+| 拡張 | デコーダ | エンジン側 API | 備考 |
+| --- | --- | --- | --- |
+| `EXT_meshopt_compression` | `native/meshopt_decode/`（vendored meshoptimizer MIT）。Web は `dist/meshopt_decode.wasm` | `bs_gltf_meshopt_count` / `bs_gltf_meshopt_info` / `bs_gltf_decoded_view` | ATTRIBUTES（none/oct/quaternion/exp）と INDICES。decoded-view アリーナ 4 MiB（M6、Wave 14） |
+| `KHR_draco_mesh_compression` | `native/draco_decode/`（vendored Draco、`bsd_decode_mesh`）。Web は `dist/draco_decode.wasm` | `bs_gltf_draco_count` / `bs_gltf_draco_info` / `bs_gltf_decoded_view` | M8a。Web ホストは復号後に glTF を非圧縮アクセサへ書き換えて取り込む。ネイティブはエンジンのアクセサ再マップ |
+| `KHR_texture_basisu`（KTX2） | `native/basis_decode/`（basis_universal v1_50_0 トランスコーダ）+ `native/zstd/`（デコード専用 zstd）。`bsk_transcode_rgba8` / `bsk_level_count` | 画像 mime 2（`image/ktx2`）、`texture_create` / `texture_upload` | M8b（Wave 20）。ETC1S / UASTC（Zstd 超圧縮含む）を RGBA8 へトランスコード。Web は `basis_decode.js`、ネイティブは `gltf_images.c`。wasm 出力はネイティブとバイト一致 |
+
+## 今後のローダー
+
+FBX（ufbx）/ USD（LightUSD）ローダーは M16 で計画しています（[ロードマップ](/project/roadmap/) 参照）。OBJ+MTL / STL / PLY は M5 で実装済みです（`bs_obj_import` / `bs_stl_import` / `bs_ply_import`、SPEC §6.4.20）。
+
+## 関連ページ
+
+- [アセット形式の概要](/reference/asset-formats/) — JSON 基盤
+- [.bmat マテリアル形式](/reference/asset-formats/bmat/) — 物理マテリアル拡張の対応付け
+- [エラー処理と境界](/reference/error-handling/) — 取り込み失敗時の巻き戻し

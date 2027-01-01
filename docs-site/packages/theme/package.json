@@ -1,0 +1,16 @@
+{
+  "name": "@bloodstone/docs-theme",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Bloodstone docs theme: two-layer Nimbus/Astro config factory + sidebar nav.",
+  "exports": {
+    "./config": "./config.mjs",
+    "./sidebar": "./sidebar.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/nimbus-docs": "0.21.1",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.5.1"
+  }
+}

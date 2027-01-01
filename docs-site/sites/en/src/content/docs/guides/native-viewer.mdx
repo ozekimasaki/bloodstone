@@ -1,0 +1,71 @@
+---
+title: Native Viewer
+description: The macOS Metal viewer (bloodstone-view) and the portable OpenGL 3.3 host (bloodstone-gl): window / HUD, input, frame loop, CLI and offscreen, exit codes.
+source: SPEC.md#15
+sidebar:
+  order: 7
+---
+
+There are two native viewer families: the macOS Metal version `dist/bloodstone-view` (`native/`, Objective-C / AppKit) and the portable OpenGL 3.3 host `dist/bloodstone-gl` (`native/gl/`, C; Linux X11/GLX and Wayland, Windows Win32/WGL, macOS CGL). See [Building](/getting-started/building/) for build steps.
+
+{/* SPEC §15.3 / §16 BS_FRAME_MAX_WORDS 131072 is the pre-M3 value. Current: 409600 (engine/world.blood FRAME_MAX_WORDS, native/frame.h BS_FRAME_MAX_WORDS). MainFrameUniforms 1456 bytes predates M11; current is 3168 bytes. MainVertexUniforms 176→224, ShadowVertexUniforms 128→208, vertex stride 32→64 bytes (native/frame.h _Static_assert). */}
+
+## Window and HUD
+
+- Window title `Bloodstone`, initial size 1280×800, minimum 640×400, resizable.
+- MTKView fills the window with a 44px-high HUD bar overlaid on top. The HUD is opaque dark (`#12151c`) and shows, from the left: `Pause` / `Play` (`Pause` while running, `Play` while paused), `Step`, `Reset`, `Auto-orbit` buttons, the display-mode popup (`Lighting` / `Albedo` / `Normal` / `Shadow`), and on the right `Selected: <name>` (`Selected: none` without selection), `Entities <N> · Bodies <N> · Substeps <N>`, and FPS with p95 (`<FPS> fps · p95 <value> ms`). HUD, CLI, and error text is English.
+- The H key toggles the HUD. Mouse input reaches the 3D view only outside the HUD.
+- The menu is minimal: the app name and `Quit Bloodstone` only. The application policy is Regular.
+- Button states and shortcuts match the Web. Selection shows the name in the HUD.
+- The portable OpenGL host uses a cycling button instead of the display-mode popup. When it would overlap the left button group, the right-side stats/fps display is omitted (the stats row is omitted at width 640px and shown at 800px).
+
+## Input
+
+- Left drag orbits, right drag or Shift + left drag pans, scroll zooms.
+- A click (movement under 4px) picks and updates the selection.
+- Keys: Space, `.`, R, A, 1-4, Esc, H. Always active since there is no text input.
+- Auto-orbit stops during pointer operations.
+- The window background and HUD text colors follow the [Editor UI](/guides/editor/) color tokens.
+- OpenGL-host key repeat is detected via Xkb detectable autorepeat on X11 and bit 30 of `lParam` on Win32; keys with Ctrl / Alt / Meta are ignored. Swap interval is 1.
+
+## Frame loop
+
+- Metal draws in `MTKViewDelegate`'s `drawInRect:`. Elapsed time since the previous frame is clamped to 0.05 s, then `bs_camera_tick` and `bs_physics_step` are called. `preferredFramesPerSecond` matches the display's maximum refresh rate.
+- The frame packet is written by `bs_build_frame(w, w, h, 1, out)` into a `malloc`ed buffer of `BS_FRAME_MAX_WORDS` (409600) words. One reusable buffer is used, and the body of `drawInRect:` is wrapped in `@autoreleasepool`.
+- After drawing, the selection AABB lines are drawn. The AABB is built from `bs_entity_read` and `bs_mesh_info`.
+- FPS is the average over the last 300 frames and p95 the 95th-percentile frame time over the same 300 frames, shown in the HUD every 0.5 s (`-- fps` before any frames).
+- Once 300 frames have been measured, `perf: frames=300 avg_ms=<value> p95_ms=<value> max_ms=<value> fps=<value> substeps=<value>` is written to stdout once and flushed.
+- At the same point, `perf-detail: cpu_avg_ms=<value> cpu_p95_ms=<value> gpu_avg_ms=<value> shadow_passes=<value> shadow_skips=<value>` is also written once. CPU time is the processing from draw start to command-buffer submission minus waiting for a drawable texture; GPU time is the average of `GPUEndTime - GPUStartTime` collected via `MTLCommandBuffer`'s `addCompletedHandler:`; shadow counts are renderer totals.
+- The scene pass's frame-common uniforms (`MainFrameUniforms`, 3168 bytes) are written once per pass to buffer 0, the material table to buffer 2, and per-instance uniforms (`MainInstanceUniforms`, 64 bytes) to buffer 1 per instance. Two passes, opaque→transparent, switch blend, depth write, and culling per material. The shadow pass draws each of the `shadow_count` slots in a separate render encoder and skips frames whose inputs are unchanged.
+- The portable OpenGL host also prints `perf-detail: cpu_avg_ms=<value> cpu_p95_ms=<value> shadow_passes=<value> shadow_skips=<value>` right after `perf:`. CPU time is one frame's processing from camera update to swap.
+
+## Command line and offscreen
+
+```
+bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>]
+                [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]
+```
+
+- No arguments: show the showcase in a window.
+- `--offscreen`: draw without opening a window and write a PNG. `--width` and `--height` default to 800×600.
+- `--steps N`: after building the scene, run `bs_physics_step_once` N times before drawing (no auto-orbit, default camera, time advanced by the steps). Combined with `--scene` or `--gltf`, the N steps run after loading / importing.
+- `--scene`: load a `.bscene`. The post-load paused state is kept; without `--steps` no additional steps run.
+- `--gltf`: load a `.glb` and add it via `bs_gltf_import`. With `--scene` it is added after loading; with only `--gltf` it is added to an empty scene (no demo is built).
+- `--view`: display mode. Default `lit`.
+- Exit codes: 0 success, 2 invalid arguments, 3 Metal initialization failed, 4 shader compilation failed, 5 Blood error or trap, 6 image write failed, 7 scene or glTF load failed.
+- PNGs are RGBA8, alpha 1, sRGB color profile, rows top to bottom.
+- Offscreen uses no MSAA and `clip_zero_to_one = 1`.
+
+## Portable OpenGL 3.3 host
+
+- The CLI and exit codes are the same as the Metal version (`bloodstone-gl [--scene ...] [--gltf ...] [--width ...] [--height ...] [--offscreen ...] [--steps ...] [--view ...]`).
+- Linux supports X11/GLX (default) and Wayland (`BSG_PLATFORM=wayland` build, `dist/bloodstone-gl-wayland`). Wayland offscreen uses EGL surfaceless; the X11 build renders offscreen under Xvfb.
+- Windows uses Win32/WGL. The EXE loads `bloodstone.dll` at runtime via `LoadLibraryA` (search order: `BLOODSTONE_DLL` environment variable, the EXE folder, PATH). Not verified on real hardware; cross-build verified (see [Building](/getting-started/building/)).
+- macOS is CGL offscreen-only. A windowed launch returns exit code 3 with the offscreen-only notice. Use the Metal version `dist/bloodstone-view` for a window.
+- Verification is `tools/verify-gl.sh` (Linux via `xvfb-run -a`, macOS the offscreen part only). See [Verification](/guides/verification/) for details.
+
+## Related pages
+
+- [Running Natively](/getting-started/running-native/) — launch commands
+- [Rendering](/guides/rendering/) — pass structure and parity
+- [Verification](/guides/verification/) — verify-native.sh / verify-gl.sh

@@ -1,0 +1,278 @@
+---
+title: .bscene シーン形式
+description: シーン全体の自己完結 JSON。保存 version 12、読み込み 1〜12。カメラプール、ライト、メッシュ（base64 64 バイト頂点 + u32 インデックス）、エンティティ階層、ボディ、テクスチャ、環境、アニメーション。
+source: SPEC.ja.md#13.2
+sidebar:
+  order: 4
+---
+
+`.bscene` はシーン全体（カメラ、ライト、マテリアル、メッシュ、エンティティ、ボディ、シミュレーション状態）を自己完結で保存・復元する JSON 形式です。`bs_scene_save` / `bs_scene_load` で入出力します。
+
+## 例
+
+トップレベルの例（SPEC §13.2 原文の v3 例。v1/v2 も読み込み可能）:
+
+```json
+{
+  "format": "bloodstone.scene",
+  "version": 3,
+  "time": 0.0,
+  "gravity": [0.0, -12.0, 0.0],
+  "restitutionScale": 1.0,
+  "camera": {
+    "target": [0.0, 1.6, 0.0],
+    "yaw": 0.65,
+    "pitch": 0.42,
+    "distance": 13.5,
+    "fovY": 0.785398,
+    "near": 0.1,
+    "far": 120.0,
+    "auto": true
+  },
+  "cameras": [
+    {
+      "kind": "orbit",
+      "layer": 65535,
+      "target": [0.0, 1.6, 0.0],
+      "position": [7.46, 7.11, 9.81],
+      "yaw": 0.65,
+      "pitch": 0.42,
+      "distance": 13.5,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 16.0,
+      "auto": true,
+      "active": true
+    },
+    {
+      "kind": "orthographic",
+      "layer": 1,
+      "target": [0.0, 1.0, 0.0],
+      "position": [10.0, 8.0, 10.0],
+      "yaw": 0.0,
+      "pitch": 0.0,
+      "distance": 0.0,
+      "fovY": 0.785398,
+      "near": 0.1,
+      "far": 120.0,
+      "orthoHeight": 12.0,
+      "auto": false,
+      "active": false
+    }
+  ],
+  "pulse": {
+    "enabled": true,
+    "light": 1,
+    "baseIntensity": 5.0,
+    "depth": 0.35,
+    "speed": 2.8
+  },
+  "materials": [
+    {
+      "name": "floor",
+      "kind": "grid",
+      "baseColor": [0.035, 0.040, 0.050, 1.0],
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "emissive": [0.10, 0.42, 0.50],
+      "emissiveStrength": 1.0,
+      "params": [1.5, 1.0, 1.0, 18.0]
+    },
+    {
+      "name": "brass",
+      "kind": "pbr",
+      "baseColor": [0.72, 0.45, 0.12, 1.0],
+      "metallic": 0.95,
+      "roughness": 0.28,
+      "emissive": [0.0, 0.0, 0.0],
+      "emissiveStrength": 0.0,
+      "params": [0.0, 0.0, 0.0, 0.0]
+    }
+  ],
+  "meshes": [
+    { "name": "plane", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "sphere", "vertices": "<base64>", "indices": "<base64>" },
+    { "name": "box", "vertices": "<base64>", "indices": "<base64>" }
+  ],
+  "lights": [
+    {
+      "kind": "directional",
+      "direction": [-0.45, 0.80, 0.40],
+      "color": [1.0, 0.94, 0.86],
+      "intensity": 3.2,
+      "range": 0.0,
+      "castsShadow": true,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    },
+    {
+      "kind": "point",
+      "position": [0.0, 2.4, 0.0],
+      "color": [0.40, 0.75, 1.0],
+      "intensity": 5.0,
+      "range": 14.0,
+      "castsShadow": false,
+      "layer": 65535,
+      "innerCos": 0.5,
+      "outerCos": 0.7
+    }
+  ],
+  "entities": [
+    {
+      "name": "Floor",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [25.0, 1.0, 25.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 0,
+      "material": 0,
+      "body": {
+        "kind": "static",
+        "shape": "plane",
+        "radius": 0.0,
+        "halfExtents": [25.0, 0.5, 25.0],
+        "mass": 0.0,
+        "restitution": 0.0,
+        "friction": 0.5,
+        "linearDamping": 0.0,
+        "angularDamping": 0.0,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    },
+    {
+      "name": "Turntable",
+      "visible": true,
+      "castShadow": false,
+      "position": [0.0, 1.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "group": true
+    },
+    {
+      "name": "Cube",
+      "visible": true,
+      "castShadow": true,
+      "position": [1.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": 1,
+      "mesh": 2,
+      "material": 1
+    },
+    {
+      "name": "Sphere 01",
+      "visible": true,
+      "castShadow": true,
+      "position": [0.0, 4.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": [1.0, 1.0, 1.0],
+      "layer": 1,
+      "parent": -1,
+      "mesh": 1,
+      "material": 1,
+      "body": {
+        "kind": "dynamic",
+        "shape": "sphere",
+        "radius": 0.5,
+        "halfExtents": [0.5, 0.5, 0.5],
+        "mass": 1.2,
+        "restitution": 0.55,
+        "friction": 0.35,
+        "linearDamping": 0.02,
+        "angularDamping": 0.05,
+        "angularVelocity": [0.0, 0.0, 0.0]
+      }
+    }
+  ]
+}
+```
+
+## バージョン
+
+`format` は `"bloodstone.scene"`。`version` は 1〜12 を受け付け、保存は常に 12。format の不一致は `BS_ERR_FORMAT`、1〜12 以外のバージョンは `BS_ERR_VERSION`。
+
+{/* SPEC §13.2 の「version は 1〜6（および未記載）を受け付け、保存は常に 6」「1〜5 以外のバージョンは BS_ERR_VERSION」は M5 時点の記述。現行 engine/scene.blood は 1〜12 を受理し、保存は version 12（SCENE_FORMAT_VERSION = 12）。また現行の scene_read_version は version キーの未記載を BS_ERR_FORMAT とする（SPEC の「および未記載」は現行挙動と異なる）。 */}
+
+| version | 追加内容 | マイルストーン |
+| --- | --- | --- |
+| 1 | 単一 orbit カメラ（`camera` オブジェクト） | M1 以前 |
+| 2 | `cameras` カメラプール、ライト 4 種、階層、Group、レイヤー、影 | M1（Wave 7） |
+| 3 | `textures` と `environment` | M2（Wave 8） |
+| 4 | `instancers` / `lods` / `sprites` / `points` / `lines` / `particles` / `rendertargets` / `cameraTargets` / `post` とエンティティの `lod` | M3（Wave 9） |
+| 5 | `clips` / `players` / `skins`、メッシュの `skin` / `morphs`、エンティティの `morphWeights` | M4（Wave 10） |
+| 6 | テクスチャの `sampler`（wrapS / wrapT / mag / min コード） | M5（Wave 11） |
+| 7 | RT のフォーマット / デプス（`bs_rendertarget_add_fmt` の往復） | M7（Wave 16） |
+| 8 | CUBICSPLINE キー（13 語/キー）の往復 | M8（Wave 18） |
+| 9 | ライトの `cascades` / `vsm`（CSM / VSM フラグ） | M9（Wave 21） |
+| 10 | 物理マテリアル基盤（64 語仕様）との整合 | M10a（Wave 22） |
+| 11 | 最上位 `lightprobe`（`{"active":0\|1,"sh":[27]}` を常に書く。v ≤ 10 はキーがなくプロブオフで読込み） | M11（Wave 27） |
+| 12 | morph-8 hi-weight / hi-tangent アリーナの往復（モーフクリップの高精度デルタ） | ABI 17 |
+
+v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。
+
+## メッシュのバイナリ
+
+`meshes[].vertices` は頂点ストアを base64 で書いたもの。1 頂点は **64 バイト**（リトルエンディアンの `f32` 16 個、SPEC §6.6 のレイアウト）:
+
+| バイト | 内容 |
+| --- | --- |
+| 0..11 | position x, y, z |
+| 12..23 | normal x, y, z（正規化済み） |
+| 24..31 | uv u, v |
+| 32..47 | tangent x, y, z, w（w はミラー符号 ±1。UV から決定的に生成） |
+| 48..63 | color r, g, b, a（リニア。既定 1,1,1,1） |
+
+`meshes[].indices` はリトルエンディアンの **u32** インデックス列を base64 で書いたもの。
+
+## テクスチャと環境
+
+- `textures` は `{ id, width, height, srgb, pixels }` の配列。`pixels` はレベル 0 の RGBA8 を base64 で書いたもの（`null` なら画素なし）。id は昇順・重複なし。読み込み時は `texture_create_slot` で確保し、画素を復号してミップを再生成する。アリーナ容量（16 MiB）超は `BS_ERR_CAPACITY`。
+- `environment` は `{ active, background: { mode, color }, fog: { mode, color, density, near, far }, cubes: [{ slot, faces }] }`。`faces` は 6 面 × 64×64 のリニア RGBA8 を base64 で連結したもの（`null` ならそのキューブは復元しない）。読み込み後は `env_set_active` / `env_set_background` / `fog_set` を適用する。
+
+## 参照と既定値
+
+- 参照は配列インデックスで行う。`entities[].mesh` は `meshes` のインデックス、`entities[].material` は `materials` のインデックス。範囲外は `BS_ERR_RANGE`。
+- 省略時の既定: `time` 0、`gravity` [0,-9.81,0]、`restitutionScale` 1（[0,2] に clamp）、`camera` と `cameras` なし（既定の orbit カメラ 1 台）、`pulse` は無効、`materials`、`meshes`、`lights`、`entities` は空配列。
+
+## カメラ
+
+- v2 の `cameras` 配列がカメラプールを決める。空配列なら `camera_defaults` の orbit カメラ 1 台。`active` が真の最後の要素をアクティブにし、真がなければ先頭をアクティブにする。要素数が `MAX_CAMERAS` を超えると `BS_ERR_CAPACITY`。
+- 要素のフィールドと既定: `kind`（`"orbit"` / `"perspective"` / `"orthographic"`、既定 `"perspective"`、それ以外は `BS_ERR_UNSUPPORTED`）、`layer`（既定 `LAYER_ALL`、0 は `LAYER_ALL` に正規化）、`target`（[0,0,1.6]）、`position`（[6,3,6]）、`yaw`（0.65）、`pitch`（0.42）、`distance`（13.5）、`fovY`（0.785398）、`near`（0.1）、`far`（120）、`orthoHeight`（16）、`auto`（false）、`active`（false）。
+- `orbit` は `target`・`yaw`・`pitch`・`distance`・`fovY`・`near`・`far`・`auto` をそのまま設定する（`position` と `orthoHeight` は使わない）。`perspective`・`orthographic` は `bs_camera_set_transform` と同じ規則で検証し（不正値は `BS_ERR_RANGE`）、`position`・`target`・`fovY`・`near`・`far`・`orthoHeight` を設定する。
+- v1 の `camera` オブジェクトはアクティブカメラの orbit フィールド（`target`・`yaw`・`pitch`・`distance`・`fovY`・`near`・`far`・`auto`）を設定する後方互換用で、`cameras` がないファイルではこれが唯一のカメラ指定になる。読み込み時に target を ±1000、pitch を [-1.5,1.5]、distance を [0.1,1000]、fovY を [0.05,3.0]、near を [0.001,100.0]、far を [near+0.001, 10000] に clamp する。
+- 保存は `camera` と `cameras` の両方を書く。`camera` はアクティブカメラの orbit フィールド（種類に関係なくその値を保存する）、`cameras` は使用中の全カメラをスロット順に書く。`cameras[].position` には `cam_slot_eye` の値（orbit は計算した視線位置）を書く。
+
+## ライト
+
+- `kind` は必須で `"directional"`、`"point"`、`"spot"`、`"hemisphere"` のいずれか。それ以外は `BS_ERR_UNSUPPORTED`。
+- 省略時の既定: `color` [1,1,1]、`intensity` 1.0、`range` 10.0（point / spot）、`castsShadow` false、`layer` 0（`LAYER_ALL`）、`direction` [0,1,0]、`position` [0,0,0]、`spotDirection` [0,-1,0]、`groundColor` [0.25,0.25,0.25]、`innerCos` 0.5、`outerCos` 0.7。
+- 値は `bs_light_add` と同じ `light_prepare` で正規化・clamp する（`range <= 0` の point / spot は `BS_ERR_RANGE` など）。種類ごとの合計上限（方向 4 / 点 8 / スポット 8 / 半球 2）を超えると `BS_ERR_CAPACITY`。
+
+## エンティティ
+
+- 省略時の既定: `name` は `Entity N`（N は保存順の 1 始まり）、`visible` true、`castShadow` true、`position` [0,0,0]、`rotation` [0,0,0,1]（正規化して保存）、`scale` [1,1,1]、`layer` 1、`parent` -1。
+- `group` が真、または `mesh` と `material` の両方がない場合は Group エンティティ（メッシュなし、`castShadow` は強制的に偽）。`mesh` と `material` の片方だけがある場合は `BS_ERR_FORMAT`。
+- `parent` は保存順のインデックス（-1 はルート）。全エンティティを作成した後に親を設定するため前方参照も読み込める。自分自身・循環・64 段を超える連鎖は `BS_ERR_STATE`、範囲外は `BS_ERR_RANGE`。親を持つエンティティが `body` を持つと `BS_ERR_STATE`。
+- `body` は 16 語のボディ指定と同じフィールドを持つ（`kind`、`shape`、`radius`、`halfExtents`、`mass`、`restitution`、`friction`、`linearDamping`、`angularDamping`、`angularVelocity`）。
+
+## 保存と読み込みの規則
+
+- 非アクティブなエンティティとボディは保存しない。ライトも非アクティブを除いて詰め、`pulse.light` は保存後のライト配列のインデックスへ変換する（対象がない場合は -1）。メッシュとマテリアルは使用有無にかかわらず全件保存する。
+- `bs_scene_load` は読み込み後に一時停止状態にし、`accumulator` を 0 にする。表示モードは 0 に戻す。時刻 `time` は保存値を復元する。パルスが有効で対象ライトがある場合、そのライトの強度は読み込んだ時刻と `baseIntensity`、`depth`、`speed` から再計算する。
+- 保存は最小限の空白を入れた 1 行の JSON にし、末尾に改行を付けない。キーの順序は `format`、`version`、`time`、`gravity`、`restitutionScale`、`camera`、`cameras`、`pulse`、`materials`、`meshes`、`lights`、`entities`。エンティティの `parent` は保存後の順序インデックスに変換する。
+- 保存バッファと読み込み入力の上限は 8388608 バイト（`MAX_SCENE_BYTES`）。読み込み入力が上限を超える場合、および保存バッファが上限以上なら `BS_ERR_CAPACITY`。
+- 読み込みは 2 パス検証で、失敗時は元のシーンを保つ（[エラー処理と境界](/reference/error-handling/) 参照）。
+
+## 関連ページ
+
+- [アセット形式の概要](/reference/asset-formats/) — JSON 基盤
+- [.bmat マテリアル形式](/reference/asset-formats/bmat/)
+- [固定容量と World](/concepts/world-and-capacities/) — 容量と改訂番号

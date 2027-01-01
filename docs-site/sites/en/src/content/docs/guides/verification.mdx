@@ -1,0 +1,150 @@
+---
+title: Tests and Verification
+description: The verify.sh full run (11 steps), Blood unit tests, Node ABI tests, parity thresholds, the determinism gate, native / OpenGL verification, static checks and performance measurement.
+source: SPEC.md#17 / README.md#verification
+sidebar:
+  order: 8
+---
+
+Bloodstone verification is run end-to-end by `tools/verify.sh`, which exits non-zero on the first failure. The individual commands and each gate are summarized below.
+
+{/* SPEC §17.2 bs_abi_version() == 8 / bs_frame_max_words() == 131072 describes M1. Current: ABI 17 / FRAME_MAX_WORDS 409600. The §17.6 Node test list is also stale; the current tools/verify.sh includes m6_meshopt / m8_ktx2 / ktx2_decode / m8_draco / draco_decode / m10_gltf / m10b_frame / m11_probe and more. The README "all 10 items" table records the 2026-12-30 run (after M1); the current verify.sh has 11 steps including verify-gl as 11/11. */}
+
+## Full run (tools/verify.sh)
+
+```
+./tools/verify.sh
+```
+
+The current `tools/verify.sh` runs these 11 steps in order.
+
+1. Check the Blood version (0.0.22).
+2. Build: `tools/build.sh` (wasm, staticlib, including the shared image decoder) and `native/build.sh`.
+3. Static checks: grep confirms `engine/` contains no `Vec<`, `HashMap`, or `unsafe`.
+4. `blood check`.
+5. `blood lint` (0 findings).
+6. `blood test` (both debug and `--release`).
+7. Node ABI / M2 / decoder tests: `node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/m6_meshopt.test.mjs tests/m8_ktx2.test.mjs tests/ktx2_decode.test.mjs tests/m8_draco.test.mjs tests/m8_draco_engine.test.mjs tests/draco_decode.test.mjs tests/image_decode.test.mjs tests/m10_gltf.test.mjs tests/m10b_frame.test.mjs tests/m11_probe.test.mjs`.
+8. Parity: `python3 tests/parity.py` (WebGL2 vs Metal).
+9. Browser performance + E2E: `node tests/perf.mjs`, `node tools/e2e.mjs`.
+10. Native verification: `./tools/verify-native.sh`.
+11. Portable OpenGL host: `./tools/verify-gl.sh` (skipped on Linux without DISPLAY, with a note to run `xvfb-run -a ./tools/verify.sh`).
+
+## Running individually
+
+```
+export PATH="$HOME/.blood/bin:$PATH"
+BLOOD_NO_VERDICT_CACHE=1 blood test   # actually run the Blood unit tests
+node --test tests/abi.test.mjs tests/m2.test.mjs tests/m3.test.mjs tests/m4.test.mjs tests/m4_gltf.test.mjs tests/m5_gltf.test.mjs tests/m5_loaders.test.mjs tests/image_decode.test.mjs   # Node suites
+python3 tests/parity.py               # pixel comparison between WebGL2, Metal and OpenGL 3.3
+node tools/e2e.mjs                    # browser E2E (ego-browser)
+./tools/verify-native.sh              # native verification
+node tests/perf.mjs                   # performance tests (ego-browser)
+./tools/verify-gl.sh                  # portable OpenGL host verification (Linux via xvfb-run -a, macOS offscreen only)
+```
+
+## Blood unit tests (blood test)
+
+`engine/bloodstone_tests.blood` verifies the core. Main coverage:
+
+- JSON: numbers, string escapes, `\uXXXX`, nesting, duplicate-key errors, depth limits, skipping unknown keys.
+- Strings / numbers: 64-byte (`MAX_NAME_BYTES`) UTF-8 truncation and names, f32 decimal round-trips, base64 round-trips and invalid input.
+- Primitives: vertex counts, index counts, bounds, normal normalization, capacity-overflow rejection.
+- ECS: add, delete, reuse, names, transforms, body sync, body deactivation on delete.
+- Camera: orbit / pan / zoom clamps, matrix finiteness, the camera pool (8 slots), triangle raycast / pick.
+- Physics: momentum conservation in a head-on sphere-sphere collision, sphere drop and rest on a plane, sphere-OBB penetration push-out, OBB-plane multi-point contact, OBB-OBB axis separation, dynamic box stability, a kinematic box pushing a sphere, two-run determinism (bit-identical position / pose / velocity for all bodies), all values finite after 300 steps.
+- Revision numbers: `scene_revision` / `mesh_revision` / `material_revision` / `camera_revision` increase independently; reserved frame-packet words stay 0.
+- Materials: defaults, clamps, `.bmat` round-trips, unknown-kind rejection, same-name updates.
+- Lights and shadows: defaults / clamps / layers / limits for the four kinds (directional 4 / point 8 / spot 8 / hemisphere 2, 22 total), shadow slots, layer filtering.
+- Scene: `bs_scene_save` / `bs_scene_load` round-trips, broken JSON leaves the original scene unchanged, capacity-overflow rejection, loading old versions.
+- Showcase: after `bs_demo_build`, 34 entities, 31 bodies, 4 meshes, 13 materials, 2 lights, 34 instances; material values match the [Showcase](/guides/showcase/) table.
+
+## Node ABI tests (tests/abi.test.mjs)
+
+1. Load `dist/bloodstone.wasm` and instantiate it with no imports.
+2. Check `bs_abi_version()` (currently 17), the 32 words of `bs_abi_info` (versions, capacities, frame section table), `bs_world_size()`, and `bs_frame_max_words()` (currently 409600).
+3. Allocate the World and each buffer in separate regions with `blood_alloc(size, 16)`.
+4. Run `bs_world_init`, `bs_demo_build`, `bs_world_state`, `bs_build_frame(w, 800, 600, 0, out)` and verify the frame header, section table, lights, material table, and instance matrices / material values.
+5. Run 180 steps of `bs_physics_step_once` twice and confirm bit-identical entity readouts.
+6. Read mesh data via `bs_mesh_info` and `bs_mesh_read`; check vertex lengths, index ranges, normal lengths.
+7. Confirm state and frame packet match across a `bs_scene_save` → `bs_scene_load` round-trip.
+8. Feed `bs_scene_load` broken input (version mismatch, out-of-range references, self-parent, cycles, body with a parent, capacity overflow, etc.) and confirm state is unchanged.
+9. Import `assets/sample.glb` via `bs_gltf_import` and confirm meshes, entities, materials, transforms, and hierarchy are preserved.
+10. Confirm `bs_material_export` → `bs_material_import` round-trips and value equality for all material `.bmat` files.
+11. With invalid indices, short buffers, NaN, huge names, and truncated files, confirm error codes are returned without corrupting state.
+12. Confirm revision separation, shadow / material cache invalidation per revision, and reserved words staying 0.
+
+Per-milestone suites: M2 (textures / mips / material v2 / scene v3), M3 (instancers / LOD / particles / sprites / RT / post), M4 (clips / skins / morphs / glTF animation), M5 (full glTF / OBJ / STL / PLY), M6 (meshopt), M8 (KTX2 / Basis / Draco), M10 (physical materials / transmission), M11 (LightProbe), M12 (CCD / velocity API, `tests/m12_ccd.test.mjs`).
+
+## Parity verification (tests/parity.py)
+
+1. In Node, save the scene after `bs_demo_build` plus 180 steps to create `tests/fixtures/out/parity.bscene`, then also create the M1 scene `tests/fixtures/out/parity_m1.bscene`.
+2. Load both `.bscene` files in Web plain mode, draw all 4 display modes at 800×600, and save screenshots. Web images are saved from the drawn canvas's `toDataURL("image/png")` (`preserveDrawingBuffer: true`).
+3. Draw the same `.bscene` offscreen in native (Metal) in all 4 display modes. From M2 onward the scenes are also drawn on the OpenGL 3.3 host and compared with the filter-error tolerance.
+4. Compute mean absolute error and 99th percentile per scene and mode with Pillow and confirm they are within thresholds. On threshold failure, a diff image is saved to `tests/fixtures/out/parity_diff_<scene>_<mode>.png`.
+
+Tolerances (same as [Rendering](/guides/rendering/)):
+
+- Mean absolute error at or below 4/255.
+- 99th percentile of difference at or below 24/255.
+- Pixels with difference over 24/255 below 1% of the total.
+
+WebGL2 / Metal typically match strictly (MAE 0.000-0.001); OpenGL 3.3 is compared at the same thresholds as filter error. The shadow view tends to show a 1-texel-wide difference along shadow boundaries, and p99 can exceed the threshold (lit / albedo / normal match).
+
+## Determinism gate
+
+- Physics: build the same scene twice within one process and confirm bit-identical all-body state after the same number of steps (`blood test` and `tests/abi.test.mjs`'s 180 steps × 2).
+- Broadphase: `tools/check_broad_equivalence.mjs` replays 4 seeds × 480 steps against the pre-introduction engine (`BS_REF_ENGINE`) and verifies byte-identical snapshots.
+- Offscreen: render the same scene twice; PNGs must be byte-identical (`verify-native.sh` / `verify-gl.sh`).
+- Particles: xorshift two-run bit equality (`tests/m3.test.mjs`).
+
+## Native verification (tools/verify-native.sh)
+
+1. Confirm `dist/bloodstone-view` exists.
+2. Write the 4 offscreen images (lit, albedo, normal, shadow) at 800×600 with 180 steps, and check with `tests/image_check.py` that they are PNGs with the right dimensions, RGBA, alpha 255 on every pixel, and non-uniform content.
+3. Confirm invalid arguments (`--bogus`, `--view nope`, `--width abc`, `--scene` without a value, negative `--steps`) exit with code 2, and missing / invalid `.bscene` and `.glb` exit with code 7.
+4. Render the same scene offscreen twice and confirm byte-identical PNGs.
+5. Launch windowed from a temporary `.app` bundle and confirm the process comes up. During measurement `caffeinate` prevents display sleep; wait for the 300-frame metrics line `perf: ...` on stdout, print it, and terminate the process.
+6. Windowed display, HUD and 3D view drawing, and state changes from mouse / key input in interactive launches are confirmed by computer operation, with screenshots saved to `tests/fixtures/out/`.
+
+## Portable OpenGL verification (tools/verify-gl.sh)
+
+On Linux DISPLAY is required (without it the script exits with an error). On macOS only the CGL offscreen part runs.
+
+1. Confirm `dist/bloodstone-gl` is executable.
+2. Write the 4 offscreen display modes at 800×600 with 180 steps and check with `tests/image_check.py`.
+3. Confirm invalid arguments exit with code 2 and invalid `.bscene` / `.glb` with code 7.
+4. Render the same scene offscreen twice and confirm byte-identical PNGs.
+5. On Linux, launch windowed (320×240, since 300 frames at 800×600 take minutes on a software rasterizer), wait up to 300 seconds for the 300-frame metrics line `perf: ...`, print it, and terminate the process.
+
+Run results on Linux (Ubuntu 24.04, Mesa llvmpipe, Xvfb) and macOS (Apple GL, CGL) are recorded in the README verification section. A windowed launch on macOS returns exit code 3 (offscreen-only).
+
+## Static checks and performance measurement
+
+- Static checks: grep confirms `engine/` contains no `Vec<`, `HashMap`, or `unsafe`, and `blood lint` passes with 0 findings.
+- Performance is measured on interactive Web and Metal runs, recording the average and 95th percentile over the last 300 frames in the HUD and `window.__bloodstone.stats`. Headless-run numbers are not used for performance verdicts.
+- Web measurement is done by `node tests/perf.mjs` on ego-browser (`?mode=showcase` at 1440×900, DPR 1 and reference DPR 2, 300 frames). The stress condition (256 entities, 128 bodies, 9 lights) is also measured, verifying shadow redraws / skips and draw-call counts.
+- `window.__bloodstone.stats` includes `fps`, `frameMsAvg`, `frameMsP95`, `cpuMsAvg`, `cpuMsP95`, `entities`, `bodies`, `substeps`, `backend`. The Web renderer exposes `shadowPasses` / `shadowSkips` and `lastDraws`.
+
+## Recorded run results (README, 2026-12-30, after M1)
+
+The following is the historical run recorded in the README (all 10 items passed, exit code 0). The current suite is larger (see the 11 steps above).
+
+| Item | Result |
+| --- | --- |
+| 1. Blood version | 0.0.22 |
+| 2. Build | wasm, static library, and native all succeeded |
+| 3. Static checks | no `Vec<`, `HashMap`, or `unsafe` in `engine/` |
+| 4. `blood check` | ok |
+| 5. `blood lint` | 0 findings |
+| 6. `blood test` (debug + `--release`) | all 39 passed |
+| 7. Node ABI tests | 13 passed |
+| 8. Parity (WebGL2 vs Metal) | both scenes, all 4 display modes: MAE 0.000/255, p99 0/255, pixels over 24/255 diff 0.00% |
+| 9. Browser E2E | 34 passed, 0 failed (0 console errors) |
+| 10. Native verification | offscreen 4 display modes at 800×600; 5 invalid-argument cases exit 2; 4 load-failure cases exit 7; two renders of the same scene byte-identical; windowed launch succeeded |
+
+## Related pages
+
+- [Rendering](/guides/rendering/) — parity thresholds and the three hosts
+- [Physics](/guides/physics/) — determinism and CCD tests
+- [Native Viewer](/guides/native-viewer/) — exit codes and offscreen

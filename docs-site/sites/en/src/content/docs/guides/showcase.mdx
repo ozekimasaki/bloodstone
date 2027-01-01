@@ -1,0 +1,62 @@
+---
+title: Showcase
+description: The demo scene built by bs_demo_build (floor, walls, paddles, spheres, cubes, plasma sphere, rings) and the material initial values.
+source: SPEC.md#7
+sidebar:
+  order: 1
+---
+
+The showcase is the default scene built by `bs_demo_build` in `engine/showcase.blood`. The Web showcase view, the native viewers launched without arguments, and the default parity-verification scene (`parity.bscene`) all use this scene.
+
+## Composition
+
+| Kind | Count | Content |
+| --- | --- | --- |
+| Floor | 1 | Plane mesh, scale (25, 1, 25), material `floor`, static plane body, casts no shadow. |
+| Wall | 4 | Box mesh, x=±12.2 and z=±12.2, height 1.2, thickness 0.4, length 24.8. Static box bodies. Material `wall`. |
+| Paddle | 2 | x=±5.2, y=1.0, z=0. Scale (0.5, 2.0, 6.0). Kinematic boxes. Angular velocity (0, ±0.55, 0). Material `brass`. |
+| Sphere | 20 | Radius 0.35-0.60, mass 0.8-1.6. Dynamic spheres. Initial height 3.0-7.0. Materials cycle through `copper`, `chrome`, `ivory`, `teal`, `vermilion`. |
+| Cube | 4 | Side 0.55-0.75, mass 1.0-1.8. Dynamic boxes. Initial height 4.0-7.5. Materials `terracotta`, `slate`. |
+| Plasma sphere | 1 | Sphere mesh, scale 1.6 (radius 0.8), position (0, 2.6, 0), material `plasma`, no body, casts no shadow. |
+| Ring | 2 | Torus (center radius 1.35, tube radius 0.045), position (0, 2.6, 0). Pose 1 is `Quat.from_axis_angle(Z, 20°) * Quat.from_axis_angle(X, 70°)`, pose 2 is `Quat.from_axis_angle(Y, 30°) * Quat.from_axis_angle(X, -55°)` (right rotation applied first). Material `gold_ring`, no body, no shadow. |
+
+- Initial positions of balls and cubes are held as a fixed table in `showcase.blood`, using no randomness. x is placed grid-like in -4.2..4.2, z in -2.4..2.4, with height varied per row.
+- The left paddle rotates +0.55 rad/s about +Y, the right -0.55 rad/s.
+- Floor and wall explicitly set visibility and shadow casting: floor `cast_shadow = 0`, wall `cast_shadow = 1`.
+- One point light at the plasma sphere position. Color (0.35, 0.85, 1.0), base intensity 5.0, range 14.0, no shadow.
+- Directional key light: normalized direction toward the light (-0.45, 0.80, 0.40), color (1.0, 0.94, 0.86), intensity 3.2, with shadow.
+- Pulse: enabled, target is the plasma sphere's point light, base intensity 5.0, depth 0.35, speed 2.8 rad/s.
+- Ambient light: upper hemisphere (0.055, 0.070, 0.100), lower hemisphere (0.020, 0.018, 0.015), intensity 1.0.
+- Gravity (0, -12, 0), time scale 1.0, restitution scale 1.0, time 0, not paused, display mode 0.
+- Camera: target (0, 1.6, 0), yaw 0.65, pitch 0.42, distance 13.5, fovY 0.785398, near 0.1, far 120, auto 1.
+
+The post-build state is pinned by unit tests: 34 entities, 31 bodies, 4 meshes, 13 materials, 2 lights, 34 instances (SPEC §17.1).
+
+## Material initial values
+
+Linear RGB. The built-in definitions and `materials/*.bmat` use the same values.
+
+| Name | kind | baseColor (r,g,b,a) | metallic | roughness | emissive (r,g,b) | emissiveStrength | params |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `default` | pbr | 0.70, 0.70, 0.70, 1.0 | 0.0 | 0.60 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `floor` | grid | 0.035, 0.040, 0.050, 1.0 | 0.0 | 0.75 | 0.10, 0.42, 0.50 | 1.0 | 1.5, 1.0, 1.0, 18.0 |
+| `wall` | pbr | 0.080, 0.090, 0.110, 1.0 | 0.1 | 0.85 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `brass` | pbr | 0.72, 0.45, 0.12, 1.0 | 0.95 | 0.28 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `copper` | pbr | 0.78, 0.34, 0.18, 1.0 | 0.95 | 0.32 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `chrome` | pbr | 0.82, 0.84, 0.87, 1.0 | 1.0 | 0.12 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `ivory` | pbr | 0.80, 0.76, 0.66, 1.0 | 0.0 | 0.45 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `teal` | pbr | 0.04, 0.36, 0.34, 1.0 | 0.2 | 0.25 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `vermilion` | pbr | 0.62, 0.08, 0.04, 1.0 | 0.05 | 0.32 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `terracotta` | pbr | 0.52, 0.22, 0.12, 1.0 | 0.0 | 0.72 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `slate` | pbr | 0.12, 0.13, 0.16, 1.0 | 0.3 | 0.55 | 0, 0, 0 | 0.0 | 0, 0, 0, 0 |
+| `gold_ring` | pbr | 0.80, 0.58, 0.20, 1.0 | 1.0 | 0.20 | 0.30, 0.20, 0.05 | 0.3 | 0, 0, 0, 0 |
+| `plasma` | plasma | 0.05, 0.12, 0.15, 1.0 | 0.0 | 0.30 | 0.25, 0.85, 1.00 | 6.0 | 1.4, 1.8, 2.2, 0.35 |
+
+- The numbers are initial visual-tuning values. They may be adjusted during implementation, but the values in `engine/showcase.blood` and `materials/*.bmat` must always match.
+- Sphere restitution is 0.55, cube 0.30. Friction is sphere 0.35, cube 0.50. Linear damping 0.02, angular damping 0.05.
+
+## Related pages
+
+- [Mesh Generation](/guides/mesh-generation/) — primitive vertex / index specifications
+- [Physics](/guides/physics/) — the paddle and sphere simulation
+- [Rendering](/guides/rendering/) — drawing the grid floor, plasma, and shadows

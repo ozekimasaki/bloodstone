@@ -1,0 +1,61 @@
+---
+title: Running Natively
+description: Launching the macOS Metal viewer bloodstone-view and the Linux / Windows OpenGL 3.3 host bloodstone-gl, their CLI, exit codes, and shader / font search order.
+source: README.md#running / SPEC.md#3.4-3.5
+sidebar:
+  order: 4
+---
+
+There are two native host families: the macOS Metal viewer (`dist/bloodstone-view`) and the portable OpenGL 3.3 host for Linux / Windows / macOS (`dist/bloodstone-gl`). Both use the same frame packet, the same HUD, and the same CLI. See [Building](/getting-started/building/) for build steps.
+
+## macOS Metal viewer (bloodstone-view)
+
+```sh
+./dist/bloodstone-view
+./dist/bloodstone-view --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-view --offscreen out.png --scene scene.bscene
+./dist/bloodstone-view --offscreen out.png --gltf assets/sample.glb
+```
+
+- Command line: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- Shader search order: environment variable `BLOODSTONE_SHADERS` → `../shaders/msl/shaders.metal` relative to the executable → `shaders/msl/shaders.metal` in the current directory
+- Exit codes: 0 success, 2 invalid arguments, 3 Metal initialization failed, 4 shader compilation failed, 5 Blood error, 6 image write failed, 7 scene / glTF load failed
+- Offscreen PNGs are 800×600 by default, RGBA8, alpha 255, sRGB
+
+## OpenGL 3.3 host (Linux / Windows)
+
+```sh
+./dist/bloodstone-gl
+./dist/bloodstone-gl --offscreen out.png --width 800 --height 600 --steps 180 --view lit
+./dist/bloodstone-gl --offscreen out.png --scene tests/fixtures/out/parity.bscene --view shadow
+xvfb-run -a ./tools/verify-gl.sh     # headless verification on Linux
+```
+
+- Same command line as the Metal viewer: `[--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>] [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]`
+- Exit codes: 0 success, 2 invalid arguments, 3 OpenGL context / renderer initialization failed, 4 shader conversion or compilation failed, 5 Blood error, 6 image write failed, 7 scene / glTF load failed
+- On Linux even offscreen rendering needs an X11 display (use `xvfb-run -a` when DISPLAY is unset). Without DISPLAY it exits with code 3 and prints `Could not connect to the X11 display (check DISPLAY)`.
+- Shader search order: environment variable `BLOODSTONE_SHADERS` → `../shaders/glsl` relative to the executable → `shaders/glsl` in the current directory
+- The Windows build searches for `bloodstone.dll` in `BLOODSTONE_DLL`, the EXE folder, then PATH.
+- Instead of the Metal viewer's popup, the HUD cycles display modes with a button (click, or keys 1–4): `Lighting`, `Albedo`, `Normal`, `Shadow`.
+
+### Wayland
+
+The Wayland build is `dist/bloodstone-gl-wayland`, built with `BSG_PLATFORM=wayland ./native/gl/build.sh`. The CLI and exit codes are the same as the X11 build. Linux is verified on both X11 (Xvfb) and Wayland (Weston headless).
+
+### bloodstone-gl on macOS (offscreen only)
+
+On macOS `bloodstone-gl` is CGL offscreen-only, used for comparison with the Metal version. Launching it windowed prints `The OpenGL host on macOS is offscreen-only. Use the Metal viewer (bloodstone-view) for a window.` and exits with code 3. Use the Metal viewer `dist/bloodstone-view` for a window.
+
+### Font search order (HUD)
+
+Environment variable `BLOODSTONE_FONT` → per-OS candidates:
+
+- Linux: Noto Sans CJK, DejaVu Sans
+- Windows: Yu Gothic, Meiryo, MS Gothic, Arial
+- macOS: Hiragino Sans, Arial Unicode
+
+All HUD text is English, so any TTF/OTF with Latin glyphs works and a Japanese font is not required. If none is found, the HUD is disabled and the program continues (offscreen is unaffected).
+
+## Notes
+
+All UI text (web and native HUD, buttons, notifications, error messages and CLI messages) is English. PRD/SPEC are maintained in English (Japanese originals preserved as `docs/PRD.ja.md` and `docs/SPEC.ja.md`); code comments remain Japanese.

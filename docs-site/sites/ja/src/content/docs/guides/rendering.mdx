@@ -1,0 +1,188 @@
+---
+title: レンダリング
+description: パス構成、PBR / IBL シャーディング、影（単一フェース / ポイントキューブ / CSM / VSM）、フォグ・スカイボックス・transmission、ポスト（AgX / Neutral / SSAO / DOF）、3 ホストのパリティ検証。
+source: SPEC.ja.md#11 / SPEC.ja.md#12
+sidebar:
+  order: 4
+---
+
+3 つのホスト（WebGL2 / Metal / OpenGL 3.3）は同じフレームパケット、同じシーン形式、同じライティング式を使います（[アーキテクチャ](/concepts/architecture/) 参照）。Blood コアは GPU API を呼ばず、描画用のフレームパケット（version 6）を生成し、ホストがそれを解釈して描画します。
+
+{/* SPEC §11.1 / §11.2 の「影スロット最大 2」は M9 以前の記述。現行は MAX_SHADOWS = 4 / FRAME_MAX_SHADOWS = 4（engine/world.blood）。影レコードは 128 語へ拡張済み（SPEC §19 Wave 21）。§11.1 の影キャッシュキー（revision + VP + キャスター比較）は Wave 12 でコア計算ハッシュ（ヘッダ 87..90）に置き換わった。§11.11 の行列プール 1024 は ABI 17 で MAX_BATCH_INSTANCES = 16384。§11.14 の「ホスト側 RT 描画は未実装（M6）」は M7（Wave 16）で実装済み。 */}
+
+## パス構成
+
+1. **空パス**: フルスクリーン三角形で背景を描く。深度テストなし、深度書き込みなし。bg_mode 0 は手続き的グラデーション、1 は単色（リニア）、2 は環境キューブのスカイボックス。
+2. **シャドウパス**: シャドウセクションのスロット数（最大 4）だけ繰り返す。スロット `s` の行列 `VP_s` で、フレームのインスタンスのうち `castShadow`（`instance[19]`）が立っているものを深度テクスチャへ深度のみで描く。対象はフレームパケットに含まれるインスタンス（アクティブ・表示中・メッシュあり・カメラのレイヤー一致）なので、ホストはエンティティを走査しない。単一フェースは 2048×2048。
+3. **メインパス（不透明）**: ヘッダ 80 の `opaque_count` 件を元順で描く。深度テスト有効（less）、深度書き込み有効、ブレンドなし。カリングはマテリアル flags の CULL_BACK ビットに従う（既定は両面）。
+4. **屈折パス（transmission > 0、BLEND なし）**: 不透明の後、原順序で描く（M10b）。ホストは不透明カラーをシーンカラーテクスチャへコピーし、屈折シェーダーがそれをサンプリングする。
+5. **メインパス（半透明）**: 残りの `transparent_count` 件を奥→手前順で描く。深度テスト有効、深度書き込みなし、ブレンドは `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`、アルファチャンネルは `ZERO / ONE`（出力アルファは常に 1 を保ち、PNG のアルファ 255 契約を維持する）。
+6. **選択パス**（エディタとネイティブビューアのみ）: 選択エンティティのワールド AABB を 0.04m 広げた線分 12 本を描く。色は (0.30, 0.90, 1.00)。深度テスト有効、深度書き込みなし。選択状態は `World` に含めず、ホストが保持する。パリティ検証の対象外（検証時は選択なし）。
+
+- マテリアルはフレームのマテリアル表から引く。フラグメントシェーダーは両面で法線を視線方向に応じて反転する（GLSL は `gl_FrontFacing`、MSL は `front_facing`）。
+- テクスチャユニット: 0 影 0、1 影 1、2 環境キューブ（シャドウパスでは 2D の albedo または白）、3 BRDF LUT、4 albedo、5 metalRough、6 normal、7 occlusion、8 emissive。マップが無いユニットは 1×1 白をバインドする。transmission のシーンカラーコピーは WebGL2 / GL のユニット 13、Metal のテクスチャ 9 を使う（M10b）。
+- シャドウパスは MASK マテリアルのキャスターについて albedo のアルファでディスクカードする（`u_mask_enabled` / `u_base_alpha` / `u_mat_cutoff` / `u_uv_transform`）。OPAQUE は深度のみ。
+- 解像度はフレームの width・height。ビューポートは全面。
+
+### 影パスのキャッシュ
+
+すべてのホストは影パスをキャッシュする。コアが影入力を FNV-1a 2 系統でハッシュし、フレームヘッダの語 87..90 に書く（カメラは含めない）。ホストは 4 語の比較だけでキャッシュヒットを判定し、ヒット時は影パスを省略して前回の深度テクスチャをそのままメインパスで使う。
+
+- `shadow_count == 0` のフレームは影パスを実行せず、キャッシュの判定も更新もしない。コンテキスト復元、リサイズによる再初期化、メッシュの再同期でもキャッシュを無効にする。
+- 影キャッシュの入力には `instancer_revision`・`anim_revision` / `skin_revision` / `morph_revision`・`texture_revision` が含まれる。アニメーション再生中は毎フレーム影を再描画し、停止中はキャッシュヒットする。カメラのみ移動では影を再描画しない（CSM を除く。CSM キャスケードはカメラ視錐台にフィットし、カメラ移動で再描画する）。
+- ホストは影パス回数とキャッシュヒット回数を数値として持つ（WebGL2 は `shadowPasses` / `shadowSkips` と `lastDraws`、Metal は `_shadowPasses` / `_shadowSkips`、OpenGL 3.3 は `shadow_passes` / `shadow_skips`）。
+
+## シャーディング（PBR）
+
+フラグメントシェーダーの共通式。ワールド法線 `N` は両面補正後、視線 `V = normalize(camera_pos - world_pos)`。
+
+- 入力: `baseColor`（リニア RGB）、`metallic`、`roughness`、`emissive`（リニア RGB）、`emissiveStrength`、`params`、マテリアル種別 `kind`。
+- `rough = clamp(roughness, 0.04, 1.0)`、`alpha = rough * rough`。
+- `F0 = mix(vec3(0.04), baseColor, metallic)`。
+- 直接光は、指向性ライト 4 灯、点光源 8 灯、スポットライト 8 灯、半球ライト 2 灯までを次の BRDF で合計する。
+
+```
+D = alpha^2 / (pi * ((N·H)^2 * (alpha^2 - 1) + 1)^2)
+G1(x) = x / (x * (1 - k) + k), k = (rough + 1)^2 / 8
+G = G1(N·L) * G1(N·V)
+F = F0 + (1 - F0) * (1 - V·H)^5
+spec = D * G * F / (4 * (N·L) * (N·V) + 1e-4)
+diff = (1 - F) * (1 - metallic) * baseColor / pi
+contribution = (spec + diff) * radiance * (N·L)
+```
+
+- `H = normalize(L + V)`。和の長さが `1e-6` 以下なら `H = N`。`N·L`、`N·V`、`V·H` は `clamp(..., 0, 1)` する。
+- 指向性ライト: `L = direction`（光源へ向かう単位ベクトル）、`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * shadow`。`N·L <= 0` なら寄与 0。
+- 点光源: `to_light = light_pos - world_pos`、`d = length(to_light)`、`L = to_light / max(d, 1e-6)`。`d < range` のとき `ratio = d / range`、`falloff = 1 - ratio^4`、`attenuation = falloff^2 / (d^2 + 0.25)`、それ以外は 0。`radiance = color * intensity * attenuation`。
+- スポットライト: 減衰は点光源と同じ。さらに `c = dot(-L, spot_dir)`、`t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`cone <= 0` なら寄与 0。`shadow = eval_shadow(shadow_slot, world_pos, N)`、`radiance = color * intensity * attenuation * cone * shadow`。`inner`・`outer` はコサイン値。
+- 環境光: `hemi = mix(ambient_ground, ambient_sky, 0.5 + 0.5 * N.y) * ambient_intensity`。
+  - `F_amb = F0 + (max(vec3(1 - rough), F0) - F0) * (1 - max(N·V, 0))^5`。
+  - `ambient_diff = (1 - F_amb) * (1 - metallic) * baseColor * hemi`。
+  - `ambient_spec = F_amb * hemi * (1 - rough * 0.7)`。
+  - 半球ライトは 1 灯ごとに `hemi_i = mix(ground, sky, 0.5 + 0.5 * N.y) * intensity` として同じ `ambient_diff + ambient_spec` を計算し、環境光に加算する。
+- 合計 `linear = direct_sum + ambient + emissive_term`。`emissive_term` はマテリアル種別で決まる。
+
+M10a 以降はマテリアル仕様が 64 語（`MAT_SPEC_WORDS`）で、clearcoat GGX ロブ、sheen（Charlie 微細面分布 + Neubert 可視性）、異方性 GGX、薄膜 iridescence（波長 650/550/450 nm の Airy 二界面干渉）、誘電体 F0（`F0 = ((ior-1)/(ior+1))²·specularIntensity`、既定 ior 1.5 / specularIntensity 1.0）を追加する（GLSL↔MSL 1:1）。
+
+### 影の計算
+
+`eval_shadow(slot, world_pos, N)`:
+
+- `slot < 0`、`slot >= shadow_count`、またはスロット上限（4）以上なら `shadow = 1`。
+- シャドウセクションのスロット `slot` の行列 `svp` と `texel = (texel_x, texel_y, normal_bias, depth_bias)` を使う。既定は texel 1/2048、normal_bias 0.02 m、depth_bias 0.0015（深度 [0,1] 基準）。
+- `sp = svp * vec4(world_pos + N * normal_bias, 1)` を計算する。WebGL2 は `uvz = sp.xyz / sp.w * 0.5 + 0.5`、Metal は `uv = sp.xy / sp.w * 0.5 + 0.5`、`z = sp.z / sp.w`。
+- `uv` が [0,1] の外、または `z` が [0,1] の外なら `shadow = 1`。
+- 単一フェースは 3×3 近傍を `(texel_x, texel_y)` 間隔で比較し、`stored_depth + depth_bias < z` なら影（0）、そうでなければ光（1）とし、9 タップの平均を `shadow` とする。
+- シャドウ行列とスロットの対応はライトの `shadow_slot` が持つ。レンダラーはスロットの行列を読むだけで、ライトの種類は問わない。
+
+## 影の種類（M9）
+
+影レコードは 128 語、`MAX_SHADOWS` 4。影を落とせるのは指向性・点光源・スポットで、発行順に最大 4 灯。半球ライトは影を落とさない。
+
+| タイプ | 内容 |
+| --- | --- |
+| 0 | 単一フェース（指向性 / スポット、2048² 深度） |
+| 1 | ポイントキューブ（6 フェース 1024² の 2D-array アトラス、主軸フェース選択） |
+| 2 | CSM（カメラ視錐台にフィットする 4 キャスケード、境界 10% ブレンド） |
+| 3 | VSM（RG16F モーメント z/z² + 9 タップ分離ガウシアンブラー + 光漏れ低減付き Chebyshev 分散クランプ） |
+
+- ホストはフェース別に 2D-array のデプス/カラーをバインドする（WebGL2 `framebufferTextureLayer`、Metal アタッチメントスライス、GL `glFramebufferTextureLayer`）。GLSL/MSL のシャドウサンプリングは 1:1（MSL は y フリップ）。
+- ライト仕様語 16 に CSM フラグ（`cascades` ≥ 4）、語 17 に VSM フラグ（シャドウ値 2）。`.bscene` は `cascades` / `vsm` を往復する。
+- 単一フェースの影行列はカメラに依存しない固定の注視点と範囲で決まる（指向性: 焦点 (0, 0.5, 0)、±18 / 1..70 の正射。スポット: コーンと範囲から作る透視）。CSM はカメラ視錐台にフィットするためカメラ移動で再描画する。
+- パリティ: `parity_m9point` / `parity_m9csm` / `parity_m9vsm`（+ `gl` 版）は厳格閾値内（Web↔Metal MAE 0.000、VSM 0.006）。
+
+## マテリアル種別
+
+`emissive_term` と、シェーディング前の `baseColor` の加工を種別ごとに定める。`time` はフレームヘッダの値。
+
+- **kind 0（PBR）**: `emissive_term = emissive * emissiveStrength`。`baseColor` はそのまま。
+- **kind 1（グリッド）**: `cell = params[0]`、`lineIntensity = params[1]`、`majorStrength = params[2]`、`fadeDistance = params[3]`。`p = world_pos.xz / cell`、`p4 = p * 0.25`。`g = abs(fract(p - 0.5) - 0.5) / fwidth(p)`、`minor = 1 - clamp(min(g.x, g.y), 0, 1)`。`g4 = abs(fract(p4 - 0.5) - 0.5) / fwidth(p4)`、`major = 1 - clamp(min(g4.x, g4.y), 0, 1)`。`fade = clamp(1 - length(world_pos.xz - camera_pos.xz) / fadeDistance, 0, 1)`。`line = max(minor * 0.45, major * majorStrength) * fade * lineIntensity`。`baseColor = mix(baseColor, emissive, clamp(line, 0, 1) * 0.25)`。`emissive_term = emissive * line`。
+- **kind 2（プラズマ）**: `speed = params[0]`、`scale = params[1]`、`rimPower = params[2]`、`pulseDepth = params[3]`。`q = world_pos * scale + vec3(0, time * speed, 0)`。`n1 = 0.5 + 0.5 * sin(q.x * 1.7 + 1.3 * sin(q.z * 2.3 + q.y * 1.1))`。`n2 = 0.5 + 0.5 * sin(q.z * 2.9 - q.y * 1.9 + 1.7 * sin(q.x * 1.3))`。`bands = pow(clamp(n1 * n2 * 1.6, 0, 1), 1.5)`。`pulse = 1 - pulseDepth * (0.5 + 0.5 * sin(time * speed * 2.0))`。`rim = pow(clamp(1 - max(dot(N, V), 0), 0, 1), rimPower)`。`energy = (0.25 + 0.75 * bands) * pulse`。`hot = mix(baseColor, vec3(1), clamp(rim * 0.8 + bands * 0.35, 0, 1))`。`emissive_term = hot * emissiveStrength * (energy + rim * 1.2)`。
+
+PBR マップ（M2）: metalRough マップは B=metallic、G=roughness を係数として乗算。occlusion マップは R を `occlusionStrength` で 1 と補間し、環境光（IBL または半球アンビエント）にのみ乗算する（半球ライトには掛けない）。normal マップは kind 0 のみ適用し、接線は法線行列で変換した `a_tangent.xyz` を N に対して直交化、`a_tangent.w` でビタンジェントの符号を決める。`normalScale` は nt.xy に乗算。emissive は `emissiveColor * emissiveStrength`。kind 0 かつ MAP_EMISSIVE のときはマップの rgb を追加で乗算する。
+
+## IBL・フォグ・スカイボックス
+
+- **IBL**: `env_active > 0` のとき、拡散は環境キューブを N で lod 5、鏡面は反射ベクトル R で lod `rough * 5`、BRDF LUT を `(ndv, rough)` で引いて GGX スプリットサム近似する。env が無いときは半球アンビエントにフォールバックする。
+- **フォグ**: リニア空間でトーンマップ前に適用。線形は `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`、exp2 は `exp(-(density * dist)^2)` で fog 色と補間。空は線形フォグで fog 色そのもの、exp2 は `density * fog_far` で補間する。
+- **スカイボックス**: bg_mode 2 のときカメラ前方・fov・アスペクトからレイを生成して環境キューブを lod 0 でサンプルする（正射カメラは前方一定）。bg_mode 1 は単色（リニア）、0 は手続き的空。
+- **手続き的空**: 画面座標 `uv`（上端 0・下端 1）で `t = clamp(uv.y, 0, 1)`。`grad = mix(vec3(0.020, 0.028, 0.055), vec3(0.004, 0.006, 0.012), t)`。`glow = vec3(0.025, 0.055, 0.075) * pow(clamp(1 - length((uv - vec2(0.5, 0.38)) * vec2(1.6, 1.0)) / 0.7, 0, 1), 2)`。空のリニア色は `grad + glow`。メインパスと同じトーンマップ・ガンマ・ディザを通す。
+- **LightProbe SH9（M11）**: アンビエント選択の優先順位は `env (IBL) > probe (SH9) > hemi`。プロブは hemi アンビエントを置換し `ambient_intensity` は無視（係数は絶対値）。係数 27（`sh[i*3+c]`、基底順 `[L0, y, z, x, xy, yz, 3z²−1, xz, x²−y²]`）に A0 = 0.886227 / A1 = 1.023328 / A2 = 0.858086 を事前ベーク（UE4/Frostbite 慣習）。評価済み照射輝度はチャネル別 `max(0, e)` クランプ。フレームパケットはプロブ活性時、固定オフセット 130880 に 28 語を書く。
+
+## Transmission（M10b）
+
+- フレームはインスタンスを 不透明（transmission 0、BLEND なし）→ 屈折（transmission > 0、BLEND なし、原順序）→ 透明（BLEND、デプスソート）へ分割する。ヘッダ語 92 が `transmissive_count`。
+- 屈折シェーディング（GLSL↔MSL 1:1）: カメラ基準のビュー空間法線 → スクリーン空間屈折オフセットでシーンカラーコピーをサンプリング。dispersion（語 50）は RGB 3 サンプルのチャネル別オフセットを拡大、Beer-Lambert 減衰 `exp(-(1-attenuationColor)/attenuationDistance · thickness)`（語 52/53/54..56）、transmission（語 51）で PBR カラーと混合。
+- ホストは `transmissive_count > 0` のときシーンをリニアなオフスクリーンターゲットへ描画し、不透明カラーをシーンカラーテクスチャへコピー（WebGL2 は unit 13 へ blit、Metal は texture 9 へ blit + エンコーダ分割 + StoreAndMultisampleResolve、GL は unit 13 へ blit）、屈折パスをそれをサンプルして描画し、続いて透明、最後にトーンマップ提示（aces + gamma + dither）。
+- `parity_m10trans` / `parity_m10transgl` は閾値内（Web↔Metal MAE 0.97、Web↔GL 0.001）。
+
+## トーンマップと最終出力
+
+ライティング表示（view_mode 0）の最終出力:
+
+```
+x = linear
+aces(x) = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+color = pow(aces(x), vec3(1 / 2.2))
+n = fract(52.9829189 * fract(dot(pixel_coord, vec2(0.06711056, 0.00583715))))
+color += (n - 0.5) / 255
+output = color
+```
+
+`pixel_coord` はフラグメントのピクセル中心座標（左下原点、+0.5 を含む）。GLSL は `gl_FragCoord.xy`、MSL は `in.position.xy`。
+
+デバッグ表示の最終出力（トーンマップ・ガンマ・ディザなしで直接書く）:
+
+- view_mode 1（アルベド）: `pow(baseColor.rgb, vec3(1/2.2))`。マテリアル種別による `baseColor` の加工は行わない。
+- view_mode 2（法線）: `N * 0.5 + 0.5`。
+- view_mode 3（シャドウ係数）: `vec3(shadow)`。
+- 空はどの表示モードでも通常の空を描く。
+
+出力色とフレームバッファ:
+
+- シェーダーはガンマ符号化済みの値を書く。フレームバッファは 8 ビット UNORM（WebGL2 は RGBA8、Metal は bgra8Unorm）で、sRGB 変換付きフォーマットは使わない。透明度は常に 1。
+- パリティ検証とオフスクリーン書き出しは MSAA なし。対話表示の WebGL2 はコンテキストの `antialias: true`、Metal は `sampleCount = 4`（非対応なら 1）を使う。
+
+## ポストプロセス（M3 / M11）
+
+ポスト段は最大 8（`MAX_POST_STEPS`）。ポスト有効時はシーンをリニア出力（`u_linear_out=1`）し、合成段でトーンマップ + ガンマ + ディザを適用する。Metal のポストはテクスチャ原点左上のため UV の Y を反転してサンプルする。
+
+| op | 内容 |
+| --- | --- |
+| 0 | トーンマップ。モード 0 ACES / 1 Reinhard / 2 Linear / 3 None / 4 AgX / 5 Neutral（Khronos PBR Neutral） |
+| 1 | Bloom |
+| 2 | FXAA |
+| 3 | Vignette |
+| 4 | SSAO（スクリーン空間アンビエントオクルージョン） |
+| 5 | DOF（被写界深度） |
+
+- **AgX / Neutral（M11）**: AgX は inset/outset 行列 + log2 エンコード + シグモイド対比近似、Neutral は start compression / 脱飽和ピークレマップ。GLSL↔MSL 1:1。`post_add` はモード ≤ 5 を受理。`parity_m11agx` / `parity_m11neutral`（+ `gl`）は閾値内（Web↔Metal MAE 0.62/0.64、Web↔GL 0.000）。
+- **SSAO（M11）**: サンプル可能なデプステクスチャからビューデプスを復元（`u_p1.z` でクリップモード対応）、12 サンプルの黄金角スパイラル半球テスト + 範囲チェック + 距離フェード、カラーへ乗算。ポストのデプスアタッチメントはテクスチャ化済み（WebGL2 / GL は renderbuffer から変更、Metal は `_sceneDepth` を保持して texture 1 にバインド）。`parity_m11ssao` / `parity_m11ssaogl` は閾値内（Web↔Metal MAE 0.94、Web↔GL 2.21）。
+- **DOF（M11）**: クリップモード対応のビューデプス → 混同円 `clamp(|z-focus|·aperture, 0, maxCoC)`、12 サンプルのポアソンディスク収集ブラー（対称カーネル、向きの依存なし）。パラメータ `u_p0=(focus, aperture, maxCoC, 0)`、`u_p1=(near, far, clipzo, 0)`。SSAO のデプステクスチャバインドを再利用。`parity_m11dof` / `parity_m11dofgl` は閾値内（Web↔Metal MAE 0.99、Web↔GL 1.17）。
+
+## インスタンシング・LOD・スプライト・パーティクル（M3）
+
+- インスタンサは行列プール（`MAX_BATCH_INSTANCES` 16384）を共有し、フレームのバッチセクション経由でホストへ渡る。ホストは `instancer_revision` が変わったときだけ行列を GPU バッファへ転送する。影パスもインスタンス描画（1 ドロー）。
+- LOD は `build_frame` がカメラ距離で選択。影は最上位 LOD。
+- スプライトはカメラ right/up でビルボード化（6 頂点）。ポイントは `gl_PointSize` / `[[point_size]]`。ラインは 1px 幅。いずれも透明パス統合・深度書き込みなし。
+- パーティクルはエンジン内 CPU シミュレーション（固定ステップ・xorshift）。ホストはポイントとして描画（影なし・ブレンド・深度書き込みなし）。
+
+## レンダーターゲット（M7）
+
+- RT はカラー RGBA8 / RGBA16F / RGBA32F、デプス D24S8 / D32F、MSAA サンプル 1/2/4（`bs_rendertarget_add_fmt`）。
+- 3 ホストともカメラ→RT 描画と MSAA リゾルブを実装済み（WebGL2 blit、Metal マルチサンプルリゾルブ、GL blit）。ポストチェーンはリゾルブ済み RT を消費し、ポスト非活性時は RT を既定ターゲットへ提示する（RGBA8 blit、float はトーンマップ）。
+- `parity_m7rt` / `parity_m7rtgl`（RGBA16F + MSAA4 + ポストトーンマップ、lit）は厳格閾値内。
+
+## 3 ホストのパリティ検証
+
+- WebGL2 と Metal（と OpenGL 3.3）は同じ `.bscene`、同じ解像度（800×600）、同じ時刻、MSAA なし、選択なしで描画する。
+- WebGL2 は `?mode=plain&w=800&h=600&steps=0&view=<mode>` でシーンを保存した状態から描画し、Canvas のスクリーンショットを取得する。Metal / OpenGL は `--offscreen` と `--scene` で同じファイルを描画する。
+- 比較は `tests/parity.py` で行い、4 つの表示モードすべてについて平均絶対誤差と 99 パーセンタイルを計算する。
+- 許容値: 平均絶対誤差 4/255 以下、差の 99 パーセンタイル 24/255 以下。差の大きな画素（24/255 超）は全体の 1% 未満であること。
+- OpenGL 3.3 はフィルタ誤差として同じ閾値で比較する。shadow 表示は影の境界に幅 1 テクセルの差が出やすく（ポリゴンオフセットの扱いの差）、p99 が閾値を超える場合がある。lit / albedo / normal は一致する。詳細は [検証](/guides/verification/) を参照。
+
+## 関連ページ
+
+- [シェーダー仕様](/guides/shaders/) — GLSL / MSL の対応と定数
+- [ネイティブビューア](/guides/native-viewer/) — オフスクリーン描画と CLI
+- [検証](/guides/verification/) — parity.py の手順と閾値

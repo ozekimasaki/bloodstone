@@ -1,0 +1,82 @@
+---
+title: Scene I/O and Loaders
+description: .bscene save and load (format version 12), basic and full glTF import, meshopt / Draco compressed-view enumeration and decoded views, OBJ / STL / PLY loaders.
+source: SPEC.md#6.4.8 / SPEC.md#6.4.19 / SPEC.md#6.4.20
+sidebar:
+  order: 6
+---
+
+This page covers scene save / load and importing external assets (glTF / OBJ / STL / PLY). The current scene format version is **12** (save 12, load accepts 1-12).
+
+{/* SPEC §6.4.8's "format version 3", "accepts versions 1-6", and "anything other than 1 or 2 is BS_ERR_VERSION" describe M2. Current: SCENE_FORMAT_VERSION = 12, load accepts 1-12 (engine/scene.blood). bs_gltf_image_info mime adds 2 KTX2 (M8b) to 0 PNG / 1 JPEG. */}
+
+## Scene I/O
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_scene_save(mut w: World, mut out: [u8]) -> i32` | bytes | Writes `.bscene` JSON (format version 12). Insufficient `out` is `BS_ERR_BUFFER_TOO_SMALL`; over `MAX_SCENE_BYTES` is `BS_ERR_CAPACITY`. |
+| `bs_scene_load(mut w: World, bytes: [u8]) -> i32` | active entity count | Replaces the scene after validation. On failure the original scene is kept. Accepts format versions 1-12. |
+| `bs_scene_max_bytes() -> u32` | 8388608 | Maximum save-buffer bytes. The load-input limit is the same (over it is `BS_ERR_CAPACITY`). |
+| `bs_gltf_import(mut w: World, bytes: [u8]) -> i32` | added entity count | Imports a GLB (images are not decoded). On failure the original scene is kept. |
+| `bs_gltf_image_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 4 words: image count, encoded byte length of idx, mime (0 PNG / 1 JPEG / 2 KTX2), srgb (0/1). |
+| `bs_gltf_image_read(w: World, bytes: [u8], idx: u32, mut out: [u8]) -> i32` | 0 | Writes the encoded image bytes of idx. |
+| `bs_gltf_import_tex(mut w: World, bytes: [u8], tex_ids: [u32]) -> i32` | added entity count | Imports a GLB assigning a registered texture id per image. |
+| `bs_scene_spawn_primitive(mut w: World, kind: u32, material: i32) -> i32` | entity number | Finds or creates the primitive mesh and adds an entity. Position is the camera target (plane at y=0). |
+| `bs_scene_generate_material_name(mut w: World, base: [u8], mut out: [u8]) -> i32` | bytes | Returns `base`, `base 2`, `base 3`, ... avoiding existing names. |
+
+`bs_scene_load` runs in two passes. Pass 1 fully validates syntax, version, capacities, references, base64 lengths, duplicate keys, and camera / light kind limits; pass 2 resets the World to the same state as `bs_scene_clear` and then writes. If pass 1 fails, the World is untouched. Syntax / duplicate-key / base64 errors are `BS_ERR_FORMAT`; references to nonexistent meshes / materials / lights, out-of-range camera / parent numbers, and `layer < 0` are `BS_ERR_RANGE`; a format version outside 1-12 is `BS_ERR_VERSION`; capacity overflow is `BS_ERR_CAPACITY`; a body on an entity with a parent is `BS_ERR_STATE`.
+
+On success `bs_scene_load` initializes the World with the same content as `bs_scene_clear` before loading (camera pool, ambient, simulation settings, pause, and display mode return to defaults). Without `cameras` or with an empty list, one orbit camera is created with defaults. Each camera is added via `bs_camera_add`; the last camera with `active: true` becomes active. Without any `active` designation the first is active. The old-format `camera` object is applied as the active camera's orbit parameters (target, yaw, pitch, distance, fovY, near, far, auto).
+
+`bs_gltf_import` first scans all top-level keys to record each section's position and count, then parses in dependency order buffers → bufferViews → accessors → meshes → nodes → scenes (§13.3.1). Node hierarchy is preserved as entity parent-child (§13.3). On failure the additions are rolled back and the original scene is kept.
+
+## Full glTF 2.0 (M5)
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_gltf_import_ext(mut w, bytes: [u8], ext: [u8], ext_offs: [u32], ext_lens: [u32], ext_n: u32, tex_ids: [u32]) -> i32` | added entity count | Accepts both `.glb` and `.gltf` (JSON only). External uri buffers are copied from the host-supplied `ext` table (in buffer index order); `data:` uri buffers are base64-decoded by the engine. Total over `MAX_GLTF_DATA_BYTES` is `BS_ERR_CAPACITY`. |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror, mag 0=nearest 1=linear, min 0..5 (nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear). |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 words (wrap_s, wrap_t, mag, min). |
+
+- Accessors: sparse (indices / values bufferViews and componentType), normalized (5120/5121/5122/5123 divided by 127/255/32767/65535), and signed 5120/5122 are supported.
+- Samplers: `samplers`' magFilter / minFilter / wrapS / wrapT map to the codes above and are reflected into the engine at texture creation. Hosts apply them to GPU sampling state (§11.18).
+- `KHR_texture_transform`: offset / scale go to material spec words 24..27. rotation is supported via the core-computed UV rotation matrix (spec words 28..31; M8, Wave 17).
+- `KHR_lights_punctual`: directional / point / spot become engine lights (position / direction from the node's world matrix; spot cone angles converted to cosines; unspecified range is 100).
+- `cameras`: perspective / orthographic are added to the camera pool (yfov / znear / zfar / ymag×2). The active camera is unchanged.
+- `EXT_meshopt_compression`: the host-side decoder (native/meshopt_decode, vendored meshoptimizer MIT) decodes and passes the data to the engine via `bs_gltf_decoded_view`. Web uses dist/meshopt_decode.wasm; native uses linked objects. ATTRIBUTES (none/oct/quaternion/exp) and INDICES are supported. Without the decoder, `BS_ERR_UNSUPPORTED`.
+- glTF `rotation` channels: quaternion tracks (clip kind 2; LINEAR uses slerp) are supported.
+- Animation: glTF animations / skins / morphs are imported (M4). CUBICSPLINE channels are imported as Hermite tracks (M8, Wave 18).
+- Physical material extensions: `KHR_materials_clearcoat` / `sheen` / `ior` / `specular` / `iridescence` / `anisotropy` / `transmission` / `volume` map to words 32..56 of the 64-word spec (M10a).
+
+{/* SPEC §6.4.19's "rotation != 0 is BS_ERR_UNSUPPORTED" and "unsupported: KHR_draco_mesh_compression / KHR_texture_basisu / CUBICSPLINE / KHR_texture_transform rotation / kinematic bodies" describe M5. Draco shipped at M8a, KTX2/Basis at M8b (Wave 20), CUBICSPLINE and texture-transform rotation at M8. glTF import does not create bodies (animation-driven kinematic bodies are an engine-side feature, Wave 19). */}
+
+## Compressed-view enumeration and decoded views
+
+Compressed geometry is decoded by host-side decoders and passed to the engine via `bs_gltf_decoded_view` before import. The enumeration / info functions are not listed in the SPEC §6.4.19 table; signatures and word layouts follow `engine/gltf.blood`.
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_gltf_meshopt_count(w: World, bytes: [u8]) -> i32` | count | Number of bufferViews with EXT_meshopt_compression. |
+| `bs_gltf_meshopt_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 9 words: bv, buffer, byteOffset, byteLength, byteStride, mode (0 ATTRIBUTES / 1 INDICES), filter (0 none / 1 oct / 2 quaternion / 3 exp), count, index_size. |
+| `bs_gltf_draco_count(w: World, bytes: [u8]) -> i32` | count | Number of primitives with KHR_draco_mesh_compression. |
+| `bs_gltf_draco_info(w: World, bytes: [u8], idx: u32, mut out: [f32]) -> i32` | 0 | 9 words: bv, pos_acc, nrm_acc, uv_acc, idx_acc (accessor numbers, -1 if absent), vertex count, index count, byteOffset, byteLength. |
+| `bs_gltf_decoded_view(mut w: World, bv: u32, bytes: [u8]) -> i32` | 0 | Registers the host-decoded bytes of bufferView `bv` (call before import). `bv` must be below 256; empty bytes are `BS_ERR_RANGE`. The decoded-view arena totals 4 MiB (4194304 bytes); overflow is `BS_ERR_CAPACITY`. |
+
+{/* The meshopt / draco count / info and decoded_view word layouts follow engine/gltf.blood (M6 / M8a). The 4 MiB decoded-view arena is M6 (Wave 14). The Draco Web host rewrites the glTF to uncompressed accessors after decoding and imports that; native uses the engine's accessor remap. */}
+
+## Loaders (M5)
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_obj_import(mut w, obj: [u8], mtl: [u8], tex_ids: [u32]) -> i32` | added entity count | v/vt/vn/f (polygons fan-triangulated), split by g/o/usemtl. MTL Kd/Ns/d/map_Kd become materials (map_Kd uses tex_ids in order of appearance). |
+| `bs_stl_import(mut w, bytes: [u8]) -> i32` | added entity count | ASCII / binary auto-detected. Facet normals are used. |
+| `bs_ply_import(mut w, bytes: [u8]) -> i32` | added entity count | ascii / binary_little_endian / binary_big_endian. Positions, normals, colors, face lists. |
+
+The parsers live in `engine/loaders.blood` (§17.2.4). Exceeding the fixed limits that guard stack usage (e.g. 8192 OBJ vertex references) is `BS_ERR_CAPACITY`.
+
+## Related pages
+
+- [glTF 2.0 Import](/reference/asset-formats/gltf/) — coverage and implementation decisions
+- [.bscene Scene Format](/reference/asset-formats/bscene/) — the JSON schema
+- [Texture and Environment](/reference/abi/texture-and-environment/) — registering tex_ids
+- [Error Handling and Boundaries](/reference/error-handling/) — rollback on import failure

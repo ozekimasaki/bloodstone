@@ -4,15 +4,15 @@
 
 ![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
-A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux and Windows.
-It includes rigid-body physics, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI, and native viewers.
+A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and three rendering backends: WebGL2, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
+It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, an editor UI with saved scene slots, and native viewers.
 
-- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 194 `bs_*` C ABI functions (ABI version 13, frame packet version 4, scene format version 10, material format version 4).
+- The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 212 `bs_*` C ABI functions (ABI version 17, frame packet version 6, scene format version 12, material format version 4).
 - Fixed capacity with no dynamic allocation: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots (per-kind limits 4 directional, 8 point, 8 spot, 2 hemisphere), 4 shadow slots (directional/spot 2048², point 6-face 1024² cube atlas), and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
 - M1 foundation: parent-child hierarchy with Group nodes, 16-bit layers, an 8-camera pool (orbit, perspective, orthographic), four light kinds with per-light layers and two shadow maps, triangle-mesh raycasting with layer masks, `.bscene` v2 that still reads v1, and glTF node hierarchies.
 - M2 rendering: PNG/JPEG textures with deterministic mipmaps and sRGB handling, albedo/metalRough/normal/occlusion/emissive maps, vertex colors, UV transforms, MASK/BLEND alpha modes with far-to-near sorting, an unlit Basic material, two environment cube slots with GGX split-sum IBL and a CPU BRDF LUT, solid/procedural/cube skyboxes, and linear/exp2 fog — identical across all three hosts.
 - WebGL2 and Metal draw the same frame packet and match pixel-for-pixel across all four display modes (MAE 0.000/255) for the physics showcase scene, the M1 scene (hierarchy, spot light, hemisphere light, two shadow slots), and the M2 scene (textures, blend, mask, IBL, fog, skybox). The OpenGL 3.3 host matches within the filtered-texture tolerance (MAE 0.138/255 on the M2 lit view).
-- A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux has been built and verified; Windows ships source and build scripts only and has not been run.
+- A portable OpenGL 3.3 native host (`native/gl/`) uses only OS windowing APIs for Linux (X11/GLX and Wayland/libdecor) and Windows (Win32/WGL). It shares the same frame packet, HUD, and CLI. Linux is verified on both X11 (Xvfb) and Wayland (Weston headless); Windows artifacts are build-verified via a Docker mingw + xwin cross-build (`tools/build_windows_cross.sh`) but not run on real hardware.
 
 ## Screenshots
 
@@ -41,7 +41,7 @@ shaders/glsl/    GLSL for WebGL2 / OpenGL 3.3 (main, shadow, sky, lines, fullscr
 shaders/msl/     MSL for Metal (all passes in one file)
 web/             WebGL2 host (wasm wrapper, GL renderer, showcase / editor UI, icons, CSS)
 native/          Objective-C Metal viewer (AppKit, HUD, offscreen CLI)
-native/gl/       Portable OpenGL 3.3 host (C, X11/GLX, Win32/WGL, CGL, HUD, offscreen CLI)
+native/gl/       Portable OpenGL 3.3 host (C, X11/GLX, Wayland, Win32/WGL, CGL, HUD, offscreen CLI)
 native/image_decode/  Shared PNG/JPEG -> RGBA8 decoder (stb_image), built for native hosts and wasm
 materials/       13 .bmat material definitions and index.json
 assets/          sample.glb (import test), brand/ (logos, banner, social preview), screenshots/ (real renders used in the README)
@@ -62,8 +62,8 @@ dist/            Build outputs (gitignored)
 
 For the Linux / Windows native host:
 
-- Linux: clang 16 or later (verified with clang 18 on Ubuntu 24.04), `libx11-dev`, `libgl-dev`, an X11 display (headless verification uses Xvfb with Mesa llvmpipe), Blood 0.0.22, `python3-pil` (for verification), a TTF/OTF font with Latin glyphs for the HUD text (for example Noto Sans CJK or DejaVu Sans; a Japanese font is not required)
-- Windows: Visual Studio Build Tools (`cl` or `clang-cl`), Blood 0.0.22, an OpenGL 3.3 GPU driver. Not verified on real Windows hardware.
+- Linux: clang 16 or later (verified with clang 18 on Ubuntu 24.04), `libx11-dev`, `libgl-dev`, an X11 display (headless verification uses Xvfb with Mesa llvmpipe), Blood 0.0.22, `python3-pil` (for verification), a TTF/OTF font with Latin glyphs for the HUD text (for example Noto Sans CJK or DejaVu Sans; a Japanese font is not required). For the Wayland build (`BSG_PLATFORM=wayland`) use `libwayland-dev`, `libegl-dev`, `libdecor-0-dev`, `libxkbcommon-dev` in place of `libx11-dev`
+- Windows: Visual Studio Build Tools (`cl` or `clang-cl`), Blood 0.0.22, an OpenGL 3.3 GPU driver. Build-verified via the Docker mingw + xwin cross-build (`tools/build_windows_cross.sh`); not run on real Windows hardware.
 
 ## Building
 
@@ -87,6 +87,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 - To use Blood from another location, run `BLOOD=/path/to/blood ./native/gl/build.sh`. Override the C compiler with `CC`.
 - On Linux the link uses `-lGL -lX11 -lm -ldl`. On Ubuntu 24.04 install `sudo apt install clang libx11-dev libgl-dev`.
 - On macOS the binary is built as CGL offscreen-only (use the Metal viewer `dist/bloodstone-view` for a window).
+- Wayland: `BSG_PLATFORM=wayland ./native/gl/build.sh` builds `dist/bloodstone-gl-wayland`, linking `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`. With no libdecor plugins installed the window opens undecorated, which is fine for headless verification.
 
 ### Windows (Win32/WGL)
 
@@ -96,9 +97,9 @@ Run in a Visual Studio Build Tools (`cl` or `clang-cl`) developer command prompt
 powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 ```
 
-- Creates the DLL with `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll`, then links `native\gl\*.c` (including `platform_win32.c` and `bsapi_dll.c`) against `opengl32.lib user32.lib gdi32.lib` to produce `dist\bloodstone-gl.exe`.
+- Creates the DLL with `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll`, then compiles the host sources (`glmain.c`, `glrenderer.c`, `glhud.c`, `glfuncs.c`, `glio.c`, `bsapi_dll.c`, `platform_win32.c`) plus the image/geometry decoders (meshopt, Basis, Draco) and links against `opengl32.lib user32.lib gdi32.lib` to produce `dist\bloodstone-gl-win.exe`.
 - At runtime the EXE loads `bloodstone.dll` with `LoadLibraryA`. Search order: the `BLOODSTONE_DLL` environment variable, the folder containing the EXE, then PATH.
-- Not verified on real Windows hardware (source and build script only).
+- Not verified on real Windows hardware; `tools/build_windows_cross.sh` proves the same source set links to a PE32+ EXE and DLL via Docker mingw + xwin.
 
 ## Running
 
@@ -235,7 +236,8 @@ On Linux run `xvfb-run -a ./tools/verify-gl.sh`; on macOS run `./tools/verify-gl
 | macOS 27.2 (Apple GL, CGL) | Offscreen | 4 display modes succeeded, `image_check: ok`, two renders byte-identical (487036 bytes), exit codes 2 / 7 |
 | | M1 scene parity (`parity_m1.bscene`, vs WebGL2) | lit / albedo / normal: MAE 0.000/255, p99 0, diff > 24 0.00%; shadow: MAE 0.128/255, p99 0, diff > 24 0.13%; all within thresholds |
 | | Windowed launch | Prints the offscreen-only notice and exits with code 3 |
-| Windows | Cross-compile | All sources build with zig cc (x86_64-windows-gnu) and the EXE links (321536 bytes). Not run on real Windows hardware. |
+| Wayland (Debian trixie container, Weston headless, llvmpipe) | Build and run | `BSG_PLATFORM=wayland` build succeeds; `dist/bloodstone-gl-wayland` renders 300 frames: `perf: frames=300 avg_ms=30.70 p95_ms=33.52 max_ms=43.66 fps=32.6 substeps=6` (software rasterization, so not a performance figure) |
+| Windows | Cross-build (Docker, mingw + xwin MSVC libs) | `tools/build_windows_cross.sh`: `dist/bloodstone-gl-win.exe` links as PE32+ console and `blood build --target windows-x64` emits `dist/bloodstone.dll` as PE32+ DLL. Not run on real Windows hardware. |
 
 Parity (`parity.bscene`, 800×600, compared against WebGL2 / Metal renders):
 
@@ -357,6 +359,7 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 | Transmission + dispersion + attenuation (scene-color refraction) | Yes (M10b) | Yes (MeshPhysicalMaterial) |
 | Alpha mask / blend with depth sorting | Yes | Yes |
 | IBL, skybox, fog | Yes | Yes (PMREMGenerator for IBL) |
+| LightProbe SH9 ambient (probe replaces hemi, 3-host parity) | Yes (M11) | Yes (LightProbe, SH3 only)|
 | Instancing (1024 instances = 1 draw, shadows included) | Yes | Yes (InstancedMesh) |
 | LOD by camera distance | Yes | Yes (LOD) |
 | Sprites / points / lines | Yes | Yes |
@@ -380,11 +383,11 @@ If the display is asleep, MTKView's display link stops and neither frames nor th
 
 - Fixed capacity (1024 entities, 128 bodies, 8 cameras, 32 light slots, 4 shadow slots). Exceeding it is an error.
 - Animation clips and mixer (STEP / LINEAR / crossfade), GPU skinning (RGBA32F joint palette, shadows included) and morph targets (8 weights per entity) are supported (M4), including glTF animations / skins / morph targets import. Textures, PBR maps, alpha mask/blend, IBL, fog and skyboxes (M2), plus instancing (1024 instances = 1 draw), LOD, sprites/points/lines, deterministic particles, render targets and post-processing (M3) are supported. glTF 2.0 full import (external buffers / data URI / sparse / normalized / samplers / cameras / KHR_lights_punctual / KHR_texture_transform), OBJ+MTL / STL / PLY loaders and pointer-lock WASD fly are supported (M5). glTF rotation channels (slerp), EXT_meshopt_compression, CUBICSPLINE animation, texture-transform rotation, animation-driven kinematic bodies, and KTX2/Basis compression (host transcoder to RGBA8) are supported. Draco mesh compression (host decoder + engine accessor remap, 3-host parity) is supported (M8a). Point-light cube shadows (6-face 2D-array atlas, 4 shadow slots, major-axis face selection identical across hosts) are supported (M9a). Cascaded shadow maps (4 camera-frustum-fit cascades with boundary blending) are supported (M9b). Variance shadow maps (RG16F moments + separable blur + variance clamp) are supported (M9c).
-- At most two shadow maps are rendered per frame (at most two directional/spot lights, chosen deterministically). Point and hemisphere lights cast no shadows, and there are no cascaded shadows.
+- Up to 4 shadow maps are rendered per frame (4 slots, chosen deterministically): directional/spot single 2048², point-light 6-face 1024² cube atlas, cascaded shadow maps (CSM, 4 camera-frustum-fit cascades with boundary blending) and variance shadow maps (VSM). Hemisphere lights cast no shadows.
 - Physics bodies can only be attached to root entities; children of a physics body follow its transform.
 - The editor edits transforms numerically and with a 3D gizmo (translate / rotate / scale, axis-constrained drag). Rotation offers six Euler orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX); internally quaternion.
 - Camera operations bump `camera_revision` (separated from `scene_revision`). The shadow cache uses a core-computed hash that excludes the camera, so moving only the camera does not re-render shadows.
-- Physics is single-threaded and checks all pairs, with a conservative bounding-sphere pre-reject.
+- Physics is single-threaded with a hash-grid broadphase (256 buckets, radix-sort sweep) and swept continuous collision detection (CCD); a conservative bounding-sphere pre-reject gates pair tests.
 - Browser E2E and performance tests require ego-browser.
 - Native window verification requires the display to be awake. While the screen is locked the OS does not deliver mouse input, so interactive checks in that state are limited to keyboard and HUD.
 

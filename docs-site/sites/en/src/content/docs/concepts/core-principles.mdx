@@ -1,0 +1,51 @@
+---
+title: Core Principles
+description: The fixed-capacity design with no dynamic allocation, the right-handed column-major coordinate system, linear RGB, version numbers, and determinism.
+source: SPEC.md#4 / SPEC.md#9.7 / README.md
+sidebar:
+  order: 2
+---
+
+## No dynamic allocation
+
+- Engine functions perform no heap allocation via `Vec<T>` or `Vec<u8>`.
+- State is stored in the host-allocated World using only fixed-length arrays and scalar counters.
+- Inputs are host-provided slices; outputs are written to host-provided buffers.
+- Temporary space is kept within what fixed-length local arrays and arrays inside the World can hold.
+- A static check in `tests/` confirms that `engine/` contains no `Vec<` allocation.
+
+This policy lets wasm and staticlib use the same state representation and removes the need for destruction, GC, and memory-leak management. `engine/` does not use `Vec<`, `HashMap`, or `unsafe` (the README static-check items).
+
+## Coordinate system and units
+
+- Right-handed, +Y up, -Z forward. Lengths in meters, mass in kilograms, time in seconds, angles in radians.
+- Matrices are column-major, laid out in memory as `m[col * 4 + row]`.
+- Quaternions are in `(x, y, z, w)` order. Rotation follows right-handed axis-angle.
+- Euler angles are an editor-UI representation only. The editor offers six orders (XYZ / XZY / YXZ / YZX / ZXY / ZYX, named by application order); the engine stores only quaternions.
+- All colors are linear RGB. Conversion to sRGB happens only at the final display stage and in the editor UI.
+- Camera vertical FOV is in radians. NDC Y points up.
+
+## Version numbers
+
+| Item | Value | How to obtain |
+| --- | --- | --- |
+| ABI | 17 | `bs_abi_version()`. Capacities and strides via `bs_abi_info` (32 words; the 64-word extended block adds batch/instancer/sprite/point/line/RT/post/anim caps and offsets). |
+| Frame packet | 6 | Header word 0 |
+| Scene format | 12 | JSON `version`. Loading accepts 1-12. |
+| Material format | 4 | JSON `version`. Loading accepts 1, 2, 3, and 4. |
+
+## Determinism
+
+Physics and frame generation are deterministic (SPEC §9.7).
+
+- No randomness, hash-table ordering, or parallel execution is used.
+- Pairs are processed in ascending (i, j), contacts in pair order, contact points in generation order, and solver iterations in contact order.
+- With the same number of fixed steps, the same initial state follows the same floating-point operation sequence.
+- Tests build the same scene twice within one process and confirm that all body state agrees bit-for-bit after the same number of steps.
+
+This determinism makes pixel-level parity verification of the same scene possible across the three hosts: WebGL2, Metal, and OpenGL 3.3.
+
+## Related pages
+
+- [Fixed Capacities and World](/concepts/world-and-capacities/) — capacity constants and World initialization
+- [Camera](/concepts/camera/) — matrix generation and picking

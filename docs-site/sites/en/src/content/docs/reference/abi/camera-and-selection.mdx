@@ -1,0 +1,104 @@
+---
+title: Camera and Selection
+description: The camera pool (orbit / perspective / orthographic), orbit operations, camera_read / camera_info word layouts, and the bs_raycast / bs_pick specifications.
+source: SPEC.md#6.4.3
+sidebar:
+  order: 3
+---
+
+Cameras are managed in a pool of slots `0..MAX_CAMERAS-1`. Kinds are 0 orbit, 1 perspective, 2 orthographic. There is always one active slot; `bs_world_init`, `bs_scene_clear`, `bs_scene_default`, and `bs_demo_build` create an orbit camera in slot 0 and make it active.
+
+## Function list
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_camera_orbit(mut w: World, dx: f32, dy: f32) -> i32` | 0 | Rotates the active orbit camera. Drag movement (pixels) is clamped to [-100000, 100000]; `yaw -= dx * 0.005`, `pitch = clamp(pitch - dy * 0.005, -0.10, 1.45)`. NaN is `BS_ERR_RANGE`. |
+| `bs_camera_pan(mut w: World, dx: f32, dy: f32) -> i32` | 0 | Moves the target along the camera's right / up. `target += (-right*dx + up*dy) * distance * 0.0015`. `target` clamped to x,z [-15, 15], y [-2, 12]. NaN is `BS_ERR_RANGE`. |
+| `bs_camera_zoom(mut w: World, delta: f32) -> i32` | 0 | `delta` is the wheel amount. `distance *= exp(clamp(delta, -500, 500) * 0.0012)`, clamped to [3.0, 40.0]. NaN is `BS_ERR_RANGE`. |
+| `bs_camera_tick(mut w: World, dt: f32, input_hold: u32) -> i32` | 0 | When auto-orbit is enabled and `input_hold == 0`, `yaw += 0.12 * clamp(dt, -1, 1)`. NaN is `BS_ERR_RANGE`. |
+| `bs_camera_reset(mut w: World) -> i32` | 0 | Restores the active camera to defaults. Orbit: target (0, 1.6, 0), yaw 0.65, pitch 0.42, distance 13.5, fov 0.785398, near 0.1, far 120. Perspective / orthographic: fov/near/far/ortho_h restored to fov 0.785398, near 0.1, far 120, ortho_h 16. The auto-orbit flag is kept. |
+| `bs_camera_set_auto(mut w: World, enabled: u32) -> i32` | 0 | Sets auto-orbit on the active orbit camera (nonzero becomes 1). |
+| `bs_camera_read(w: World, mut out: [f32]) -> i32` | 0 | Returns the active camera's state in 12 words (table below). `out` below 12 words is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_camera_add(mut w: World, kind: u32, layers: u32) -> i32` | slot number | Adds a camera and returns its slot number. `kind > 2` is `BS_ERR_RANGE`. Uses the lowest unused slot; none free is `BS_ERR_CAPACITY`. `layers` is `& 0xFFFF`; 0 becomes `LAYER_ALL`. Non-orbit kinds initialize translation / rotation / clip planes from the default orbit view; orthographic sets `ortho_h` to 16. The active slot is unchanged. |
+| `bs_camera_remove(mut w: World, idx: i32) -> i32` | 0 | Removes a slot. Out of range / unused is `BS_ERR_RANGE`; the last remaining camera is `BS_ERR_STATE`. If the active camera is removed, the lowest-numbered used slot becomes active. |
+| `bs_camera_set_active(mut w: World, idx: i32) -> i32` | 0 | Switches the active slot. Out of range / unused is `BS_ERR_RANGE`. |
+| `bs_camera_active(w: World) -> u32` | slot number | The active slot number. |
+| `bs_camera_count(w: World) -> u32` | 0-8 | Number of cameras in use. |
+| `bs_camera_set_layers(mut w: World, idx: i32, layers: u32) -> i32` | 0 | Sets the layer mask. `layers` is `& 0xFFFF`; 0 becomes `LAYER_ALL`. Out of range / unused is `BS_ERR_RANGE`. |
+| `bs_camera_set_transform(mut w: World, idx: i32, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov: f32, near: f32, far: f32, ortho_h: f32) -> i32` | 0 | Sets position, target, FOV, clip planes, and ortho height for perspective / orthographic cameras. Orbit cameras are `BS_ERR_STATE`. Out of range / unused is `BS_ERR_RANGE`. NaN is `BS_ERR_RANGE`. Requires `near > 0`, `far > near`, `0.01 < fov < 3.14159`, `ortho_h > 0.001`. Position and target components are clamped to ±1000000. |
+| `bs_camera_set_ortho(mut w: World, idx: i32, height: f32, near: f32, far: f32) -> i32` | 0 | Sets an orthographic camera's height and clip planes. Non-orthographic is `BS_ERR_STATE`. Out of range / unused is `BS_ERR_RANGE`. NaN is `BS_ERR_RANGE`. Requires `height > 0.001`, `near > 0`, `far > near`. |
+| `bs_camera_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Returns slot `idx`'s info in 20 words (table below). `out` below 20 words is `BS_ERR_BUFFER_TOO_SMALL`. Out of range / unused is `BS_ERR_RANGE`. |
+| `bs_raycast(w: World, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32, mask: u32, max_hits: u32, mut out: [f32]) -> i32` | hit count | Returns intersections of a world-space ray with visible mesh triangles, nearest first (below). |
+| `bs_pick(mut w: World, ndc_x: f32, ndc_y: f32) -> i32` | entity number or -1 | Runs `bs_raycast` with the active camera's ray, at most 1 hit, and returns the first entity number (below). |
+
+## bs_camera_read output
+
+| Word | Content |
+| --- | --- |
+| 0..2 | target x, y, z |
+| 3 | yaw |
+| 4 | pitch |
+| 5 | distance |
+| 6 | fovY |
+| 7 | near |
+| 8 | far |
+| 9 | auto (0/1) |
+| 10 | kind (0 orbit, 1 perspective, 2 orthographic) |
+| 11 | active slot number |
+
+## bs_camera_info output
+
+| Word | Content |
+| --- | --- |
+| 0 | kind (0 orbit, 1 perspective, 2 orthographic) |
+| 1 | in-use flag (1) |
+| 2 | 1 if active, else 0 |
+| 3 | layer mask |
+| 4..6 | eye (orbit computes it from target / angles / distance) |
+| 7..9 | target |
+| 10 | fovY |
+| 11 | near |
+| 12 | far |
+| 13 | ortho height `ortho_h` |
+| 14..16 | forward vector (unit; (0, 0, -1) when degenerate) |
+| 17 | auto-orbit flag (0/1) |
+| 18..19 | Reserved. 0 |
+
+## Orbit camera constraints
+
+Orbit operations (`bs_camera_orbit`, `bs_camera_pan`, `bs_camera_zoom`, `bs_camera_tick`, `bs_camera_set_auto`) return `BS_ERR_STATE` unless the active camera is orbit (kind 0).
+
+Orbit camera constraints: `pitch` in [-0.10, 1.45], `distance` in [3.0, 40.0], `target` x,z in [-15, 15] and y in [-2, 12], `fovY` 0.785398, `near` 0.1, `far` 120.0. The orbit eye is `target + distance * (sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`. Orbit forward is `normalize(target - eye)`. Perspective / orthographic cameras hold position and target separately via `bs_camera_set_transform`; forward is `normalize(target - position)`.
+
+## bs_raycast specification
+
+- NaN input is `BS_ERR_RANGE`. `(dx, dy, dz)` is normalized; squared length below `1e-12` is `BS_ERR_RANGE`.
+- `out` length below 2 words is `BS_ERR_BUFFER_TOO_SMALL`. The maximum count is `min(max_hits, out.len()/2, 16)`; 0 means 1.
+- `mask` is `& 0xFFFF`; 0 becomes `LAYER_ALL`.
+- Targets are active, visible entities with a mesh where `(entity_layer & mask) != 0`. Groups are excluded.
+- Intersection uses Möller–Trumbore. Triangles are tested in mesh local space; the ray is transformed by the inverse of the entity's local transform (walking up to 64 ancestor levels). Entities with any scale component's absolute value below `1e-9` are skipped. Intersection requires `|det| > 1e-12`, `0 <= u <= 1`, `v >= 0`, `u + v <= 1`, `t > 1e-6`. `t` is the world-space distance.
+- When `max_dist > 0`, hits with `t > max_dist` are excluded (0 or less is unlimited).
+- Results are sorted by ascending `t`, ties by ascending entity number. `out[2i]` holds the entity number, `out[2i+1]` holds `t`.
+
+## bs_pick specification
+
+- NaN `ndc_x` / `ndc_y` is `BS_ERR_RANGE`. Values are clamped to [-1000, 1000].
+- The ray is built from the active camera and the viewport set by `bs_set_viewport` (default 800×600). Aspect is `width / height`.
+  - Orbit / perspective: origin is the eye; direction is `normalize(forward + right * ndc_x * aspect * tan(fov/2) + up * ndc_y * tan(fov/2))`.
+  - Orthographic: origin is `eye + right * ndc_x * half_w + up * ndc_y * half_h`; direction is `forward`. `half_h = ortho_h * 0.5`, `half_w = half_h * aspect`.
+- The raycast uses `max_dist = 0`, the active camera's layer mask, and `max_hits = 1`.
+- Returns the entity number on a hit, -1 otherwise. It never returns an error other than for NaN.
+
+## Camera revision
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_camera_revision(w: World) -> u32` | revision | Increases on camera operations (orbit / pan / zoom / tick, etc.). Separated from `scene_revision` at ABI 7. |
+
+{/* bs_camera_revision is not listed in the SPEC §6.4.3 table (engine/api.blood / camera.blood; separated at ABI 7). The shadow cache is keyed by the core-computed hash (frame header words 87..90, camera excluded), so moving only the camera does not re-run the shadow pass. */}
+
+## Related pages
+
+- [Camera](/concepts/camera/) — matrix and view concepts
+- [Frame Packet](/reference/abi/frame-packet/) — view_proj and camera→RT binding
+- [Render Targets and Post](/reference/abi/instancing-sprites-particles-post/) — bs_camera_set_target

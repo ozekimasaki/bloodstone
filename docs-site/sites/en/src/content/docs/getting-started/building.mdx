@@ -1,0 +1,104 @@
+---
+title: Building
+description: Building the Blood core as wasm / staticlib, the macOS Metal viewer, and the portable OpenGL 3.3 host (Linux / Wayland / macOS / Windows).
+source: README.md#building / SPEC.md#3
+sidebar:
+  order: 2
+---
+
+Run every command from the repository root. Set up the [requirements](/getting-started/requirements/) first.
+
+## Blood manifests
+
+`workspace.blood`:
+
+```
+Workspace {
+    members: ["engine"]
+}
+```
+
+`engine/package.blood`:
+
+```
+Package {
+    name: "bloodstone"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["bs_*"] }
+    caps: []
+    deps: [Dep { name: "math", source: .Blood, caps: [] }]
+    test_caps: []
+}
+```
+
+`blood pkg lock` pins `math` v0.0.22 into `package.lock`. Always update the lock when dependencies change.
+
+## Core build commands
+
+```sh
+blood pkg lock
+blood check
+blood lint
+blood test
+blood test --release
+blood build bloodstone --release --target wasm32-unknown-unknown --emit cdylib -o dist/bloodstone.wasm
+blood build bloodstone --release --emit staticlib -o dist/libbloodstone.a --emit-header dist/bloodstone.h
+```
+
+- The wasm output is `dist/bloodstone.wasm` (no imports required).
+- The native outputs are `dist/libbloodstone.a` and `dist/bloodstone.h`.
+- `tools/build.sh` runs the two builds above in sequence with `--release` and checks that the outputs exist. Distribution and performance measurement use `--release` builds. `blood test` runs both debug and `--release`.
+- `native/gl/build.sh` rebuilds the staticlib with `--release` when `dist/libbloodstone.a` is missing or any `.blood` in `engine/` is newer than the staticlib, then links the OpenGL host.
+
+## wasm and staticlib (tools/build.sh)
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+./tools/build.sh      # dist/bloodstone.wasm, dist/libbloodstone.a, dist/bloodstone.h
+```
+
+`tools/build.sh` runs `blood check`, then `blood build --release` to emit the wasm (cdylib), the static library, and the header. Unit tests are run in both debug and `--release` modes (`blood test` and `blood test --release`).
+
+## macOS Metal viewer (native/build.sh)
+
+```sh
+./native/build.sh     # the above plus dist/bloodstone-view
+```
+
+`native/build.sh` calls `tools/build.sh` and then links the native viewer with `clang -fobjc-arc`. The frameworks used are Foundation, AppKit, Metal, MetalKit, QuartzCore, ImageIO, and CoreGraphics. No additional libraries need to be linked.
+
+## Portable OpenGL 3.3 host (Linux / macOS)
+
+```sh
+./native/gl/build.sh          # dist/bloodstone-gl
+```
+
+- If `dist/libbloodstone.a` and `dist/bloodstone.h` are missing, or any `engine/**/*.blood` file is newer than the archive, the script rebuilds the static library with `blood build --release` first. Otherwise it only compiles and links the C sources.
+- To use Blood from another location, run `BLOOD=/path/to/blood ./native/gl/build.sh`. Override the C compiler with `CC`.
+- On Linux the link uses `-lGL -lX11 -lm -ldl`. On Ubuntu 24.04 install `sudo apt install clang libx11-dev libgl-dev`.
+- On macOS the binary is built as CGL offscreen-only (use the Metal viewer `dist/bloodstone-view` for a window).
+
+### Wayland build
+
+```sh
+BSG_PLATFORM=wayland ./native/gl/build.sh    # dist/bloodstone-gl-wayland
+```
+
+The link uses `-lwayland-client -lwayland-egl -lEGL -lxkbcommon -ldecor-0`. With no libdecor plugins installed the window opens undecorated, which is fine for headless verification.
+
+## Windows (Win32/WGL)
+
+Run in a Visual Studio Build Tools (`cl` or `clang-cl`) developer command prompt.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
+```
+
+- Creates the DLL with `blood build bloodstone --target windows-x64 --emit cdylib -o dist\bloodstone.dll`, then compiles the host sources (`glmain.c`, `glrenderer.c`, `glhud.c`, `glfuncs.c`, `glio.c`, `bsapi_dll.c`, `platform_win32.c`) plus the image/geometry decoders (meshopt, Basis, Draco) and links against `opengl32.lib user32.lib gdi32.lib` to produce `dist\bloodstone-gl-win.exe`.
+- At runtime the EXE loads `bloodstone.dll` with `LoadLibraryA`. Search order: the `BLOODSTONE_DLL` environment variable, the folder containing the EXE, then PATH.
+- Not verified on real Windows hardware; `tools/build_windows_cross.sh` proves the same source set links to a PE32+ EXE and DLL via Docker mingw + xwin (MSVC libraries).
+
+## Next steps
+
+- [Running on the Web](/getting-started/running-web/)
+- [Running Natively](/getting-started/running-native/)

@@ -1,0 +1,101 @@
+---
+title: エディタ UI
+description: Web エディタの画面構成、再生制御とショートカット、シーン一覧、インスペクタ、3D ギズモ、undo / redo、名前付きシーン枠、マテリアルとファイル操作、見た目とアクセシビリティ。
+source: SPEC.ja.md#14
+sidebar:
+  order: 6
+---
+
+エディタは `web/editor.js` が実装する Web 専用のシーン編集 UI です。ショーケース表示から `Editor` ボタンで切り替えます。画面に表示する文言（ボタン、ラベル、通知、エラー、`aria-label`、`title`）はすべて英語で、HTML は `<html lang="en">` とします。
+
+{/* SPEC §14.5 の「保存形式 version 6 / 読み込み version 1〜6」は M5 時点の記述。現行は SCENE 12（保存 version 12、読み込み 1〜12、engine/scene.blood）。ギズモ / undo / redo / オイラー 6 次数 / サンプラー UI は §14 本体ではなく §19 Wave 13・§20 に記述がある（M6-UX、コア変更なし）。名前付きシーン枠は §19 Wave 30（M12c）。 */}
+
+## 画面構成
+
+- 上部バー（高さ 48px）: 左に「BLOODSTONE」のワードマークと状態表示、中央に再生制御、右に表示モード切替（4 ボタン: `Lighting` / `Albedo` / `Normal` / `Shadow`）、エディタ切替（`Editor`）、新規・読み込み・保存（`New` / `Load` / `Save`）。
+- ショーケース表示: 上部バーはブランド、再生制御、表示モード、エディタ切替だけを残す。下部中央に操作ヒント `Left drag: orbit · Right drag / Shift + drag: pan · Wheel: zoom · Space: play / pause · 1–4: display mode` を出す。
+- エディタ表示: 左パネル（幅 260px、見出し `Scene`、件数 `N items`）、中央 3D ビュー、右パネル（幅 320px、見出し `Inspector`）。
+- 下部ステータスバー（高さ 24px）: FPS、p95（直近 300 フレームの 95 パーセンタイルフレーム時間、ms、` · p95 <値> ms` 形式）、`Entities <N>`、`Bodies <N>`、`Substeps <N>`、バックエンド名（`WebGL2`）、実行状態（`Running` / `Paused`）。FPS は直近 300 フレームの平均から求める。値は 200ms ごとに更新する。
+- 900px 未満では左右パネルをオーバーレイの引き出しにし、上部バーに `Scene` / `Inspector` ボタンを追加する。360px 幅まで崩れないこと。520px 未満ではボタンをアイコンのみにし、`aria-label` と `title` で名前を示す。閉じた引き出しは画面外に置くが、横スクロールを発生させない。520px 未満ではステータスバーの p95、ボディ数、サブステップ数を隠し、FPS・エンティティ数・バックエンド名・実行状態を残す。
+
+## 再生制御とショートカット
+
+- 再生・一時停止ボタン、ステップボタン（`Step`）、リセットボタン（`Reset`）、自動周回トグル（`Auto-orbit`）を置く。
+- 再生状態は文言（`Running` / `Paused`）とアイコン（Pause、Play）の両方で示す。再生ボタンの `aria-label` は実行中 `Running (press to pause)`、一時停止中 `Paused (press to play)`、`title` は実行中 `Pause (Space)`、一時停止中 `Play (Space)` とする。
+- Space: 再生・一時停止。`.`: ステップ。R: リセット。A: 自動周回。1〜4: 表示モード。Esc: 選択解除。Delete または Backspace: 選択中のエンティティを削除（エディタのみ）。
+- 入力欄、テキストエリア、セレクト、カラー入力にフォーカスがあるときはショートカットを無効化する。
+- リセットは物理リセットのみを行い、カメラは動かさない。
+
+## シーン一覧
+
+- アクティブなエンティティをインデックス順のフラットな一覧として並べる。親子関係は並び順を変えず、祖先の連鎖の深さ（最大 64 段）に応じて左インデントを `min(depth, 6) × 10px` 付ける（`padding-left` はインデントが 0 より大きいとき `2 + indent` px）。
+- 各行は表示切替ボタン（Eye / EyeOff）、名前、削除ボタン（Trash2）を持つ。メッシュを持たないグループ行には表示切替と名前の間に目印（`row-mark`、13px のフォルダアイコン、`aria-hidden="true"`）を置き、行に `entity-row-group` クラスと `data-group="true"` を付ける。選択行は `selected` クラスと左 2px のアクセント色の縁取りで示す。
+- 行をクリックすると選択し、インスペクタを更新する。3D ビューのクリック選択も同じ状態を使う。
+- `Add` メニュー: `Sphere`、`Box`、`Plane`、`Torus`（`bs_scene_spawn_primitive`）と `Group`（`bs_entity_add_group`、メッシュを持たないルートノード）。Esc またはメニュー外のポインタ押下で閉じる。プリミティブ追加後はそのエンティティを選択し、`<名前> added.` を通知する。
+- `Import glTF` ボタン: `.glb` を選び、`bs_gltf_import` を呼ぶ。成功後は一覧を再取得し、`Added <N> entities from glTF.` を通知する（`N` はグループを含む追加エンティティ数）。
+- 削除は選択を解除し、`Entity deleted.` を通知し、一覧を再取得する。
+- シーン一覧は下部にスクロールし、256 件でも高さを超えない。選択がないときは `No entities.` を表示する。
+
+## インスペクタ
+
+選択中エンティティについて次を編集できる。セクションの順は Name、Transform、Hierarchy、Display、（メッシュあり: Rendering、Material、Physics / メッシュなし: Group）、続いて選択の有無にかかわらず Simulation、Cameras、Lights とする。値の変更は毎フレームにまとめて ABI へ送る。
+
+- **Name**: テキスト入力（`maxlength="64"`、UTF-8 で 64 バイトを超える分はコア側で切り詰める）。Enter またはフォーカスアウトで確定。空文字（または空白のみ）は不可で、元の名前に戻して `Name cannot be empty.` を通知する。
+- **Transform**: Position XYZ（数値、単位 m、刻み 0.05）、Rotation XYZ（度、刻み 1、範囲 -180〜180）、Scale XYZ（数値、刻み 0.05、最小 0.01）。度とクォータニオンの変換は UI 側で行う。回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX、適用順表記）を選択可能で、内部は quaternion。次数切替は表示角を維持して再解釈する。
+- **Hierarchy**: `Parent` セレクト（先頭に `None (root)`（値 -1）、続いて選択中エンティティ自身とその子孫を除くすべてのアクティブエンティティをインデックス順）。変更で `bs_entity_set_parent` を呼び、失敗時は元の値へ戻してエラーを通知する。`Layer` 数値入力（1〜65535、刻み 1）は `bs_entity_set_layer` を呼ぶ。
+- **Display**: `Visible` チェックボックス。メッシュを持つエンティティには `Cast shadow` チェックボックスも表示する。
+- **Rendering**（メッシュあり）: メッシュの種類 `Mesh type`（読み取り専用、`Plane` / `Box` / `Sphere` / `Torus` / `Other (<N> vertices)`）。`Material` 選択ドロップダウン。マテリアルの `Duplicate` / `Export`（`.bmat` ダウンロード）/ `Import`（`.bmat` 読み込み）ボタン。
+- **Material**（メッシュあり）: 種別ごとに見出し `Material (PBR)` / `Material (Grid)` / `Material (Plasma)`。共通: `Base color`（カラーピッカーと sRGB 16 進テキスト）、`Metallic`（0〜1）、`Roughness`（0〜1）、`Emissive color`、`Emissive strength`（0〜16）。grid: `Cell size`（0.1〜10）、`Line strength`（0〜4）、`Major line strength`（0〜4）、`Fade distance`（1〜60）。plasma: `Speed`（0〜6）、`Spatial scale`（0.1〜8）、`Rim exponent`（0.5〜6）、`Pulse depth`（0〜1）。マテリアルは複数エンティティで共有され、編集は参照する全エンティティに反映される。アルベドマップがある場合はサンプラー UI（Wrap S/T、Mag、Min）から `bs_texture_set_sampler` を編集できる。
+- **Physics**（メッシュあり）: ボディがなければ `This entity has no physics body.` と `Add physics body` ボタン。押すとメッシュから形状を決める（球プリミティブは球、平面は静的平面、それ以外は境界ボックスから直方体）。ボディがあれば `Type`（`Dynamic`・`Static`・`Kinematic`）、`Mass`（kg、0.01〜1000）、`Restitution`（0〜1）、`Friction`（0〜2）、`Linear damping`（0〜10）、`Angular damping`（0〜10）、`Angular velocity`（rad/s）を編集でき、`Remove physics body` ボタンを表示する。物理プロパティの変更は、現在の姿勢を初期姿勢としてボディを作り直す（速度はリセットされる）。親を持つエンティティにボディがある場合は `bs_entity_set_body` の `BS_ERR_STATE` をエラーとして通知する。
+- **Group**（メッシュなし）: `Group` 見出しと注記 `Group nodes have no mesh. Transforms and visibility apply to child entities.` を表示する。
+- **Simulation**（選択なしでも表示）: `Gravity Y`（m/s²、-30〜0）、`Restitution scale`（0〜1.5）、`Time scale`（0〜2）、`Enable pulse` チェックボックス。
+- **Cameras**（選択なしでも表示）: 使用中のスロット順に `${種類} #${スロット}`（`Orbit` / `Perspective` / `Orthographic`）、`Use` / `Remove` ボタン。`Use` は `bs_camera_set_active`、`Remove` は `bs_camera_remove` を呼ぶ。orthographic は `Ortho height`（0.5〜40、刻み 0.1）、perspective は `Field of view`（10〜150、刻み 1）。非 orbit で orbit カメラが存在するとき `Match orbit view` ボタン。下部に `Add perspective` / `Add orthographic`（`bs_camera_add(kind, 0)`、8 スロットを超える追加は `BS_ERR_CAPACITY`）。
+- **Lights**（選択なしでも表示）: アクティブなスロット順にカード（`${種類} #${スロット}`、`Directional` / `Point` / `Spot` / `Hemisphere`）と `Remove` ボタン、カラーピッカー、`Intensity` スライダー（directional / hemisphere は 0〜10 刻み 0.05、point / spot は 0〜100 刻み 0.5）、directional と spot には `Cast shadow` チェックボックス。編集は `bs_light_read` の 24 語を書き換えて `bs_light_set` に送る。下部に `Add spot` / `Add hemisphere`。種類ごとの上限を超える追加は `BS_ERR_CAPACITY`。
+- **選択なし**: `Select an entity` と Simulation、Cameras、Lights を表示する。
+
+## 3D ギズモと undo / redo（M6-UX）
+
+- エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ、ワールド軸）でトランスフォームを編集する。ギズモはスクリーン空間ヒットテストとレイ投射で軸を選ぶ。ギズモ操作は undo スタックに 1 エントリとして記録される。
+- アンドゥ / リドゥ: シーン快照スタック（上限 128、同一操作は 1 秒窓でコアレス）。Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y とツールバーボタン。
+- オイラー 6 次数選択（three.js 方式抽出 + 次数別ジンバル復元、全次数 roundtrip 検証済み）。ジンバルロック時は自由度 1 を 0 に固定して復元する。
+
+## 名前付きシーン枠（M12c）
+
+- トップバーのファイル操作にシーン枠マネージャ（`#btn-scenes`）: 現シーンを名前付き枠（最大 8、自動名前 `scene-N`）へキャプチャ、読込み、削除。
+- 枠は `localStorage`（`bloodstone.sceneSlots.v1`、`.bscene` バイトの base64）に永続化し、クォータ超過は通知して既存枠を保つ。
+- 読込みは undo 1 エントリ（`scene-slot-load`）を記録し、シーン一覧とインスペクタを更新する。
+
+## マテリアルとファイル操作
+
+- 起動時にまず `bs_demo_build` を呼び、その後 `materials/index.json` に列挙された `.bmat` を `bs_material_import` で登録する。名前が一致するものは上書きされ、組み込み値と同じ値になる。`index.json` の形式は `{"materials": ["名前", ...]}` とし、各名前は `materials/<名前>.bmat` に対応する。
+- 新規シーンは `bs_scene_default` を呼び、選択を解除し、パネルを更新する。
+- 保存は `bs_scene_save` の結果を `scene.bscene` としてダウンロードする。保存形式は version 12 で、カメラプール、ライト種別、階層（`parent`）、レイヤー、テクスチャ（サンプラー含む）、環境・フォグ・背景、クリップ / プレイヤー / スキン / モーフ、LightProbe を含む。保存結果が `MAX_SCENE_BYTES`（8MiB）以上のときは `bs_scene_save` が `BS_ERR_CAPACITY` を返し、エラーを通知する。
+- 読み込みは `.bscene` を読み、`bs_scene_load` を呼び、メッシュ・テクスチャ・環境を再同期して一覧とインスペクタを更新する。version 1〜12 の `.bscene` は同じパーサーで読み込む。
+- マテリアル書き出しは `bs_material_export` の結果を `<name>.bmat` としてダウンロードする。取り込みは `.bmat` を読み、`bs_material_import` を呼び、ドロップダウンを更新して選択エンティティに適用する。
+- ファイル読み込みは 8MiB を超えるファイル（`size > 8 * 1024 * 1024`）を UI 側で拒否する（コア `MAX_SCENE_BYTES` と同じ）。glTF 埋め込み画像の復号バッファは 4MiB 上限。8MiB 以下は受け付けたうえで内容を検証し、不正ならエラー通知を出す。エラー通知は自動では消さない。成功通知は約 4 秒で消える。
+- すべての失敗（容量、形式、読み込みエラー、WebGL エラー）は上部中央の通知領域に英語で表示し、閉じるボタンを付ける。通知は `role="status"`、エラーは `role="alert"`。
+
+## 3D ビュー操作
+
+- 左ドラッグ: 周回（`bs_camera_orbit`）。左ドラッグで移動量が 4px 未満のまま離した場合: クリックとみなし、`bs_pick`（三角形交差、アクティブカメラのレイヤーマスクで絞り込み）で選択する。
+- 右ドラッグまたは Shift + 左ドラッグ: パン（`bs_camera_pan`）。ホイール: ズーム（`bs_camera_zoom`）。`preventDefault` でページスクロールを止める。
+- タッチ: 1 本指ドラッグで周回、2 本指ピンチでズーム、2 本指ドラッグでパン。
+- ポインタ操作中は `bs_camera_tick` に `input_hold = 1` を渡し、自動周回を止める。離した後は自動周回フラグが有効なら再開する。
+- M5 以降はポインターロック + WASD フライ（透視カメラ）に対応する（F でフライ有効・W で移動・Esc で復帰）。
+
+## 見た目とアクセシビリティ
+
+- 色トークン: 背景 `#0b0d11`、パネル `#12151c`、境界 `#262b36`、本文 `#e7e9ee`、補助 `#9aa3b2`、アクセント `#5cc8d8`、危険 `#ff6b6b`。
+- フォント: `system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif`。数値は `ui-monospace, "SF Mono", monospace`。
+- パネルは角丸 8px、1px の境界線、半透明にしない。絵文字とグラデーション装飾は使わない。
+- フォーカスは 2px の `#7ad7e6` のアウトラインと 2px のオフセットで示す。フォーカスリングを消さない。
+- アイコンボタンには `aria-label` と `title` を付ける。スライダーと数値入力には対応する `label` と単位を付ける。
+- `prefers-reduced-motion: reduce` のとき、自動周回の初期値を 0 にし、UI の `transition` と `animation` を無効にする。3D の物理演算はユーザーが再生を押した場合のみ進む。
+- 色のコントラストは、補助テキスト `#9aa3b2` とパネル `#12151c` で 4.5:1 以上を確保する。アクセント色は境界線や選択表示に使い、本文には使わない。
+- スクリーンリーダー向けに、キャンバスに `aria-label="3D view"`、状態バーに `aria-live="polite"` を付ける。
+
+## 関連ページ
+
+- [カメラ](/concepts/camera/) — カメラプールとピッキング
+- [ショーケース](/guides/showcase/) — 既定シーンとマテリアル初期値
+- [検証](/guides/verification/) — ブラウザ E2E

@@ -1,0 +1,115 @@
+---
+title: メッシュとマテリアル
+description: プリミティブ生成とメッシュ読取、64 語マテリアル仕様（物理特性を含む）、flags、正規化ルール、.bmat 入出力。
+source: SPEC.ja.md#6.4.4 / SPEC.ja.md#6.4.5
+sidebar:
+  order: 4
+---
+
+メッシュストアとマテリアルストアの操作をまとめます。マテリアル仕様は現行 **64 語**（`MAT_SPEC_WORDS` = 64、MATERIAL 形式バージョン **4**）です。
+
+{/* SPEC §6.4.4 の bs_mesh_read「32 バイト×頂点数」と §6.4.5 の「32 語の spec」は M2 時点の記述。現行は頂点 64 バイト（§6.6、tangent / color を含む）、マテリアル 64 語（M10a、ABI 13 で 32→64 語へ拡張）。bs_material_add / set は 32〜64 語を受理し、bs_material_read は 64 語を書く（engine/mesh.blood・material.blood）。 */}
+
+## メッシュ
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name: [u8]) -> i32` | メッシュ番号 | プリミティブを生成して追加。kind: 0 平面、1 直方体、2 球、3 トーラス。名前が空なら既定名。 |
+| `bs_mesh_count(w: World) -> u32` | 件数 | メッシュ数。 |
+| `bs_mesh_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 語: 頂点数、インデックス数、bounds min xyz、bounds max xyz。out 長 8 未満はエラー。 |
+| `bs_mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i32` | 0 | 頂点を 64 バイト×頂点数、インデックスを 4 バイト×インデックス数でコピー。不足は `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+プリミティブ形状（8 章参照）:
+
+| kind | 形状 | パラメータ | 頂点数 | インデックス数 | 既定名 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1×1 の平面。XZ 平面、y=0、法線 +Y。 | なし | 4 | 6 | `plane` |
+| 1 | 1×1×1 の直方体。原点中心。面ごとに 4 頂点。 | なし | 24 | 36 | `box` |
+| 2 | 半径 0.5 の球。経度 32 分割、緯度 20 分割。 | なし | 693 | 3840 | `sphere` |
+| 3 | トーラス。XZ 平面上、中心半径 `p0`、管半径 `p1`。 | `p0` 既定 0.5、`p1` 既定 0.15。両方正、`p1 < p0 * 0.9` | 1029（48×21＋継ぎ目） | 5760 | `torus` |
+
+`p0` や `p1` が 0 以下のときは既定値を使う。
+
+頂点 64 バイトの内訳（position / normal / uv / tangent / color）は [フレームパケットの頂点レイアウト](/reference/abi/frame-packet/) を参照してください。
+
+## マテリアル
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_material_count(w: World) -> u32` | 件数 | マテリアル数。 |
+| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | 番号 | spec を正規化して追加。32〜64 語を受理し、32 語未満は `BS_ERR_BUFFER_TOO_SMALL`。省略された物理特性語は既定値を補う。名前が空なら `Material N`。 |
+| `bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | パラメータを置き換える（32〜64 語）。名前は維持。 |
+| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 64 語の spec を書く。out 長 64 未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | 名前を書く。out 長不足はエラー。 |
+| `bs_material_find(w: World, name: [u8]) -> i32` | 番号または -1 | 名前が一致する最初のマテリアル。 |
+| `bs_material_import(mut w: World, json: [u8]) -> i32` | 番号 | `.bmat` を取り込む。同名があれば更新、なければ追加。 |
+| `bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32` | バイト数 | `.bmat` JSON を書く。不足は `BS_ERR_BUFFER_TOO_SMALL`。 |
+
+## マテリアル spec（64 語）
+
+語 0..31（基本特性）:
+
+| 語 | 内容 |
+| --- | --- |
+| 0 | kind: 0 PBR、1 グリッド、2 プラズマ、3 Basic（アンリット） |
+| 1..4 | base_color r, g, b, a（リニア） |
+| 5 | metallic |
+| 6 | roughness |
+| 7..9 | emissive r, g, b（リニア） |
+| 10 | emissiveStrength |
+| 11..14 | params[0..3] |
+| 15 | flags（下表） |
+| 16..20 | マップのテクスチャ id: albedo, metalRough, normal, occlusion, emissive（0 = なし） |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform: offset u, v / scale u, v |
+| 28..31 | UV 回転行列 R00, R01, R10, R11（[-1, 1] にクランプ。全 0 の入力は単位行列 (1,0,0,1) になる） |
+
+{/* SPEC §6.4.5 の 32 語表は語 28..31 を「予約（0）」とする。現行は M8（Wave 17）でコア計算済み UV 回転行列（.bmat v3 の uvRotationMatrix）。語 32..56 の物理特性は M10a（Wave 22）。 */}
+
+語 32..56（物理特性、`engine/material.blood`）:
+
+| 語 | 内容 | 語 | 内容 |
+| --- | --- | --- | --- |
+| 32 | clearcoat | 45 | ior |
+| 33 | clearcoatRoughness | 46 | specularIntensity |
+| 34 | sheen | 47..49 | specularColor r, g, b |
+| 35 | sheenRoughness | 50 | dispersion |
+| 36..38 | sheenColor r, g, b | 51 | transmission |
+| 39 | iridescence | 52 | thickness |
+| 40 | iridescenceIOR | 53 | attenuationDistance |
+| 41 | iridescenceThicknessMin | 54..56 | attenuationColor r, g, b |
+| 42 | iridescenceThicknessMax | 57..63 | 予約 |
+| 43 | anisotropy | | |
+| 44 | anisotropyRotation | | |
+
+flags のビット:
+
+| ビット | 値 | 意味 |
+| --- | --- | --- |
+| 0 | 1 | ALPHA_MASK（アルファテスト） |
+| 1 | 2 | ALPHA_BLEND（アルファブレンド） |
+| 2 | 4 | CULL_BACK（背面カリング。既定 0 = 両面） |
+| 3 | 8 | VERTEX_COLORS（頂点カラーを乗算） |
+| 4 | 16 | MAP_ALBEDO |
+| 5 | 32 | MAP_METAL_ROUGH |
+| 6 | 64 | MAP_NORMAL |
+| 7 | 128 | MAP_OCCLUSION |
+| 8 | 256 | MAP_EMISSIVE |
+| 9 | 512 | UNLIT（kind 3 で自動設定） |
+
+## 正規化
+
+metallic と roughness は [0,1]、base_color は [0,1]、emissive は [0,8]、emissiveStrength は [0,32]、params は [-64,64]、alphaCutoff と occlusionStrength は [0,1]、normalScale は [-16,16]、uvTransform は [-1024,1024] にクランプ。kind が 0〜3 以外なら `BS_ERR_RANGE`。マップ id は 0〜63 以外なら `BS_ERR_RANGE`。MASK と BLEND が同時に立った場合は MASK を優先する（BLEND ビットを落とす）。NaN を含む spec は `BS_ERR_RANGE`。
+
+マップビット（MAP_ALBEDO 〜 MAP_EMISSIVE）と UNLIT は導出値で、`mat_prepare` が入力を無視してマップ id と kind から再計算する。
+
+物理特性語のクランプ（`mat_prepare`）: clearcoat / clearcoatRoughness / sheen / sheenRoughness / sheenColor / iridescence / anisotropy / specularIntensity / specularColor / transmission / attenuationColor は [0,1]、iridescenceIOR と ior は [1, 2.5]、iridescenceThicknessMin / Max は [0, 2000]、anisotropyRotation は [-6.2832, 6.2832]、dispersion は [0,1]、thickness は [0,64]、attenuationDistance は [0,1000]。省略時の既定は ior 1.5、specularIntensity 1.0、specularColor (1,1,1) で、拡張なしのマテリアルも正しい誘電体 F0 を保つ。
+
+## 関連ページ
+
+- [.bmat マテリアル形式](/reference/asset-formats/bmat/) — JSON フィールドとバージョン履歴
+- [メッシュ生成](/guides/mesh-generation/) — プリミティブの生成手順
+- [フレームパケット](/reference/abi/frame-packet/) — マテリアルセクション（64 語×最大 256）
+- [テクスチャと環境](/reference/abi/texture-and-environment/) — マップのテクスチャ id

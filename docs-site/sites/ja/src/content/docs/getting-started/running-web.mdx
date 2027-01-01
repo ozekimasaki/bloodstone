@@ -1,0 +1,54 @@
+---
+title: Web で実行
+description: tools/serve.mjs によるローカルサーバーの起動、ショーケース / エディタ / 検証用描画モードの URL、window.__bloodstone の公開情報。
+source: README.ja.md#起動方法 / SPEC.ja.md#3.3
+sidebar:
+  order: 3
+---
+
+## ローカルサーバーの起動
+
+```sh
+node tools/serve.mjs --port 4173
+```
+
+`http://localhost:4173/` を開きます（`/web/` へ 302 転送）。`file://` では wasm と fetch が動かないため、必ずサーバー経由で開いてください。
+
+`tools/serve.mjs` はリポジトリ直下を配信し、`.wasm` に `application/wasm`、`.js` と `.mjs` に `text/javascript`、`.glb` に `model/gltf-binary`、`.bmat` と `.bscene` に `application/json`、`.glsl` に `text/plain` を返します。キャッシュを許可しません。`/`（および `/index.html`・`/web`）へのリクエストはクエリを保ったまま `/web/` へ 302 で転送します。
+
+## 表示モード
+
+URL クエリで表示モードを切り替えます。
+
+| URL | 内容 |
+| --- | --- |
+| `/web/` または `?mode=showcase` | ショーケース。上部バー、再生制御、表示モード、操作ヒント、エディタへの切替。 |
+| `?mode=editor` | エディタ。シーン一覧、インスペクタ、追加・削除、ファイル入出力。 |
+| `?mode=plain&w=800&h=600&steps=180&view=lit` | 検証用の描画専用モード。UI なし。`scene=<URL>` で `.bscene`、`gltf=<URL>` で `.glb` を指定できる。`__bloodstoneReady` / `__bloodstoneError` で完了を通知する。 |
+
+### 検証用描画モード（plain）の詳細
+
+- UI なし。キャンバスは CSS ピクセルで `w`×`h`、devicePixelRatio は 1 固定。
+- `steps` 回の固定ステップ実行後に 1 フレーム描画し、`window.__bloodstoneReady` を `"1"` にします。失敗時は `window.__bloodstoneError` にメッセージを入れます。
+- `scene=<URL>` を付けると、デモの代わりにその `.bscene` を読み込んでから `steps` を実行します（`steps=0` なら読み込んだ状態をそのまま描画）。
+- `gltf=<URL>` を付けると、その `.glb` を `bs_gltf_import` で追加します。`scene` も `gltf` もない場合はデモを構築し、`gltf` だけの場合は空のシーンへ追加します。
+- `scene` または `gltf` の取得・解釈に失敗した場合は `window.__bloodstoneError` にメッセージを入れ、`__bloodstoneReady` は立てません。
+- `view` は `lit`、`albedo`、`normal`、`shadow`。
+
+## window.__bloodstone
+
+通常モードでは `window.__bloodstone` に `{ stats, state }` を公開し、E2E 検証から読み取れるようにします。
+
+```js
+{
+  ready,
+  error,
+  stats: { fps, frameMsP95, entities, bodies, substeps, backend },
+  state: { paused, viewMode, cameraAuto, selected }
+}
+```
+
+## 次のステップ
+
+- [操作](/getting-started/controls/) — マウス・キーボード・タッチの操作一覧
+- [ネイティブで実行](/getting-started/running-native/) — Metal / OpenGL ビューア

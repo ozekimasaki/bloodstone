@@ -1,0 +1,115 @@
+---
+title: Mesh and Material
+description: Primitive generation and mesh readout, the 64-word material spec (including physical properties), flags, normalization rules, and .bmat import / export.
+source: SPEC.md#6.4.4 / SPEC.md#6.4.5
+sidebar:
+  order: 4
+---
+
+This page covers mesh-store and material-store operations. The material spec is currently **64 words** (`MAT_SPEC_WORDS` = 64, MATERIAL format version **4**).
+
+{/* SPEC §6.4.4's bs_mesh_read "32 bytes × vertex count" and §6.4.5's "32-word spec" describe M2. Current: 64-byte vertices (§6.6, including tangent / color) and 64-word materials (M10a; extended 32→64 words at ABI 13). bs_material_add / set accept 32-64 words; bs_material_read writes 64 words (engine/mesh.blood / material.blood). */}
+
+## Mesh
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_mesh_add_primitive(mut w: World, kind: u32, p0: f32, p1: f32, name: [u8]) -> i32` | mesh number | Generates and adds a primitive. kind: 0 plane, 1 box, 2 sphere, 3 torus. Empty name uses the default name. |
+| `bs_mesh_count(w: World) -> u32` | count | Number of meshes. |
+| `bs_mesh_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 words: vertex count, index count, bounds min xyz, bounds max xyz. Out length below 8 is an error. |
+| `bs_mesh_read(w: World, idx: i32, mut vout: [u8], mut iout: [u32]) -> i32` | 0 | Copies vertices as 64 bytes × vertex count and indices as 4 bytes × index count. Insufficient buffers are `BS_ERR_BUFFER_TOO_SMALL`. |
+
+Primitive shapes (see chapter 8):
+
+| kind | Shape | Parameters | Vertices | Indices | Default name |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1×1 plane. XZ plane, y=0, normal +Y. | none | 4 | 6 | `plane` |
+| 1 | 1×1×1 box. Centered at the origin. 4 vertices per face. | none | 24 | 36 | `box` |
+| 2 | Sphere of radius 0.5. 32 longitude divisions, 20 latitude divisions. | none | 693 | 3840 | `sphere` |
+| 3 | Torus. On the XZ plane, center radius `p0`, tube radius `p1`. | `p0` default 0.5, `p1` default 0.15. Both positive, `p1 < p0 * 0.9` | 1029 (48×21 + seam) | 5760 | `torus` |
+
+When `p0` or `p1` is 0 or less, the default value is used.
+
+For the 64-byte vertex breakdown (position / normal / uv / tangent / color), see the [frame packet vertex layout](/reference/abi/frame-packet/).
+
+## Material
+
+| Function | Returns | Content |
+| --- | --- | --- |
+| `bs_material_count(w: World) -> u32` | count | Number of materials. |
+| `bs_material_add(mut w: World, spec: [f32], name: [u8]) -> i32` | number | Normalizes the spec and adds it. Accepts 32-64 words; below 32 is `BS_ERR_BUFFER_TOO_SMALL`. Omitted physical-property words get defaults. Empty name becomes `Material N`. |
+| `bs_material_set(mut w: World, idx: i32, spec: [f32]) -> i32` | 0 | Replaces the parameters (32-64 words). The name is kept. |
+| `bs_material_read(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | Writes the 64-word spec. Out length below 64 is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_material_name(w: World, idx: i32, mut out: [u8]) -> i32` | bytes | Writes the name. Insufficient out length is an error. |
+| `bs_material_find(w: World, name: [u8]) -> i32` | number or -1 | The first material with a matching name. |
+| `bs_material_import(mut w: World, json: [u8]) -> i32` | number | Imports a `.bmat`. Same name updates; otherwise adds. |
+| `bs_material_export(w: World, idx: i32, mut out: [u8]) -> i32` | bytes | Writes `.bmat` JSON. Insufficient buffer is `BS_ERR_BUFFER_TOO_SMALL`. |
+
+## Material spec (64 words)
+
+Words 0..31 (base properties):
+
+| Word | Content |
+| --- | --- |
+| 0 | kind: 0 PBR, 1 grid, 2 plasma, 3 Basic (unlit) |
+| 1..4 | base_color r, g, b, a (linear) |
+| 5 | metallic |
+| 6 | roughness |
+| 7..9 | emissive r, g, b (linear) |
+| 10 | emissiveStrength |
+| 11..14 | params[0..3] |
+| 15 | flags (table below) |
+| 16..20 | map texture ids: albedo, metalRough, normal, occlusion, emissive (0 = none) |
+| 21 | alphaCutoff |
+| 22 | normalScale |
+| 23 | occlusionStrength |
+| 24..27 | uvTransform: offset u, v / scale u, v |
+| 28..31 | UV rotation matrix R00, R01, R10, R11 (clamped to [-1, 1]; all-zero input becomes identity (1,0,0,1)) |
+
+{/* SPEC §6.4.5's 32-word table marks words 28..31 "reserved (0)". Current: the core-computed UV rotation matrix from M8 (Wave 17; .bmat v3 uvRotationMatrix). The physical properties in words 32..56 are M10a (Wave 22). */}
+
+Words 32..56 (physical properties, `engine/material.blood`):
+
+| Word | Content | Word | Content |
+| --- | --- | --- | --- |
+| 32 | clearcoat | 45 | ior |
+| 33 | clearcoatRoughness | 46 | specularIntensity |
+| 34 | sheen | 47..49 | specularColor r, g, b |
+| 35 | sheenRoughness | 50 | dispersion |
+| 36..38 | sheenColor r, g, b | 51 | transmission |
+| 39 | iridescence | 52 | thickness |
+| 40 | iridescenceIOR | 53 | attenuationDistance |
+| 41 | iridescenceThicknessMin | 54..56 | attenuationColor r, g, b |
+| 42 | iridescenceThicknessMax | 57..63 | Reserved |
+| 43 | anisotropy | | |
+| 44 | anisotropyRotation | | |
+
+Flag bits:
+
+| Bit | Value | Meaning |
+| --- | --- | --- |
+| 0 | 1 | ALPHA_MASK (alpha test) |
+| 1 | 2 | ALPHA_BLEND (alpha blending) |
+| 2 | 4 | CULL_BACK (back-face culling; default 0 = double-sided) |
+| 3 | 8 | VERTEX_COLORS (multiply vertex colors) |
+| 4 | 16 | MAP_ALBEDO |
+| 5 | 32 | MAP_METAL_ROUGH |
+| 6 | 64 | MAP_NORMAL |
+| 7 | 128 | MAP_OCCLUSION |
+| 8 | 256 | MAP_EMISSIVE |
+| 9 | 512 | UNLIT (set automatically for kind 3) |
+
+## Normalization
+
+metallic and roughness are clamped to [0,1], base_color to [0,1], emissive to [0,8], emissiveStrength to [0,32], params to [-64,64], alphaCutoff and occlusionStrength to [0,1], normalScale to [-16,16], uvTransform to [-1024,1024]. kind outside 0-3 is `BS_ERR_RANGE`. Map ids outside 0-63 are `BS_ERR_RANGE`. When MASK and BLEND are both set, MASK wins (the BLEND bit is dropped). A spec containing NaN is `BS_ERR_RANGE`.
+
+The map bits (MAP_ALBEDO through MAP_EMISSIVE) and UNLIT are derived values: `mat_prepare` ignores the input and recomputes them from the map ids and kind.
+
+Physical-property word clamps (`mat_prepare`): clearcoat / clearcoatRoughness / sheen / sheenRoughness / sheenColor / iridescence / anisotropy / specularIntensity / specularColor / transmission / attenuationColor to [0,1]; iridescenceIOR and ior to [1, 2.5]; iridescenceThicknessMin / Max to [0, 2000]; anisotropyRotation to [-6.2832, 6.2832]; dispersion to [0,1]; thickness to [0,64]; attenuationDistance to [0,1000]. Omitted defaults are ior 1.5, specularIntensity 1.0, specularColor (1,1,1), so materials without extensions keep a correct dielectric F0.
+
+## Related pages
+
+- [.bmat Material Format](/reference/asset-formats/bmat/) — JSON fields and version history
+- [Mesh Generation](/guides/mesh-generation/) — primitive generation procedure
+- [Frame Packet](/reference/abi/frame-packet/) — the material section (64 words × up to 256)
+- [Texture and Environment](/reference/abi/texture-and-environment/) — map texture ids

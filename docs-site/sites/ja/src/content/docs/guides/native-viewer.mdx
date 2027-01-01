@@ -1,0 +1,71 @@
+---
+title: ネイティブビューア
+description: macOS Metal ビューア（bloodstone-view）とポータブル OpenGL 3.3 ホスト（bloodstone-gl）のウィンドウ / HUD、入力、フレームループ、CLI とオフスクリーン、終了コード。
+source: SPEC.ja.md#15
+sidebar:
+  order: 7
+---
+
+ネイティブビューアは 2 系統あります。macOS の Metal 版 `dist/bloodstone-view`（`native/`、Objective-C / AppKit）と、ポータブル OpenGL 3.3 ホスト `dist/bloodstone-gl`（`native/gl/`、C。Linux X11/GLX・Wayland、Windows Win32/WGL、macOS CGL）。ビルド手順は [ビルド](/getting-started/building/) を参照してください。
+
+{/* SPEC §15.3 / §16 の BS_FRAME_MAX_WORDS 131072 は M3 以前の値。現行は 409600（engine/world.blood FRAME_MAX_WORDS、native/frame.h BS_FRAME_MAX_WORDS）。MainFrameUniforms 1456 バイトは M11 以前で、現行は 3168 バイト。MainVertexUniforms 176→224、ShadowVertexUniforms 128→208、頂点ストライド 32→64 バイト（native/frame.h の _Static_assert）。 */}
+
+## ウィンドウと HUD
+
+- ウィンドウタイトルは `Bloodstone`、初期サイズ 1280×800、最小 640×400、リサイズ可能。
+- MTKView を全面に置き、その上に高さ 44px の HUD バーを重ねる。HUD は不透明な暗色（`#12151c`）で、左から `Pause` / `Play`（実行中は `Pause`、一時停止中は `Play`）、`Step`、`Reset`、`Auto-orbit` ボタン、表示モードのポップアップ（`Lighting` / `Albedo` / `Normal` / `Shadow`）、右側に `Selected: <名前>`（選択なしは `Selected: none`）、`Entities <N> · Bodies <N> · Substeps <N>`、FPS と p95（`<FPS> fps · p95 <値> ms`）を表示する。HUD と CLI・エラー表示の文言は英語にする。
+- HUD は H キーで表示・非表示を切り替える。マウス操作は HUD の外でのみ 3D ビューへ渡す。
+- メニューはアプリ名と `Quit Bloodstone` だけの最小構成。アプリケーションポリシーは Regular。
+- ボタンの状態とショートカットは Web と同じ。選択は HUD に名前を出す。
+- ポータブル OpenGL ホストでは表示モードのポップアップの代わりに循環ボタンを使う。左側のボタン群と重なる場合は右側の統計・fps の表示を省略する（幅 640px では統計行が省略され、800px では表示される）。
+
+## 入力
+
+- 左ドラッグで周回、右ドラッグまたは Shift + 左ドラッグでパン、スクロールでズーム。
+- クリック（移動 4px 未満）でピックし、選択を更新する。
+- キー: Space、`.`、R、A、1〜4、Esc、H。テキスト入力はないため常に有効。
+- ポインタ操作中は自動周回を止める。
+- ウィンドウのバックグラウンド色と HUD の文字色は [エディタ UI](/guides/editor/) の色トークンに合わせる。
+- OpenGL ホストのキーリピートは X11 では Xkb の detectable autorepeat、Win32 では `lParam` のビット 30 で判定し、Ctrl / Alt / Meta 付きのキーは無視する。swap interval は 1。
+
+## フレームループ
+
+- Metal は `MTKViewDelegate` の `drawInRect:` で描画する。前フレームからの経過時間を 0.05 秒にクランプし、`bs_camera_tick` と `bs_physics_step` を呼ぶ。`preferredFramesPerSecond` をディスプレイの最大リフレッシュレートに合わせる。
+- フレームパケットは `malloc` した `BS_FRAME_MAX_WORDS`（409600）語のバッファに `bs_build_frame(w, w, h, 1, out)` で書く。再利用可能な 1 個のバッファを使い、`drawInRect:` の本体は `@autoreleasepool` で囲む。
+- 描画後に選択 AABB の線分を描く。AABB は `bs_entity_read` と `bs_mesh_info` から作る。
+- FPS は直近 300 フレームの平均、p95 は同じ 300 フレームの 95 パーセンタイルフレーム時間として、0.5 秒ごとに HUD へ出す（フレームがまだないときは `-- fps`）。
+- 300 フレームを計測した時点で、`perf: frames=300 avg_ms=<値> p95_ms=<値> max_ms=<値> fps=<値> substeps=<値>` を標準出力へ 1 回書いてフラッシュする。
+- 同じタイミングで `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> gpu_avg_ms=<値> shadow_passes=<値> shadow_skips=<値>` も 1 回書く。CPU 時間は描画開始からコマンドバッファ提出までの処理から描画可能テクスチャ取得の待ち時間を除いたもの、GPU 時間は `MTLCommandBuffer` の `addCompletedHandler:` で集計した `GPUEndTime - GPUStartTime` の平均、影の回数はレンダラーの累計。
+- シーンパスのフレーム共通ユニフォーム（`MainFrameUniforms`、3168 バイト）はパスごとにバッファ 0 へ 1 回だけ書き、マテリアル表をバッファ 2 へ、インスタンス固有ユニフォーム（`MainInstanceUniforms`、64 バイト）はインスタンスごとにバッファ 1 へ書く。不透明→半透明の 2 パスで、ブレンド・深度書き込み・カリングをマテリアルごとに切り替える。影パスは `shadow_count` 個のスロットごとに別のレンダーエンコーダで描き、入力が変わらないフレームはスキップする。
+- ポータブル OpenGL ホストも `perf-detail: cpu_avg_ms=<値> cpu_p95_ms=<値> shadow_passes=<値> shadow_skips=<値>` を `perf:` の直後に出す。CPU 時間はカメラ更新からスワップまでの 1 フレームの処理時間。
+
+## コマンドラインとオフスクリーン
+
+```
+bloodstone-view [--scene <path.bscene>] [--gltf <path.glb>] [--width <px>] [--height <px>]
+                [--offscreen <path.png>] [--steps <n>] [--view <lit|albedo|normal|shadow>]
+```
+
+- 引数なし: ショーケースをウィンドウで表示する。
+- `--offscreen`: ウィンドウを開かずに描画し、PNG を書き出す。`--width` と `--height` の既定は 800×600。
+- `--steps N`: シーン構築の後、`bs_physics_step_once` を N 回実行してから描画する（自動周回なし、カメラ既定、時刻はステップ分進んだ値）。`--scene` や `--gltf` と同時に指定した場合は、読み込み・取り込みの後に N 回実行する。
+- `--scene`: `.bscene` を読み込む。読み込み後の一時停止状態を保ち、`--steps` がなければ追加のステップを実行しない。
+- `--gltf`: `.glb` を読み込んで `bs_gltf_import` で追加する。`--scene` と同時なら読み込んだ後に追加し、`--gltf` だけなら空のシーンへ追加する（デモは構築しない）。
+- `--view`: 表示モード。既定は `lit`。
+- 終了コード: 0 成功、2 引数不正、3 Metal 初期化失敗、4 シェーダーコンパイル失敗、5 Blood エラーまたはトラップ、6 画像書き出し失敗、7 シーンまたは glTF の読み込み失敗。
+- PNG は RGBA8、アルファ 1、sRGB カラープロファイルで、行順は上から下。
+- オフスクリーンでは MSAA なし、`clip_zero_to_one = 1`。
+
+## ポータブル OpenGL 3.3 ホスト
+
+- CLI と終了コードは Metal 版と同じ（`bloodstone-gl [--scene ...] [--gltf ...] [--width ...] [--height ...] [--offscreen ...] [--steps ...] [--view ...]`）。
+- Linux は X11/GLX（既定）と Wayland（`BSG_PLATFORM=wayland` ビルド、`dist/bloodstone-gl-wayland`）に対応する。Wayland のオフスクリーンは EGL surfaceless を使い、X11 ビルドは Xvfb 内でオフスクリーン描画する。
+- Windows は Win32/WGL。EXE は実行時に `bloodstone.dll` を `LoadLibraryA` で読み込む（探索順: 環境変数 `BLOODSTONE_DLL`、EXE と同じフォルダー、PATH）。実機での実行は未検証で、クロスビルド検証済み（[ビルド](/getting-started/building/) 参照）。
+- macOS は CGL のオフスクリーン専用。ウィンドウ付き起動は終了コード 3 とオフスクリーン専用の案内を返す。ウィンドウ表示には Metal 版 `dist/bloodstone-view` を使う。
+- 検証は `tools/verify-gl.sh`（Linux は `xvfb-run -a` 経由、macOS はオフスクリーン部分のみ）。詳細は [検証](/guides/verification/) を参照。
+
+## 関連ページ
+
+- [ネイティブで実行](/getting-started/running-native/) — 起動コマンド
+- [レンダリング](/guides/rendering/) — パス構成とパリティ
+- [検証](/guides/verification/) — verify-native.sh / verify-gl.sh

@@ -1,0 +1,89 @@
+---
+title: Shader Specification
+description: The 1:1 GLSL / MSL correspondence, common constants, light limits, shadow PCF, fragment processing order, PBR maps / IBL / fog, the normal matrix, and Metal uniform structs.
+source: SPEC.md#12
+sidebar:
+  order: 5
+---
+
+Shaders live in `shaders/glsl/*.glsl` (WebGL2 / OpenGL 3.3) and `shaders/msl/shaders.metal` (Metal). GLSL and MSL correspond in function decomposition, variable names, constant values, and computation order (1:1).
+
+{/* SPEC §12 "shadow slots 2" predates M9 and "MainFrameUniforms 1456 bytes" predates M11. Current: 4 shadow slots (MAX_SHADOWS = 4), MainFrameUniforms 3168 bytes (native/frame.h _Static_assert, after the SH9 probe addition). The material table became 64 words at M10a (MAT_SPEC_WORDS). */}
+
+## File layout
+
+```
+shaders/
+├── glsl/
+│   ├── fullscreen.vert.glsl   Full-screen triangle (sky / post)
+│   ├── sky.frag.glsl          Procedural sky / solid / skybox
+│   ├── shadow.vert.glsl       Shadow (single face)
+│   ├── shadow_inst.vert.glsl  Shadow (instanced / batch)
+│   ├── shadow.frag.glsl       Shadow (MASK discard)
+│   ├── shadow_vsm.frag.glsl   VSM moment output
+│   ├── blur.frag.glsl         VSM separable Gaussian blur
+│   ├── main.vert.glsl         Main (skin / morph aware)
+│   ├── main.frag.glsl         Main PBR / IBL / shadow / fog
+│   ├── batch.vert.glsl        Batch instances
+│   ├── line.vert.glsl / line.frag.glsl    Selection AABB lines
+│   ├── line2.vert.glsl / line2.frag.glsl  Generalized lines (sprites / points / lines)
+│   ├── sprite.vert.glsl / sprite.frag.glsl  Billboards
+│   ├── point.vert.glsl / point.frag.glsl    Points / particles
+│   └── post.vert.glsl / post.frag.glsl      Post composite (tone map / bloom / fxaa / vignette / SSAO / DOF)
+└── msl/
+    └── shaders.metal          Shader functions for all passes
+```
+
+- WebGL2 loads `shaders/glsl/*.glsl` via `fetch`, prefixes `#version 300 es`, and compiles.
+- OpenGL 3.3 reads the same GLSL, prefixes `#version 330 core`, removes the original `#version` and `precision` lines, and compiles. Before linking, `glBindAttribLocation` binds `a_position=0`, `a_normal=1`, `a_uv=2`, `a_tangent=3`, `a_color=4` (shadow uses only 0 and 2), and `glBindFragDataLocation(prog, 0, "frag_color")` is set.
+- Metal compiles MSL at runtime via `newLibraryWithSource:`. On failure an error string is displayed; offscreen exits with code 4.
+
+## Common constants and limits
+
+- Common constants: no restitution, specular minimum 0.04, roughness floor 0.04, diffuse pi division, ACES coefficients (2.51, 0.03, 2.43, 0.59, 0.14), dither coefficients.
+- Light limits: directional 4, point 8, spot 8, hemisphere 2, shadow slots 4.
+- Shadow PCF: 3×3 taps at `(texel_x, texel_y)` spacing; `stored_depth + depth_bias < z` is judged shadow. The helper `eval_shadow(slot, world_pos, N)` returns `shadow` per the [Rendering](/guides/rendering/) rules, or 1 if the slot is invalid.
+- Spot cone is `t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`, `cone = t * t * (3 - 2 * t)`. `inner`/`outer` are cosine values.
+- Dither `pixel_coord` is the lower-left-origin pixel center. GLSL and MSL produce the same value.
+- `N·L`, `N·V`, `V·H` are `clamp(..., 0, 1)` before use. The specular denominator includes `+ 1e-4` to prevent division by zero.
+- Double-sided correction: GLSL `if (!gl_FrontFacing) N = -N;`, MSL `if (!in.front_facing) N = -N;`. Normal correction is applied to the world normal.
+
+## Fragment processing order (M2)
+
+1. Display modes 1-3 early-return with the same equations as M1 (ignoring maps/flags).
+2. Flags determine MASK / BLEND / UNLIT; UV transform (`uv * scale + offset`), vertex color, and albedo map are multiplied and alpha clamped to [0,1]. MASK discards when `alpha < alphaCutoff`. Output alpha is alpha when BLEND and not MASK, else 1.
+3. Unlit (flags UNLIT or kind 3) performs no lighting and returns `apply_fog(base_color)` tone-mapped.
+4. PBR: the metalRough map multiplies B=metallic, G=roughness as factors. The occlusion map interpolates R toward 1 by `occlusionStrength` and multiplies only ambient (IBL or hemisphere ambient), not hemisphere lights. The normal map applies only to kind 0; the tangent is `a_tangent.xyz` transformed by the normal matrix and orthogonalized against N, with `a_tangent.w` determining the bitangent sign. `normalScale` multiplies nt.xy.
+5. emissive is `emissiveColor * emissiveStrength`. For kind 0 with MAP_EMISSIVE, the map's rgb is additionally multiplied.
+
+`KHR_texture_transform` rotation (M8) uses the core-computed UV rotation matrix (material spec words 28..31, R00,R01,R10,R11, default identity); GLSL main/shadow and MSL main/shadow compute `uv = R * (uv * scale) + offset` (1:1). There is no trigonometry on the host side.
+
+## IBL, fog, skybox
+
+- IBL: when `env_active > 0`, diffuse samples the environment cube by N at lod 5, specular by reflection vector R at lod `rough * 5`, and the BRDF LUT is looked up by `(ndv, rough)` for the GGX split-sum approximation. Without env it falls back to hemisphere ambient.
+- Fog: applied in linear space before tone mapping. Linear is `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`; exp2 is `exp(-(density * dist)^2)`, interpolating with the fog color. The sky uses the fog color itself for linear fog, and interpolates by `density * fog_far` for exp2.
+- Skybox: for bg_mode 2, a ray is generated from camera forward / fov / aspect and the environment cube sampled at lod 0 (orthographic camera uses constant forward). bg_mode 1 is solid (linear); 0 is the procedural sky.
+
+## Normal matrix and vertex shaders
+
+- Normal matrix: the inverse transpose of the model matrix's upper-left 3×3 is computed on the CPU by both web and native hosts and passed to the shader (GLSL `uniform mat3`, MSL `float3x3`). The vertex shader uses `normal_world = normalize(normal_matrix * normal)`. `mat3(model)` is not used directly, so normals are correct under negative or non-uniform scale.
+- The vertex shader computes `world = model * vec4(position, 1)`, `gl_Position = view_proj * world`, and passes world position, world normal, and UV to the fragment. View-projection uses frame header `[32..47]` directly.
+- The sky shader generates 3 full-screen vertices in the vertex shader and draws without a geometry buffer.
+- The vertex shader passes the world tangent (`normal_matrix * a_tangent.xyz`, not normalized), tangent sign, and vertex color to the fragment.
+
+## Metal uniform structs
+
+- `MainInstanceUniforms` is 64 bytes (`u_base_color_t`, `u_emissive_t` (w strength), `u_material_t` (x metallic, y roughness, z material-table index, w time), `u_params_t`). The material table is passed in a separate buffer (index 2), and the fragment reads 64 words.
+- `MainFrameUniforms` is 3168 bytes (including fog / fog_color / env / SH9 probe). `MainVertexUniforms` is 224 bytes; `ShadowVertexUniforms` is 208 bytes (including `u_uv_rotation`).
+- The structs have the same offsets in `native/frame.h` and `shaders/msl/shaders.metal`, with `_Static_assert` in both. The common part is written once in the scene pass via `setFragmentBytes:atIndex:0`, and `MainInstanceUniforms` per instance at `atIndex:1`.
+- In Metal's `MainInstanceUniforms`, `u_material_t.z` holds the material-table index. The scene pass sets `setFrontFacingWinding:MTLWindingCounterClockwise` (with the encoder default Clockwise, `in.front_facing` would be reversed relative to GLSL `gl_FrontFacing`, flipping the double-sided correction).
+
+## Skinning and morph (M4)
+
+- Skin: the engine computes the palette via `bs_skin_palette`; the host uploads it as RGBA32F (jointCount×4 × 1, NEAREST) per revision. The vertex shader composites 4 weights via `texelFetch` (`read` on Metal). Skin vertex attributes are joints u16×4 (integer attributes) + weights f32×4. The shadow pass skins with the same palette / attributes.
+- Morph: the host uploads RGBA32F per mesh (vcount × targets×2; row t*2 = position delta, t*2+1 = normal delta) and texelFetches via `gl_VertexID` / `vertex_id`. Weights are passed as the entity's 8 f32 uniforms. The shadow pass likewise.
+
+## Related pages
+
+- [Rendering](/guides/rendering/) — pass structure and shading equations
+- [Mesh Generation](/guides/mesh-generation/) — the vertex layout (64 bytes)

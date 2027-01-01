@@ -1,0 +1,45 @@
+---
+title: 必要環境
+description: Bloodstone のビルドと検証に必要なツールチェーンと、Linux / Windows ネイティブホストの追加要件。
+source: README.ja.md#必要環境
+sidebar:
+  order: 1
+---
+
+Bloodstone のコアは [Blood](https://blood-lang.org/) 0.0.22 で書かれており、ビルドには Blood ツールチェーンと各ホストのコンパイラが必要です。
+
+## 基本環境（macOS で検証）
+
+- macOS 27.2（Apple M5、arm64）で検証
+- Blood 0.0.22（`~/.blood/bin`）
+- Xcode Command Line Tools（clang 21、Metal / AppKit フレームワーク）
+- Node.js 26.13
+- Python 3 と Pillow（`tests/parity.py`、`tests/image_check.py`）
+- ego-browser（ブラウザ E2E と性能計測）
+
+## Linux / Windows のネイティブホストを使う場合
+
+### Linux
+
+- clang 16 以上（Ubuntu 24.04 の clang 18 で検証）
+- `libx11-dev`、`libgl-dev`
+- X11 ディスプレイ（ヘッドレス検証は Xvfb と Mesa llvmpipe）
+- Blood 0.0.22
+- `python3-pil`（検証時）
+- ラテン文字の字形を持つ TTF / OTF フォント（HUD 表示用。例: Noto Sans CJK、DejaVu Sans。日本語フォントは必須ではない）
+
+Wayland ビルド（`BSG_PLATFORM=wayland`）は `libx11-dev` の代わりに `libwayland-dev`、`libegl-dev`、`libdecor-0-dev`、`libxkbcommon-dev` を使います。
+
+### Windows
+
+- Visual Studio Build Tools（`cl` または `clang-cl`）
+- Blood 0.0.22
+- OpenGL 3.3 対応の GPU ドライバー
+
+Docker の mingw + xwin クロスビルド（`tools/build_windows_cross.sh`）でビルド検証済みです。Windows 実機での動作は未確認です。
+
+## 次のステップ
+
+- [ビルド](/getting-started/building/) — wasm・staticlib・ネイティブホストのビルド手順
+- [Web で実行](/getting-started/running-web/) — ローカルサーバーとショーケース / エディタ
+- [ネイティブで実行](/getting-started/running-native/) — Metal / OpenGL ビューア

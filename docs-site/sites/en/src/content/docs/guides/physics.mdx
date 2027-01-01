@@ -1,0 +1,113 @@
+---
+title: Physics
+description: Fixed-step 1/120 s rigid-body simulation. Shapes and mass, the spatial-hash broadphase (256 buckets), collision detection, swept CCD, solver, sleep, and determinism.
+source: SPEC.md#9
+sidebar:
+  order: 3
+---
+
+Physics is a single-threaded implementation in `engine/physics.blood`. It uses no randomness, hash-table ordering, or parallel execution, and reproduces bit-identical results from the same initial state and the same number of steps (see [Core Principles](/concepts/core-principles/)).
+
+## Step procedure
+
+Fixed step `H = 1/120` second. One substep proceeds in this order.
+
+1. Advance kinematic body poses by angular velocity. `q = normalize(integrate(q, omega, H))`.
+2. Apply gravity to awake dynamic bodies and damp velocity and angular velocity. `v *= 1 / (1 + linear_damping * H)`, `omega *= 1 / (1 + angular_damping * H)`.
+3. Enumerate candidate pairs. Among all i < j combinations, process in order pairs where both are active, both are not static, both are not kinematic, and at least one is dynamic.
+4. Perform collision detection and manifold generation. Wake a sleeping dynamic body when a valid contact arises with a moving or kinematic partner.
+5. Run 8 velocity iterations. Per contact, compute accumulated impulses in 1 normal and 2 tangent directions, applying restitution and Coulomb friction.
+6. Integrate velocity to update pose. Position is `p += v * H`. Pose is `q = normalize(integrate(q, omega, H))`.
+7. Run 2 position-correction passes. Only for contacts with penetration `pen > slop`, push back by `percent * (pen - slop)` in inverse-mass ratio. `slop = 0.005`, `percent = 0.4`.
+8. Update sleep decisions.
+9. Write all body poses back to their entities.
+10. Advance time by `H` and update the target point light's intensity per the pulse settings.
+
+{/* SPEC §9.1 step 3 (brute-force enumeration) was replaced by the spatial-hash broadphase at M12a (below), and swept CCD (step 7b, M12b) was added after the position correction in step 7. Both are bit-identical to the old implementation on low-speed scenes. */}
+
+`bs_physics_step` clamps `dt` to [0, 0.05] and sets `accumulator += dt * time_scale`. While `accumulator >= H`, it runs up to 6 substeps. If `accumulator >= H` still after 6, it discards the lag and sets `accumulator = 0`. When `time_scale` is 0, no substep runs.
+
+## Shapes and mass
+
+| Shape | Parameters | Inertia tensor (dynamic) |
+| --- | --- | --- |
+| sphere | radius r | `I = (2/5) m r^2` (isotropic) |
+| box | half-lengths hx, hy, hz | `Ix = (1/12) m (4hy^2 + 4hz^2)`, `Iy = (1/12) m (4hx^2 + 4hz^2)`, `Iz = (1/12) m (4hx^2 + 4hy^2)` |
+| plane | normal n, position p | Static only (dynamic not allowed, `BS_ERR_RANGE`) |
+
+- Static bodies have inverse mass 0 and inverse inertia 0. Kinematic bodies also have inverse mass 0 and inverse inertia 0, with velocity given to contact points by `v = omega × r`.
+- A dynamic body's inverse mass is `1/m`; world inverse inertia is `R * diag(invInertiaLocal) * R^T`.
+- Restitution combination is `e = clamp(max(eA, eB) * restitution_scale, 0, 1)`.
+- Friction combination is `mu = sqrt(frictionA * frictionB)`.
+
+## Broadphase (spatial hash, M12a)
+
+Candidate-pair enumeration is performed by a uniform-grid spatial-hash broadphase (`broad_hash` / `broad_cell` / `broad_push` / `broad_sort` / `broad_span` / `broad_candidates`).
+
+- Body AABB cells are hashed into 256 buckets. The cell size is `BROAD_CELL = 16.0`; small bodies (extent at or below `BROAD_SMALL = 8.0`, excluding planes) are inserted into the grid, registered in up to 2×2×2 cells per body. Large bodies and planes are paired against all active bodies.
+- Pair keys (`i * 128 + j`, i < j) are sorted ascending into `broad_keys` with a u16 two-pass LSD radix sort, and duplicates are removed with a per-bucket bitset (`broad_mark`). The candidate list is a subset of the old O(n²) pair list; the narrow phase is unchanged.
+- With 32 or fewer bodies, or in degenerate cases such as crowding into one cell (max chain length × 3 ≥ body count), it falls back to brute force.
+- Bit-equivalence with brute force is verified by `tools/check_broad_equivalence.mjs` (it loads the pre-broadphase engine via `BS_REF_ENGINE`, replays 4 seeds × 480 steps, and checks byte-identical snapshots).
+
+## Collision detection
+
+A contact point is represented by "position, unit normal from A to B, penetration depth". Let A be i and B be j. The normal points from A to B. When the plane is A it is the plane normal; when the plane is B it is the negated plane normal. The order of A's shape and B's shape corresponds to the pair (i, j).
+
+| Pair | Method |
+| --- | --- |
+| Sphere-sphere | Center difference and radius sum. If centers coincide, normal (0,1,0). 1 contact point. |
+| Sphere-OBB | Transform the sphere center into OBB local space and find the closest point clamped per axis. If the center is inside the box, push out to the face of least penetration. 1 contact point. |
+| Sphere-plane | Distance between plane normal and sphere center. Contact if penetration is less than radius. Contact point on the sphere surface. |
+| OBB-plane | Use vertices on the negative side among the 8 as contact points, up to 4 (top 4 by depth from the plane). Normal is the plane normal. |
+| OBB-OBB | Separating-axis test on 15 axes (3 A faces, 3 B faces, 9 edge cross products). If separated, no contact. If the max-separation axis is a face axis, choose reference and incident faces and clip the incident polygon against the reference face's 4 side planes to make up to 4 points. If the max-separation axis is an edge axis, use 1 point on the closest edges. Penetration clamped to 0 or greater. |
+
+- For numerical robustness, the separating-axis tolerance is 1e-5, and edge axes whose pre-normalization cross-product length is below 1e-6 are skipped.
+- Contact points are computed once per substep and held fixed during velocity iterations.
+- A conservative bounding-sphere pre-reject runs before the narrow phase.
+
+## Swept CCD (M12b)
+
+After position integration and position correction (substep step 7b), `ccd_sweep` runs to prevent tunneling.
+
+- Only dynamic / kinematic bodies whose squared displacement in one substep is at least `CCD_MIN_DISP_SQ` (0.0001, displacement 0.01 or more) are checked, brute-force among themselves. A per-pair gate `ccd_fast_enough` (relative sweep displacement² > 4·size_sum², where size_sum is r+r, r+minhalf, or minhalf+minhalf) additionally gates which pairs fire CCD. Low-speed hits are caught by the discrete solver, so the bit sequence of ordinary contacts is unchanged.
+- Sphere-sphere uses the exact quadratic; sphere-box uses an exact slab sweep in box-local coordinates (inverse rotation); box-box uses a conservative bounding-sphere window plus a 4-point lerp probe with `box_box_manifold`; planes use a start-separated / end-penetrating self-gate.
+- Rewind lerps dynamic bodies only to the time of contact and clears sleep and timers. Box rotation keeps the end pose; kinematic bodies are not rewound.
+- Velocity API: `bs_entity_set_velocity` / `bs_entity_read_velocity` (ABI 15). NaN/Inf is `BS_ERR_RANGE`; no body or a static body is `BS_ERR_STATE`. Setting velocity wakes the body.
+- Test `tests/m12_ccd.test.mjs`: a sphere at v=-160 does not pass through a thin box, a sphere at v=-300 does not penetrate a plane, and a low-speed drop still rests on the plate as before.
+
+## Solver
+
+For each contact, compute the relative velocity at the contact point.
+
+- `rA = contact - pA`, `rB = contact - pB`.
+- `vA = vA + omegaA × rA`, `vB = vB + omegaB × rB` (including kinematic `v` and `omega`).
+- Normal effective mass is `1 / (invMassA + invMassB + n · ((IA^-1 (rA × n)) × rA + (IB^-1 (rB × n)) × rB))`. If all inverse masses and inverse inertias are 0, ignore the contact.
+- Build tangent basis `t1`, `t2` from the normal. When the normal is near (0,1,0) use reference axis (1,0,0), else (0,1,0), and orthogonalize.
+- The restitution target is computed once per contact from the initial normal velocity `vn0`. If `vn0 < -1.0` then `bias = -e * vn0`, else `bias = 0`.
+- In iterations compute `vn = dot(vB - vA, n)`, `lambda = -(vn - bias) / effMassN`, and apply the delta impulse so that `accumN = max(accumN + lambda, 0)`.
+- Friction computes `jt = -dot(vB - vA, t) / effMassT` for the 2 tangent directions, clamps to `|accumT| <= mu * accumN`, and applies the delta. Tangent effective mass uses the same formula as the normal with `n` replaced by `t1`, `t2`.
+- The restitution velocity threshold is `1.0 m/s`.
+
+## Sleep
+
+- A dynamic body sleeps when squared velocity below `0.0025` and squared angular velocity below `0.0225` persist for `0.6` seconds. Velocity and angular velocity are zeroed.
+- Sleeping bodies are excluded from gravity integration and the solver. Contact generation still runs, and they wake on contact with a moving partner.
+- Wake conditions: `bs_entity_set_transform`, gravity change, restitution-scale change, body replacement, or a contact partner that is awake with relative velocity above 0.05 m/s.
+- Sleeping dynamic bodies connected in the same contact graph as a body woken by contact also wake in chain. The chain uses a fixed-array breadth-first traversal, ordered by contact-pair generation order.
+
+## Reset
+
+`bs_physics_reset` returns each active body's pose to its initial pose, dynamic bodies' linear velocity to 0 and angular velocity to "the angular velocity at body creation", and clears sleep and timers. Kinematic angular velocity keeps its creation value. Entity transforms are synced, `accumulator = 0`, `time = 0`, and the pulse light intensity returns to base.
+
+## Determinism
+
+- No randomness, hash-table ordering, or parallel execution is used.
+- Pairs are processed in ascending (i, j), contacts in pair order, contact points in generation order, and solver iterations in contact order.
+- With the same number of fixed steps, the same initial state follows the same floating-point operation sequence.
+- Tests build the same scene twice within one process and confirm that all body state agrees bit-for-bit after the same number of steps.
+- If a physics computation produces a non-finite result, that body's velocity is zeroed, its position and pose are restored to the last valid values, and it is put to sleep. No NaN is left in the World.
+
+## Related pages
+
+- [Showcase](/guides/showcase/) — the demo scene that uses physics
+- [Verification](/guides/verification/) — the determinism gate and physics tests

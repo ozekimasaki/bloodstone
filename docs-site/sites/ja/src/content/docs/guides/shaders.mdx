@@ -1,0 +1,89 @@
+---
+title: シェーダー仕様
+description: GLSL と MSL の 1:1 対応、共通定数、ライト上限、影 PCF、フラグメント処理順、PBR マップ・IBL・フォグ、法線行列、Metal ユニフォーム構造。
+source: SPEC.ja.md#12
+sidebar:
+  order: 5
+---
+
+シェーダーは `shaders/glsl/*.glsl`（WebGL2 / OpenGL 3.3）と `shaders/msl/shaders.metal`（Metal）に置きます。GLSL と MSL は、関数分割、変数名、定数値、計算順序を対応させます（1:1）。
+
+{/* SPEC §12 の「影スロット 2」は M9 以前、「MainFrameUniforms 1456 バイト」は M11 以前の記述。現行は影 4 スロット（MAX_SHADOWS = 4）、MainFrameUniforms 3168 バイト（native/frame.h の _Static_assert、SH9 probe 追加後）。マテリアル表は M10a で 32→64 語（MAT_SPEC_WORDS）。 */}
+
+## ファイル構成
+
+```
+shaders/
+├── glsl/
+│   ├── fullscreen.vert.glsl   フルスクリーン三角形（空・ポスト）
+│   ├── sky.frag.glsl          手続き的空 / 単色 / スカイボックス
+│   ├── shadow.vert.glsl       影（単一フェース）
+│   ├── shadow_inst.vert.glsl  影（インスタンス / バッチ）
+│   ├── shadow.frag.glsl       影（MASK ディスカード）
+│   ├── shadow_vsm.frag.glsl   VSM モーメント出力
+│   ├── blur.frag.glsl         VSM 分離ガウシアンブラー
+│   ├── main.vert.glsl         メイン（スキン / モーフ対応）
+│   ├── main.frag.glsl         メイン PBR / IBL / 影 / フォグ
+│   ├── batch.vert.glsl        バッチインスタンス
+│   ├── line.vert.glsl / line.frag.glsl    選択 AABB 線分
+│   ├── line2.vert.glsl / line2.frag.glsl  一般化ライン（スプライト / ポイント / ライン）
+│   ├── sprite.vert.glsl / sprite.frag.glsl  ビルボード
+│   ├── point.vert.glsl / point.frag.glsl    ポイント / パーティクル
+│   └── post.vert.glsl / post.frag.glsl      ポスト合成（トーンマップ / bloom / fxaa / vignette / SSAO / DOF）
+└── msl/
+    └── shaders.metal          全パイプラインのシェーダー関数
+```
+
+- WebGL2 は `shaders/glsl/*.glsl` を `fetch` で読み込み、`#version 300 es` を先頭に付けてコンパイルする。
+- OpenGL 3.3 は同じ GLSL を読み、先頭に `#version 330 core` を付け、元の `#version` 行と `precision` 行を取り除いてコンパイルする。リンク前に `glBindAttribLocation` で `a_position=0`、`a_normal=1`、`a_uv=2`、`a_tangent=3`、`a_color=4` をバインドし（シャドウは 0 と 2 のみ）、`glBindFragDataLocation(prog, 0, "frag_color")` を設定する。
+- Metal はランタイムで `newLibraryWithSource:` により MSL をコンパイルする。失敗時はエラー文字列を表示し、オフスクリーンでは終了コード 4 で終了する。
+
+## 共通定数と上限
+
+- 共通の定数: 反発なし、鏡面の最小値 0.04、粗さの下限 0.04、拡散の pi 除算、ACES の係数 (2.51, 0.03, 2.43, 0.59, 0.14)、ディザ係数。
+- ライトの上限: 指向性 4、点光源 8、スポット 8、半球 2、影スロット 4。
+- 影 PCF: 3×3 タップを `(texel_x, texel_y)` 間隔で行い、`stored_depth + depth_bias < z` を影と判定する。ヘルパー `eval_shadow(slot, world_pos, N)` は [レンダリング](/guides/rendering/) の規則で `shadow` を返し、スロットが無効なら 1 を返す。
+- スポットのコーンは `t = clamp((c - outer) / max(inner - outer, 1e-5), 0, 1)`、`cone = t * t * (3 - 2 * t)`。`inner`・`outer` はコサイン値。
+- ディザの `pixel_coord` は左下原点のピクセル中心。GLSL と MSL で同じ値になる。
+- `N·L`、`N·V`、`V·H` は `clamp(..., 0, 1)` してから使う。分母の 0 割りを防ぐため鏡面項の分母には `+ 1e-4` を入れる。
+- 両面補正: GLSL は `if (!gl_FrontFacing) N = -N;`、MSL は `if (!in.front_facing) N = -N;`。法線の補正はワールド法線に対して行う。
+
+## フラグメント処理順（M2）
+
+1. 表示モード 1〜3 は M1 と同じ式で早期 return（マップ・flags を見ない）。
+2. flags から MASK / BLEND / UNLIT を判定し、UV transform（`uv * scale + offset`）、頂点カラー、albedo マップを乗算してアルファを [0,1] にクランプ。MASK は `alpha < alphaCutoff` で discard。出力アルファは BLEND かつ非 MASK のとき alpha、それ以外 1。
+3. アンリット（flags UNLIT または kind 3）はライティングを行わず、`apply_fog(base_color)` をトーンマップして返す。
+4. PBR: metalRough マップは B=metallic、G=roughness を係数として乗算。occlusion マップは R を `occlusionStrength` で 1 と補間し、環境光（IBL または半球アンビエント）にのみ乗算する（半球ライトには掛けない）。normal マップは kind 0 のみ適用し、接線は法線行列で変換した `a_tangent.xyz` を N に対して直交化、`a_tangent.w` でビタンジェントの符号を決める。`normalScale` は nt.xy に乗算。
+5. emissive は `emissiveColor * emissiveStrength`。kind 0 かつ MAP_EMISSIVE のときはマップの rgb を追加で乗算する。
+
+`KHR_texture_transform` の回転（M8）はコア計算済みの UV 回転行列（マテリアル仕様語 28..31、R00,R01,R10,R11、既定は単位行列）で行い、GLSL main/shadow と MSL main/shadow で `uv = R * (uv * scale) + offset`（1:1）。ホスト側に三角関数はない。
+
+## IBL・フォグ・スカイボックス
+
+- IBL: `env_active > 0` のとき、拡散は環境キューブを N で lod 5、鏡面は反射ベクトル R で lod `rough * 5`、BRDF LUT を `(ndv, rough)` で引いて GGX スプリットサム近似する。env が無いときは半球アンビエントにフォールバックする。
+- フォグ: リニア空間でトーンマップ前に適用。線形は `clamp((far - dist) / max(far - near, 1e-5), 0, 1)`、exp2 は `exp(-(density * dist)^2)` で fog 色と補間。空は線形フォグで fog 色そのもの、exp2 は `density * fog_far` で補間する。
+- スカイボックス: bg_mode 2 のときカメラ前方・fov・アスペクトからレイを生成して環境キューブを lod 0 でサンプルする（正射カメラは前方一定）。bg_mode 1 は単色（リニア）、0 は手続き的空。
+
+## 法線行列と頂点シェーダー
+
+- 法線行列: モデル行列の左上 3×3 の逆転置を、Web とネイティブの両ホストが CPU 側で計算してシェーダーへ渡す（GLSL は `uniform mat3`、MSL は `float3x3`）。頂点シェーダーでは `normal_world = normalize(normal_matrix * normal)` とする。負のスケールや非一様スケールでも正しい法線を得るため、`mat3(model)` を直接使わない。
+- 頂点シェーダーは `world = model * vec4(position, 1)`、`gl_Position = view_proj * world` を計算し、ワールド位置・ワールド法線・UV をフラグメントへ渡す。ビュー射影はフレームヘッダの `[32..47]` をそのまま使う。
+- 空シェーダーは頂点シェーダーでフルスクリーン 3 頂点を生成し、ジオメトリバッファなしで描く。
+- 頂点シェーダーはワールド接線（`normal_matrix * a_tangent.xyz`、正規化しない）と接線符号、頂点カラーをフラグメントへ渡す。
+
+## Metal ユニフォーム構造
+
+- `MainInstanceUniforms` は 64 バイト（`u_base_color_t`、`u_emissive_t`（w に強度）、`u_material_t`（x metallic、y roughness、z マテリアル表索引、w 時間）、`u_params_t`）。マテリアル表は別のバッファ（index 2）で渡し、フラグメント側で 64 語を読む。
+- `MainFrameUniforms` は 3168 バイト（fog / fog_color / env / SH9 probe を含む）。`MainVertexUniforms` は 224 バイト、`ShadowVertexUniforms` は 208 バイト（`u_uv_rotation` を含む）。
+- 構造体は `native/frame.h` と `shaders/msl/shaders.metal` で同じオフセットを持ち、両方に `_Static_assert` がある。共通部分はシーンパスで 1 回だけ `setFragmentBytes:atIndex:0` で書き、インスタンスごとに `MainInstanceUniforms` を `atIndex:1` へ書く。
+- Metal の `MainInstanceUniforms` の `u_material_t.z` はマテリアル表索引。シーンは `setFrontFacingWinding:MTLWindingCounterClockwise` を設定する（エンコーダ既定の Clockwise では `in.front_facing` が GLSL の `gl_FrontFacing` と逆になり、両面補正の向きが入れ替わるため）。
+
+## スキニング・モーフ（M4）
+
+- スキン: エンジンが `bs_skin_palette` でパレットを計算し、ホストは RGBA32F（jointCount×4 × 1、NEAREST）として毎改訂アップロードする。頂点シェーダーは `texelFetch`（Metal は `read`）で 4 ウェイト合成する。スキン頂点属性は joints u16×4（整数属性）+ weights f32×4。影パスも同じパレット / 属性でスキンする。
+- モーフ: ホストはメッシュごとに RGBA32F（vcount × targets×2、行 t*2 = 位置デルタ、t*2+1 = 法線デルタ）をアップロードし、`gl_VertexID` / `vertex_id` で texelFetch する。重みはエンティティの 8 f32 を uniform で渡す。影パスも同様。
+
+## 関連ページ
+
+- [レンダリング](/guides/rendering/) — パス構成とシャーディング式
+- [メッシュ生成](/guides/mesh-generation/) — 頂点レイアウト（64 バイト）

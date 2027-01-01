@@ -1,0 +1,118 @@
+---
+title: C ABI 概要
+description: 呼び出し規約、エラーコード、文字列とスライスの規約、bs_abi_info の 32/64 語レイアウト。現行 ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4。
+source: SPEC.ja.md#6
+sidebar:
+  order: 1
+---
+
+Blood コアは `bs_` 接頭辞のフラットな C ABI で機能を公開します。現行の ABI バージョンは **17**、フレームパケットは version **6**、シーン形式は version **12**、マテリアル形式は version **4** です。エクスポートは 212 個の `bs_*` 関数で、wasm とネイティブ staticlib / cdylib が同じ ABI を共有します。
+
+{/* SPEC §6.4.1 の表の bs_abi_version() 戻り値「6」は M5 時点の値。現行は engine/world.blood の ABI_VERSION = 17。エクスポート数 208 は README.ja.md と SPEC §19 Wave 29（ABI 15）の記載値。現行ビルドの実測は 212（engine/*.blood の @export 宣言数。ABI 17 で bs_cull_set_mode / bs_cull_stats などを追加）。 */}
+
+## 呼び出し規約
+
+- エクスポート名は `bs_` で始まる。
+- スカラーは `u32`、`i32`、`f32` をそのまま渡す。
+- `World` はポインタとして渡す。生成ヘッダでは `bloodstone_World *` または `const bloodstone_World *`。
+- 可変スライス `mut [T]` は「ポインタと要素数」で渡す。不変スライス `[T]` も同様。
+- 空スライスは長さ 0 と任意の非ヌルポインタで表せる。ヌルポインタは渡さない。
+- 1 回の呼び出しに渡す全ポインタは、互いに重ならないメモリ領域を指すこと。生成コードは書き込み引数を含む組み合わせの重なりをトラップする。ホストは `World`、フレームバッファ、シーンバッファ、入力バッファ、スクラッチを別領域として確保する。
+- wasm ではメモリが成長すると既存の `ArrayBuffer` ビューは無効になる。JS ホストは呼び出し直前に最新の `memory.buffer` からビューを作る。
+- ネイティブホストは開始時に `blood_thread_enter()`、終了時に `blood_thread_leave()` を呼ぶ。Blood 内でトラップが起きた場合は `blood_last_trap_code()` と `blood_last_trap_msg()` を読み、エラーとして扱う。
+- wasm ホストは `WebAssembly.RuntimeError` を捕まえ、UI にエラーを表示する。
+
+## エラーコード
+
+| 名前 | 値 | 意味 |
+| --- | --- | --- |
+| `BS_OK` | 0 | 成功。 |
+| `BS_ERR_FORMAT` | -1 | JSON、GLB、数値の形式が不正。 |
+| `BS_ERR_VERSION` | -2 | 未対応のバージョン。 |
+| `BS_ERR_CAPACITY` | -3 | 固定容量超過。 |
+| `BS_ERR_RANGE` | -4 | インデックス範囲外、値が非有限、名前長超過。 |
+| `BS_ERR_BUFFER_TOO_SMALL` | -5 | 出力バッファ不足。 |
+| `BS_ERR_UNSUPPORTED` | -6 | 未対応の機能（拡張、プリミティブ種別など）。 |
+| `BS_ERR_STATE` | -7 | 現在の状態では実行できない操作。 |
+
+インデックスを返す関数は成功時に 0 以上のインデックスを返し、失敗時に負のコードを返す。件数を返す関数は成功時に 0 以上、失敗時に負のコードを返す。
+
+エラーコードから UI メッセージへの対応は [エラー処理と境界](/reference/error-handling/) を参照してください。
+
+## 文字列とスライスの規約
+
+- 文字列は UTF-8 バイト列で、NUL 終端しない。長さは別引数で渡す。
+- エンジンに保存する名前は `MAX_NAME_BYTES` 以下。超える入力は `BS_ERR_RANGE`。
+- glTF やシーンから読み込む名前が長すぎる場合は、UTF-8 の文字境界で 64 バイト以下に切り詰める。
+- 数値を含む構造化スライスは、すべて `f32` の固定個数配列とする。整数値も `f32` で正確に表せる範囲（16777216 未満）に収める。
+- 小数を含む入力値が NaN の場合は `BS_ERR_RANGE`。無限大や範囲外は仕様された範囲へクランプする。
+
+## bs_abi_info のレイアウト
+
+`bs_abi_info(mut out: [f32]) -> i32` は ABI 情報を書きます。len-tolerant: out 長 ≥ 32 で先頭 32 語、≥ 64 で拡張ブロック（語 32–63）も書く。32 未満は `BS_ERR_BUFFER_TOO_SMALL`。旧 32 語 caller はそのまま動く。
+
+先頭 32 語:
+
+| 語 | 内容 | 語 | 内容 |
+| --- | --- | --- | --- |
+| 0 | `ABI_VERSION` | 16 | `FRAME_HEADER_WORDS` |
+| 1 | `FRAME_VERSION` | 17 | `FRAME_LIGHT_OFFSET` |
+| 2 | `SCENE_FORMAT_VERSION` | 18 | `FRAME_LIGHT_WORDS` |
+| 3 | `MATERIAL_FORMAT_VERSION` | 19 | `FRAME_MAX_LIGHTS` |
+| 4 | `MAX_VERTICES` | 20 | `FRAME_MATERIAL_OFFSET` |
+| 5 | `MAX_INDICES` | 21 | `FRAME_MATERIAL_WORDS` |
+| 6 | `MAX_MESHES` | 22 | `FRAME_MAX_MATERIALS` |
+| 7 | `MAX_MATERIALS` | 23 | `FRAME_INSTANCE_OFFSET` |
+| 8 | `MAX_ENTITIES` | 24 | `FRAME_INSTANCE_WORDS` |
+| 9 | `MAX_BODIES` | 25 | `FRAME_MAX_INSTANCES` |
+| 10 | `MAX_LIGHTS` | 26 | `FRAME_SHADOW_OFFSET` |
+| 11 | `MAX_NAME_BYTES` | 27 | `FRAME_SHADOW_WORDS` |
+| 12 | `MAX_CAMERAS` | 28 | `FRAME_MAX_SHADOWS` |
+| 13 | `MAX_SHADOWS` | 29 | `FRAME_SECTION_COUNT` |
+| 14 | `MAX_SCENE_BYTES` | 30 | `SHADOW_SIZE` |
+| 15 | `FRAME_MAX_WORDS` | 31 | `MAX_TEXTURES` |
+
+拡張ブロック（語 32–63、out 長 ≥ 64 のときのみ書く）。ホストはハードコードでなくここから cap/offset を読む:
+
+| 語 | 内容 | 語 | 内容 |
+| --- | --- | --- | --- |
+| 32 | `MAX_INSTANCERS` | 48 | `MAX_PARTICLES` |
+| 33 | `MAX_BATCH_INSTANCES` | 49 | `MAX_RTS` |
+| 34 | `FRAME_BATCH_OFFSET` | 50 | `FRAME_RT_OFFSET` |
+| 35 | `FRAME_BATCH_WORDS` | 51 | `FRAME_RT_WORDS` |
+| 36 | `FRAME_BATCH_MATRIX_OFFSET` | 52 | `MAX_POST_STEPS` |
+| 37 | `MAX_LOD_SETS` | 53 | `FRAME_POST_OFFSET` |
+| 38 | `LOD_LEVELS` | 54 | `FRAME_POST_WORDS` |
+| 39 | `MAX_SPRITES` | 55 | `FRAME_CAMTARGET_OFFSET` |
+| 40 | `FRAME_SPRITE_OFFSET` | 56 | `FRAME_PROBE_OFFSET` |
+| 41 | `FRAME_SPRITE_WORDS` | 57 | `FRAME_PROBE_WORDS` |
+| 42 | `MAX_POINTS` | 58 | `MAX_CLIPS` |
+| 43 | `FRAME_POINT_OFFSET` | 59 | `MAX_KEYS` |
+| 44 | `FRAME_POINT_WORDS` | 60 | `MAX_PLAYERS` |
+| 45 | `MAX_LINE_VERTS` | 61 | `MAX_SKINS` |
+| 46 | `FRAME_LINE_OFFSET` | 62 | `MAX_JOINTS` |
+| 47 | `FRAME_LINE_WORDS` | 63 | `MAX_MORPH_TARGETS` |
+
+現行ビルドの先頭 4 語は `17, 6, 12, 4`（ABI / FRAME / SCENE / MATERIAL）、`FRAME_MAX_WORDS` = 409600、`MAX_SHADOWS` = `FRAME_MAX_SHADOWS` = 4、`MAX_BATCH_INSTANCES` = 16384 です。容量定数の一覧は [固定容量と World](/concepts/world-and-capacities/) を参照してください。
+
+{/* SPEC §6.5 のフレームパケット記述（version 5、影 2 スロット・24 語、マテリアル 32 語、インスタンスオフセット 9088）は M9 以前の値。現行は FRAME_VERSION = 6、FRAME_MATERIAL_WORDS = 64、FRAME_INSTANCE_OFFSET = 17280、FRAME_SHADOW_OFFSET = 50048・128 語・4 スロット、FRAME_MAX_WORDS = 409600（engine/world.blood）。 */}
+
+## ABI サブページ
+
+関数グループ別の詳細リファレンス:
+
+- [ライフサイクルとシミュレーション](/reference/abi/lifecycle-and-simulation/) — World 初期化、abi_info / world_state、物理ステップ
+- [カメラと選択](/reference/abi/camera-and-selection/) — カメラプール、周回操作、raycast / pick
+- [メッシュとマテリアル](/reference/abi/mesh-and-material/) — プリミティブ、64 語マテリアル仕様
+- [エンティティとライト](/reference/abi/entity-and-light/) — 階層・ボディ・速度、ライト spec と影種別
+- [シーン入出力とローダー](/reference/abi/scene-io-and-loaders/) — .bscene、glTF 完全版、meshopt / Draco、OBJ / STL / PLY
+- [フレームパケット](/reference/abi/frame-packet/) — FRAME 6 の全セクション語レイアウト、頂点 64 バイト
+- [テクスチャと環境](/reference/abi/texture-and-environment/) — テクスチャ、環境キューブ、フォグ、BRDF LUT、LightProbe
+- [インスタンシング・スプライト・パーティクル・ポスト](/reference/abi/instancing-sprites-particles-post/) — インスタンサ、LOD、culling、ビルボード、RT / ポスト
+- [アニメーション・スキニング・モーフ](/reference/abi/animation-skinning-morph/) — クリップとミキサー、スキンパレット、モーフ重み
+
+## 関連ページ
+
+- [エラー処理と境界](/reference/error-handling/) — 境界検証と UI メッセージ
+- [固定容量と World](/concepts/world-and-capacities/) — 容量定数と World の初期化
+- [アセット形式の概要](/reference/asset-formats/) — `.bmat` / `.bscene` / glTF

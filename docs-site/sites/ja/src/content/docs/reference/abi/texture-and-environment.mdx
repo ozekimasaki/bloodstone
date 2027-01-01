@@ -1,0 +1,68 @@
+---
+title: テクスチャと環境
+description: テクスチャの作成・アップロード・ミップ・サンプラー、環境キューブと背景・フォグ・BRDF LUT、LightProbe SH9。
+source: SPEC.ja.md#6.4.10 / SPEC.ja.md#6.4.11
+sidebar:
+  order: 8
+---
+
+2D テクスチャ（マテリアルマップ）と、環境キューブ・背景・フォグ・BRDF LUT・LightProbe をまとめます。
+
+## テクスチャ
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_texture_revision(w: World) -> u32` | 改訂番号 | テクスチャの登録・アップロード・削除で増える。ホストの GPU 同期と影キャッシュキーに使う。 |
+| `bs_texture_count(w: World) -> u32` | 件数 | 使用中スロット数。 |
+| `bs_texture_create(mut w: World, width: u32, height: u32, srgb: u32) -> i32` | id | 空きスロット（1〜63）にミップ全段を確保する。容量不足は `BS_ERR_CAPACITY`、寸法不正は `BS_ERR_RANGE`。 |
+| `bs_texture_upload(mut w: World, idx: i32, level: u32, pixels: [u8]) -> i32` | 0 | level 0 の書き込みは全ミップを再生成する。level > 0 はその段のみ。 |
+| `bs_texture_remove(mut w: World, idx: i32) -> i32` | 0 | スロットを解放する。 |
+| `bs_texture_info(w: World, idx: i32, mut out: [f32]) -> i32` | 0 | 8 語: used, width, height, mips, srgb, arena offset, base bytes, total bytes。 |
+| `bs_texture_read(w: World, idx: i32, level: u32, mut out: [u8]) -> i32` | 0 | 指定ミップの RGBA8 を書く。 |
+
+- ミップは engine が決定的に生成する（ボックスフィルタ。sRGB マップはリニアで平均して sRGB に戻す）。ホストは GPU 側でミップを生成せず、全段をアップロードする。
+- sRGB マップ（albedo / emissive）は GPU で `SRGB8_ALPHA8`（Metal は `RGBA8Unorm_sRGB`）、データマップ（metalRough / normal / occlusion）と環境キューブ・BRDF LUT は `RGBA8` リニアとしてアップロードする。
+
+サンプラー（SPEC §6.4.19、glTF `samplers` の写像先）:
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_texture_set_sampler(mut w, idx, wrap_s, wrap_t, mag, min) -> i32` | 0 | wrap 0=repeat 1=clamp 2=mirror、mag 0=nearest 1=linear、min 0..5（nearest / linear / nearest_mip_nearest / linear_mip_nearest / nearest_mip_linear / linear_mip_linear）。 |
+| `bs_texture_sampler_info(w, idx, mut out: [f32]) -> i32` | 0 | 4 語（wrap_s, wrap_t, mag, min）。 |
+
+## 環境・フォグ・BRDF
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_env_revision(w: World) -> u32` | 改訂番号 | 環境キューブ・アクティブ・背景・フォグの変更で増える。 |
+| `bs_env_set_cube(mut w: World, slot: u32, faces: [u8], srgb: u32) -> i32` | 0 | 6 面（+X,-X,+Y,-Y,+Z,-Z の順、各 64×64 RGBA8）を設定し、プリフィルタ済みミップ 1..6 を生成する。 |
+| `bs_env_set_equirect(mut w: World, slot: u32, width: u32, height: u32, pixels: [u8], srgb: u32) -> i32` | 0 | エクイレクト画像をキューブ 6 面へ変換して設定する。 |
+| `bs_env_clear(mut w: World, slot: u32) -> i32` | 0 | スロットを解放する。アクティブなら解除する。 |
+| `bs_env_set_active(mut w: World, idx: i32) -> i32` | 0 | -1（なし）〜1。使用済みスロットのみ指定できる。 |
+| `bs_env_set_background(mut w: World, mode: u32, r: f32, g: f32, b: f32) -> i32` | 0 | 0 手続き的空、1 単色（リニア）、2 環境キューブ。 |
+| `bs_env_info(w: World, slot: u32, mut out: [f32]) -> i32` | 0 | 8 語: used, size, levels, active, bg_mode, bg r, g, b。 |
+| `bs_env_read(w: World, slot: u32, face: u32, level: u32, mut out: [u8]) -> i32` | 0 | 指定面・ミップの RGBA8（リニア）を書く。 |
+| `bs_brdf_lut(mut w: World, mut out: [u8]) -> i32` | 0 | 64×64 RGBA8 の GGX スプリットサム LUT（R=scale, G=bias）を決定的に生成して書く。 |
+| `bs_fog_set(mut w: World, mode: u32, r: f32, g: f32, b: f32, density: f32, near: f32, far: f32) -> i32` | 0 | 0 なし、1 線形、2 exp2。色はリニア、density [0,64]、near/far [0,100000]。 |
+
+環境スロットは 2（`ENV_SLOTS`）、キューブサイズは 64×64（`ENV_SIZE`）、ミップは 7 段（`ENV_LEVELS`、ベース + プリフィルタ 1..6）。
+
+## LightProbe（M11）
+
+SH9（球面調和 9 係数×RGB = 27 語）のアンビエントプローブ。`bs_lightprobe_set` で有効化し、フレームパケットの LightProbe セクション（offset 130880、28 語 = active フラグ 1.0 + SH9 27 語）へ出力される。
+
+| 関数 | 戻り値 | 内容 |
+| --- | --- | --- |
+| `bs_lightprobe_set(mut w: World, sh: [f32]) -> i32` | 0 | SH9 係数 27 語を設定してプローブを有効化する。27 語未満は `BS_ERR_BUFFER_TOO_SMALL`、非有限値は `BS_ERR_RANGE`。 |
+| `bs_lightprobe_read(w: World, mut out: [f32]) -> i32` | 0 | SH9 係数 27 語を書く。27 語未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_lightprobe_clear(mut w: World) -> i32` | 0 | 係数を 0 にしてプローブを無効化する。 |
+| `bs_lightprobe_active(w: World) -> u32` | 0/1 | プローブが有効なら 1。 |
+
+{/* LightProbe API は SPEC.ja §6.4.11 の表に未掲載（M11、ABI 14 で追加。engine/env.blood・api.blood）。フレームへの出力は engine/frame.blood（probe active 時のみ語 120/121 に offset 130880・count 28 を書く）。 */}
+
+## 関連ページ
+
+- [glTF 2.0 取り込み](/reference/asset-formats/gltf/) — KTX2 / Basis トランスコードとサンプラー
+- [メッシュとマテリアル](/reference/abi/mesh-and-material/) — マップのテクスチャ id
+- [フレームパケット](/reference/abi/frame-packet/) — 環境・フォグ・LightProbe のヘッダ語
+- [レンダリング](/guides/rendering/) — IBL と空の描画

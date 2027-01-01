@@ -1,0 +1,103 @@
+---
+title: Fixed Capacities and World
+description: The capacity constants, the World size (33466056 bytes) and initialization, what the World holds, and entity / component conventions.
+source: SPEC.md#5
+sidebar:
+  order: 3
+---
+
+The Bloodstone core performs no dynamic allocation; all state lives in a host-allocated, fixed-capacity World (see [Core Principles](/concepts/core-principles/)).
+
+## Capacities
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `MAX_VERTICES` | 65536 | Total vertex store. 64 bytes per vertex. |
+| `MAX_INDICES` | 262144 | Total index store. 32 bits per element. |
+| `MAX_MESHES` | 128 | Number of meshes. |
+| `MAX_MATERIALS` | 256 | Number of materials. |
+| `MAX_ENTITIES` | 1024 | Number of entity slots. |
+| `MAX_BODIES` | 128 | Number of rigid bodies. |
+| `MAX_CONTACTS` | 2048 | Fixed pool of contact manifolds. |
+| `MAX_LIGHTS` | 32 | Number of light slots (directional 4, point 8, spot 8, hemisphere 2; up to 22 total). |
+| `MAX_NAME_BYTES` | 64 | UTF-8 byte-length limit for entity, mesh, and material names. |
+| `MAX_CAMERAS` | 8 | Number of camera-pool slots. |
+| `MAX_SHADOWS` | 4 | Number of shadow slots (directional/spot single 2048², point-light 6-face 1024² cube atlas, CSM / VSM). |
+| `MAX_SCENE_BYTES` | 8388608 | Limit for the `.bscene` save buffer and load input (8 MiB). |
+| `MAX_INSTANCERS` | 64 | Number of instancers. |
+| `MAX_BATCH_INSTANCES` | 16384 | Total instances in the instancer matrix pool. |
+| `MAX_LOD_SETS` | 256 | Number of LOD sets. |
+| `LOD_LEVELS` | 4 | Levels per LOD set. |
+| `MAX_SPRITES` | 1024 | Number of sprites (billboards). |
+| `MAX_POINTS` | 4096 | Number of points. |
+| `MAX_LINE_VERTS` | 8192 | Number of line-segment vertices. |
+| `MAX_PARTICLES` | 4096 | Number of particles. |
+| `MAX_RTS` | 4 | Number of render targets. |
+| `MAX_POST_STEPS` | 8 | Number of post passes. |
+| `LAYER_ALL` | 0xFFFF | Layer mask with all 16 bits set. Default for lights and cameras. |
+| `LAYER_DEFAULT` | 1 | Default entity layer. |
+| `SHADOW_SIZE` | 2048 | Side length of the shadow depth texture (pixels). |
+| `MAX_TEXTURES` | 64 | Number of texture slots (id 1-63; 0 means "no map"). |
+| `TEXTURE_ARENA_BYTES` | 16777216 | Texture pixel arena (16 MiB). Includes all mip levels. |
+| `MAX_TEXTURE_DIM` | 1024 | Maximum texture side length (pixels). |
+| `ENV_SLOTS` | 2 | Number of environment-cube slots. |
+| `ENV_SIZE` | 64 | Environment-cube base face side length (pixels). |
+| `ENV_LEVELS` | 7 | Environment-cube mip levels (64 down to 1). |
+| `BRDF_LUT_SIZE` | 64 | Side length of the GGX split-sum BRDF LUT (pixels). |
+| `MAX_CLIPS` | 64 | Number of animation clips (M4). |
+| `MAX_KEYS` | 16384 | Total keyframes (time + 4 f32 values, M4). |
+| `MAX_PLAYERS` | 64 | Number of mixer players (M4). |
+| `MAX_SKINS` | 32 | Number of skins (M4). |
+| `MAX_JOINTS` | 256 | Total joints (M4). |
+| `MAX_JOINTS_PER_SKIN` | 64 | Joint limit per skin (M4). |
+| `MAX_MORPH_TARGETS` | 128 | Total morph targets (M4). |
+| `MAX_MORPH_PER_MESH` | 8 | Morph-target limit per mesh (M4). |
+| `MAX_MORPH_VERTS` | 65536 | Total vertices in the morph delta pool (M4). |
+| glTF buffer count | 8 | Literal limit in `engine/gltf.blood` (M5, no constant name). |
+| glTF binary scratch | 786432 | Total for GLB bin / external buffers / data URI decoding (M5, local array). |
+| glTF sampler count | 64 | Same as above (M5). |
+| glTF camera count | 64 | Same as above (M5). |
+| `GV_MAX_BV` / `GV_MAX_ACC` | 256 / 512 | glTF bufferView / accessor table limits (gltf.blood:7-24). |
+| `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF mesh / node / primitive / texture table limits. |
+
+- Capacities are written as numeric literals for the fixed array lengths inside the World. The capacity constants and array lengths in `engine/world.blood` must match. The frame packet offset constants (`FRAME_*`) are defined in the same file.
+- Capacities are fixed; exceeding one is an error (`BS_ERR_CAPACITY`).
+
+## World size and initialization
+
+- The approximate size of the World is about 31.9 MiB (33466056 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, and the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17). The exact value is returned by `bs_world_size()`.
+- The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
+- On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
+- The internal field layout of the World follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read World values through the generated header.
+
+## What the World holds
+
+- Mesh store: vertex array, index array, vertex counts, index counts, mesh descriptor column.
+- Material table: name, kind, color, metallic, roughness, emissive color / strength, 4 parameters.
+- ECS columns: active flag, local transform, parent (-1 is root), layer, mesh presence, renderer info, name buffer.
+- Rigid-body columns: shape, kind, mass and inverse mass, inertia, velocity, friction, restitution, damping, sleep state, initial pose.
+- Light columns: 32 slots. Kind (0 directional, 1 point, 2 spot, 3 hemisphere), direction or position, color (sky color for hemisphere), ground color, intensity, range, shadow flag, layer, cone inner/outer cosines.
+- Camera pool: 8 slots. Kind (0 orbit, 1 perspective, 2 orthographic), layer, target, position, yaw, pitch, distance, FOV, near, far, ortho height, auto-orbit flag, and the active slot number.
+- Simulation: gravity, time scale, restitution scale, pause, accumulated time, fixed-step time, pulse settings.
+- Display: display mode, ambient upper/lower hemisphere colors and intensity, viewport size (default 800×600).
+
+### Revision numbers
+
+The World keeps `scene_revision`, `mesh_revision`, and `material_revision`, plus `texture_revision`, `env_revision`, `instancer_revision`, `post_revision`, `anim_revision`, `skin_revision`, `morph_revision`, `camera_revision`, and `matrix_revision`.
+
+- `scene_revision` increases on entity add/remove/transform/name/visibility/shadow flag/mesh assignment/material assignment/parent/layer, camera add/configure/remove/active switch, light add/configure/remove, material add/update, scene/demo construction, glTF import, load rollback, and clearing scene contents. Used for host scene-metadata sync (entity scan, deselection, shadow-cache invalidation).
+- `mesh_revision` increases on mesh add, clear-all, and glTF import/rollback. Used for host GPU mesh-buffer sync.
+- `material_revision` increases on `material_clear_all`, `material_add`, `material_set`, `material_import` (both new add and same-name update), `entity_set_material`, and scene clear/load/glTF-import rollback. Included in the three hosts' shadow-cache key. `world_init` resets all three to 0.
+- `camera_revision` (added at ABI 7) increases on camera operations, separated from `scene_revision`. `matrix_revision` increases when world-matrix inputs change and drives the per-slot world-matrix memo.
+
+## Entities and components
+
+- Entities are referenced by slot number.
+- Every active entity has a transform, name, parent (-1 is root), and a 16-bit layer mask (default `LAYER_DEFAULT`).
+- An entity is either a draw node with a mesh and material, or a Group (empty node) without them. Groups are created with `entity_add_group` and represented as `group: true` in the scene format. Groups are excluded from drawing, shadows, and raycast, and serve as the transform and visibility reference for children.
+- The world matrix is the product of local matrices (`scale`, `rotation`, `translation` composed in that order) from root to self. Parent-chain depth is limited to 64.
+- A physics body is optional and indicates its owning entity via the `entity` field. An entity with a body must be a root. Setting a body on a child, or attaching a child to an entity with a body, is `BS_ERR_STATE`. A child of a body follows the parent's physics update (pose write-back) for drawing, shadows, and raycast.
+- Addition reuses the lowest inactive slot; if none exists it increases `entity_count`.
+- Deletion marks the slot inactive and deactivates the corresponding body. Immediate children are reparented to the deleted node's parent. Other entities' indices are unchanged.
+- After structural changes (add, remove, load, import) the host re-reads scene info. A deleted entity is deselected.
+- Traversal order is always ascending index. This determines physics pair-generation order, frame-packet instance order, and scene-save parent-reference order.

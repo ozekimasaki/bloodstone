@@ -1,0 +1,45 @@
+---
+title: Requirements
+description: The toolchain needed to build and verify Bloodstone, plus extra requirements for the Linux / Windows native hosts.
+source: README.md#requirements
+sidebar:
+  order: 1
+---
+
+The Bloodstone core is written in [Blood](https://blood-lang.org/) 0.0.22. Building requires the Blood toolchain and each host's compiler.
+
+## Base environment (verified on macOS)
+
+- Verified on macOS 27.2 (Apple M5, arm64)
+- Blood 0.0.22 (`~/.blood/bin`)
+- Xcode Command Line Tools (clang 21, Metal / AppKit frameworks)
+- Node.js 26.13
+- Python 3 and Pillow (`tests/parity.py`, `tests/image_check.py`)
+- ego-browser (browser E2E and performance tests)
+
+## Using the Linux / Windows native hosts
+
+### Linux
+
+- clang 16 or later (verified with clang 18 on Ubuntu 24.04)
+- `libx11-dev`, `libgl-dev`
+- An X11 display (headless verification uses Xvfb with Mesa llvmpipe)
+- Blood 0.0.22
+- `python3-pil` (for verification)
+- A TTF/OTF font with Latin glyphs for the HUD text (for example Noto Sans CJK or DejaVu Sans; a Japanese font is not required)
+
+The Wayland build (`BSG_PLATFORM=wayland`) uses `libwayland-dev`, `libegl-dev`, `libdecor-0-dev`, and `libxkbcommon-dev` in place of `libx11-dev`.
+
+### Windows
+
+- Visual Studio Build Tools (`cl` or `clang-cl`)
+- Blood 0.0.22
+- An OpenGL 3.3 GPU driver
+
+Build-verified via the Docker mingw + xwin cross-build (`tools/build_windows_cross.sh`); not run on real Windows hardware.
+
+## Next steps
+
+- [Building](/getting-started/building/) — wasm, staticlib, and native host build steps
+- [Running on the Web](/getting-started/running-web/) — local server, showcase, and editor
+- [Running Natively](/getting-started/running-native/) — the Metal / OpenGL viewers

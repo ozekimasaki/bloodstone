@@ -1,0 +1,140 @@
+---
+title: Architecture
+description: The overall structure of the shared Blood core and the three hosts (WebGL2 / Metal / OpenGL 3.3), and the repository file layout.
+source: SPEC.md#1 / SPEC.md#2
+sidebar:
+  order: 1
+---
+
+## Overall structure
+
+Bloodstone consists of one shared core written in Blood (`engine/`) and three host families that draw it.
+
+```
+                   +------------------------------+
+                   |  engine/ (Blood package)     |
+                   |  bloodstone                  |
+                   |  ECS / physics / camera / mesh |
+                   |  material / JSON / glTF      |
+                   |  scene / frame gen / demo    |
+                   +--------------+---------------+
+                                  | shares a fixed-capacity World
+              +-------------------+-------------------+
+              |                                       |
+      wasm32 cdylib (C ABI)              native staticlib / cdylib (C ABI)
+              |                                       |
+      +-------+--------+            +-----------------+---------------+
+      | web/           |            | native/ (macOS) | native/gl/      |
+      | ES Modules     |            | Objective-C     | portable C      |
+      | WebGL2 host    |            | AppKit + Metal  | OpenGL 3.3 host |
+      | showcase +     |            | viewer + HUD    | X11/GLX, Win32/WGL |
+      | editor         |            | offscreen       | CGL, HUD, CLI   |
+      +----------------+            +-----------------+-----------------+
+```
+
+- The Blood core does not call GPU APIs. It produces physics state, scene state, and the frame packet used for drawing.
+- The host allocates memory for the World and I/O buffers, calls ABI functions, interprets the frame packet, and draws to the GPU.
+- Web and native use the same frame packet, the same scene format, and the same lighting equations.
+- `native/gl/` is a portable host that draws the same frame packet with OpenGL 3.3 core. Linux uses X11/GLX (window and offscreen), Windows uses Win32/WGL (loading `bloodstone.dll` at runtime), and macOS uses CGL (offscreen only, for comparison with the Metal version).
+
+The core is exposed through 212 `bs_*` C ABI functions (ABI version 17, frame packet version 6, scene format version 12, material format version 4).
+
+## Repository layout
+
+```
+.
+├── workspace.blood          Workspace definition (members: ["engine"])
+├── package.lock             Dependency lock (math v0.0.22)
+├── README.md               English (main)
+├── README.ja.md            Japanese
+├── README.zh.md            Chinese (Simplified)
+├── docs/
+│   ├── PRD.md              Product requirements (English)
+│   ├── SPEC.md             Technical specification (English)
+│   ├── PRD.ja.md           Product requirements (Japanese original)
+│   └── SPEC.ja.md          Technical specification (Japanese original)
+├── engine/
+│   ├── package.blood        Package bloodstone
+│   ├── world.blood          World definition, capacities, constants, initialization
+│   ├── ecs.blood            Entity and component columns
+│   ├── physics.blood        Shapes, collision detection, contact manifolds, solver
+│   ├── camera.blood         Camera pool (orbit/perspective/orthographic), matrices, raycast, picking
+│   ├── light.blood          Light table (directional, point, spot, hemisphere)
+│   ├── mesh.blood           Primitive generation, mesh info, vertex readout
+│   ├── material.blood       Material table, .bmat import/export
+│   ├── json.blood           Allocation-free JSON cursor and writer
+│   ├── gltf.blood           GLB import
+│   ├── scene.blood          .bscene save/load
+│   ├── frame.blood          Frame packet generation
+│   ├── showcase.blood       Showcase construction and default scene
+│   ├── strings.blood        Fixed-length UTF-8 strings, base64, number formatting
+│   ├── api.blood            @export functions (bs_*)
+│   └── bloodstone_tests.blood  Blood unit tests
+├── shaders/
+│   ├── glsl/
+│   │   ├── fullscreen.vert.glsl
+│   │   ├── sky.frag.glsl
+│   │   ├── shadow.vert.glsl
+│   │   ├── shadow.frag.glsl
+│   │   ├── main.vert.glsl
+│   │   ├── main.frag.glsl
+│   │   ├── line.vert.glsl
+│   │   └── line.frag.glsl
+│   └── msl/
+│       └── shaders.metal    Shader functions for all passes
+├── web/
+│   ├── index.html
+│   ├── style.css
+│   ├── main.js              Boot, mode switching, frame loop
+│   ├── wasm.js              wasm loading, World and buffer allocation, ABI wrappers
+│   ├── gl.js                WebGL2 renderer
+│   ├── editor.js            Scene list, inspector, operations
+│   ├── materials.js         .bmat utilities and sRGB conversion
+│   └── icons.js             Lucide inline SVG
+├── native/
+│   ├── main.m               Argument parsing, app launch, offscreen
+│   ├── app.m / app.h        AppKit window, HUD, input
+│   ├── renderer.m / renderer.h  Metal renderer
+│   ├── frame.h              Frame packet offset constants
+│   ├── Info.plist
+│   ├── build.sh
+│   └── gl/                  Portable OpenGL 3.3 host (C)
+│       ├── glmain.c         CLI, window loop, HUD state, offscreen
+│       ├── glrenderer.c / glrenderer.h  OpenGL 3.3 renderer
+│       ├── glhud.c / glhud.h  Font atlas and HUD drawing (stb_truetype)
+│       ├── glfuncs.c / glfuncs.h  GL constants and function-pointer loading
+│       ├── bsapi.h, bsapi_static.c (staticlib link), bsapi_dll.c (DLL load)
+│       ├── glio.c / glio.h  File I/O and PNG export (stb_image_write)
+│       ├── glplatform.h, bsg_frame.h  Platform boundary and packet constants
+│       ├── platform_x11.c   Linux: X11/GLX
+│       ├── platform_win32.c Windows: Win32/WGL
+│       ├── platform_cgl.c   macOS: CGL (offscreen only)
+│       ├── vendor/          stb_truetype.h, stb_image_write.h
+│       ├── build.sh         Linux / macOS build
+│       └── build_windows.ps1 Windows build (DLL + EXE)
+├── materials/
+│   ├── index.json
+│   └── *.bmat               Showcase materials
+├── assets/
+│   ├── sample.glb           Import-test GLB (regenerable via script)
+│   ├── brand/               Logos (bloodstone-banner.svg / .png, bloodstone-mark.svg / .png)
+│   └── screenshots/         Real renders used in the README (excerpts from test output)
+├── tools/
+│   ├── build.sh             wasm and staticlib build
+│   ├── serve.mjs            Static HTTP server
+│   ├── e2e.mjs              Browser automation (ego-browser)
+│   ├── make_sample_glb.mjs  Import-test GLB generation
+│   ├── verify.sh            Runs all verification
+│   └── verify-gl.sh         Portable OpenGL host verification
+├── tests/
+│   ├── abi.test.mjs         Node ABI verification
+│   ├── parity.py            WebGL2 vs Metal image comparison
+│   ├── image_check.py       Basic screenshot checks
+│   └── fixtures/            Small JSON for verification and image output directory
+└── dist/                    Build outputs (gitignored)
+```
+
+## Related pages
+
+- [Core Principles](/concepts/core-principles/) — no dynamic allocation, coordinate system, linear color, determinism
+- [Fixed Capacities and World](/concepts/world-and-capacities/) — the capacity table and what the World holds

@@ -1,0 +1,87 @@
+---
+title: ロードマップ
+description: 実装済みマイルストーン（M1〜M12）、既知の制約、将来計画（M13 WebGPU / M14 アニメーション深度 / M15 大規模インスタンシング / M16 FBX・USD ローダー）、Three.js との機能ギャップ。
+source: SPEC.ja.md#20
+sidebar:
+  order: 1
+---
+
+現在のエンジンは ABI 17 / FRAME 6 / SCENE 12 / MATERIAL 4 で、M1〜M12 のマイルストーンを実装済みです。このページは SPEC §20（既知の制約と将来拡張）と今後の計画をまとめます。実装の履歴は [変更履歴](/project/changelog/) を参照してください。
+
+## 実装済みマイルストーン
+
+| マイルストーン | 内容 | バージョン |
+| --- | --- | --- |
+| M1 | 階層 / Group / レイヤー、カメラプール、ライト 4 種、影 2 スロット、レイキャスト | ABI 2 / FRAME 2 / SCENE 2 |
+| M2 | テクスチャ / PBR マップ / 透過 / IBL / フォグ / スカイボックス | ABI 3 / SCENE 3 / MATERIAL 2 |
+| M3 | インスタンシング / LOD / スプライト / パーティクル / RT / ポスト | ABI 4 / SCENE 4 |
+| M4 | アニメーションクリップ / ミキサー（STEP / LINEAR / crossfade）/ スキニング / モーフ | ABI 5 / SCENE 5 |
+| M5 | glTF 2.0 完全版 / OBJ / STL / PLY / フライ操作 | ABI 6 / SCENE 6 |
+| M6 | EXT_meshopt_compression、glTF rotation チャンネル（slerp） | ABI 8 |
+| M7 | HDR レンダーターゲット（RGBA16F / RGBA32F、MSAA、ホスト描画） | ABI 9 / SCENE 7 |
+| M8 | KHR_texture_transform rotation、CUBICSPLINE、アニメ駆動キネマティックボディ、KTX2/Basis（M8b）、Draco（M8a） | ABI 10・11 / SCENE 8 / MATERIAL 3 |
+| M9 | ポイントキューブ / カスケード（CSM）/ バリアンス（VSM）シャドウ、影 4 スロット | ABI 12 / FRAME 3 |
+| M10 | 64 語物理マテリアル（clearcoat / sheen / iridescence / anisotropy / ior / specular）、transmission + dispersion | ABI 13 / FRAME 4 / MATERIAL 4 / SCENE 10 |
+| M11 | AgX / Neutral トーンマップ、SSAO、DOF、LightProbe SH9 アンビエント | ABI 14 / FRAME 5 / SCENE 11 |
+| M12 | 空間ハッシュ・ブロードフェーズ（M12a）、スイープ CCD + 速度 API（M12b）、エディタのシーン枠（M12c）、Wayland / Windows クロスビルド検証（M12d） | ABI 15 |
+| M12 以降 | 16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`） | ABI 17 / FRAME 6 / SCENE 12 |
+
+## 既知の制約
+
+SPEC §20 の記述（現行値で更新）:
+
+- 容量は固定で、超過はエラーになる。容量を増やす場合は `world.blood` の配列長と容量表を同時に更新し、ABI バージョンを上げる。World のサイズは `bs_world_size()` で取得する（ABI 17 時点で 33463880 バイト）。
+- 影は最大 4 スロット（`MAX_SHADOWS`）。指向性/スポットは単一 2048² フェース、ポイントライトは 6 フェース 1024² キューブアトラス（M9a）、指向性はカスケードシャドウマップ（4 キャスケード、M9b）かバリアンスシャドウマップ（RG16F モーメント + 分離ブラー + Chebyshev クランプ、M9c）を選べる。半球ライトは影を落とさない。影の VP はカメラに依存しない固定の注視点と範囲（指向性 ±18 / 1..70、スポットはコーンと範囲）で決まる。CSM キャスケードはカメラ視錐台にフィットし、カメラ移動で再描画する。
+- レイキャストは三角形交差のみで、AABB のブロードフェーズや BVH を持たない。ヒット数は最大 16 件（`bs_raycast`）で、`bs_pick` は最近 1 件だけを返す。
+- 剛体を持つエンティティはルートでなければならない（親を持つエンティティへの `bs_entity_set_body` は `BS_ERR_STATE`）。物理はボディのワールド姿勢をエンティティのローカル姿勢へ直接は書き戻さず、ルートのトランスフォームとして同期する。
+- カメラ操作（orbit / pan / zoom / tick）は `camera_revision` を増やす（ABI 7 で `scene_revision` から分離）。影キャッシュはコア計算ハッシュ（ヘッダ 87..90、カメラ除外）で判定するため、カメラのみ移動では影を再描画しない。静止したシーンとカメラでは影パスは省略される。
+- エディタは数値入力と 3D ギズモ（移動 / 回転 / スケール、軸拘束ドラッグ、ワールド軸）でトランスフォームを編集する。ギズモ操作は undo スタックに 1 エントリとして記録される。
+- アンドゥ / リドゥ: シーン快照スタック（上限 128、同一操作は 1 秒窓でコアレス）。Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y とツールバーボタン。
+- 回転はオイラー 6 次数（XYZ / XZY / YXZ / YZX / ZXY / ZYX、適用順表記）を選択可能。内部は quaternion、次数切替は表示角を維持して再解釈する。ジンバルロック時は自由度 1 を 0 に固定して復元（roundtrip 検証済み）。
+- マテリアルのアルベドマップがある場合、サンプラー UI（Wrap S/T、Mag、Min）から `bs_texture_set_sampler` を編集できる。
+- ファイル読み込み上限はコアと同じ 8MiB（埋め込み画像は 4MiB）。
+- 物理は単一スレッド。ブロードフェーズはボディ AABB セルの空間ハッシュグリッド（M12a、256 バケット）で、ナローフェーズに保守的バウンディング球の事前除外を残し、旧総当たりと同じ結果をビット一致で再現する。スイープ CCD（M12b）が高速ボディのトンネリングを防ぐ。
+- エンティティ名は 64 バイト（UTF-8）まで。シーン読み込みと glTF 取り込みでは切り詰める。
+- Windows のネイティブホスト（Win32/WGL）は Docker でクロスビルド検証済み（`tools/build_windows_cross.sh`: mingw-w64 のホスト exe + `blood --target windows-x64 --emit cdylib` の DLL を xwin splat の MSVC/SDK ライブラリでリンク）。実機 Windows での実行は未検証のまま。
+- Linux の OpenGL ホストは X11（既定）と Wayland（`BSG_PLATFORM=wayland`）に対応。Wayland ビルドのオフスクリーン（`--offscreen`）は EGL surfaceless を使い、X11 ビルドは Xvfb 内でオフスクリーン描画する。Wayland は Weston headless + llvmpipe で実走検証済み。
+- macOS の OpenGL ホストはオフスクリーン専用。ウィンドウ表示には Metal 版 `bloodstone-view` を使う。
+- OpenGL ホストの shadow 表示は Metal / WebGL2 と影の境界で 1 テクセル幅の差が出やすく、p99 が閾値を超える場合がある。lit / albedo / normal は一致する。
+- Linux でのビルドには Clang 16 以上が必要（Blood の要件）。Ubuntu 22.04 の clang 14 ではビルドできない。
+- アニメーションは剛体付きエンティティ（静的/動的）を対象外とする（キネマティックボディはアニメーション駆動に対応、Wave 19）。glTF バイナリ作業領域は 768KiB 固定。
+
+{/* SPEC §20 の World サイズ「31694392 バイト（ABI 15）」は旧値。現行は 33463880 バイト（ABI 17、engine/world.blood / tests/abi.test.mjs）。SPEC §20 の「インスタンシング 1024」系の記述と README の Three.js 対比表「1024 = 1 ドロー」は ABI 17 で MAX_BATCH_INSTANCES = 16384 に更新済み。 */}
+
+## 今後の計画（M13〜M16）
+
+| マイルストーン | 内容 | 状態 |
+| --- | --- | --- |
+| M13 | WebGPU バックエンド（4 番目のホスト。現行は WebGL2 / Metal / OpenGL 3.3 の 3 ホスト） | 計画中 |
+| M14 | アニメーション深度: ブレンドスタック / ステートマシン（加算ブレンド、レイヤー合成、遷移管理） | 計画中 |
+| M15 | 大規模インスタンシング: 16k インスタンス + CPU cull + indirect draw | 一部実装済み（下記） |
+| M16 | FBX（ufbx）/ USD（LightUSD）ローダー | 計画中 |
+
+M15 の現状: 16384 インスタンスのバッチ行列プール（`MAX_BATCH_INSTANCES` = 16384、旧 1024）と決定的 CPU frustum cull（`bs_cull_set_mode` / `bs_cull_stats`、Gribb-Hartmann 平面 + 包围球テスト + compaction）は ABI 17 で実装済み。フレームパケットは indirect draw command セクション（`FRAME_DRAWCMD_OFFSET`、8 語 × 64）を既に出力する。残作業は各ホストでの native indirect 消費（Metal / WebGPU は native 消費、GL は count を読んで emulate）とさらなるスケールアウト。
+
+その他の将来拡張（SPEC §20）: レイトレースの BVH / ブロードフェーズ、物理のスレッド並列化。
+
+## Three.js との機能ギャップ
+
+ここでの「Three.js 級」は API 互換ではなく、コア 3D 機能のカバレッジと 3 ホストでの同一結果を指します（README.ja.md の対比表参照）。現在のギャップ:
+
+| 機能 | Bloodstone の現状 | Three.js | 計画 |
+| --- | --- | --- | --- |
+| WebGPU バックエンド | 未対応（WebGL2 / Metal / OpenGL 3.3 の 3 ホスト） | 対応（WebGPURenderer） | M13 |
+| アニメーション深度 | ミキサーは実装済み（M4: STEP / LINEAR / crossfade、M8: CUBICSPLINE / slerp / アニメ駆動キネマティック）。加算ブレンド / ブレンドスタック / ステートマシンは未対応 | AnimationMixer + アドオン | M14 |
+| ローダーの breadth | glTF 2.0（Draco / meshopt / KTX2 / Basis 含む）/ OBJ+MTL / STL / PLY は実装済み。FBX / USD は未対応 | FBXLoader / USDZLoader 等 | M16 |
+| インスタンシング規模 | 16384 インスタンス = 1 ドロー（ABI 17、旧 1024）+ CPU frustum cull。indirect 消費は一部 | InstancedMesh / BatchedMesh | M15 |
+| エコシステム / ドキュメント | 整備中（このドキュメントサイトを含む） | 成熟 | 継続 |
+
+ギャップではない相違点（Bloodstone が既に持つもの）: コア内蔵の決定論的剛体物理（ブロードフェーズ + CCD）、LightProbe SH9（Three.js の LightProbe は SH3）、WebGL2 / Metal / OpenGL 3.3 での同一フレーム（画素パリティ検証）、固定容量 / コアに GC なし。PBR 5 マップ、物理マテリアル（clearcoat / transmission / dispersion / iridescence / anisotropy）、IBL、ポスト（AgX / Neutral / SSAO / DOF / Bloom / FXAA / ビネット）、GPU スキニング、モーフ（メッシュあたり 8）は Three.js と同等に対応済みです。
+
+{/* broadphase + CCD は M12（Wave 28/29）で実装済み。CSM / VSM / ポイントキューブシャドウは M9（Wave 21）で実装済み。morph-8 + ANIM_SCALE と CPU frustum cull は ABI 17 で実装済み。「未対応」の記述は SPEC / README の旧値に基づく誤読を避けるため現行値で統一。 */}
+
+## 関連ページ
+
+- [変更履歴](/project/changelog/) — 実装ウェーブ（Wave 0〜31）
+- [製品要件定義書](/project/prd/) — 要件と受け入れ条件
+- [パフォーマンス目標と計測](/reference/performance/) — 性能目標
