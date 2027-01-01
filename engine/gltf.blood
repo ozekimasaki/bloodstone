@@ -4064,7 +4064,7 @@ priv fn gv_apply_animations(src: [u8], data: [u8], dec: [u8], end: u64, mut w: W
                                 } else if key_is(mut_kb, tkr.val, "ptr") {
                                     // KHR_animation_pointer: ptr は解決しない（未実装）。
                                     // マークだけ残し、チャンネル全体を下の明示スキップで落とする。
-                                    if gv_mark(mut mut_tseen, 3u32) { return BS_ERR_FORMAT }
+                                    if gv_mark(mut mut_tseen, 4u32) { return BS_ERR_FORMAT }
                                     mut_ptr_seen = 1u64
                                     mut_tnx = json_skip_value(src, tvp, 5u64, GV_JSON_DEPTH)
                                 } else if key_is(mut_kb, tkr.val, "path") {
