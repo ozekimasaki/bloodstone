@@ -1,12 +1,12 @@
 ---
 title: 动画、蒙皮与形态
-description: 剪辑类型（TRS / 形态 8 / 旋转 / 非均匀缩放）与关键帧布局（5/9/13/25 字）、混合器与加法混合、ABI 18 的状态机 / 混合树 / 逐剪辑遮罩、蒙皮调色板、形态目标与实体权重。
+description: 剪辑类型（TRS / 形态 8 / 旋转 / 非均匀缩放）与关键帧布局（5/9/13/25 字）、混合器与加法混合、ABI 18 的状态机 / 混合树 / 逐剪辑遮罩、A36 的动画事件通知与根运动、蒙皮调色板、形态目标与实体权重。
 source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
 sidebar:
   order: 10
 ---
 
-汇总动画剪辑与混合器（M4）、蒙皮（M4）、形态目标（M4）。剪辑类型 1（形态 8 权重）与 3（非均匀缩放）是 ABI 17 的现行规格；状态机、混合树与逐剪辑遮罩（A35）是 ABI 18 的现行规格。
+汇总动画剪辑与混合器（M4）、蒙皮（M4）、形态目标（M4）。剪辑类型 1（形态 8 权重）与 3（非均匀缩放）是 ABI 17 的现行规格；状态机、混合树与逐剪辑遮罩（A35）是 ABI 18 的现行规格；事件通知与根运动（A36）在不提升 ABI 的前提下追加，同为现行规格。
 
 ## 动画剪辑与混合器（M4）
 
@@ -138,6 +138,65 @@ bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
 ```
 
 容量：机器 8（`SM_MAX`）、状态 8（`SM_STATES`）、迁移 16（`SM_TRANSITIONS`）、参数 8（`SM_PARAMS`）、树 8（`TREE_MAX`）、stop 4（`TREE_STOPS`）、遮罩 64 关节（`MASK_MAX`）。
+
+## 事件通知与根运动（A36）
+
+A36 在不提升 ABI（仍为 18）的前提下追加动画事件通知与根运动。事件按剪辑存储，汇入每个世界一条的 FIFO 队列，由宿主每帧取出。根运动按剪辑指定根关节：被指定的剪辑不再写该关节的局部姿态，改为按播放器累积每步的位置＋旋转增量，供宿主查询——引擎从不自动把它应用到实体。实现在 `engine/anim.blood`，同一组函数也发布到 WebAssembly 宿主（`web/wasm.js`）。
+
+| 函数 | 返回值 | 内容 |
+| --- | --- | --- |
+| `bs_anim_event_add(mut w, clip, time, name, ival, fval) -> i32` | 剪辑内事件编号 | 注册一个通知事件。time 须不小于 0 且非 NaN，fval 非 NaN，name 为 1-64 字节的 raw UTF-8；违反返回 `BS_ERR_RANGE`。每剪辑第 17 个或全世界第 257 个返回 `BS_ERR_CAPACITY`。 |
+| `bs_anim_event_count(w, clip) -> i32` | 数量 | 该剪辑已注册的事件数。clip 非法返回 `BS_ERR_RANGE`。 |
+| `bs_anim_event_read(w, clip, idx, out) -> i32` | 0 | out 写 3 字（time、以 f32 表示的 ival、fval）。out 不足返回 `BS_ERR_BUFFER_TOO_SMALL`，idx 越界返回 `BS_ERR_RANGE`。 |
+| `bs_anim_event_name(w, clip, idx, out) -> i32` | 字节数 | 按 raw UTF-8 拷贝事件名。out 不足返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_event_queue_count(w) -> u32` | 待取数 | FIFO 队列中积压的事件数（上限 64）。 |
+| `bs_anim_event_queue_dropped(w) -> u32` | 丢弃数 | 因队列溢出丢弃最旧事件的累计计数，在 u32 上限饱和。 |
+| `bs_anim_event_queue_peek(w, k, out) -> i32` | 0 | 不弹出地查看第 k 旧的事件，out 3 字（clip、剪辑内事件编号、触发播放器）。k 不小于待取数返回 `BS_ERR_RANGE`。 |
+| `bs_anim_event_queue_pop(mut w, out) -> i32` | 1 / 0 | 弹出最旧事件并写同样 3 字；队列为空返回 0。out 不足时事件留在队列并返回 `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_set_root(mut w, clip, joint_or_neg) -> i32` | 0 | 指定剪辑的根关节（0-255），传 -1 解除；其他值返回 `BS_ERR_RANGE`。设定会使该剪辑的事件跟踪在所有播放器上重新就位。 |
+| `bs_anim_clip_root(w, clip) -> i32` | 关节 / -1 | 当前指定，未设为 -1。 |
+| `bs_anim_player_root_delta(w, player, out) -> i32` | 0 | out 7 字（dx, dy, dz, qx, qy, qz, qw）：上一个 `bs_anim_update` 步累积的位置与旋转增量。不会自动应用到实体。 |
+
+完整签名（`engine/api.blood`，SPEC 表格为省略式）:
+
+```text
+bs_anim_event_add(mut w: World, clip: i32, time: f32, name: [u8], ival: i32, fval: f32) -> i32
+bs_anim_event_count(w: World, clip: i32) -> i32
+bs_anim_event_read(w: World, clip: i32, idx: i32, mut out: [f32]) -> i32
+bs_anim_event_name(w: World, clip: i32, idx: i32, mut out: [u8]) -> i32
+bs_anim_event_queue_count(w: World) -> u32
+bs_anim_event_queue_dropped(w: World) -> u32
+bs_anim_event_queue_peek(w: World, k: u32, mut out: [f32]) -> i32
+bs_anim_event_queue_pop(mut w: World, mut out: [f32]) -> i32
+bs_anim_set_root(mut w: World, clip: i32, joint_or_neg: i32) -> i32
+bs_anim_clip_root(w: World, clip: i32) -> i32
+bs_anim_player_root_delta(w: World, player: i32, mut out: [f32]) -> i32
+```
+
+触发规则（发生在 `bs_anim_update` 中；权重指交叉淡化 / 混合栈 / 状态机归一化后的剪辑贡献）:
+
+- 事件在剪辑贡献权重不小于 0.5（`EV_FIRE_WEIGHT`）、且剪辑时间在前向窗口 (prev, t] 内跨过事件时刻时触发；按事件编号升序扫描。
+- 播放器的剪辑从「未登记」变为已登记后的首次采样（`bs_anim_play` 之后、重新就位之后、场景载入之后）会把不高于当前时刻的事件一次性全部触发。
+- 循环回绕每步至多触发一次：窗口 (prev, duration] 与 [0, t] 作为同一个窗口连续扫描；一步内多次回绕按一个窗口近似。
+- 非循环剪辑把时间往回拨不会触发，只更新跟踪时刻。
+- 队列全世界一条、所有播放器共享；深度 64 溢出时丢弃最旧并累加 dropped。每个条目记录 clip、剪辑内事件编号、触发播放器。
+
+根运动:
+
+- 根关节被指定后，该剪辑不再写这个关节的局部姿态（交叉淡化时只有未指定的一方继续写入，双方都被指定则姿态侧不写）。TRS 剪辑累积平移增量，ROT 剪辑累积四元数差增量，均乘以贡献权重。
+- `bs_anim_player_root_delta` 只返回最近一步的累积量，每个 `bs_anim_update` 步重新起算；如何应用（角色根位移等）由宿主决定。
+- 状态机混合时按加权合成两个状态（含混合树的 stop）的根增量；冻结的迁移来源因采样时刻保持而贡献为零。
+- 同一批 A36 完成了 glTF 映射：节点 `scale` 通道可导入并被采样（kind 3 剪辑），形态权重第 8 个也能从 import → 采样 → 场景存盘端到端贯通，`KHR_animation_pointer` 通道被显式跳过而非报错。
+
+已记录的局限:
+
+- 场景载入会使事件跟踪重新就位，`bs_scene_load` 后的第一次 update 可能把不高于恢复时刻的事件重新触发一遍。
+- 向后 seek 不触发（窗口只向前）。
+- 旧式形态分支中，交叉淡化 B 剪辑的根指定不会从形态混合中排除（A 剪辑会）。
+- 给 scale（kind 3）/ 形态（kind 1）剪辑指定根关节时增量为零（累加器只收 TRS 平移与 ROT 四元数差）。
+- 事件相关容量不在 `bs_abi_info` 中报告（只定义于 `engine/world.blood`）。
+
+容量：每剪辑 16 个事件（`EV_MAX_PER_CLIP`）、全世界 256 个（`EV_TOTAL_MAX`）、FIFO 队列深 64（`EV_QUEUE_MAX`）、触发权重阈值 0.5（`EV_FIRE_WEIGHT`）。
 
 ## 蒙皮（M4）
 

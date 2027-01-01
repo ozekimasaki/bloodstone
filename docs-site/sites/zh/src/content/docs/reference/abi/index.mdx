@@ -6,9 +6,9 @@ sidebar:
   order: 1
 ---
 
-Blood 核心以 `bs_` 前缀的扁平 C ABI 对外提供功能。现行 ABI 版本为 **18**、帧数据包为 version **6**、场景格式为 version **13**、材质格式为 version **4**。导出为 236 个 `bs_*` 函数，wasm 与原生 staticlib / cdylib 共享同一 ABI。
+Blood 核心以 `bs_` 前缀的扁平 C ABI 对外提供功能。现行 ABI 版本为 **18**、帧数据包为 version **6**、场景格式为 version **13**、材质格式为 version **4**。导出为 247 个 `bs_*` 函数，wasm 与原生 staticlib / cdylib 共享同一 ABI。
 
-{/* SPEC §6.4.1 表中 bs_abi_version() 返回值「6」是 M5 时点的值。现为 engine/world.blood 的 ABI_VERSION = 18。导出数 208 是 README.ja.md 与 SPEC §19 Wave 29（ABI 15）的记载值。现行构建实测为 236（engine/*.blood 的 @export 声明数；ABI 17 追加了 bs_cull_set_mode / bs_cull_stats 等，ABI 18（A35）追加了状态机 / 混合树 / 遮罩的 24 个函数）。 */}
+{/* SPEC §6.4.1 表中 bs_abi_version() 返回值「6」是 M5 时点的值。现为 engine/world.blood 的 ABI_VERSION = 18。导出数 208 是 README.ja.md 与 SPEC §19 Wave 29（ABI 15）的记载值。现行构建实测为 247（engine/*.blood 的 @export 声明数；ABI 17 追加了 bs_cull_set_mode / bs_cull_stats 等，ABI 18（A35）追加了状态机 / 混合树 / 遮罩的 24 个函数，A36 在不提升 ABI 的情况下追加了事件通知的 8 个与根运动的 3 个函数）。 */}
 
 ## 调用约定
 

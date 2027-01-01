@@ -8,9 +8,19 @@ sidebar:
 
 SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新しい順**にマイルストーン別でまとめます。各ウェーブのタイトル、バージョン差分、完了条件の要約を記録します。
 
-{/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また现行エンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12、W36 の WebGPU 第四ホストとドキュメント反映、A35 のステートマシン / ブレンドツリー / クリップマスク（SCENE 13）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
+{/* SPEC §19 の原文は Wave 15, 14, 13, 12, 11 が Wave 10 の直後に逆順で現れるファイル順の癖がある。このページは数値順（新しい順）に並べ替えて提示する。また現行エンジンは ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4 で、Wave 31 以降の変更（16384 インスタンスのバッチ行列プール、morph-8 hi-weight / hi-tangent アリーナ、ANIM_SCALE スケールトラック、CPU frustum cull、FRAME 6 の per-instance extras / drawcmd セクション、SCENE 12、W36 の WebGPU 第四ホストとドキュメント反映、A35 のステートマシン / ブレンドツリー / クリップマスク（SCENE 13）、A36 のアニメ通知イベント / ルートモーション / glTF マッピング完成（ABI 18 / SCENE 13 のままエクスポート 247 まで）を含む。これらは SPEC §19 のウェーブ記述には未収録。 */}
 
 ## M12 以降 — WebGPU ホストとアニメ状態機械（2027-01-02）
+
+### A36: アニメ通知イベント + ルートモーション + glTF マッピング完成（ABI 18 のまま、SCENE 13 のまま、エクスポート 236 → 247、2027-01-02）
+
+- ABI を上げずにエクスポート 11 個を追加。`bs_anim_event_*` の 8 種（add / count / read / name、queue_count / queue_dropped / queue_peek / queue_pop）に `bs_anim_set_root` / `bs_anim_clip_root` / `bs_anim_player_root_delta`。WebAssembly ホスト（`web/wasm.js`）にも公開。World に cl_root / ev_ / evq_ / pl_ev_ / pl_rt_ 列が増え、`bs_world_size` は 33478552 → 33569576 バイト。
+- イベントはクリップ 16 件・合計 256 件、ワールドに深さ 64 の FIFO キューを 1 本共有し、溢れると最古を破棄する（dropped は u32 上限で飽和）。クリップの寄与ウェイトが 0.5 以上で前方ウィンドウ (prev, t] がイベント時刻を cross したときに発火。ループ回りは (prev, duration] + [0, t] を 1 窓として 1 ステップ 1 回、クリップ接続直後の初回サンプルは現在時刻以下を一括発火、非ループで時刻を戻すと発火しない。
+- ルートモーションはクリップ単位のルート関節指定（0〜255、-1 で解除）で、指定クリップはその関節のローカルポーズ書き込みから外れる。player ごとに寄与ウェイト付きのステップ分位置＋回転差分が累積し、`bs_anim_player_root_delta`（dx dy dz + 四元数）で取得する。毎ステップリセットされ、エンジンが自動適用することはない。ステートマシンでは 2 状態の重み付きルート差分を合成し、凍結した遷移元はゼロ寄与。
+- glTF マッピングを完成: ノードの `scale` チャネルは import・サンプルされ（kind 3 クリップ）、モーフウェイトは 8 番目まで import → サンプル → SCENE 往復まで一気通貫、`KHR_animation_pointer` はエラーにせず明示的にスキップ。
+- SCENE は version 13 を維持: クリップに任意キー `root` / `evs` を追加（未設定時は省略、読み込み時は欠落を未設定 / ゼロ件として扱うため 1〜13 は従来どおり読める）。
+- 文書化した制限: `bs_scene_load` は全 player のイベント追跡を再設定する、backward seek では発火しない、レガシーのモーフ分岐ではクロスフェード B クリップのルート指定が除外されない、scale / morph クリップのルート差分はゼロのまま、イベント系容量は `bs_abi_info` に載せない。
+- `tests/m14_ev.test.mjs`（イベント保存・発火規則・キュー・ルート差分・glTF scale / morph-8・SCENE 往復の 13 ケース）を `tools/verify.sh` step 7 に登録し、node テスト合計は 147。続報の A37 でパリティゲートを m14 のステートマシン / ブレンドシーンに全 4 表示モード × 4 ホストへ拡張した。
 
 ### A35: アニメ状態機械 / 1D ブレンドツリー / クリップマスク（ABI 17 → 18、SCENE 12 → 13、エクスポート 212 → 236、2027-01-02）
 
@@ -22,7 +32,7 @@ SPEC §19 の実装ウェーブ（Wave 0〜31、全 32 ウェーブ）を**新�
 
 ### Wave 37: WebGPU ↔ WebGL2 全シーンパリティゲート（エンジン変更なし、2027-01-02）
 
-- WebGPU ホストと WebGL2 ホストを全 24 シーンで常時比較するゲートを導入。両バックエンドを同一 CDP スクリーンショット経路で捕捉して色管理差を排除し、MAE ≤ 4 / p99 ≤ 64 / large diff 2 % 未満。`m3fx` のみ ANGLE の gl_PointSize 丸めが実装依存のため文書화된許容（p99 ≤ 160 / large 3 % 未満、MAE は据え置き）。検証ガイド 3 言語に反映。
+- WebGPU ホストと WebGL2 ホストを全 24 シーンで常時比較するゲートを導入。両バックエンドを同一 CDP スクリーンショット経路で捕捉して色管理差を排除し、MAE ≤ 4 / p99 ≤ 64 / large diff 2 % 未満。`m3fx` のみ ANGLE の gl_PointSize 丸めが実装依存のため文書化された許容（p99 ≤ 160 / large 3 % 未満、MAE は据え置き）。検証ガイド 3 言語に反映。
 
 ### Wave 36: WebGPU 第 4 ホストの本実装とドキュメント反映（エンジン ABI 変更なし、2027-01-02）
 

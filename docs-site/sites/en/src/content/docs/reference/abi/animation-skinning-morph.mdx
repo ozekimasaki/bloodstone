@@ -1,12 +1,12 @@
 ---
 title: Animation, Skinning, Morph
-description: Clip kinds (TRS / morph-8 / rotation / non-uniform scale), key layouts of 5, 9, 13 and 25 words, the mixer with additive blend and blend stack, the ABI 18 state machine / blend tree / per-clip masks, skin palettes, and morph targets with entity weights.
+description: Clip kinds (TRS / morph-8 / rotation / non-uniform scale), key layouts of 5, 9, 13 and 25 words, the mixer with additive blend and blend stack, the ABI 18 state machine / blend tree / per-clip masks, A36 animation events and root motion, skin palettes, and morph targets with entity weights.
 source: SPEC.md#6.4.16 / SPEC.md#6.4.17 / SPEC.md#6.4.18
 sidebar:
   order: 10
 ---
 
-Animation clips and the mixer (M4), skinning (M4), and morph targets (M4). Clip kinds 1 (morph 8 weights) and 3 (non-uniform scale) are current as of ABI 17; state machines, blend trees and per-clip masks are current as of ABI 18 (A35).
+Animation clips and the mixer (M4), skinning (M4), and morph targets (M4). Clip kinds 1 (morph 8 weights) and 3 (non-uniform scale) are current as of ABI 17; state machines, blend trees and per-clip masks are current as of ABI 18 (A35); animation events and root motion landed at A36 without bumping the ABI.
 
 ## Animation clips and mixer (M4)
 
@@ -138,6 +138,65 @@ bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
 ```
 
 Capacities: 8 machines (`SM_MAX`), 8 states (`SM_STATES`), 16 transitions (`SM_TRANSITIONS`), 8 parameters (`SM_PARAMS`), 8 trees (`TREE_MAX`), 4 stops (`TREE_STOPS`), 64 mask joints (`MASK_MAX`).
+
+## Events and root motion (A36)
+
+A36 added animation notify events and root motion while the ABI stayed at 18. Events are stored per clip and pushed into one per-World FIFO queue that the host drains every frame. Root motion designates a per-clip root joint: the designated clip's local pose is excluded from the target and the per-step delta accumulates per player, queryable but never auto-applied. Implementation in `engine/anim.blood`; the WebAssembly host (`web/wasm.js`) publishes matching wrappers.
+
+| Function | Return | Content |
+| --- | --- | --- |
+| `bs_anim_event_add(mut w, clip, time, name, ival, fval) -> i32` | event index in clip | Registers a notify event. time must be 0 or greater and non-NaN, fval non-NaN, name 1..64 raw UTF-8 bytes; violations are `BS_ERR_RANGE`. The 17th event per clip or the 257th across the World is `BS_ERR_CAPACITY`. |
+| `bs_anim_event_count(w, clip) -> i32` | count | Registered events of the clip. Invalid clip is `BS_ERR_RANGE`. |
+| `bs_anim_event_read(w, clip, idx, out) -> i32` | 0 | out 3 words: time, ival (expressed as f32), fval. Short out is `BS_ERR_BUFFER_TOO_SMALL`, bad idx is `BS_ERR_RANGE`. |
+| `bs_anim_event_name(w, clip, idx, out) -> i32` | byte length | Copies the raw UTF-8 name. Short out is `BS_ERR_BUFFER_TOO_SMALL`. |
+| `bs_anim_event_queue_count(w) -> u32` | pending | Events waiting in the FIFO (at most 64). |
+| `bs_anim_event_queue_dropped(w) -> u32` | dropped | Cumulative overflow drops (oldest lost); saturates at the u32 maximum. |
+| `bs_anim_event_queue_peek(w, k, out) -> i32` | 0 | k-th oldest without popping; out 3 words: clip, event index in clip, firing player. k at or beyond the pending count is `BS_ERR_RANGE`. |
+| `bs_anim_event_queue_pop(mut w, out) -> i32` | 1 or 0 | Pops the oldest event into the same 3 words; 0 when the queue is empty (an item survives a too-short buffer). |
+| `bs_anim_set_root(mut w, clip, joint_or_neg) -> i32` | 0 | Designates the clip's root joint (0..255); -1 clears. Anything else is `BS_ERR_RANGE`. Re-arms the event tracking of every player for that clip. |
+| `bs_anim_clip_root(w, clip) -> i32` | joint or -1 | The current designation. |
+| `bs_anim_player_root_delta(w, player, out) -> i32` | 0 | out 7 words: accumulated position delta of the last step (dx, dy, dz) and rotation delta as a quaternion (qx, qy, qz, qw). No automatic application to any entity. |
+
+Full signatures (`engine/api.blood`; the SPEC tables abbreviate):
+
+```text
+bs_anim_event_add(mut w: World, clip: i32, time: f32, name: [u8], ival: i32, fval: f32) -> i32
+bs_anim_event_count(w: World, clip: i32) -> i32
+bs_anim_event_read(w: World, clip: i32, idx: i32, mut out: [f32]) -> i32
+bs_anim_event_name(w: World, clip: i32, idx: i32, mut out: [u8]) -> i32
+bs_anim_event_queue_count(w: World) -> u32
+bs_anim_event_queue_dropped(w: World) -> u32
+bs_anim_event_queue_peek(w: World, k: u32, mut out: [f32]) -> i32
+bs_anim_event_queue_pop(mut w: World, mut out: [f32]) -> i32
+bs_anim_set_root(mut w: World, clip: i32, joint_or_neg: i32) -> i32
+bs_anim_clip_root(w: World, clip: i32) -> i32
+bs_anim_player_root_delta(w: World, player: i32, mut out: [f32]) -> i32
+```
+
+Firing rules (`bs_anim_update`; weight is the clip's contribution after crossfade / blend-stack / state-machine normalization):
+
+- An event fires when a clip contributing weight 0.5 or more (`EV_FIRE_WEIGHT`) crosses its time in the forward window (prev, t], scanned in ascending event index.
+- On the first sample of a clip by a player (fresh `bs_anim_play`, after a re-arm, or after a scene load) every event at or below the current time fires at once.
+- A loop wrap fires once per step: the halves (prev, duration] and [0, t] are scanned as a single window. Multiple wraps in one step are approximated as one window.
+- A backward seek on a non-looping clip fires nothing and only updates the tracked time.
+- The queue is per-World and shared by all players; overflow drops the oldest entry and bumps the dropped counter.
+
+Root motion:
+
+- With a root designation the clip no longer writes the target's local pose (in a crossfade the non-root counterpart keeps writing; when both clips are designated no pose is written). The TRS delta (translation) or ROT delta (quaternion difference) is accumulated into the player multiplied by the contribution weight.
+- `bs_anim_player_root_delta` reads the last step only; the accumulator restarts each step of `bs_anim_update`, and the host decides where to apply the delta (for example moving a character root).
+- State machines blend the weighted root deltas across the two states (and both blend-tree stops); the frozen transition source contributes zero because its sample time is held.
+- The same A36 completed the glTF mapping: node `scale` channels import and sample (kind 3 clips), morph weights are 8 end-to-end (import, sampling, scene round-trip), and `KHR_animation_pointer` channels are explicitly skipped without an error.
+
+Documented limitations:
+
+- A scene load re-arms the event players, so the first update after `bs_scene_load` may re-fire events at times up to the restored clip time.
+- Backward seeks never fire events (the window is forward-only).
+- On the legacy morph branch the crossfade B clip's root designation is not excluded from the morph blend (the A clip's is).
+- A designated root on a scale (kind 3) or morph (kind 1) clip accumulates zero delta; only TRS translation and ROT quaternion feed the accumulator.
+- The event capacities are not reported through `bs_abi_info`; they are constants in `engine/world.blood`.
+
+Capacities: 16 events per clip (`EV_MAX_PER_CLIP`), 256 events total (`EV_TOTAL_MAX`), a 64-deep event FIFO (`EV_QUEUE_MAX`), fire weight 0.5 (`EV_FIRE_WEIGHT`).
 
 ## Skinning (M4)
 

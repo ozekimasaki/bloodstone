@@ -6,9 +6,9 @@ sidebar:
   order: 1
 ---
 
-The Blood core exposes its functionality through a flat C ABI with the `bs_` prefix. The current ABI version is **18**, the frame packet is version **6**, the scene format is version **13**, and the material format is version **4**. There are 236 `bs_*` exports; wasm and the native staticlib / cdylib share the same ABI.
+The Blood core exposes its functionality through a flat C ABI with the `bs_` prefix. The current ABI version is **18**, the frame packet is version **6**, the scene format is version **13**, and the material format is version **4**. There are 247 `bs_*` exports; wasm and the native staticlib / cdylib share the same ABI.
 
-{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 18 in engine/world.blood. The export count 208 is the README / SPEC §19 Wave 29 (ABI 15) figure; the current build measures 236 (@export declarations across engine/*.blood; ABI 17 added bs_cull_set_mode / bs_cull_stats and others, ABI 18 (A35) added the 24 state machine / blend tree / mask functions). */}
+{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 18 in engine/world.blood. The export count 208 is the README / SPEC §19 Wave 29 (ABI 15) figure; the current build measures 247 (@export declarations across engine/*.blood; ABI 17 added bs_cull_set_mode / bs_cull_stats and others, ABI 18 (A35) added the 24 state machine / blend tree / mask functions, A36 added the 11 event / root-motion functions without bumping the ABI). */}
 
 ## Calling convention
 

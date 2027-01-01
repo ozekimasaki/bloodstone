@@ -1,6 +1,6 @@
 ---
 title: Fixed Capacities and World
-description: The capacity constants, the World size (33478552 bytes) and initialization, what the World holds, and entity / component conventions.
+description: The capacity constants, the World size (33569576 bytes) and initialization, what the World holds, and entity / component conventions.
 source: SPEC.md#5
 sidebar:
   order: 3
@@ -60,6 +60,10 @@ The Bloodstone core performs no dynamic allocation; all state lives in a host-al
 | `TREE_MAX` | 8 | Blend trees (A35). |
 | `TREE_STOPS` | 4 | Stops per tree (A35). |
 | `MASK_MAX` | 64 | Mask joint indices per clip (A35). |
+| `EV_MAX_PER_CLIP` | 16 | Notify events per animation clip (A36). |
+| `EV_TOTAL_MAX` | 256 | Events across all clips combined (A36). |
+| `EV_QUEUE_MAX` | 64 | Host-drained event FIFO depth (A36). |
+| `EV_FIRE_WEIGHT` | 0.5 | Minimum clip contribution weight for an event to fire (A36). |
 | glTF buffer count | 8 | Literal limit in `engine/gltf.blood` (M5, no constant name). |
 | glTF binary scratch | 786432 | Total for GLB bin / external buffers / data URI decoding (M5, local array). |
 | glTF sampler count | 64 | Same as above (M5). |
@@ -72,7 +76,7 @@ The Bloodstone core performs no dynamic allocation; all state lives in a host-al
 
 ## World size and initialization
 
-- The approximate size of the World is about 31.9 MiB (33478552 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, and the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17, the state machine / blend tree / per-clip joint mask columns (sm_ / tree_ / cl_mask_ / pl_sm_) at ABI 18). The exact value is returned by `bs_world_size()`.
+- The approximate size of the World is about 32.0 MiB (33569576 bytes; clips / mixer / skin / morph added at M4, sampler metadata at M5, world-matrix cache / tangent cache / camera_revision at ABI 7, the meshopt decoded-view arena at ABI 8, RT format/depth columns at ABI 9, the CUBICSPLINE tangent arena at ABI 10, the kinematic animation-driven flag at ABI 11, the broadphase / CCD columns at ABI 15, and the 16384-instance batch matrix pool + morph-8 hi-weight / hi-tangent arenas + CPU-cull mode/stats + additive-clip flag columns + the N-clip blend stack columns (pl_blend_n/pl_blend_clip/pl_blend_w) at ABI 17, the state machine / blend tree / per-clip joint mask columns (sm_ / tree_ / cl_mask_ / pl_sm_) at ABI 18, the event / root-motion columns (cl_root / ev_ / evq_ / pl_ev_ / pl_rt_) added at A36 without bumping the ABI). The exact value is returned by `bs_world_size()`.
 - The host allocates `bs_world_size()` bytes on a 16-byte boundary and calls `bs_world_init` once before use.
 - On wasm use `blood_alloc(size, 16)`; on native use `calloc(1, size)` or `aligned_alloc`.
 - The internal field layout of the World follows the generated header. The host may directly reference only the type names and sizes from the generated header; state reads and writes use ABI functions. Native hosts may, however, read World values through the generated header.

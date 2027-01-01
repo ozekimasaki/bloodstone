@@ -1,6 +1,6 @@
 ---
 title: 固定容量与 World
-description: 容量常数一览、World 的尺寸（33478552 字节）与初始化、World 存放的状态、实体与组件的约定。
+description: 容量常数一览、World 的尺寸（33569576 字节）与初始化、World 存放的状态、实体与组件的约定。
 source: SPEC.md#5
 sidebar:
   order: 3
@@ -62,6 +62,10 @@ Bloodstone 的核心不做动态分配，所有状态都存放在由宿主分配
 | `TREE_MAX` | 8 | 混合树数量（A35）。 |
 | `TREE_STOPS` | 4 | 每棵树的 stop 上限（A35）。 |
 | `MASK_MAX` | 64 | 每个剪辑的遮罩关节数上限（A35）。 |
+| `EV_MAX_PER_CLIP` | 16 | 每个剪辑的通知事件数（A36）。 |
+| `EV_TOTAL_MAX` | 256 | 全部剪辑合计的事件数（A36）。 |
+| `EV_QUEUE_MAX` | 64 | 宿主排空的事件 FIFO 队列深度（A36）。 |
+| `EV_FIRE_WEIGHT` | 0.5 | 事件触发所需的剪辑贡献权重下限（A36）。 |
 | glTF 缓冲数 | 8 | `engine/gltf.blood` 的字面量上限（M5，无常量名）。 |
 | glTF 二进制工作区 | 786432 | GLB bin / 外部缓冲 / 数据 URI 解码的合计（M5，局部数组）。 |
 | glTF 采样器数 | 64 | 同上（M5）。 |
@@ -74,7 +78,7 @@ Bloodstone 的核心不做动态分配，所有状态都存放在由宿主分配
 
 ## World 的尺寸与初始化
 
-- `World` 的概算尺寸约 31.9MiB（33478552 字节，M4 追加剪辑 / 混合器 / 蒙皮 / 形态，M5 追加采样器 metadata，ABI 7 追加世界矩阵缓存 / 切线缓存 / camera_revision，ABI 8 追加 meshopt 解码视图竞技场，ABI 9 追加 RT 格式 / 深度列，ABI 10 追加 CUBICSPLINE 切线竞技场，ABI 11 追加运动学动画驱动标志，ABI 15 追加宽相 / CCD 列，ABI 17 追加 16384 实例的 batch 矩阵池与 morph-8 hi-weight / hi-tangent 竞技场，ABI 18 追加状态机 / 混合树 / 剪辑遮罩列（sm_ / tree_ / cl_mask_ / pl_sm_））。精确值由 `bs_world_size()` 返回。
+- `World` 的概算尺寸约 32.0MiB（33569576 字节，M4 追加剪辑 / 混合器 / 蒙皮 / 形态，M5 追加采样器 metadata，ABI 7 追加世界矩阵缓存 / 切线缓存 / camera_revision，ABI 8 追加 meshopt 解码视图竞技场，ABI 9 追加 RT 格式 / 深度列，ABI 10 追加 CUBICSPLINE 切线竞技场，ABI 11 追加运动学动画驱动标志，ABI 15 追加宽相 / CCD 列，ABI 17 追加 16384 实例的 batch 矩阵池与 morph-8 hi-weight / hi-tangent 竞技场，ABI 18 追加状态机 / 混合树 / 剪辑遮罩列（sm_ / tree_ / cl_mask_ / pl_sm_），A36 在不提升 ABI 的情况下追加事件 / 根运动列（cl_root / ev_ / evq_ / pl_ev_ / pl_rt_））。精确值由 `bs_world_size()` 返回。
 - 宿主按 16 字节边界分配 `bs_world_size()` 字节，调用一次 `bs_world_init` 后使用。
 - wasm 中用 `blood_alloc(size, 16)`，原生中用 `calloc(1, size)` 或 `aligned_alloc`。
 - `World` 内部字段布局以生成的头文件为准。宿主可直接引用的只有生成头文件中的类型名与尺寸，状态的读写一律使用 ABI 函数。不过原生宿主可以经生成头文件读取 `World` 的值。

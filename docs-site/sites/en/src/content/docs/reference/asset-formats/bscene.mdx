@@ -1,6 +1,6 @@
 ---
 title: .bscene Scene Format
-description: Self-contained whole-scene JSON. Save version 13, load 1-13. Camera pool, lights, meshes (base64 64-byte vertices + u32 indices), entity hierarchy, bodies, textures, environment, animation.
+description: Self-contained whole-scene JSON. Save version 13, load 1-13. Camera pool, lights, meshes (base64 64-byte vertices + u32 indices), entity hierarchy, bodies, textures, environment, animation, state machines / masks, and the A36 event / root-motion clip keys.
 source: SPEC.md#13.2
 sidebar:
   order: 4
@@ -215,7 +215,7 @@ Top-level example (the SPEC §13.2 original v3 sample; v1 / v2 files also load):
 | 10 | alignment with the physical material foundation (64-word spec) | M10a (Wave 22) |
 | 11 | top-level `lightprobe` object (an active flag 0 or 1 plus 27 SH coefficients; always written. v ≤ 10 files have no key and load with the probe off) | M11 (Wave 27) |
 | 12 | morph-8 hi-weight / hi-tangent arena round-trip (high-precision deltas for morph clips) | ABI 17 |
-| 13 | `trees` / `smachines` / `smplay` round-trip and `clips[].mask` (state machine / blend tree / mask runtime) | ABI 18 (A35) |
+| 13 | `trees` / `smachines` / `smplay` round-trip and `clips[].mask` (state machine / blend tree / mask runtime), plus the optional `clips[].root` / `clips[].evs` (A36 events / root motion) | ABI 18 (A35 / A36) |
 
 The only v1 → v2 difference is how cameras are written; both fields are read by the same parser.
 
@@ -266,9 +266,11 @@ The only v1 → v2 difference is how cameras are written; both fields are read b
 
 ## Animation state machines and masks (v13)
 
-Alongside `clips` / `players`, A35 (ABI 18) adds three top-level arrays and one clip key. Saving always writes the arrays, even when no such resource exists (empty arrays); a load simply treats a missing key as "none".
+Alongside `clips` / `players`, A35 (ABI 18) adds three top-level arrays and one clip key. Saving always writes the arrays, even when no such resource exists (empty arrays); a load simply treats a missing key as "none". A36 keeps the version at 13 and adds two optional clip keys, `root` and `evs`; files written before A36 load unchanged.
 
 - `clips[].mask`: the joint indices this clip may write (1 to 64 entries, each validated in 0..255). When unset (0 entries) the key is omitted entirely.
+- `clips[].root`: the A36 root-motion joint designation (validated in 0..255). When unset (-1) the key is omitted. The load applies it with `bs_anim_set_root`, which re-arms that clip's event tracking on every player — the first update after a load may re-fire events at-or-below the restored time.
+- `clips[].evs`: the A36 notify events as `[{"t": f32, "n": name, "i": i32, "f": f32}]` (time, name, int, float). When the clip has no events the key is omitted. Entries are re-registered with `bs_anim_event_add` in array order; a malformed entry or an exhausted event pool surfaces as `BS_ERR_FORMAT` / `BS_ERR_CAPACITY` like the keys above.
 - `trees[]`: `{"val": f32, "stops": [{"clip": i, "pos": f32}]}`. Stops are inserted in ascending pos, so the index order equals the pos order after a round-trip.
 - `smachines[]`: `{"states": [{"kind": 0|1, "ref": i, "loop": bool}], "transitions": [{"from": i, "to": i, "ckind": 0|1|2, "cparam": 0..7, "cval": f32, "bdur": f32}], "params": [8 f32]}`. States and transitions are added in array order, so the lowest-index (first-registered) transition priority is restored on load.
 - `smplay[]`: `{"player": i, "sm": i, "state": i, "time": f32, "next": i, "blendT": f32, "blendDur": f32, "srcKind": i, "srcRef": i, "srcTime": f32}`. The entry attaches the player with `bs_anim_sm_play` and then writes back the blend-runtime fields. The 255 values of `next` / `srcKind` and the -1 of `srcRef` are "none" sentinels that persist verbatim in the file.
@@ -278,7 +280,7 @@ Fragment example (the `keys` of a clip is a base64 string of signed words):
 
 ```json
 {
-  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13]}],
+  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13], "root": 0, "evs": [{"t": 0.65, "n": "foot", "i": 1, "f": 0.0}]}],
   "trees": [{"val": 0.4, "stops": [{"clip": 3, "pos": 0.0}, {"clip": 4, "pos": 1.0}]}],
   "smachines": [{"states": [{"kind": 0, "ref": 3, "loop": true}, {"kind": 1, "ref": 0, "loop": false}],
                  "transitions": [{"from": 0, "to": 1, "ckind": 0, "cparam": 0, "cval": 2.0, "bdur": 0.25}],

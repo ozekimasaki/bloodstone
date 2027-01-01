@@ -340,7 +340,7 @@ powershell -ExecutionPolicy Bypass -File native\gl\build_windows.ps1
 | `GV_MAX_MESH` / `GV_MAX_NODE` / `GV_MAX_PRIM` / `GV_MAX_TEX` | 64 / 256 / 64 / 256 | glTF メッシュ / ノード / プリミティブ / テクスチャ表上限。 |
 
 - 容量は `World` 内の固定配列長として数値リテラルで記述する。`engine/world.blood` の容量定数と配列長は一致させる。フレームパケットのオフセット定数（`FRAME_*`）も同ファイルで定義する。
-- `World` の概算サイズは約 31.9MiB（33478552 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プール・morph-8 hi-weight / hi-tangent アリーナ・CPU cull mode/stats・additive クリップフラグ列・N-clip blend stack 列（pl_blend_n/clip/w）、ABI 18 でステートマシン / ブレンドツリー / クリップマスク列（sm_ / tree_ / cl_mask_ / pl_sm_）を追加）。正確な値は `bs_world_size()` が返す。
+- `World` の概算サイズは約 32.0MiB（33569576 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プール・morph-8 hi-weight / hi-tangent アリーナ・CPU cull mode/stats・additive クリップフラグ列・N-clip blend stack 列（pl_blend_n/clip/w）、ABI 18 でステートマシン / ブレンドツリー / クリップマスク列（sm_ / tree_ / cl_mask_ / pl_sm_）、A36 で ABI を上げずにイベント / ルートモーション列（cl_root / ev_ / evq_ / pl_ev_ / pl_rt_）を追加）。正確な値は `bs_world_size()` が返す。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使う。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使う。
 - `World` の内部フィールド配置は生成ヘッダに従う。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使う。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよい。

@@ -38,7 +38,7 @@ Bloodstone 由一个用 Blood 编写的共享核心（`engine/`）与绘制它�
 - Web 与原生使用相同的帧数据包、相同的场景格式、相同的光照公式。
 - `native/gl/` 是以 OpenGL 3.3 core 绘制同一帧数据包的便携式宿主。Linux 使用 X11/GLX（窗口与离屏），Windows 使用 Win32/WGL（运行时加载 `bloodstone.dll`），macOS 使用 CGL（仅离屏，用于与 Metal 版对比）。
 
-核心通过 236 个 `bs_*` C ABI 函数对外提供（ABI 版本 18、帧数据包 version 6、场景格式 version 13、材质格式 version 4）。
+核心通过 247 个 `bs_*` C ABI 函数对外提供（ABI 版本 18、帧数据包 version 6、场景格式 version 13、材质格式 version 4）。
 
 ## 仓库结构
 

@@ -38,7 +38,7 @@ Bloodstone は、Blood で書かれた 1 つの共通コア（`engine/`）と、
 - `web/wgpu.js` はブラウザの WebGPU ホストで、`?backend=webgpu` で選ぶ（既定は WebGL2 のまま）。同じフレームパケット v6 を消費し、GLSL パイプラインを WGSL（`shaders/wgsl/`）に写す: 影スロット（単面 / ポイントキューブ / CSM / VSM）、ポスト連鎖（AgX / Neutral トーンマップ、ブロム、FXAA、ビネット、SSAO、DOF）、スキニング / モーフ、バッチ、スプライト / ポイント / ライン、transmission。パリティシーンでは WebGL2 に対して MAE ≤ 2.64/255・コンソールエラー 0 を実測。バイト単位のオフスクリーンゲートは引き続き WebGL2 / Metal / OpenGL 3.3 の 3 ホスト。
 - `native/gl/` は同じフレームパケットを OpenGL 3.3 core で描画するポータブルホストです。Linux は X11/GLX（ウィンドウとオフスクリーン）、Windows は Win32/WGL（`bloodstone.dll` を実行時ロード）、macOS は CGL（オフスクリーンのみ、Metal 版との比較用）。
 
-コアは 236 個の `bs_*` C ABI 関数で公開されます（ABI バージョン 18、フレームパケット version 6、シーン形式 version 13、マテリアル形式 version 4）。
+コアは 247 個の `bs_*` C ABI 関数で公開されます（ABI バージョン 18、フレームパケット version 6、シーン形式 version 13、マテリアル形式 version 4）。
 
 ## リポジトリ構成
 

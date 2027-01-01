@@ -1,6 +1,6 @@
 ---
 title: .bscene シーン形式
-description: シーン全体の自己完結 JSON。保存 version 13、読み込み 1〜13。カメラプール、ライト、メッシュ（base64 64 バイト頂点 + u32 インデックス）、エンティティ階層、ボディ、テクスチャ、環境、アニメーション。
+description: シーン全体の自己完結 JSON。保存 version 13、読み込み 1〜13。カメラプール、ライト、メッシュ（base64 64 バイト頂点 + u32 インデックス）、エンティティ階層、ボディ、テクスチャ、環境、アニメーション、A36 のイベント / ルートモーションのクリップキー。
 source: SPEC.ja.md#13.2
 sidebar:
   order: 4
@@ -215,7 +215,7 @@ sidebar:
 | 10 | 物理マテリアル基盤（64 語仕様）との整合 | M10a（Wave 22） |
 | 11 | 最上位 `lightprobe`（`{"active":0\|1,"sh":[27]}` を常に書く。v ≤ 10 はキーがなくプロブオフで読込み） | M11（Wave 27） |
 | 12 | morph-8 hi-weight / hi-tangent アリーナの往復（モーフクリップの高精度デルタ） | ABI 17 |
-| 13 | `trees` / `smachines` / `smplay` の往復と `clips[].mask`（ステートマシン / ブレンドツリー / マスクの実行時状態） | ABI 18（A35） |
+| 13 | `trees` / `smachines` / `smplay` の往復と `clips[].mask`（ステートマシン / ブレンドツリー / マスクの実行時状態）、加えて任意の `clips[].root` / `clips[].evs`（A36 のイベント / ルートモーション） | ABI 18（A35 / A36） |
 
 v1 と v2 の違いはカメラの書き方だけで、どちらのフィールドも同じパーサで読む。
 
@@ -266,9 +266,11 @@ v1 と v2 の違いはカメラの書き方だけで、どちらのフィール�
 
 ## アニメーションの状態マシンとマスク（v13）
 
-`clips` / `players` に加えて、A35（ABI 18）でトップレベル配列が 3 つとクリップのキーが 1 つ増えた。保存時は該当リソースがゼロでも配列を常に書く（空配列）。読み込み時はキーの欠落をリソースなしとして扱う。
+`clips` / `players` に加えて、A35（ABI 18）でトップレベル配列が 3 つとクリップのキーが 1 つ増えた。保存時は該当リソースがゼロでも配列を常に書く（空配列）。読み込み時はキーの欠落をリソースなしとして扱う。A36 は version を 13 のまま据え置き、クリップの任意キー `root` / `evs` を 2 つ増やした。A36 以前に保存したファイルはそのまま読み込める。
 
 - `clips[].mask`: このクリップが書き込める関節 index のリスト（1〜64 件、各要素は 0..255 の範囲検証）。未設定（0 件）はキーごと省略される。
+- `clips[].root`: A36 のルートモーションで指定した関節 index（0..255 の範囲検証）。未設定（-1）はキーごと省略される。読み込み時は `bs_anim_set_root` で適用するが、この指定は全 player でそのクリップのイベント追跡を再設定するため、読み込み直後の最初の update で復元時刻以下のイベントが再発火することがある。
+- `clips[].evs`: A36 の通知イベントを `[{"t": f32, "n": 名前, "i": i32, "f": f32}]`（時刻・名前・整数・実数）の配列で書く。イベントがゼロ件のときはキーごと省略される。読み込み時は配列順に `bs_anim_event_add` で再登録し、容量超過や不正値は上のキーと同じく `BS_ERR_CAPACITY` / `BS_ERR_RANGE` / `BS_ERR_FORMAT` になる。
 - `trees[]`: `{"val": f32, "stops": [{"clip": i, "pos": f32}]}`。stops は pos 昇順で挿入されるため、往復後も index 順 = pos 順が保たれる。
 - `smachines[]`: `{"states": [{"kind": 0|1, "ref": i, "loop": bool}], "transitions": [{"from": i, "to": i, "ckind": 0|1|2, "cparam": 0..7, "cval": f32, "bdur": f32}], "params": [8 f32]}`。states / transitions は配列順に追加するので、読み込み後も index 最小（先登録）優先の順序が復元される。
 - `smplay[]`: `{"player": i, "sm": i, "state": i, "time": f32, "next": i, "blendT": f32, "blendDur": f32, "srcKind": i, "srcRef": i, "srcTime": f32}`。`bs_anim_sm_play` で接続してからブレンド実行時フィールドを書き戻す。`next` / `srcKind` の 255 と `srcRef` の -1 は「無し」のセンチネル値で、保存時もそのままの値になる。
@@ -278,7 +280,7 @@ v1 と v2 の違いはカメラの書き方だけで、どちらのフィール�
 
 ```json
 {
-  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13]}],
+  "clips": [{"kind": 0, "interp": 1, "target": 5, "keys": "...", "mask": [12, 13], "root": 0, "evs": [{"t": 0.65, "n": "foot", "i": 1, "f": 0.0}]}],
   "trees": [{"val": 0.4, "stops": [{"clip": 3, "pos": 0.0}, {"clip": 4, "pos": 1.0}]}],
   "smachines": [{"states": [{"kind": 0, "ref": 3, "loop": true}, {"kind": 1, "ref": 0, "loop": false}],
                  "transitions": [{"from": 0, "to": 1, "ckind": 0, "cparam": 0, "cval": 2.0, "bdur": 0.25}],

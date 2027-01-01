@@ -1,12 +1,12 @@
 ---
 title: アニメーション・スキニング・モーフ
-description: クリップ種別（TRS / モーフ 8 / 回転 / 非一様スケール）とキーレイアウト（5/9/13/25 語）、ミキサーと加算ブレンド、ABI 18 のステートマシン / ブレンドツリー / クリップマスク、スキンパレット、モーフターゲットとエンティティ重み。
+description: クリップ種別（TRS / モーフ 8 / 回転 / 非一様スケール）とキーレイアウト（5/9/13/25 語）、ミキサーと加算ブレンド、ABI 18 のステートマシン / ブレンドツリー / クリップマスク、A36 のアニメイベント通知とルートモーション、スキンパレット、モーフターゲットとエンティティ重み。
 source: SPEC.ja.md#6.4.16 / SPEC.ja.md#6.4.17 / SPEC.ja.md#6.4.18
 sidebar:
   order: 10
 ---
 
-アニメーションクリップとミキサー（M4）、スキニング（M4）、モーフターゲット（M4）をまとめます。クリップ種別 1（モーフ 8 ウェイト）と 3（非一様スケール）は ABI 17 の現行仕様、ステートマシン / ブレンドツリー / クリップマスク（A35）は ABI 18 の現行仕様です。
+アニメーションクリップとミキサー（M4）、スキニング（M4）、モーフターゲット（M4）をまとめます。クリップ種別 1（モーフ 8 ウェイト）と 3（非一様スケール）は ABI 17 の現行仕様、ステートマシン / ブレンドツリー / クリップマスク（A35）は ABI 18 の現行仕様、イベント通知とルートモーション（A36）は ABI を 18 のまま維持した現行仕様です。
 
 ## アニメーションクリップとミキサー（M4）
 
@@ -138,6 +138,65 @@ bs_anim_clip_mask_read(w: World, clip: i32, mut out: [i32]) -> i32
 ```
 
 容量: マシン 8（`SM_MAX`）、状態 8（`SM_STATES`）、遷移 16（`SM_TRANSITIONS`）、引数 8（`SM_PARAMS`）、ツリー 8（`TREE_MAX`）、stop 4（`TREE_STOPS`）、マスク 64 関節（`MASK_MAX`）。
+
+## イベント通知とルートモーション（A36）
+
+A36 は ABI を 18 のまま、アニメイベント通知とルートモーションを追加した。イベントはクリップごとに保存され、ワールドに 1 本の FIFO キューへ積み上がり、ホストが毎フレーム取り出す。ルートモーションはクリップごとにルート関節を指定する形式で、指定クリップはその関節のローカルポーズ書き込みから外れ、player ごとにステップ分の位置＋回転差分が累積される。ホストが照会して自ら適用するもので、エンジンが自動でエンティティへ移すことはない。実装は `engine/anim.blood`。同じ一式は WebAssembly ホスト（`web/wasm.js`）にも公開されている。
+
+| 関数 | 返り値 | 振る舞い |
+| --- | --- | --- |
+| `bs_anim_event_add(mut w, clip, time, name, ival, fval) -> i32` | クリップ内のイベント index | 通知イベントを登録。time は 0 以上かつ非 NaN、fval は非 NaN、name は 1〜64 バイトの raw UTF-8。違反は `BS_ERR_RANGE`。クリップ 17 件目、またはワールド合計 257 件目は `BS_ERR_CAPACITY`。 |
+| `bs_anim_event_count(w, clip) -> i32` | 登録数 | クリップ内のイベント数。clip が不正なら `BS_ERR_RANGE`。 |
+| `bs_anim_event_read(w, clip, idx, out) -> i32` | 0 | out に 3 語（time、ival を f32 で表した値、fval）。out が短ければ `BS_ERR_BUFFER_TOO_SMALL`、idx が範囲外なら `BS_ERR_RANGE`。 |
+| `bs_anim_event_name(w, clip, idx, out) -> i32` | バイト長 | 名前を raw UTF-8 でコピー。out が短ければ `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_event_queue_count(w) -> u32` | 保留数 | FIFO キューに残るイベント数（上限 64）。 |
+| `bs_anim_event_queue_dropped(w) -> u32` | 破棄数 | オーバーフローで古い順に破棄した累計。u32 上限で飽和。 |
+| `bs_anim_event_queue_peek(w, k, out) -> i32` | 0 | 古い順に k 番目を pop せずに参照。out 3 語（clip、クリップ内イベント index、発火 player）。k が保留数以上なら `BS_ERR_RANGE`。 |
+| `bs_anim_event_queue_pop(mut w, out) -> i32` | 1 / 0 | 最古を 1 件取り出し、同じ 3 語へ。空なら 0。out が短い場合はイベントをキューに残したまま `BS_ERR_BUFFER_TOO_SMALL`。 |
+| `bs_anim_set_root(mut w, clip, joint_or_neg) -> i32` | 0 | クリップのルート関節を指定（0〜255）。-1 で解除。それ以外は `BS_ERR_RANGE`。指定変更はそのクリップのイベント追跡を全 player で再設定する。 |
+| `bs_anim_clip_root(w, clip) -> i32` | 関節 / -1 | 現在の指定。未指定は -1。 |
+| `bs_anim_player_root_delta(w, player, out) -> i32` | 0 | out 7 語（dx, dy, dz, qx, qy, qz, qw）。直近の `bs_anim_update` ステップで累積した位置・回転差分。エンティティへの自動適用はない。 |
+
+完全なシグネチャ（`engine/api.blood`。上の表は SPEC と同じ省略形）:
+
+```text
+bs_anim_event_add(mut w: World, clip: i32, time: f32, name: [u8], ival: i32, fval: f32) -> i32
+bs_anim_event_count(w: World, clip: i32) -> i32
+bs_anim_event_read(w: World, clip: i32, idx: i32, mut out: [f32]) -> i32
+bs_anim_event_name(w: World, clip: i32, idx: i32, mut out: [u8]) -> i32
+bs_anim_event_queue_count(w: World) -> u32
+bs_anim_event_queue_dropped(w: World) -> u32
+bs_anim_event_queue_peek(w: World, k: u32, mut out: [f32]) -> i32
+bs_anim_event_queue_pop(mut w: World, mut out: [f32]) -> i32
+bs_anim_set_root(mut w: World, clip: i32, joint_or_neg: i32) -> i32
+bs_anim_clip_root(w: World, clip: i32) -> i32
+bs_anim_player_root_delta(w: World, player: i32, mut out: [f32]) -> i32
+```
+
+発火規則（`bs_anim_update` 中。ウェイトはクロスフェード／ブレンドスタック／ステートマシン正規化後のクリップ寄与）:
+
+- イベントは、クリップの寄与ウェイトが 0.5（`EV_FIRE_WEIGHT`）以上で、前方ウィンドウ (prev, t] をクリップ時刻が cross したときに発火する。走査はイベント index の昇順。
+- player のクリップが未登録から変わった直後の初回サンプル（`bs_anim_play` 後、再設定後、シーン読み込み後）は、現在時刻以下のイベントをまとめて発火する。
+- ループ一周回りは 1 ステップで 1 回だけ。ウィンドウ (prev, duration] と [0, t] を続けて 1 回として走査し、1 ステップで複数周回は 1 窓に丸める。
+- 非ループクリップで時刻を戻すと発火せず、追跡時刻だけ更新される。
+- キューはワールドに 1 本で全 player 共有。深さ 64 を超えると最古を破棄して dropped を増やす。各要素は clip、クリップ内イベント index、発火 player を記録する。
+
+ルートモーション:
+
+- ルート指定された関節は、そのクリップのローカルポーズ書き込みから外れる（クロスフェードでは非指定側だけ書き込み、両指定ならポーズ側は書かない）。TRS クリップは並進差分を、ROT クリップは四元数の差分を、寄与ウェイトを掛けて累積する。
+- `bs_anim_player_root_delta` は直近 1 ステップ分だけ返し、毎ステップの `bs_anim_update` で累積を再開する。適用方法（キャラクタのルート移動など）はホストの判断に委ねる。
+- ステートマシンのブレンドでは 2 状態（ブレンドツリーの stop 含む）の重み付きルート差分を合成する。遷移元の凍結状態はサンプル時刻が保持されるため差分ゼロで寄与する。
+- 同じ A36 で glTF マッピングを完成させた: ノードの `scale` チャネルは読み込み・サンプルされ（kind 3 クリップ）、モーフウェイトは 8 番目まで import → sample → シーン往復まで一気通貫、`KHR_animation_pointer` のチャネルはエラーにせず明示的にスキップする。
+
+文書化された制限:
+
+- シーン読み込みはイベント追跡を再設定するため、`bs_scene_load` 直後の最初の update で、復元された時刻以下のイベントが再発火することがある。
+- 前方巻き戻し（backward seek）では発火しない。
+- レガシーのモーフ分岐では、クロスフェード B クリップのルート指定がモーフブレンドから外れない（A クリップは外れる）。
+- scale（kind 3）／morph（kind 1）クリップにルートを指定すると差分はゼロのまま（累積するのは TRS の並進と ROT の四元数差のみ）。
+- イベント系の容量定数は `bs_abi_info` に入らない（`engine/world.blood` 側のみ）。
+
+容量: クリップあたり 16 件（`EV_MAX_PER_CLIP`）、合計 256 件（`EV_TOTAL_MAX`）、FIFO キュー 64（`EV_QUEUE_MAX`）、発火ウェイト 0.5（`EV_FIRE_WEIGHT`）。
 
 ## スキニング（M4）
 

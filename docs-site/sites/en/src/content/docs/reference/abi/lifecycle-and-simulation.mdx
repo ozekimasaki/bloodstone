@@ -6,17 +6,17 @@ sidebar:
   order: 2
 ---
 
-This page covers World creation / initialization / scene construction and simulation control (physics stepping, pause, gravity, time scale, display mode). The current ABI version is **18**, there are **236** `bs_*` exports, and `bs_world_size()` measures **33478552** bytes.
+This page covers World creation / initialization / scene construction and simulation control (physics stepping, pause, gravity, time scale, display mode). The current ABI version is **18**, there are **247** `bs_*` exports, and `bs_world_size()` measures **33569576** bytes.
 
-{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 18 in engine/world.blood. The export count 236 and world_size 33478552 are measured values from the current build (@export declarations in engine/*.blood; World size via std.mem.size_of). */}
+{/* SPEC §6.4.1's table lists bs_abi_version() returning "6" (the M5 value). Current: ABI_VERSION = 18 in engine/world.blood. The export count 247 and world_size 33569576 are measured values from the current build (@export declarations in engine/*.blood; World size via std.mem.size_of). */}
 
 ## Lifecycle and info
 
 | Function | Returns | Content |
 | --- | --- | --- |
-| `bs_abi_version() -> u32` | 17 | ABI version. |
+| `bs_abi_version() -> u32` | 18 | ABI version. |
 | `bs_abi_info(mut out: [f32]) -> i32` | 0 | Writes ABI info (tables below). Len-tolerant: out length ≥ 32 writes the first 32 words; ≥ 64 also writes the extended block (words 32-63). Below 32 is `BS_ERR_BUFFER_TOO_SMALL`. Old 32-word callers keep working. |
-| `bs_world_size() -> u32` | bytes | Size of the World. The current build is 33478552. |
+| `bs_world_size() -> u32` | bytes | Size of the World. The current build is 33569576. |
 | `bs_world_init(mut w: World) -> i32` | 0 | Zeroes all regions, sets the default camera (one orbit camera), default ambient, default simulation values, viewport 800×600, and revision numbers 0. The scene is empty. |
 | `bs_scene_clear(mut w: World) -> i32` | 0 | Empties scene contents, restores the camera pool to one default orbit camera, default ambient, default simulation values (time 0, paused, gravity (0,-9.81,0), time scale 1, restitution scale 1), and display mode 0. `mesh_revision` and `material_revision` also increase. |
 | `bs_scene_default(mut w: World) -> i32` | 0 | Empties, then places the default materials (`default`, `grid`) and a plane mesh, one floor (static plane body), and one directional light. Starts paused, without auto-orbit. |

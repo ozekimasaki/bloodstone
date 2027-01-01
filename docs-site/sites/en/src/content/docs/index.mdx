@@ -18,11 +18,11 @@ This site is the English documentation shell (`/bloodstone/en/`). The Japanese s
 | FRAME packet | 6 |
 | SCENE format | 13 (save 13, load 1-13) |
 | MATERIAL format | 4 (load 1-4) |
-| Exports | 236 |
+| Exports | 247 |
 
 ## Fixed capacity, no dynamic allocation
 
-The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 236 `bs_*` C ABI functions. State lives in a host-allocated, fixed-capacity World: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots, 4 shadow slots, and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
+The core (ECS, physics, meshes, materials, lights, cameras, scenes, glTF, frame generation) is a single Blood module exposed through 247 `bs_*` C ABI functions. State lives in a host-allocated, fixed-capacity World: 1024 entities, 128 physics bodies, 128 meshes, 256 materials, 8 cameras, 32 light slots, 4 shadow slots, and 64-byte names. `engine/` does not use `Vec<`, `HashMap`, or `unsafe`.
 
 ## Next steps
 

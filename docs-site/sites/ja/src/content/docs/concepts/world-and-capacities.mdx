@@ -1,6 +1,6 @@
 ---
 title: 固定容量と World
-description: 容量定数の一覧、World のサイズ（33478552 バイト）と初期化、World が保持する状態、エンティティとコンポーネントの規約。
+description: 容量定数の一覧、World のサイズ（33569576 バイト）と初期化、World が保持する状態、エンティティとコンポーネントの規約。
 source: SPEC.ja.md#5
 sidebar:
   order: 3
@@ -62,6 +62,10 @@ Bloodstone のコアは動的確保を行わず、すべての状態をホスト
 | `TREE_MAX` | 8 | ブレンドツリー数（A35）。 |
 | `TREE_STOPS` | 4 | 1 ツリーの stop 上限（A35）。 |
 | `MASK_MAX` | 64 | 1 クリップのマスク関節数上限（A35）。 |
+| `EV_MAX_PER_CLIP` | 16 | 1 クリップの notify イベント数（A36）。 |
+| `EV_TOTAL_MAX` | 256 | クリップ合計のイベント数（A36）。 |
+| `EV_QUEUE_MAX` | 64 | ホストがドレインするイベント FIFO キューの深さ（A36）。 |
+| `EV_FIRE_WEIGHT` | 0.5 | イベント発火に必要なクリップ寄与重みの下限（A36）。 |
 | glTF バッファ数 | 8 | `engine/gltf.blood` のリテラル上限（M5、定数名なし）。 |
 | glTF バイナリ作業領域 | 786432 | GLB bin / 外部バッファ / data URI 復号の合計（M5、ローカル配列）。 |
 | glTF サンプラー数 | 64 | 同上（M5）。 |
@@ -74,7 +78,7 @@ Bloodstone のコアは動的確保を行わず、すべての状態をホスト
 
 ## World のサイズと初期化
 
-- `World` の概算サイズは約 31.9MiB（33478552 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プールと morph-8 hi-weight / hi-tangent アリーナ、ABI 18 でステートマシン / ブレンドツリー / クリップマスク列（sm_ / tree_ / cl_mask_ / pl_sm_）を追加）。正確な値は `bs_world_size()` が返します。
+- `World` の概算サイズは約 32.0MiB（33569576 バイト、M4 でクリップ / ミキサー / スキン / モーフ、M5 でサンプラー metadata、ABI 7 でワールド行列キャッシュ / 接線キャッシュ / camera_revision、ABI 8 で meshopt デコードビューアリーナ、ABI 9 で RT フォーマット / デプス列、ABI 10 で CUBICSPLINE 接線アリーナ、ABI 11 でキネマティックアニメ駆動フラグ、ABI 15 で broadphase / CCD 列、ABI 17 で 16384 インスタンスのバッチ行列プールと morph-8 hi-weight / hi-tangent アリーナ、ABI 18 でステートマシン / ブレンドツリー / クリップマスク列（sm_ / tree_ / cl_mask_ / pl_sm_）、A36 で ABI を上げずにイベント / ルートモーション列（cl_root / ev_ / evq_ / pl_ev_ / pl_rt_）を追加）。正確な値は `bs_world_size()` が返します。
 - ホストは `bs_world_size()` バイトを 16 バイト境界に確保し、`bs_world_init` を 1 回呼んでから使います。
 - wasm では `blood_alloc(size, 16)`、ネイティブでは `calloc(1, size)` または `aligned_alloc` を使います。
 - `World` の内部フィールド配置は生成ヘッダに従います。ホストが直接参照してよいのは生成ヘッダの型名とサイズだけで、状態の読み書きは ABI 関数を使います。ただしネイティブホストは生成ヘッダ経由で `World` の値を読んでもよいです。

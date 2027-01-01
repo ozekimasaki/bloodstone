@@ -8,9 +8,19 @@ sidebar:
 
 把 SPEC §19 的实现波次（Wave 0-31、共 32 波）按**新到旧**顺序按里程碑汇总。记录各波的标题、版本差异、完成条件摘要。
 
-{/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12、W36 的 WebGPU 第四宿主与文档反映、A35 的状态机 / 混合树 / 逐剪辑遮罩（SCENE 13）。这些未收录在 SPEC §19 的波次记述中。 */}
+{/* SPEC §19 原文有 Wave 15、14、13、12、11 紧跟在 Wave 10 之后逆序出现的文件顺序怪癖。本页按数值顺序（新到旧）重排呈现。另外现行引擎为 ABI 18 / FRAME 6 / SCENE 13 / MATERIAL 4，包含 Wave 31 之后的变更（16384 实例的 batch 矩阵池、morph-8 hi-weight / hi-tangent 区、ANIM_SCALE 缩放轨道、CPU 视锥剔除、FRAME 6 的 per-instance extras / drawcmd 段、SCENE 12、W36 的 WebGPU 第四宿主与文档反映、A35 的状态机 / 混合树 / 逐剪辑遮罩（SCENE 13），以及 A36 的动画通知事件 / 根运动 / glTF 映射补全——ABI 18 / SCENE 13 不变，导出到 247）。这些未收录在 SPEC §19 的波次记述中。 */}
 
 ## M12 之后 — WebGPU 宿主与动画状态机（2027-01-02）
+
+### A36: 动画通知事件 + 根运动 + glTF 映射补全（ABI 保持 18、SCENE 保持 13、导出 236 → 247，2027-01-02）
+
+- 在不提升 ABI 的前提下新增 11 个导出：`bs_anim_event_*` 的 8 个（add / count / read / name 与 queue_count / queue_dropped / queue_peek / queue_pop）加上 `bs_anim_set_root` / `bs_anim_clip_root` / `bs_anim_player_root_delta`，同步发布到 WebAssembly 宿主（`web/wasm.js`）。World 增加 cl_root / ev_ / evq_ / pl_ev_ / pl_rt_ 列，`bs_world_size` 由 33478552 变为 33569576 字节。
+- 事件为每剪辑 16 个、合计 256 个，全世界共享一条深 64 的 FIFO 队列，溢出丢弃最旧（dropped 计数在 u32 上限饱和）。剪辑贡献权重不小于 0.5 且前向窗口 (prev, t] 跨过事件时刻时触发；循环回绕把 (prev, duration] + [0, t] 当作一个窗口、每步至多一次；剪辑挂接后的首次采样一次性触发不高于当前时刻的全部事件；非循环回拨时间不触发。
+- 根运动按剪辑指定根关节（0..255，-1 解除），被指定剪辑不再写该关节的局部姿态；每播放器按贡献权重累积每步的位置＋旋转增量，由 `bs_anim_player_root_delta`（dx dy dz + 四元数）读取，每个 `bs_anim_update` 步重新起算，引擎从不自动应用。状态机混合按加权合成两状态的根增量，冻结的迁移来源贡献为零。
+- 完成 glTF 映射：节点 `scale` 通道可导入并采样（kind 3 剪辑），形态权重第 8 个自 import → 采样 → SCENE 往返端到端贯通，`KHR_animation_pointer` 通道被显式跳过而非报错。
+- SCENE 保持 version 13：剪辑新增可选键 `root` / `evs`（未设置时省略，读取时缺失按键未设置 / 零事件处理），1-13 版本照旧读取。
+- 已记录的局限：`bs_scene_load` 会在所有播放器上重新就位事件跟踪；向后 seek 不触发；旧式形态分支不排除交叉淡化 B 剪辑的根指定；scale / morph 剪辑的根增量为零；事件相关容量不写进 `bs_abi_info`。
+- `tests/m14_ev.test.mjs`（事件存储、触发规则、队列、根增量、glTF scale / morph-8、SCENE 往返共 13 例）注册进 `tools/verify.sh` step 7，node 测试合计 147。随后的 A37 把一致性门扩展到 m14 状态机 / 混合场景，按全 4 种显示模式 × 4 个宿主比较。
 
 ### A35: 动画状态机 / 一维混合树 / 逐剪辑遮罩（ABI 17 → 18、SCENE 12 → 13、导出 212 → 236，2027-01-02）
 
