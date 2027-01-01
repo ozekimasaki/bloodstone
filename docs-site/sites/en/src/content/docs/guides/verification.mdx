@@ -127,7 +127,7 @@ Run results on Linux (Ubuntu 24.04, Mesa llvmpipe, Xvfb) and macOS (Apple GL, CG
 
 - Static checks: grep confirms `engine/` contains no `Vec<`, `HashMap`, or `unsafe`, and `blood lint` passes with 0 findings.
 - Performance is measured on interactive Web and Metal runs, recording the average and 95th percentile over the last 300 frames in the HUD and `window.__bloodstone.stats`. Headless-run numbers are not used for performance verdicts.
-- Web measurement is done by `node tests/perf.mjs` on ego-browser (`?mode=showcase` at 1440×900, DPR 1 and reference DPR 2, 300 frames). The stress condition (256 entities, 128 bodies, 9 lights) is also measured, verifying shadow redraws / skips and draw-call counts.
+- Web measurement is done by `node tests/perf.mjs` on ego-browser (`?mode=showcase` at 1440×900, DPR 1 and reference DPR 2, 300 frames). The stress condition (256 entities, 128 bodies, 9 lights) is also measured, verifying shadow redraws / skips and draw-call counts. A dedicated M15 case loads the 16384-instance `parity_m15big` scene with CPU cull on: it asserts the compaction invariant (pool remainder equals `bs_cull_stats` visible, visible + culled conserved) and a submit budget (avg < 3 ms / p95 < 6 ms; measured 0.245 ms avg / 0.3 ms p95 with 1213/16384 visible).
 - `window.__bloodstone.stats` includes `fps`, `frameMsAvg`, `frameMsP95`, `cpuMsAvg`, `cpuMsP95`, `entities`, `bodies`, `substeps`, `backend`. The Web renderer exposes `shadowPasses` / `shadowSkips` and `lastDraws`.
 
 ## Recorded run results (README, 2026-12-30, after M1)

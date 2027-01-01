@@ -127,7 +127,7 @@ Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）与 macOS（Apple GL、CGL）的�
 
 - 静态检查：grep 确认 `engine/` 不出现 `Vec<`、`HashMap`、`unsafe`，`blood lint` 以 0 条通过。
 - 性能在交互运行的 Web 与 Metal 上测量，把最近 300 帧的平均值与 95 百分位记录到 HUD 与 `window.__bloodstone.stats`。无头运行的数值不用于性能判定。
-- Web 的测量由 `node tests/perf.mjs` 在 ego-browser 上执行（`?mode=showcase` 以 1440×900、DPR 1 与参考的 DPR 2 各测 300 帧）。也测量压力条件（256 实体、128 刚体、9 灯光），验证阴影的重画、跳过与绘制调用数。
+- Web 的测量由 `node tests/perf.mjs` 在 ego-browser 上执行（`?mode=showcase` 以 1440×900、DPR 1 与参考的 DPR 2 各测 300 帧）。也测量压力条件（256 实体、128 刚体、9 灯光），验证阴影的重画、跳过与绘制调用数。M15 专项加载 16384 实例的 `parity_m15big` 场景并开启 CPU 剔除：断言压缩不变量（池余量与 `bs_cull_stats` 可见数一致、可见 + 被剔总数守恒）与提交预算（平均 < 3 ms / p95 < 6 ms；实测平均 0.245 ms、p95 0.3 ms，可见 1213/16384）。
 - `window.__bloodstone.stats` 包含 `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend`。Web 渲染器公开 `shadowPasses` / `shadowSkips` 与 `lastDraws`。
 
 ## 已记录的运行结果（README.ja.md，2026-12-30，M1 后）

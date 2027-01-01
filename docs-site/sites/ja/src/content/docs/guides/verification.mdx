@@ -127,7 +127,7 @@ Linux（Ubuntu 24.04、Mesa llvmpipe、Xvfb）と macOS（Apple GL、CGL）で�
 
 - 静的検査: `engine/` に `Vec<`、`HashMap`、`unsafe` が現れないことを grep で確認し、`blood lint` を 0 件で通す。
 - 性能は対話実行の Web と Metal で、直近 300 フレームの平均と 95 パーセンタイルを HUD と `window.__bloodstone.stats` に記録する。ヘッドレス実行の数値は性能判定に使わない。
-- Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測）。ストレス条件（256 エンティティ、128 ボディ、9 ライト）も計測し、影の再描画 / 省略と描画コール数を検証する。
+- Web の計測は `node tests/perf.mjs` が ego-browser 上で行う（`?mode=showcase` を 1440×900・DPR 1 と参考の DPR 2 で 300 フレーム計測）。ストレス条件（256 エンティティ、128 ボディ、9 ライト）も計測し、影の再描画 / 省略と描画コール数を検証する。M15 の専用ケースでは 16384 インスタンスの `parity_m15big` を CPU cull 有効で読み込み、圧縮の不変条件（プール残りが `bs_cull_stats` の可視数と一致、可視 + culled の総数保存）と submit 予算（平均 3ms / p95 6ms 未満。実測は平均 0.245ms・p95 0.3ms、可視 1213/16384）を検証する。
 - `window.__bloodstone.stats` には `fps`、`frameMsAvg`、`frameMsP95`、`cpuMsAvg`、`cpuMsP95`、`entities`、`bodies`、`substeps`、`backend` を含める。Web レンダラーは `shadowPasses` / `shadowSkips` と `lastDraws` を公開する。
 
 ## 記録された実行結果（README.ja.md、2026-12-30・M1 後）
