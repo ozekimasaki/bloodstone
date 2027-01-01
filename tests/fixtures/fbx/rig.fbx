@@ -1,0 +1,375 @@
+; FBX 7.4.0 project file -- Bloodstone L2 fixture (deterministic)
+FBXHeaderExtension:  {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+    Creator: "Bloodstone make_fbx_rig_fixture"
+}
+GlobalSettings:  {
+    Version: 1000
+    Properties70:  {
+        P: "UpAxis", "int", "Integer", "",1
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",2
+        P: "FrontAxisSign", "int", "Integer", "",1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",1
+        P: "TimeMode", "enum", "", "",11
+        P: "CustomFrameRate", "double", "Number", "",-1
+    }
+}
+Definitions:  {
+    Version: 100
+    Count: 18
+    ObjectType: "Geometry" {
+        Count: 2
+    }
+    ObjectType: "Model" {
+        Count: 4
+    }
+    ObjectType: "NodeAttribute" {
+        Count: 2
+    }
+    ObjectType: "Texture" {
+        Count: 1
+    }
+    ObjectType: "Material" {
+        Count: 2
+    }
+    ObjectType: "Video" {
+        Count: 1
+    }
+    ObjectType: "Deformer" {
+        Count: 3
+    }
+}
+Objects:  {
+    Geometry: 1000, "Geometry::CubeGeo", "Mesh" {
+        Vertices: *24 { a: 0,0,0,1,0,0,1,1,0,0,1,0,0,0,1,1,0,1,1,1,1,0,1,1 }
+        PolygonVertexIndex: *24 { a: 0,1,2,-4,7,6,5,-5,0,4,7,-4,1,5,6,-3,0,4,5,-2,3,2,6,-8 }
+        GeometryVersion: 124
+        LayerElementNormal: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "ByVertex"
+            ReferenceInformationType: "Direct"
+            Normals: *24 { a: -0.57735,-0.57735,-0.57735,0.57735,-0.57735,-0.57735,0.57735,0.57735,-0.57735,-0.57735,0.57735,-0.57735,-0.57735,-0.57735,0.57735,0.57735,-0.57735,0.57735,0.57735,0.57735,0.57735,-0.57735,0.57735,0.57735 }
+        }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "UVMap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *8 { a: 0,0,1,0,1,1,0,1 }
+            UVIndex: *24 { a: 0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3 }
+        }
+        Materials: *6 { a: 0,0,0,0,0,0 }
+        LayerElementMaterial: 0 {
+            Version: 100
+            Name: ""
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *6 { a: 0,0,0,0,0,0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement:  {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+            LayerElement:  {
+                Type: "LayerElementNormal"
+                TypedIndex: 0
+            }
+            LayerElement:  {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+        }
+    }
+    Geometry: 1001, "Geometry::SkinGeo", "Mesh" {
+        Vertices: *12 { a: 0,0,0,1,0,0,0,1,0,1,1,0 }
+        PolygonVertexIndex: *6 { a: 0,1,-3,1,3,-3 }
+        GeometryVersion: 124
+        LayerElementNormal: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "ByVertex"
+            ReferenceInformationType: "Direct"
+            Normals: *12 { a: 0,0,1,0,0,1,0,0,1,0,0,1 }
+        }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "UVMap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *8 { a: 0,0,1,0,0,1,1,1 }
+            UVIndex: *6 { a: 0,1,2,1,3,2 }
+        }
+        Materials: *2 { a: 0,0 }
+        LayerElementMaterial: 0 {
+            Version: 100
+            Name: ""
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *2 { a: 0,0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement:  {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+            LayerElement:  {
+                Type: "LayerElementNormal"
+                TypedIndex: 0
+            }
+            LayerElement:  {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 2000, "Model::AnimCube", "Mesh" {
+        Version: 232
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1,2,3
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 2001, "Model::SkinMesh", "Mesh" {
+        Version: 232
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 2100, "Model::Bone0", "Null" {
+        Version: 232
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 2101, "Model::Bone1", "Null" {
+        Version: 232
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,1,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    NodeAttribute: 2200, "NodeAttribute::Bone0", "LimbNode" {
+        Version: 101
+    }
+    NodeAttribute: 2201, "NodeAttribute::Bone1", "LimbNode" {
+        Version: 101
+    }
+    Material: 5000, "Material::M_Red", "" {
+        Version: 102
+        ShadingModel: "lambert"
+        MultiLayer: 0
+        Properties70:  {
+            P: "DiffuseColor", "ColorRGB", "Color", "",0.8,0.2,0.1
+            P: "DiffuseFactor", "Number", "", "A",1
+            P: "TransparencyFactor", "Number", "", "A",0
+            P: "Emissive", "Vector3D", "Vector", "",0,0,0
+        }
+    }
+    Material: 5001, "Material::M_Glow", "" {
+        Version: 102
+        ShadingModel: "phong"
+        MultiLayer: 0
+        Properties70:  {
+            P: "DiffuseColor", "ColorRGB", "Color", "",0.1,0.1,0.1
+            P: "DiffuseFactor", "Number", "", "A",1
+            P: "EmissiveColor", "ColorRGB", "Color", "",0,1,0.5
+            P: "EmissiveFactor", "Number", "", "A",1
+        }
+    }
+    Texture: 5100, "Texture::T_Ref", "" {
+        Type: "TextureFile"
+        FileName: "checker.png"
+        RelativeFilename: "checker.png"
+    }
+    Deformer: 3000, "Deformer::Skin_SkinMesh", "Skin" {
+        Version: 101
+        SkinSubClass: 0
+        Properties70:  {
+            P: "Link_DeformAcuracy", "double", "Number", "",50
+        }
+    }
+    Deformer: 3001, "SubDeformer::Cluster_Bone0", "Cluster" {
+        Version: 100
+        Indexes: *2 { a: 0,1 }
+        Weights: *2 { a: 1,1 }
+        Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+        TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }
+    }
+    Deformer: 3002, "SubDeformer::Cluster_Bone1", "Cluster" {
+        Version: 100
+        Indexes: *2 { a: 2,3 }
+        Weights: *2 { a: 1,1 }
+        Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-1,0,1 }
+        TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,1,0,1 }
+    }
+    AnimationStack: 6000, "AnimStack::Walk", "" {
+        Properties70:  {
+            P: "LocalTime", "KTime", "Time", "",0
+        }
+    }
+    AnimationLayer: 6300, "AnimLayer::BaseLayer", "" {
+    }
+    AnimationCurveNode: 6100, "AnimCurveNode::Lcl Translation", "" {
+        Version: 101
+        Properties70:  {
+            P: "d|X", "number", "Number", "",1
+            P: "d|Y", "number", "Number", "",2
+            P: "d|Z", "number", "Number", "",3
+        }
+    }
+    AnimationCurveNode: 6101, "AnimCurveNode::Lcl Scaling", "" {
+        Version: 101
+        Properties70:  {
+            P: "d|X", "number", "Number", "",1
+            P: "d|Y", "number", "Number", "",1
+            P: "d|Z", "number", "Number", "",1
+        }
+    }
+    AnimationCurveNode: 6102, "AnimCurveNode::Lcl Rotation", "" {
+        Version: 101
+        Properties70:  {
+            P: "d|X", "number", "Number", "",0
+            P: "d|Y", "number", "Number", "",0
+            P: "d|Z", "number", "Number", "",0
+        }
+    }
+    AnimationCurve: 6200, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+    }
+    AnimationCurve: 6201, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 2,2 }
+    }
+    AnimationCurve: 6202, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 3,3 }
+    }
+    AnimationCurve: 6203, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: *2 { a: 3080,3080 }
+        KeyAttrDataFloat: *8 { a: 1069547520,1069547520,0,0, 1069547520,0,0,0 }
+        KeyAttrRefCount: *2 { a: 1,1 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+    }
+    AnimationCurve: 6204, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: *2 { a: 3080,3080 }
+        KeyAttrDataFloat: *8 { a: 1069547520,1069547520,0,0, 1069547520,0,0,0 }
+        KeyAttrRefCount: *2 { a: 1,1 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+    }
+    AnimationCurve: 6205, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: *2 { a: 3080,3080 }
+        KeyAttrDataFloat: *8 { a: 1069547520,1069547520,0,0, 1069547520,0,0,0 }
+        KeyAttrRefCount: *2 { a: 1,1 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+    }
+    AnimationCurve: 6206, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,0 }
+    }
+    AnimationCurve: 6207, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,0 }
+    }
+    AnimationCurve: 6208, "AnimCurve::", "" {
+        Version: 100
+        Default: 0
+        KeyVer: 4008
+        KeyAttrFlags: 0
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,90 }
+    }
+}
+Connections:  {
+    C: "OO",1000,2000
+    C: "OO",2000,0
+    C: "OO",1001,2001
+    C: "OO",2001,0
+    C: "OO",2100,0
+    C: "OO",2101,2100
+    C: "OO",2200,2100
+    C: "OO",2201,2101
+    C: "OO",5000,2000
+    C: "OO",5001,2001
+    C: "OP",5100,5000,"DiffuseColor"
+    C: "OO",3001,3000
+    C: "OO",3002,3000
+    C: "OO",2100,3001
+    C: "OO",2101,3002
+    C: "OO",3000,2001
+    C: "OO",3000,1001
+    C: "OO",6300,6000
+    C: "OO",6100,6300
+    C: "OO",6101,6300
+    C: "OO",6102,6300
+    C: "OP",6200,6100,"d|X"
+    C: "OP",6201,6100,"d|Y"
+    C: "OP",6202,6100,"d|Z"
+    C: "OP",6203,6101,"d|X"
+    C: "OP",6204,6101,"d|Y"
+    C: "OP",6205,6101,"d|Z"
+    C: "OP",6206,6102,"d|X"
+    C: "OP",6207,6102,"d|Y"
+    C: "OP",6208,6102,"d|Z"
+    C: "OP",6100,2000,"Lcl Translation"
+    C: "OP",6101,2000,"Lcl Scaling"
+    C: "OP",6102,2101,"Lcl Rotation"
+}
