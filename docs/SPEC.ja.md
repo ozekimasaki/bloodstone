@@ -901,6 +901,8 @@ flags のビット:
 | `bs_anim_play(mut w, clip: i32, loop_on: u32) -> i32` | プレイヤー番号 | 再生開始。loop_on != 0 でループ。 |
 | `bs_anim_stop / pause / set_time / set_speed / set_loop` | 0 | ミキサー操作。set_time は 0 以上。 |
 | `bs_anim_crossfade(mut w, player: i32, clip_b: i32, weight: f32) -> i32` | 0 | 2 クリップの重みブレンド（weight は 0..1 にクランプ）。 |
+| `bs_anim_clip_set_additive(mut w, clip: i32, flag: u32) -> i32` | 0 | クリップを加算モードにする（ABI 17）。クロスフェードの clip_b に加算クリップを指定すると、t=0 の基準サンプルからの差分を weight 倍して主クリップへ加算する。回転は差分クォータニオンを slerp で適用する。 |
+| `bs_anim_blend_set(mut w, player: i32, clips: [i32], weights: [f32], n: u32) -> i32` | 0 | 最大 4 の N クリップ加重ブレンドスタック（ABI 17）。n > 0 の間はその player の 2 クリップクロスフェード経路を置き換える。各クリップを player の現在時刻でサンプルし、sum(weight_i * sample_i) / sum(weight_i) で合成、回転は結果を正規化する。clips は player の主クリップと同 kind であることが前提。n = 0 で従来（legacy）のクロスフェードに戻る。player / clip の不正、n > 4、NaN 重みは `BS_ERR_RANGE`、clips / weights が n 要素未満は `BS_ERR_BUFFER_TOO_SMALL`。 |
 | `bs_anim_player_info / count` | — | info は 8 語（used, clip, clip_b, weight, time, speed, loop, playing）。 |
 | `bs_anim_update(mut w, dt: f32)` | — | ホストが毎フレーム呼ぶ。プレイヤー時刻を進め、ターゲットのローカル TRS・非一様スケール・モーフ重み 0..7 へサンプリングする。剛体付きエンティティは対象外（§2）。`build_frame` はサンプリング済みのローカル値からワールド行列を計算する。 |
 | `bs_anim_revision(w) -> u32` | 改訂番号 | クリップ / プレイヤー / サンプリング変更で増える。影キャッシュキーに含める。 |

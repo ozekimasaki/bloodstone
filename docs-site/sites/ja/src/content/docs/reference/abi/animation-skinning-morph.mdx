@@ -28,11 +28,12 @@ sidebar:
 | 0 TRS / 2 回転 / 3 スケール | 5 語（time, v0..v3） | 13 語（time, in0..3, val0..3, out0..3） |
 | 1 モーフ | 9 語（time, v0..v7） | 25 語（time, in0..7, val0..7, out0..7） |
 
-加算ブレンド（`engine/anim.blood`。SPEC.ja §6.4.16 の表に未掲載）:
+加算ブレンドとブレンドスタック（`engine/anim.blood` / SPEC.ja §6.4.16）:
 
 | 関数 | 戻り値 | 内容 |
 | --- | --- | --- |
 | `bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32` | 0 | クリップを加算モードにする（0 以外は 1）。クロスフェードの clip_b が加算のとき、t=0 のサンプルを基準とした差分を weight 倍して主クリップへ加算する。回転は差分クォータニオンを slerp で適用する。 |
+| `bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32` | 0 | 最大 4 の N クリップ加重ブレンドスタック。n > 0 の間はその player のクロスフェード経路を置き換え、各クリップを現在時刻でサンプルして sum(w_i * s_i) / sum(w_i) で合成（回転は正規化）。n = 0 で従来動作に戻す。同 kind 前提。 |
 
 完全シグネチャ（`engine/api.blood`。SPEC の表は省略形）:
 
@@ -43,6 +44,7 @@ bs_anim_clip_info(w: World, idx: i32, mut out: [f32]) -> i32
 bs_anim_clip_keys(w: World, idx: i32, mut out: [f32]) -> i32
 bs_anim_clip_count(w: World) -> u32
 bs_anim_clip_set_additive(mut w: World, clip: i32, flag: u32) -> i32
+bs_anim_blend_set(mut w: World, player: i32, clips: [i32], weights: [f32], n: u32) -> i32
 bs_anim_play(mut w: World, clip: i32, loop_on: u32) -> i32
 bs_anim_stop(mut w: World, player: i32) -> i32
 bs_anim_pause(mut w: World, player: i32, paused: u32) -> i32
