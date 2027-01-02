@@ -1,0 +1,39 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #0d0d14; overflow: hidden; }
+    #e-lock { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; }
+    #e-row { display: flex; align-items: center; gap: 40px; }
+    #e-mark { width: 210px; height: 210px; }
+    #e-mark .in { width: 100%; height: 100%; }
+    #e-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    #e-word { font-family: "Inter", sans-serif; font-weight: 900; font-size: 104px; letter-spacing: 0.04em; color: #f5f7fa; }
+    #e-word .in { display: inline-block; }
+    #e-rule { width: 620px; height: 5px; }
+    #e-rule .in { width: 100%; height: 100%; background: #ff1f49; transform-origin: left center; }
+    #e-urls { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #e-urls .in { font-family: "IBM Plex Mono", monospace; font-size: 32px; letter-spacing: 0.02em; color: #9aa3b2; }
+    #e-urls .in.repo { color: #f5f7fa; }
+  </style>
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <div id="e-lock">
+      <div id="e-row">
+        <div id="e-mark" class="clip" data-start="0" data-duration="3.5" data-track-index="1"><div class="in"><img src="assets/brand/mark.png" alt="Bloodstone mark" /></div></div>
+        <div id="e-word" class="clip" data-start="0.15" data-duration="3.35" data-track-index="1"><span class="in">BLOODSTONE</span></div>
+      </div>
+      <div id="e-rule" class="clip" data-start="0.4" data-duration="3.1" data-track-index="1"><div class="in"></div></div>
+      <div id="e-urls" class="clip" data-start="0.7" data-duration="2.8" data-track-index="1">
+        <span class="in repo" data-var-text="repo">github.com/ozekimasaki/bloodstone</span>
+        <span class="in" data-var-text="docs">ozekimasaki.github.io/bloodstone</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#e-mark .in", { opacity: 0, y: 40, scale: 0.92 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, 0);
+    tl.fromTo("#e-word .in", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.45, ease: "power3.inOut" }, 0.2);
+    tl.fromTo("#e-rule .in", { scaleX: 0 }, { scaleX: 1, duration: 0.4, ease: "power3.inOut" }, 0.45);
+    tl.fromTo("#e-urls .in", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.2, ease: "power4.out", stagger: 0.12 }, 0.75);
+    window.__timelines = window.__timelines || {};
+    window.__timelines["end"] = tl;
+  </script>
+</template>

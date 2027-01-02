@@ -1,0 +1,25 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #0d0d14; overflow: hidden; }
+    #hook-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #hook-tag { position: absolute; left: 192px; bottom: 140px; }
+    #hook-tag .in {
+      font-family: "IBM Plex Mono", monospace; font-size: 34px; letter-spacing: 0.02em;
+      color: #f5f7fa; background: #0d0d14; border-left: 6px solid #ff1f49;
+      padding: 18px 26px; box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+    }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <video id="hook-video" class="clip" data-start="0" data-duration="2" data-track-index="1"
+           src="assets/renders/sim.mp4" muted playsinline></video>
+    <div id="hook-tag" class="clip" data-start="0.2" data-duration="1.8" data-track-index="2">
+      <div class="in">WebGL2 &middot; live simulation</div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#hook-tag .in", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.18, ease: "power4.out" }, 0.2);
+    window.__timelines = window.__timelines || {};
+    window.__timelines["hook"] = tl;
+  </script>
+</template>

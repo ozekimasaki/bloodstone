@@ -4,6 +4,10 @@
 
 ![Bloodstone — BLOOD 3D ENGINE (PHYSICS · SHADERS · WEBGL2 / WEBGPU / METAL / OPENGL 3.3)](assets/brand/bloodstone-banner.png)
 
+[![Bloodstone intro film (30 s)](assets/brand/intro-poster.png)](https://ozekimasaki.github.io/bloodstone/assets/intro.mp4)
+
+*30-second intro — one core, four renderers, pixel-identical. Real engine renders throughout. [Watch](https://ozekimasaki.github.io/bloodstone/assets/intro.mp4) · [editable source](intro-film/).*
+
 A 3D engine written in [Blood](https://blood-lang.org/) 0.0.22 with a shared core and four rendering backends: WebGL2 and WebGPU in the browser, macOS Metal, and OpenGL 3.3 for Linux (X11 and Wayland) and Windows.
 It includes rigid-body physics with a hash-grid broadphase and swept continuous collision detection, PBR shading with texture maps, alpha mask/blend transparency, image-based lighting, fog and skyboxes, hierarchy and Group nodes, multiple cameras and light kinds, shadows, scene save/load, glTF import with embedded images, host-side FBX / USD import, animation state machines with notify events and root motion, deterministic frustum culling, an editor UI with saved scene slots, and native viewers.
 

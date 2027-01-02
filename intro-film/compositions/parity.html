@@ -1,0 +1,55 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #0d0d14; overflow: hidden; }
+    .p-img { position: absolute; inset: 0; z-index: 1; }
+    .p-img .fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #p-title { position: absolute; left: 192px; top: 140px; z-index: 2; }
+    #p-title .in {
+      font-family: "Inter", sans-serif; font-weight: 900; font-size: 84px; letter-spacing: -0.02em;
+      color: #f5f7fa; text-shadow: 0 4px 18px rgba(0,0,0,0.6);
+    }
+    #p-title .in em { font-style: normal; color: #ff1f49; }
+    .p-host { position: absolute; left: 192px; bottom: 140px; z-index: 2; }
+    .p-host .in {
+      font-family: "IBM Plex Mono", monospace; font-size: 44px; letter-spacing: 0.02em;
+      color: #f5f7fa; background: #0d0d14; border-left: 6px solid #ff1f49;
+      padding: 18px 28px; box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+    }
+    #p-dots { position: absolute; right: 192px; bottom: 156px; z-index: 2; display: flex; gap: 14px; }
+    #p-dots .dot { width: 16px; height: 16px; border-radius: 50%; background: #3a4150; }
+  </style>
+  <div id="root" data-composition-id="parity" data-width="1920" data-height="1080">
+    <div id="p-img-0" class="clip p-img" data-start="0" data-duration="1" data-track-index="1"><img class="fill" src="assets/renders/showcase_webgl2_lit.png" alt="" /></div>
+    <div id="p-img-1" class="clip p-img" data-start="1" data-duration="1" data-track-index="1"><img class="fill" src="assets/renders/showcase_webgpu_lit.png" alt="" /></div>
+    <div id="p-img-2" class="clip p-img" data-start="2" data-duration="1" data-track-index="1"><img class="fill" src="assets/renders/showcase_metal_lit.png" alt="" /></div>
+    <div id="p-img-3" class="clip p-img" data-start="3" data-duration="1" data-track-index="1"><img class="fill" src="assets/renders/showcase_opengl_lit.png" alt="" /></div>
+
+    <div id="p-title" class="clip" data-start="0.15" data-duration="3.85" data-track-index="2">
+      <div class="in">Same frame. <em>Four renderers.</em></div>
+    </div>
+
+    <div id="p-host-0" class="clip p-host" data-start="0" data-duration="1" data-track-index="2"><div class="in">WebGL2</div></div>
+    <div id="p-host-1" class="clip p-host" data-start="1" data-duration="1" data-track-index="2"><div class="in">WebGPU</div></div>
+    <div id="p-host-2" class="clip p-host" data-start="2" data-duration="1" data-track-index="2"><div class="in">Metal</div></div>
+    <div id="p-host-3" class="clip p-host" data-start="3" data-duration="1" data-track-index="2"><div class="in">OpenGL 3.3</div></div>
+
+    <div id="p-dots" class="clip" data-start="0" data-duration="4" data-track-index="2">
+      <span class="dot d0"></span><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#p-title .in", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.18, ease: "power4.out" }, 0.15);
+    const hosts = document.querySelectorAll(".p-host .in");
+    hosts.forEach((el, i) => {
+      tl.fromTo(el, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.12, ease: "power4.out" }, i);
+    });
+    const dots = ["#p-dots .d0", "#p-dots .d1", "#p-dots .d2", "#p-dots .d3"];
+    dots.forEach((sel, i) => {
+      tl.to(sel, { backgroundColor: "#ff1f49", duration: 0.01 }, i);
+      if (i > 0) tl.to(dots[i - 1], { backgroundColor: "#3a4150", duration: 0.01 }, i);
+    });
+    window.__timelines = window.__timelines || {};
+    window.__timelines["parity"] = tl;
+  </script>
+</template>

@@ -4,6 +4,10 @@
 
 ![Bloodstone — BLOOD 3D ENGINE（PHYSICS · SHADERS · WEBGL2 / WEBGPU / METAL / OPENGL 3.3）](assets/brand/bloodstone-banner.png)
 
+[![Bloodstone 介绍影片（30秒）](assets/brand/intro-poster.png)](https://ozekimasaki.github.io/bloodstone/assets/intro.mp4)
+
+*30秒介绍 — 一个核心、四个渲染器、像素一致。全片为真实引擎渲染。[观看](https://ozekimasaki.github.io/bloodstone/assets/intro.mp4) ・ [可编辑源码](intro-film/).*
+
 使用 [Blood](https://blood-lang.org/) 0.0.22 编写的 3D 引擎，包含一个共享核心和四个渲染后端：浏览器内的 WebGL2 与 WebGPU、macOS Metal、以及适用于 Linux（X11 和 Wayland）和 Windows 的 OpenGL 3.3。
 支持带哈希网格宽相和连续碰撞检测（CCD）的刚体物理、带贴图的 PBR、MASK / BLEND 透明、IBL、雾与天空盒、层级与 Group 节点、多种相机与灯光、阴影、场景保存与读取、含嵌入图像的 glTF 导入、宿主侧 FBX / USD 导入、动画状态机（事件通知 / 根运动）与确定性视锥剔除、带场景槽位的编辑器 UI 和原生查看器。
 

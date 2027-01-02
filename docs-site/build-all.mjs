@@ -86,4 +86,6 @@ const llmsIndex = [
 ].join("\n");
 writeFileSync(join(BLOODSTONE, "llms.txt"), llmsIndex);
 writeFileSync(join(ROOT, "_site", "llms.txt"), llmsIndex);
+mkdirSync(join(BLOODSTONE, "assets"), { recursive: true });
+cpSync(join(ROOT, "..", "assets", "brand", "intro.mp4"), join(BLOODSTONE, "assets", "intro.mp4"));
 console.log(`picker -> _site/bloodstone/index.html (locales: ${locales.join(", ")})`);
