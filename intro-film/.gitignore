@@ -6,3 +6,4 @@ assets/renders/*.png
 .thumbnails/
 .transcode-cache/
 .waveform-cache/
+assets/renders/orbit/*/

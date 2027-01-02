@@ -1,9 +1,7 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; background: #0d0d14; overflow: hidden; }
-    #py-img { position: absolute; inset: 0; z-index: 1; }
-    #py-img .push { position: absolute; inset: 0; }
-    #py-img .fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #py-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
     #py-num { position: absolute; left: 192px; top: 360px; z-index: 2; }
     #py-num .in {
       font-family: "Inter", sans-serif; font-weight: 900; font-size: 150px; letter-spacing: -0.02em;
@@ -16,13 +14,12 @@
     }
   </style>
   <div id="root" data-composition-id="payoff" data-width="1920" data-height="1080">
-    <div id="py-img" class="clip" data-start="0" data-duration="4" data-track-index="1"><div class="push"><img class="fill" src="assets/renders/m15big_metal_lit.png" alt="" /></div></div>
+    <video id="py-vid" class="clip" data-start="0" data-duration="4" data-playback-rate="0.75" data-track-index="1" src="assets/renders/orbit/big.mp4" muted playsinline></video>
     <div id="py-num" class="clip" data-start="0.2" data-duration="3.8" data-track-index="2"><div class="in" id="py-count">0</div></div>
     <div id="py-sub" class="clip" data-start="1.9" data-duration="2.1" data-track-index="2"><div class="in">instances &middot; one draw call</div></div>
   </div>
   <script>
     const tl = gsap.timeline({ paused: true });
-    tl.fromTo("#py-img .push", { scale: 1.0 }, { scale: 1.06, duration: 4, ease: "power2.inOut" }, 0);
     const counter = { v: 0 };
     const el = document.getElementById("py-count");
     tl.fromTo("#py-num .in", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.2, ease: "power4.out" }, 0.2);

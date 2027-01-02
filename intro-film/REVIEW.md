@@ -38,3 +38,17 @@ Method: `check --json` (0 errors / 0 warnings after fixes), then
 
 Residual: proof D subject is a simple two-quad test asset (the shared
 cross-format fixture); the close-up + format tags carry the point honestly.
+## Round 3 (v2 - motion pass, user: "more motion; rendered video not stills")
+- Replaced every still proof/payoff/claim beat with REAL engine-rendered video:
+  camera-orbit captures (trans / agx / big / shadow) + a zoom dolly (fbx) +
+  the live physics sim (hook / claim). Encoded 30 fps mp4 per scene.
+- Measured first-vs-last frame MAE to prove motion: big 31.7, shadow 36.5,
+  trans 8.0, agx 4.1, fbx 0.9 (zoom). dof/ssao/probe scenes do NOT re-render on
+  camera change in plain mode (MAE 0.0) - dropped dof as a moving beat; the
+  post beat now uses the agx scene which does move.
+- Parity became a 0.5 s-per-host strobe (4 cuts in 2 s) for energy; proof cuts
+  at 10.4/13.3/16.2 and payoff at 19 get ticks; end card mark now rotates in.
+- Snapshot 10.5 s vs 12.5 s (same trans beat) shows a clearly different camera
+  angle = genuine motion, not a Ken Burns push.
+- check: 0 errors; 3 warnings are the intentional local media data-start in
+  the proof sub-composition (documented, kept).

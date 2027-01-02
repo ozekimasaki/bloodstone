@@ -3,7 +3,9 @@
 GOAL:    A reader of the README remembers "one core, four renderers, the same
          pixels" and clicks through to the repo / docs.
 OUTPUT:  HyperFrames, 1920x1080, 30 fps.
-TIME:    30.0 s x 30 = 900 frames. Music 120 BPM -> beat 0.5 s = 15 frames.
+TIME:    30.0 s x 30 = 900 frames. v2: every render beat is a REAL rendered
+         video (engine camera orbit / physics), not a still; parity is a 0.5 s
+         per-host strobe; proof beats 2.9 s with slow-mo playback rates. Music 120 BPM -> beat 0.5 s = 15 frames.
          Match cuts land on whole beats (global 3,4,5 s; loader cut 18.7 s).
 LOOK:    Ground for type cards: brand near-black #0d0d14, flat, 0% grain.
          Full-bleed shots are the real renders themselves (no grade, no CSS
@@ -25,24 +27,24 @@ MOTION:  enter = power4.out 0.18 s; camera push = power2.inOut 2.6 s scale
          wordmark wipe = clip-path inset 0.45 s power3.inOut. One hero move
          per shot; secondary label enter +0.12 s, travels 60% as far.
 SHOTS:   (global s; frames @30)
-  hook    0.0-2.0   (0-60)    live sim video full-bleed; tag "WebGL2 - live".
+  hook    0.0-2.5   (0-75)    live sim video full-bleed; tag "WebGL2 - live".
                               hands off by freezing to the step-0 frame.
-  parity  2.0-6.0   (60-180)  same frame, 4 hard match cuts @3/4/5 s; host
+  parity  2.5-4.5   (75-135)  same frame, 4 hard match cuts @3/4/5 s; host
                               label swaps bottom-left; title "Same frame.
                               Four renderers."; 4-dot progress. tick @3,4,5.
-  reveal  6.0-9.0   (180-270) brand ground; mark slides in from left, wordmark
+  reveal  4.5-7.5   (135-225) brand ground; mark slides in from left, wordmark
                               BLOODSTONE wipes in beside; tagline "A
                               deterministic 3D engine written in Blood".
-  proof   9.0-20.0  (270-600) 4 beats, one push each:
-            A 9.0-11.8  shadow view "Cascaded shadow maps - 4 slots"
-            B 11.8-14.6 m10trans"Transmission + dispersion"
-            C 14.6-17.4 m11dof  "SSAO - DOF - AgX tonemap"
-            D 17.4-20.0 fbx->usdc hard cut @18.7 "FBX - USD - glTF import"
-  payoff  20.0-24.0 (600-720) m15big full-bleed slow push; count 0->16,384
+  proof   7.5-19.0  (225-570) 4 beats, one push each:
+            A 7.5-10.4  shadow orbit video "Cascaded shadow maps - 4 slots"
+            B 10.4-13.3 trans orbit video"Transmission + dispersion"
+            C 13.3-16.2 agx orbit video  "SSAO - DOF - AgX tonemap"
+            D 16.2-19.0 fbx zoom video @16.2 "FBX - USD - glTF import"
+  payoff  19.0-23.0 (570-690) m15big full-bleed slow push; count 0->16,384
                               then "instances - one draw call". accent number.
-  claim   24.0-26.5 (720-795) showcase metal still, calm; one line
+  claim   23.0-26.0 (690-780) showcase metal still, calm; one line
                               "One core. Pixel-identical on every host."
-  end     26.5-30.0 (795-900) brand ground; mark + BLOODSTONE + rule +
+  end     26.0-30.0 (780-900) brand ground; mark + BLOODSTONE + rule +
                               github.com/ozekimasaki/bloodstone +
                               ozekimasaki.github.io/bloodstone ; hold >=2 s.
                               land SFX @26.5.

@@ -1,9 +1,7 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; background: #0d0d14; overflow: hidden; }
-    .pf-img { position: absolute; inset: 0; z-index: 1; }
-    .pf-img .push { position: absolute; inset: 0; }
-    .pf-img .fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .pf-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
     .pf-card { position: absolute; left: 192px; bottom: 140px; z-index: 2; }
     .pf-card .in {
       font-family: "IBM Plex Mono", monospace; font-size: 36px; letter-spacing: 0.02em;
@@ -17,31 +15,24 @@
     }
   </style>
   <div id="root" data-composition-id="proof" data-width="1920" data-height="1080">
-    <div id="pf-a" class="clip pf-img" data-start="0" data-duration="2.8" data-track-index="1"><div class="push pa"><img class="fill" src="assets/renders/showcase_metal_shadow.png" alt="" /></div></div>
-    <div id="pf-ca" class="clip pf-card" data-start="0.15" data-duration="2.65" data-track-index="2"><div class="in">Cascaded shadow maps &middot; 4 slots</div></div>
+    <video id="pf-a" class="clip pf-vid" data-start="0" data-duration="2.9" data-playback-rate="0.66" data-track-index="1" src="assets/renders/orbit/shadow.mp4" muted playsinline></video>
+    <div id="pf-ca" class="clip pf-card" data-start="0.15" data-duration="2.75" data-track-index="2"><div class="in">Cascaded shadow maps &middot; 4 slots</div></div>
 
-    <div id="pf-b" class="clip pf-img" data-start="2.8" data-duration="2.8" data-track-index="1"><div class="push pb"><img class="fill" src="assets/renders/m10trans_metal_lit.png" alt="" /></div></div>
-    <div id="pf-cb" class="clip pf-card" data-start="2.95" data-duration="2.65" data-track-index="2"><div class="in">Transmission + dispersion</div></div>
+    <video id="pf-b" class="clip pf-vid" data-start="2.9" data-duration="2.9" data-playback-rate="0.83" data-track-index="1" src="assets/renders/orbit/trans.mp4" muted playsinline></video>
+    <div id="pf-cb" class="clip pf-card" data-start="3.05" data-duration="2.75" data-track-index="2"><div class="in">Transmission + dispersion</div></div>
 
-    <div id="pf-c" class="clip pf-img" data-start="5.6" data-duration="2.8" data-track-index="1"><div class="push pc"><img class="fill" src="assets/renders/m11dof_metal_lit.png" alt="" /></div></div>
-    <div id="pf-cc" class="clip pf-card" data-start="5.75" data-duration="2.65" data-track-index="2"><div class="in">SSAO &middot; DOF &middot; AgX tonemap</div></div>
+    <video id="pf-c" class="clip pf-vid" data-start="5.8" data-duration="2.9" data-playback-rate="0.83" data-track-index="1" src="assets/renders/orbit/agx.mp4" muted playsinline></video>
+    <div id="pf-cc" class="clip pf-card" data-start="5.95" data-duration="2.75" data-track-index="2"><div class="in">AgX / Neutral tonemap</div></div>
 
-    <div id="pf-d1" class="clip pf-img" data-start="8.4" data-duration="1.3" data-track-index="1"><div class="push pd1"><img class="fill" src="assets/renders/m16fbx_web_lit.png" alt="" /></div></div>
-    <div id="pf-d2" class="clip pf-img" data-start="9.7" data-duration="1.3" data-track-index="1"><div class="push pd2"><img class="fill" src="assets/renders/m16usdc_web_lit.png" alt="" /></div></div>
-    <div id="pf-f1" class="clip pf-fmt" data-start="8.55" data-duration="1.15" data-track-index="2"><div class="in">cross.fbx</div></div>
-    <div id="pf-f2" class="clip pf-fmt" data-start="9.85" data-duration="1.15" data-track-index="2"><div class="in">cross.usdc</div></div>
-    <div id="pf-cd" class="clip pf-card" data-start="8.55" data-duration="2.45" data-track-index="2"><div class="in">FBX &middot; USD &middot; glTF import</div></div>
+    <video id="pf-d" class="clip pf-vid" data-start="8.7" data-duration="2.8" data-playback-rate="0.83" data-track-index="1" src="assets/renders/orbit/fbx.mp4" muted playsinline></video>
+    <div id="pf-f1" class="clip pf-fmt" data-start="8.85" data-duration="2.65" data-track-index="2"><div class="in">cross.fbx</div></div>
+    <div id="pf-cd" class="clip pf-card" data-start="8.85" data-duration="2.65" data-track-index="2"><div class="in">FBX &middot; USD &middot; glTF import</div></div>
   </div>
   <script>
     const tl = gsap.timeline({ paused: true });
-    const pushes = [[".pa", 0, 2.8, 1.0, 1.15], [".pb", 2.8, 2.8, 1.1, 1.45], [".pc", 5.6, 2.8, 1.1, 1.4], [".pd1", 8.4, 1.3, 1.6, 2.2], [".pd2", 9.7, 1.3, 1.6, 2.2]];
-    pushes.forEach(([sel, start, dur, from, to]) => {
-      tl.fromTo(sel, { scale: from }, { scale: to, duration: dur, ease: "power2.inOut" }, start);
-    });
-    const cards = [["#pf-ca .in", 0.15], ["#pf-cb .in", 2.95], ["#pf-cc .in", 5.75], ["#pf-cd .in", 8.55]];
+    const cards = [["#pf-ca .in", 0.15], ["#pf-cb .in", 3.05], ["#pf-cc .in", 5.95], ["#pf-cd .in", 8.85]];
     cards.forEach(([sel, t]) => tl.fromTo(sel, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.16, ease: "power4.out" }, t));
-    tl.fromTo("#pf-f1 .in", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "power4.out" }, 8.55);
-    tl.fromTo("#pf-f2 .in", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "power4.out" }, 9.85);
+    tl.fromTo("#pf-f1 .in", { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "power4.out" }, 8.85);
     window.__timelines = window.__timelines || {};
     window.__timelines["proof"] = tl;
   </script>
